@@ -23,7 +23,6 @@ class Settings(BaseSettings):
 
     # --- Core / runtime -------------------------------------------------------
     APP_ENV: str = "development"
-    APP_BASE_URL: str = "http://localhost:8000"
     LOG_LEVEL: str = "info"
 
     # --- Database -------------------------------------------------------------
@@ -48,6 +47,8 @@ class Settings(BaseSettings):
     ALLOWED_ORIGINS: str = ""
 
     # --- Secrets --------------------------------------------------------------
+    # Reserved for planned auth features (browser sessions / signed inter-service
+    # JWTs, see auth/satellite.py). Not wired to anything yet.
     SESSION_SECRET: str = ""
     INTERNAL_JWT_SECRET: str = ""
 
