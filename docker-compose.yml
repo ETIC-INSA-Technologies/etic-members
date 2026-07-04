@@ -2,10 +2,14 @@
 #
 # Dokploy ships its own Traefik reverse proxy (TLS + HTTPS redirect + Let's Encrypt)
 # on the shared external `dokploy-network`, so this stack does NOT run its own proxy
-# and does NOT publish ports 80/443. Public services (api, admin-frontend) join
-# `dokploy-network` and expose themselves to Dokploy's Traefik via labels; the
-# certificate resolver is named `letsencrypt` and the entrypoints are `web`/`websecure`
-# (see https://docs.dokploy.com — Docker Compose + Domains).
+# and does NOT publish ports 80/443. Routing is configured entirely from the Dokploy
+# UI (Domains tab) — Dokploy generates the Traefik config for us, so there are NO
+# `traefik.*` labels here. The only requirement is that a public service joins
+# `dokploy-network` and exposes its app port; then add a Domain in the UI pointing at
+# the service name + container port (see https://docs.dokploy.com — Domains).
+#
+#   Domain 1 -> service: api            host: ${API_HOST}    container port: 8000
+#   Domain 2 -> service: admin-frontend host: ${ADMIN_HOST}  container port: 80
 #
 # Services: api (FastAPI), postgres (16, NOT exposed publicly), admin-frontend (React,
 # served by nginx), backup (daily pg_dump w/ retention). Set the domains and secrets
@@ -45,20 +49,8 @@ services:
       sh -c "alembic upgrade head &&
              python -m seeds.seed_rbac &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
-    labels:
-      - "traefik.enable=true"
-      # This container is on two networks; tell Traefik which one to route through.
-      - "traefik.docker.network=dokploy-network"
-      # HTTPS router (TLS terminated by Dokploy's Traefik via Let's Encrypt).
-      - "traefik.http.routers.etic-api.rule=Host(`${API_HOST:-auth.etic-insa.com}`)"
-      - "traefik.http.routers.etic-api.entrypoints=websecure"
-      - "traefik.http.routers.etic-api.tls.certResolver=letsencrypt"
-      - "traefik.http.services.etic-api.loadbalancer.server.port=8000"
-      # HTTP router -> redirect to HTTPS.
-      - "traefik.http.routers.etic-api-web.rule=Host(`${API_HOST:-auth.etic-insa.com}`)"
-      - "traefik.http.routers.etic-api-web.entrypoints=web"
-      - "traefik.http.routers.etic-api-web.middlewares=etic-api-redirect"
-      - "traefik.http.middlewares.etic-api-redirect.redirectscheme.scheme=https"
+    # Routing/TLS handled by Dokploy — add a Domain in the UI (service: api, port: 8000).
+    # On `backend` to reach postgres, on `dokploy-network` to be reachable by Traefik.
     networks:
       - backend
       - dokploy-network
@@ -80,19 +72,7 @@ services:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://auth.etic-insa.com/api/v1}
       VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
       VITE_AUTH_MODE: ${VITE_AUTH_MODE:-google}
-    labels:
-      - "traefik.enable=true"
-      - "traefik.docker.network=dokploy-network"
-      # HTTPS router.
-      - "traefik.http.routers.etic-admin.rule=Host(`${ADMIN_HOST:-admin.etic-insa.com}`)"
-      - "traefik.http.routers.etic-admin.entrypoints=websecure"
-      - "traefik.http.routers.etic-admin.tls.certResolver=letsencrypt"
-      - "traefik.http.services.etic-admin.loadbalancer.server.port=80"
-      # HTTP router -> redirect to HTTPS.
-      - "traefik.http.routers.etic-admin-web.rule=Host(`${ADMIN_HOST:-admin.etic-insa.com}`)"
-      - "traefik.http.routers.etic-admin-web.entrypoints=web"
-      - "traefik.http.routers.etic-admin-web.middlewares=etic-admin-redirect"
-      - "traefik.http.middlewares.etic-admin-redirect.redirectscheme.scheme=https"
+    # Routing/TLS handled by Dokploy — add a Domain in the UI (service: admin-frontend, port: 80).
     networks:
       - dokploy-network
 

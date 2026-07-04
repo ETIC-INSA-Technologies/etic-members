@@ -91,18 +91,22 @@ token (JWKS injected, no network call).
 
 Dokploy runs its own **Traefik** reverse proxy (TLS + HTTPS redirect + Let's Encrypt)
 on the shared external `dokploy-network`, so this stack does **not** ship its own proxy
-and does **not** publish ports 80/443. Public services join `dokploy-network` and expose
-themselves through Traefik labels (`certResolver=letsencrypt`, `entrypoints=web/websecure`).
+and does **not** publish ports 80/443. Routing is configured from the Dokploy **UI**
+(Domains tab) — Dokploy generates the Traefik config, so there are **no `traefik.*`
+labels** in the compose file. Public services only need to join `dokploy-network` and
+expose their app port.
 
 1. **Create a Compose service** in Dokploy pointing at this repo (`docker-compose.yml`).
 2. **Environment**: paste `.env.example` into the app's Environment settings and fill in
    real secrets. Dokploy materialises them into a `.env` file at the compose root, used
    both for `${VAR}` interpolation and as the `env_file` for `api`/`backup`.
-3. **Domains**: set `API_HOST` (e.g. `auth.etic-insa.com`) and `ADMIN_HOST`
-   (e.g. `admin.etic-insa.com`), point their DNS at the Dokploy host, and register both as
-   **Domains** on the app so Let's Encrypt issues certificates. Keep `APP_BASE_URL`,
-   `GOOGLE_REDIRECT_URI`, `ALLOWED_ORIGINS` and `VITE_API_BASE_URL` consistent with them.
-4. **Deploy** — Dokploy builds and starts the stack; Traefik picks up the labels.
+3. **Domains** (add two, via the UI Domains tab):
+   - service `api` → host `auth.etic-insa.com`, path `/`, container port `8000`, HTTPS + `letsencrypt`.
+   - service `admin-frontend` → host `admin.etic-insa.com`, path `/`, container port `80`, HTTPS + `letsencrypt`.
+
+   Point both domains' DNS at the Dokploy host. Keep `APP_BASE_URL`, `GOOGLE_REDIRECT_URI`,
+   `ALLOWED_ORIGINS` and `VITE_API_BASE_URL` consistent with these hosts.
+4. **Deploy** — Dokploy builds and starts the stack, then wires the domains into Traefik.
 
 The stack brings up:
 
