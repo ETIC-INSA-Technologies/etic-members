@@ -12,15 +12,15 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies first (better layer caching).
+# Copy project metadata and source before installing: `pip install .` builds
+# the package itself (packages = ["app", "seeds"]), so those dirs must exist.
 COPY pyproject.toml ./
-RUN pip install --upgrade pip && pip install .
-
-# Copy the application source.
 COPY app ./app
 COPY seeds ./seeds
 COPY alembic ./alembic
 COPY alembic.ini ./alembic.ini
+
+RUN pip install --upgrade pip && pip install .
 
 # Run as a non-root user.
 RUN useradd --create-home --uid 10001 appuser \
