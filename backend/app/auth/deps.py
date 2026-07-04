@@ -1,0 +1,159 @@
+"""FastAPI auth/authorization dependencies — the stable contract feature agents depend on.
+
+Public signatures (do not change without notifying all feature agents):
+    get_current_member(request, db=Depends(get_db)) -> Member
+    require_permission(code: str) -> Callable[..., Member]   # FastAPI dependency
+    get_calling_application(request, db=Depends(get_db)) -> Application | None
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from fastapi import Depends, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import satellite
+from app.auth.google import GoogleIdentity, TokenVerificationError, verify_token
+from app.core.config import settings
+from app.core.db import get_db
+from app.core.errors import AppError
+from app.core.logging import get_logger
+from app.models import Application, Member
+from app.services import audit, rbac
+
+logger = get_logger("app.auth.deps")
+
+# Query-param names that must never carry a token (cahier §9.3: no token in URL).
+_FORBIDDEN_TOKEN_PARAMS = ("access_token", "id_token", "token")
+
+# Prefix used by the seed script for bootstrap members not yet linked to a real Google sub.
+BOOTSTRAP_SUB_PREFIX = "bootstrap:"
+
+
+def _extract_bearer_token(request: Request) -> str:
+    # Refuse tokens passed in the URL query string.
+    for param in _FORBIDDEN_TOKEN_PARAMS:
+        if param in request.query_params:
+            raise AppError("unauthenticated", "Token transmis dans l'URL refusé.", 401)
+
+    header = request.headers.get("Authorization")
+    if not header:
+        raise AppError("unauthenticated", "En-tête Authorization manquant.", 401)
+    parts = header.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise AppError("unauthenticated", "En-tête Authorization invalide.", 401)
+    return parts[1].strip()
+
+
+def _auto_enroll(db: Session, identity: GoogleIdentity) -> Member:
+    member = Member(
+        google_sub=identity.sub,
+        email=identity.email or f"{identity.sub}@unknown.invalid",
+        email_verified=identity.email_verified,
+        first_name=identity.first_name,
+        last_name=identity.last_name,
+        profile_picture_url=identity.picture,
+        status="pending",  # no sensitive rights granted automatically (cahier §9.5)
+    )
+    db.add(member)
+    db.flush()
+    return member
+
+
+def _try_bootstrap_relink(db: Session, identity: GoogleIdentity) -> Member | None:
+    """Link a seed-created bootstrap member (placeholder google_sub) to the real sub on
+    first login, matching on the verified email. Only applies to bootstrap placeholders."""
+    if not identity.email:
+        return None
+    stmt = select(Member).where(
+        Member.email == identity.email,
+        Member.google_sub.like(f"{BOOTSTRAP_SUB_PREFIX}%"),
+    )
+    member = db.execute(stmt).scalar_one_or_none()
+    if member is None:
+        return None
+    member.google_sub = identity.sub
+    member.email_verified = identity.email_verified
+    db.flush()
+    logger.info("Bootstrap member relinked to real Google sub for %s", identity.email)
+    return member
+
+
+def get_current_member(request: Request, db: Session = Depends(get_db)) -> Member:
+    """Validate the Google/mock token and resolve the active member.
+
+    401 if the token is missing/invalid/expired/wrong-audience/email-unverified.
+    404 if no member is linked to the Google ``sub``.
+    403 if the member is disabled.
+    """
+    token = _extract_bearer_token(request)
+    try:
+        identity = verify_token(token, settings)
+    except TokenVerificationError as exc:
+        raise AppError("unauthenticated", exc.message, 401) from exc
+
+    member = db.execute(
+        select(Member).where(Member.google_sub == identity.sub)
+    ).scalar_one_or_none()
+
+    if member is None:
+        member = _try_bootstrap_relink(db, identity)
+    if member is None:
+        if settings.AUTO_ENROLL:
+            member = _auto_enroll(db, identity)
+        else:
+            raise AppError("not_found", "Compte Google non associé à un membre.", 404)
+
+    if member.status == "disabled":
+        raise AppError("forbidden", "Compte désactivé.", 403)
+
+    return member
+
+
+def require_permission(code: str) -> Callable[..., Member]:
+    """Return a FastAPI dependency that 403s (and records ``authz.denied``) if the current
+    member lacks ``code``. Use it in ``dependencies=[Depends(require_permission("..."))]``
+    or as a value dependency to receive the member."""
+
+    def dependency(
+        request: Request,
+        current: Member = Depends(get_current_member),
+        db: Session = Depends(get_db),
+    ) -> Member:
+        if not rbac.has_permission(db, current.id, code):
+            audit.record(
+                db,
+                actor_member_id=current.id,
+                action="authz.denied",
+                resource_type="permission",
+                new_value={"required_permission": code},
+                request=request,
+            )
+            # Persist the denial even though we abort the request transaction.
+            db.commit()
+            raise AppError(
+                "forbidden",
+                "Permission insuffisante.",
+                403,
+                {"required_permission": code},
+            )
+        return current
+
+    return dependency
+
+
+def get_calling_application(request: Request, db: Session = Depends(get_db)) -> Application | None:
+    """Identify a satellite application on backend-to-backend calls.
+
+    Returns None when no application headers are present (call not from a satellite).
+    Raises 401/403 when headers are present but the app is unknown/revoked/misauthenticated.
+    """
+    code = request.headers.get(satellite.APP_CODE_HEADER)
+    secret = request.headers.get(satellite.APP_SECRET_HEADER)
+    if not code and not secret:
+        return None
+    if not code or not secret:
+        raise AppError("unauthenticated", "Identification application incomplète.", 401)
+    return satellite.verify_app_secret(db, code, secret)

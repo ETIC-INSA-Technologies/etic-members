@@ -1,0 +1,135 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useGroups } from "../../hooks/useGroups";
+import { groupsApi } from "../../api/groups";
+import { ErrorBanner } from "../../components/ErrorBanner";
+import { Loading } from "../../components/Loading";
+import { PermissionGate } from "../../components/PermissionGate";
+import { RequirePermission } from "../../components/RequirePermission";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { GroupFormModal } from "./GroupFormModal";
+import type { Group } from "../../types/api";
+
+export function GroupsListPage() {
+  return (
+    <RequirePermission anyOf={["groups.read"]}>
+      <GroupsListPageContent />
+    </RequirePermission>
+  );
+}
+
+function GroupsListPageContent() {
+  const groupsQuery = useGroups();
+  const queryClient = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [toDelete, setToDelete] = useState<Group | null>(null);
+
+  const createMutation = useMutation({
+    mutationFn: groupsApi.create,
+    onSuccess: () => {
+      setShowCreate(false);
+      queryClient.invalidateQueries({ queryKey: ["groups"] });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => groupsApi.remove(id),
+    onSuccess: () => {
+      setToDelete(null);
+      queryClient.invalidateQueries({ queryKey: ["groups"] });
+    },
+  });
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h1>Groupes</h1>
+          <p>Groupes de droits et rattachement des membres.</p>
+        </div>
+        <PermissionGate permission="groups.manage">
+          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
+            + Créer un groupe
+          </button>
+        </PermissionGate>
+      </div>
+
+      <div className="card">
+        {groupsQuery.isLoading ? (
+          <Loading />
+        ) : groupsQuery.isError ? (
+          <div className="card-body">
+            <ErrorBanner error={groupsQuery.error} />
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nom</th>
+                  <th>Code</th>
+                  <th>Description</th>
+                  <th />
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {groupsQuery.data?.items.map((g) => (
+                  <tr key={g.id}>
+                    <td>
+                      {g.name} {g.is_system ? <span className="badge">système</span> : null}
+                    </td>
+                    <td className="mono">{g.code}</td>
+                    <td className="text-muted">{g.description || "—"}</td>
+                    <td>
+                      <Link className="btn btn-sm" to={`/groups/${g.id}`}>
+                        Ouvrir
+                      </Link>
+                    </td>
+                    <td>
+                      <PermissionGate permission="groups.manage">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={g.is_system}
+                          title={g.is_system ? "Groupe système : suppression bloquée" : undefined}
+                          onClick={() => setToDelete(g)}
+                        >
+                          Supprimer
+                        </button>
+                      </PermissionGate>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {showCreate ? (
+        <GroupFormModal
+          mode="create"
+          busy={createMutation.isPending}
+          error={createMutation.error}
+          onClose={() => {
+            setShowCreate(false);
+            createMutation.reset();
+          }}
+          onSubmit={(values) => createMutation.mutate(values)}
+        />
+      ) : null}
+
+      {toDelete ? (
+        <ConfirmDialog
+          title="Supprimer le groupe"
+          message={`Supprimer le groupe "${toDelete.name}" ? Cette action est journalisée.`}
+          busy={deleteMutation.isPending}
+          onConfirm={() => deleteMutation.mutate(toDelete.id)}
+          onCancel={() => setToDelete(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

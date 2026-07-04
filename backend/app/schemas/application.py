@@ -1,0 +1,75 @@
+"""Pydantic schemas for satellite application management (cahier §8.8, §8.9, §16.1.1)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+CODE_PATTERN = r"^[a-z][a-z0-9_]*$"
+
+
+class ApplicationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(..., min_length=2, max_length=100, pattern=CODE_PATTERN)
+    name: str = Field(..., min_length=1, max_length=255)
+    description: str | None = None
+    base_url: str | None = Field(None, max_length=2048)
+
+
+class ApplicationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(None, min_length=1, max_length=255)
+    description: str | None = None
+    base_url: str | None = Field(None, max_length=2048)
+    is_active: bool | None = None
+
+
+class ApplicationResponse(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    description: str | None = None
+    base_url: str | None = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ApplicationCreatedResponse(ApplicationResponse):
+    """Returned only right after creation or secret rotation: carries the plaintext
+    secret ONCE. It is never retrievable again — only ``secret_hash`` is persisted."""
+
+    secret: str
+
+
+class ApplicationListResponse(BaseModel):
+    items: list[ApplicationResponse]
+
+
+class ApplicationDeleteResponse(BaseModel):
+    id: uuid.UUID
+    is_active: bool
+    revoked: bool = True
+
+
+class ApplicationPermissionAttach(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    permission_code: str = Field(..., min_length=1, max_length=100)
+
+
+class ApplicationPermissionActionResponse(BaseModel):
+    application_id: uuid.UUID
+    permission_code: str
+    assigned: bool | None = None
+    removed: bool | None = None
+
+
+class ApplicationPermissionsResponse(BaseModel):
+    items: list[str]

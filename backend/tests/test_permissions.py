@@ -1,0 +1,179 @@
+"""Permission management tests (cahier §14, §18.3, §22.3)."""
+
+from __future__ import annotations
+
+from app.core.db import SessionLocal
+from app.models import AuditLog, Permission
+from tests.conftest import auth_headers
+
+
+def _make_system_permission(code: str) -> Permission:
+    session = SessionLocal()
+    try:
+        perm = Permission(code=code, name=code, is_system=True)
+        session.add(perm)
+        session.commit()
+        session.refresh(perm)
+        session.expunge(perm)
+        return perm
+    finally:
+        session.close()
+
+
+def _manager(make_member, grant_permission, group_code="perm_admin"):
+    grant_permission(group_code, "permissions.read")
+    grant_permission(group_code, "permissions.manage")
+    return make_member(groups=[group_code])
+
+
+# --- listing / read ----------------------------------------------------------
+
+
+def test_list_permissions_requires_permission(client, make_member):
+    m = make_member()
+    resp = client.get("/api/v1/permissions", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "forbidden"
+
+
+def test_list_permissions(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    resp = client.get("/api/v1/permissions", headers=auth_headers(admin.google_sub, admin.email))
+    assert resp.status_code == 200
+    codes = {p["code"] for p in resp.json()["items"]}
+    # The manager's own permissions were seeded via grant_permission.
+    assert "permissions.manage" in codes
+
+
+# --- creation ----------------------------------------------------------------
+
+
+def test_create_permission(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/permissions",
+        json={"code": "events.manage", "name": "Gérer les événements"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["code"] == "events.manage"
+    assert body["is_system"] is False
+
+
+def test_create_permission_requires_manage(client, make_member, grant_permission):
+    grant_permission("reader", "permissions.read")
+    reader = make_member(groups=["reader"])
+    resp = client.post(
+        "/api/v1/permissions",
+        json={"code": "events.manage", "name": "x"},
+        headers=auth_headers(reader.google_sub, reader.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_create_permission_duplicate_409(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    client.post("/api/v1/permissions", json={"code": "reports.read", "name": "R"}, headers=h)
+    resp = client.post(
+        "/api/v1/permissions", json={"code": "reports.read", "name": "R2"}, headers=h
+    )
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "conflict"
+
+
+def test_create_permission_invalid_code_422(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/permissions",
+        json={"code": "NotValid", "name": "x"},  # must match resource.action pattern
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "validation_error"
+
+
+def test_create_permission_is_audited(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/permissions",
+        json={"code": "audit.target", "name": "A"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    perm_id = resp.json()["id"]
+    session = SessionLocal()
+    try:
+        entries = session.query(AuditLog).filter_by(action="permission.created").all()
+        assert any(str(e.resource_id) == perm_id for e in entries)
+    finally:
+        session.close()
+
+
+# --- update ------------------------------------------------------------------
+
+
+def test_update_permission_name(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = client.post(
+        "/api/v1/permissions", json={"code": "events.read", "name": "Old"}, headers=h
+    ).json()
+    resp = client.patch(f"/api/v1/permissions/{created['id']}", json={"name": "New"}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "New"
+    assert resp.json()["code"] == "events.read"
+
+
+def test_update_permission_code_is_rejected(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = client.post(
+        "/api/v1/permissions", json={"code": "stable.read", "name": "S"}, headers=h
+    ).json()
+    resp = client.patch(
+        f"/api/v1/permissions/{created['id']}", json={"code": "renamed.read"}, headers=h
+    )
+    assert resp.status_code == 422  # code not part of update schema (extra="forbid")
+
+
+# --- delete ------------------------------------------------------------------
+
+
+def test_delete_system_permission_refused(client, make_member, grant_permission):
+    perm = _make_system_permission("critical.system")
+    admin = _manager(make_member, grant_permission)
+    resp = client.delete(
+        f"/api/v1/permissions/{perm.id}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "is_system"
+
+
+def test_delete_permission_in_use_requires_confirm(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = client.post(
+        "/api/v1/permissions", json={"code": "inuse.read", "name": "InUse"}, headers=h
+    ).json()
+    # Attach it to a group so it is "in use".
+    grant_permission("some_group", "inuse.read")
+
+    refused = client.delete(f"/api/v1/permissions/{created['id']}", headers=h)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["details"]["confirm_required"] is True
+
+    confirmed = client.delete(f"/api/v1/permissions/{created['id']}?confirm=true", headers=h)
+    assert confirmed.status_code == 200
+    assert confirmed.json()["deleted"] is True
+
+
+def test_delete_unused_permission(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = client.post(
+        "/api/v1/permissions", json={"code": "unused.read", "name": "U"}, headers=h
+    ).json()
+    resp = client.delete(f"/api/v1/permissions/{created['id']}", headers=h)
+    assert resp.status_code == 200

@@ -1,0 +1,329 @@
+import { useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMember } from "../../hooks/useMembers";
+import { useGroups } from "../../hooks/useGroups";
+import { membersApi } from "../../api/members";
+import { filesApi } from "../../api/files";
+import { StatusBadge, BoolBadge } from "../../components/StatusBadge";
+import { ErrorBanner } from "../../components/ErrorBanner";
+import { Loading } from "../../components/Loading";
+import { PermissionGate } from "../../components/PermissionGate";
+import { RequirePermission } from "../../components/RequirePermission";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { MemberFormModal } from "./MemberFormModal";
+import { MandateTimeline } from "./MandateTimeline";
+
+export function MemberDetailPage() {
+  return (
+    <RequirePermission anyOf={["members.read"]}>
+      <MemberDetailPageContent />
+    </RequirePermission>
+  );
+}
+
+function MemberDetailPageContent() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const memberQuery = useMember(id);
+  const groupsQuery = useGroups();
+
+  const [showEdit, setShowEdit] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | null>(null);
+  const [groupToAdd, setGroupToAdd] = useState("");
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const formInputRef = useRef<HTMLInputElement>(null);
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["member", id] });
+    queryClient.invalidateQueries({ queryKey: ["members"] });
+  };
+
+  const updateMutation = useMutation({
+    mutationFn: (values: Parameters<typeof membersApi.update>[1]) =>
+      membersApi.update(id as string, values),
+    onSuccess: () => {
+      setShowEdit(false);
+      invalidate();
+    },
+  });
+
+  const disableMutation = useMutation({
+    mutationFn: () => membersApi.disable(id as string),
+    onSuccess: () => {
+      setConfirmAction(null);
+      invalidate();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => membersApi.remove(id as string),
+    onSuccess: () => {
+      setConfirmAction(null);
+      invalidate();
+    },
+  });
+
+  const assignGroupMutation = useMutation({
+    mutationFn: (code: string) => membersApi.assignGroup(id as string, code),
+    onSuccess: () => {
+      setGroupToAdd("");
+      invalidate();
+    },
+  });
+
+  const removeGroupMutation = useMutation({
+    mutationFn: (code: string) => membersApi.removeGroup(id as string, code),
+    onSuccess: invalidate,
+  });
+
+  const uploadPhotoMutation = useMutation({
+    mutationFn: (file: File) => filesApi.uploadPhoto(id as string, file),
+    onSuccess: invalidate,
+  });
+
+  const uploadFormMutation = useMutation({
+    mutationFn: (file: File) => filesApi.uploadMembershipForm(id as string, file),
+    onSuccess: invalidate,
+  });
+
+  if (memberQuery.isLoading) {
+    return (
+      <div className="page">
+        <Loading />
+      </div>
+    );
+  }
+
+  if (memberQuery.isError || !memberQuery.data) {
+    return (
+      <div className="page">
+        <ErrorBanner error={memberQuery.error ?? new Error("Membre introuvable.")} />
+        <Link className="btn" to="/members">
+          ← Retour à la liste
+        </Link>
+      </div>
+    );
+  }
+
+  const member = memberQuery.data;
+  const assignableGroups = (groupsQuery.data?.items ?? []).filter(
+    (g) => !member.groups.includes(g.code),
+  );
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <Link to="/members" className="text-muted" style={{ fontSize: 12 }}>
+            ← Membres
+          </Link>
+          <h1>
+            {member.first_name} {member.last_name}
+          </h1>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <PermissionGate permission="members.update">
+            <button type="button" className="btn" onClick={() => setShowEdit(true)}>
+              Modifier
+            </button>
+          </PermissionGate>
+          <PermissionGate permission="members.disable">
+            <button
+              type="button"
+              className="btn"
+              disabled={member.status === "disabled"}
+              onClick={() => setConfirmAction("disable")}
+            >
+              Désactiver
+            </button>
+          </PermissionGate>
+          <PermissionGate permission="members.delete">
+            <button type="button" className="btn btn-danger" onClick={() => setConfirmAction("delete")}>
+              Supprimer
+            </button>
+          </PermissionGate>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-body">
+          <div className="profile-header">
+            {member.profile_picture_url ? (
+              <img className="avatar" src={member.profile_picture_url} alt="" />
+            ) : (
+              <div className="avatar" />
+            )}
+            <div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+                <StatusBadge status={member.status} />
+                <BoolBadge value={member.email_verified} trueLabel="E-mail vérifié" falseLabel="E-mail non vérifié" />
+              </div>
+              <div className="text-muted">{member.email}</div>
+              <div className="mono text-muted">google_sub: {member.google_sub}</div>
+            </div>
+          </div>
+
+          <PermissionGate permission="members.update">
+            <div className="field-row" style={{ marginTop: 20 }}>
+              <div className="field">
+                <label>Photo de profil</label>
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) uploadPhotoMutation.mutate(file);
+                  }}
+                />
+                <p className="help-text">JPEG/PNG/WebP uniquement (SVG refusé pour sécurité).</p>
+                {uploadPhotoMutation.isError ? <ErrorBanner error={uploadPhotoMutation.error} /> : null}
+              </div>
+              <div className="field">
+                <label>Bulletin d'adhésion (PDF)</label>
+                <input
+                  ref={formInputRef}
+                  type="file"
+                  accept="application/pdf"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) uploadFormMutation.mutate(file);
+                  }}
+                />
+                {member.membership_form_url ? (
+                  <p className="help-text">
+                    <a href={member.membership_form_url} target="_blank" rel="noreferrer">
+                      Voir le document actuel
+                    </a>
+                  </p>
+                ) : (
+                  <p className="help-text">Aucun bulletin transmis.</p>
+                )}
+                {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
+              </div>
+            </div>
+          </PermissionGate>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2>Groupes</h2>
+        </div>
+        <div className="card-body">
+          <div className="chip-list">
+            {member.groups.map((code) => (
+              <span className="chip" key={code}>
+                {code}
+                <PermissionGate permission="groups.manage">
+                  <button
+                    type="button"
+                    aria-label={`Retirer le groupe ${code}`}
+                    onClick={() => removeGroupMutation.mutate(code)}
+                  >
+                    ✕
+                  </button>
+                </PermissionGate>
+              </span>
+            ))}
+            {member.groups.length === 0 ? <span className="text-muted">Aucun groupe.</span> : null}
+          </div>
+          <PermissionGate permission="groups.manage">
+            <div className="tag-select-row" style={{ marginTop: 12 }}>
+              <select value={groupToAdd} onChange={(e) => setGroupToAdd(e.target.value)}>
+                <option value="">Ajouter un groupe…</option>
+                {assignableGroups.map((g) => (
+                  <option key={g.id} value={g.code}>
+                    {g.name} {g.is_system ? "(système)" : ""}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn"
+                disabled={!groupToAdd || assignGroupMutation.isPending}
+                onClick={() => assignGroupMutation.mutate(groupToAdd)}
+              >
+                Ajouter
+              </button>
+            </div>
+          </PermissionGate>
+          {assignGroupMutation.isError ? <ErrorBanner error={assignGroupMutation.error} /> : null}
+          {removeGroupMutation.isError ? <ErrorBanner error={removeGroupMutation.error} /> : null}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2>Permissions effectives</h2>
+        </div>
+        <div className="card-body">
+          <div className="chip-list">
+            {member.permissions.map((p) => (
+              <span className="chip" key={p}>
+                {p}
+              </span>
+            ))}
+            {member.permissions.length === 0 ? (
+              <span className="text-muted">Aucune permission.</span>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2>Historique des mandats</h2>
+        </div>
+        <div className="card-body">
+          <MandateTimeline mandates={member.mandates} />
+        </div>
+      </div>
+
+      {showEdit ? (
+        <MemberFormModal
+          mode="edit"
+          initial={member}
+          busy={updateMutation.isPending}
+          error={updateMutation.error}
+          onClose={() => {
+            setShowEdit(false);
+            updateMutation.reset();
+          }}
+          onSubmit={(values) =>
+            updateMutation.mutate({
+              email: values.email,
+              first_name: values.first_name,
+              last_name: values.last_name,
+              status: values.status,
+            })
+          }
+        />
+      ) : null}
+
+      {confirmAction === "disable" ? (
+        <ConfirmDialog
+          title="Désactiver le membre"
+          message={`Désactiver ${member.first_name} ${member.last_name} ? Cette personne perdra l'accès aux applications satellites.`}
+          confirmLabel="Désactiver"
+          busy={disableMutation.isPending}
+          onConfirm={() => disableMutation.mutate()}
+          onCancel={() => setConfirmAction(null)}
+        />
+      ) : null}
+
+      {confirmAction === "delete" ? (
+        <ConfirmDialog
+          title="Supprimer le membre"
+          message="Suppression logique : le statut du membre passera à 'disabled' et son historique sera conservé."
+          confirmLabel="Supprimer"
+          busy={deleteMutation.isPending}
+          onConfirm={() => deleteMutation.mutate(undefined, { onSuccess: () => navigate("/members") })}
+          onCancel={() => setConfirmAction(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

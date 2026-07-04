@@ -1,0 +1,34 @@
+import { api } from "./client";
+
+/**
+ * Member file endpoints (membership PDF + profile photo).
+ *
+ * The cahier (§4, §17.1, §18.8) and ARCHITECTURE.md (`api/v1/files.py`,
+ * owned by Agent B) require this feature but do not publish exact
+ * request/response shapes or route names. The paths below are a reasonable
+ * REST convention and MUST be confirmed/adjusted against Agent B's actual
+ * implementation:
+ *
+ *   POST   /members/{id}/photo             multipart "file" -> { profile_picture_url }
+ *   GET    /members/{id}/photo              (served/redirected binary)
+ *   POST   /members/{id}/membership-form    multipart "file" -> { membership_form_url }
+ *   GET    /members/{id}/membership-form    (served/redirected binary)
+ *
+ * Permission: write requires `members.update`; read requires `members.read`
+ * (or self), per ARCHITECTURE.md §9.
+ */
+export const filesApi = {
+  uploadPhoto: (memberId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return api.postForm<{ profile_picture_url: string }>(`/members/${memberId}/photo`, form);
+  },
+  uploadMembershipForm: (memberId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return api.postForm<{ membership_form_url: string }>(
+      `/members/${memberId}/membership-form`,
+      form,
+    );
+  },
+};

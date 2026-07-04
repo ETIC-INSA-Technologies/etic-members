@@ -1,0 +1,145 @@
+"""Request/response schemas for member endpoints (cahier §12, §13.5, §13.6)."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from app.models.member import MEMBER_STATUSES
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_email(value: str) -> str:
+    if not _EMAIL_RE.match(value):
+        raise ValueError("Adresse e-mail invalide.")
+    return value
+
+
+def _validate_status(value: str) -> str:
+    if value not in MEMBER_STATUSES:
+        raise ValueError(f"Statut invalide. Valeurs autorisées: {', '.join(MEMBER_STATUSES)}.")
+    return value
+
+
+class MemberListItem(BaseModel):
+    """One row of ``GET /members`` (cahier §12.1)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    first_name: str | None = None
+    last_name: str | None = None
+    status: str
+
+
+class MandateBrief(BaseModel):
+    """Mandate summary embedded in the member detail (cahier §12.2)."""
+
+    role: str
+    pole: str
+    school_year: str
+
+
+class MemberDetail(BaseModel):
+    """``GET /members/{id}`` response (cahier §12.2)."""
+
+    id: uuid.UUID
+    google_sub: str
+    email: str
+    email_verified: bool
+    first_name: str | None = None
+    last_name: str | None = None
+    status: str
+    groups: list[str]
+    mandates: list[MandateBrief]
+    permissions: list[str]
+
+
+class MemberCreate(BaseModel):
+    """``POST /members`` request body (cahier §12.3). Extra fields rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    google_sub: str
+    email: str
+    first_name: str | None = None
+    last_name: str | None = None
+    status: str | None = None
+
+    @field_validator("google_sub")
+    @classmethod
+    def _check_google_sub(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("google_sub est obligatoire.")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: str) -> str:
+        return _validate_email(v)
+
+    @field_validator("status")
+    @classmethod
+    def _check_status(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _validate_status(v)
+
+
+class MemberUpdate(BaseModel):
+    """``PATCH /members/{id}`` request body (cahier §12.4).
+
+    ``google_sub`` is intentionally absent and ``extra="forbid"`` makes any attempt to send
+    it a 422 (cahier: "le changement de google_sub doit être interdit").
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    status: str | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _check_email(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _validate_email(v)
+
+    @field_validator("status")
+    @classmethod
+    def _check_status(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _validate_status(v)
+
+
+class MemberDisableResponse(BaseModel):
+    """Shared response shape for ``POST /members/{id}/disable`` (cahier §12.6) and the
+    logical ``DELETE /members/{id}`` (cahier §12.5)."""
+
+    id: uuid.UUID
+    status: str
+    disabled_at: datetime | None = None
+
+
+class GroupAssignRequest(BaseModel):
+    group_code: str
+
+
+class GroupAssignResponse(BaseModel):
+    member_id: uuid.UUID
+    group_code: str
+    assigned: bool
+
+
+class GroupRemoveResponse(BaseModel):
+    member_id: uuid.UUID
+    group_code: str
+    removed: bool

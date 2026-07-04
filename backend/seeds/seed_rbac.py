@@ -1,0 +1,275 @@
+"""Idempotent RBAC + poles seeding (ARCHITECTURE.md §11, cahier §8.4/§10.2/§10.4).
+
+Run with::
+
+    python -m seeds.seed_rbac
+
+Seeds groups, permissions, group_permissions and the controlled poles list. Marks critical
+groups/permissions as ``is_system=true``. If ``ADMIN_BOOTSTRAP_EMAIL`` is set, grants that
+member the admin/president-level groups (creating a bootstrap placeholder member if needed —
+it is relinked to the real Google ``sub`` on first login, see auth/deps.py).
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth.deps import BOOTSTRAP_SUB_PREFIX
+from app.core.config import settings
+from app.core.db import SessionLocal
+from app.core.logging import get_logger
+from app.models import (
+    Group,
+    GroupPermission,
+    Member,
+    MemberGroup,
+    Permission,
+    Pole,
+)
+
+logger = get_logger("seeds.rbac")
+
+# --- Groups (cahier §8.3). All six core groups are system/critical. ----------
+GROUPS: list[dict] = [
+    {
+        "code": "membre",
+        "name": "Membre",
+        "description": "Membre de l'association",
+        "is_system": True,
+    },
+    {
+        "code": "conseil_administration",
+        "name": "Conseil d'administration",
+        "description": "Membre du conseil d'administration",
+        "is_system": True,
+    },
+    {
+        "code": "president",
+        "name": "Président",
+        "description": "Président de l'association",
+        "is_system": True,
+    },
+    {
+        "code": "tresorier",
+        "name": "Trésorier",
+        "description": "Trésorier de l'association",
+        "is_system": True,
+    },
+    {
+        "code": "secretaire",
+        "name": "Secrétaire",
+        "description": "Secrétaire de l'association",
+        "is_system": True,
+    },
+    {
+        "code": "administrateur_application",
+        "name": "Administrateur application",
+        "description": "Administrateur technique de l'application centrale",
+        "is_system": True,
+    },
+]
+
+# --- Permissions (cahier §8.4 / §10.4). is_system marks critical platform perms. ---
+# (code, name, scope, is_system)
+PERMISSIONS: list[tuple[str, str, str, bool]] = [
+    ("profile.read", "Lire son profil", "profile", False),
+    ("profile.update", "Modifier son profil", "profile", False),
+    ("members.read", "Lire les membres", "members", True),
+    ("members.create", "Créer un membre", "members", True),
+    ("members.update", "Modifier un membre", "members", True),
+    ("members.delete", "Supprimer un membre", "members", True),
+    ("members.disable", "Désactiver un membre", "members", True),
+    ("groups.read", "Lire les groupes", "groups", True),
+    ("groups.manage", "Gérer les groupes", "groups", True),
+    ("permissions.read", "Lire les permissions", "permissions", True),
+    ("permissions.manage", "Gérer les permissions", "permissions", True),
+    ("apps.read", "Lire les applications", "apps", True),
+    ("apps.manage", "Gérer les applications", "apps", True),
+    ("board.read", "Lire le conseil d'administration", "board", True),
+    ("board.manage", "Gérer le conseil d'administration", "board", True),
+    ("president.read", "Lire le président", "president", True),
+    ("president.manage", "Gérer le président", "president", True),
+    ("settings.read", "Lire les paramètres", "settings", True),
+    ("settings.manage", "Gérer les paramètres", "settings", True),
+    ("audit.read", "Consulter les journaux d'audit", "audit", True),
+    ("eticdocs.read", "Lire les documents EticDocs", "eticdocs", False),
+    ("eticdocs.manage", "Gérer les documents EticDocs", "eticdocs", False),
+]
+
+# --- Group -> permissions (cahier §10.2). ------------------------------------
+GROUP_PERMISSIONS: dict[str, list[str]] = {
+    "membre": ["profile.read", "profile.update"],
+    "conseil_administration": ["members.read", "board.read", "president.read"],
+    "president": [
+        "members.read",
+        "members.create",
+        "members.update",
+        "members.delete",
+        "members.disable",
+        "groups.read",
+        "groups.manage",
+        "permissions.read",
+        "permissions.manage",
+        "apps.read",
+        "apps.manage",
+        "board.read",
+        "board.manage",
+        "president.read",
+        "president.manage",
+        "settings.read",
+        "settings.manage",
+        "audit.read",
+    ],
+    "tresorier": ["members.read", "board.read"],
+    "secretaire": ["members.read", "members.create", "members.update", "board.read"],
+    "administrateur_application": [
+        "apps.read",
+        "apps.manage",
+        "groups.read",
+        "permissions.read",
+        "settings.read",
+        "settings.manage",
+        "audit.read",
+        "eticdocs.read",
+        "eticdocs.manage",
+    ],
+}
+
+# --- Poles (ARCHITECTURE.md §7). Initial controlled list, marked system. -----
+# (code, name)
+POLES: list[tuple[str, str]] = [
+    ("marketing", "Marketing"),
+    ("si", "SI"),
+    ("commercial", "Commercial"),
+    ("tresorerie", "Trésorerie"),
+    ("presidence", "Présidence"),
+    ("performance", "Performance"),
+]
+
+# Groups granted to the bootstrap admin.
+BOOTSTRAP_GROUPS = ["membre", "conseil_administration", "president", "administrateur_application"]
+
+
+def _upsert_groups(db: Session) -> dict[str, Group]:
+    by_code: dict[str, Group] = {}
+    for spec in GROUPS:
+        group = db.execute(select(Group).where(Group.code == spec["code"])).scalar_one_or_none()
+        if group is None:
+            group = Group(**spec)
+            db.add(group)
+        else:
+            group.name = spec["name"]
+            group.description = spec["description"]
+            group.is_system = spec["is_system"]
+        by_code[spec["code"]] = group
+    db.flush()
+    return by_code
+
+
+def _upsert_permissions(db: Session) -> dict[str, Permission]:
+    by_code: dict[str, Permission] = {}
+    for code, name, scope, is_system in PERMISSIONS:
+        perm = db.execute(select(Permission).where(Permission.code == code)).scalar_one_or_none()
+        if perm is None:
+            perm = Permission(code=code, name=name, scope=scope, is_system=is_system)
+            db.add(perm)
+        else:
+            perm.name = name
+            perm.scope = scope
+            perm.is_system = is_system
+        by_code[code] = perm
+    db.flush()
+    return by_code
+
+
+def _link_group_permissions(
+    db: Session, groups: dict[str, Group], perms: dict[str, Permission]
+) -> None:
+    for group_code, perm_codes in GROUP_PERMISSIONS.items():
+        group = groups[group_code]
+        for perm_code in perm_codes:
+            perm = perms[perm_code]
+            exists = db.execute(
+                select(GroupPermission).where(
+                    GroupPermission.group_id == group.id,
+                    GroupPermission.permission_id == perm.id,
+                )
+            ).scalar_one_or_none()
+            if exists is None:
+                db.add(GroupPermission(group_id=group.id, permission_id=perm.id))
+    db.flush()
+
+
+def _upsert_poles(db: Session) -> None:
+    for code, name in POLES:
+        pole = db.execute(select(Pole).where(Pole.code == code)).scalar_one_or_none()
+        if pole is None:
+            db.add(Pole(code=code, name=name, is_system=True))
+        else:
+            pole.name = name
+            pole.is_system = True
+    db.flush()
+
+
+def _bootstrap_admin(db: Session, groups: dict[str, Group]) -> None:
+    email = settings.ADMIN_BOOTSTRAP_EMAIL
+    if not email:
+        return
+
+    member = db.execute(select(Member).where(Member.email == email)).scalar_one_or_none()
+    if member is None:
+        # Create a placeholder linked on first Google login (see auth/deps relink).
+        member = Member(
+            google_sub=f"{BOOTSTRAP_SUB_PREFIX}{email}",
+            email=email,
+            email_verified=False,
+            status="active",
+        )
+        db.add(member)
+        db.flush()
+        logger.info("Created bootstrap admin placeholder member for %s", email)
+
+    for group_code in BOOTSTRAP_GROUPS:
+        group = groups[group_code]
+        exists = db.execute(
+            select(MemberGroup).where(
+                MemberGroup.member_id == member.id, MemberGroup.group_id == group.id
+            )
+        ).scalar_one_or_none()
+        if exists is None:
+            db.add(MemberGroup(member_id=member.id, group_id=group.id))
+    db.flush()
+    logger.info("Granted bootstrap admin groups to %s", email)
+
+
+def seed(db: Session) -> None:
+    """Run the full idempotent seed within the given session (caller commits)."""
+    groups = _upsert_groups(db)
+    perms = _upsert_permissions(db)
+    _link_group_permissions(db, groups, perms)
+    _upsert_poles(db)
+    _bootstrap_admin(db, groups)
+
+
+def main() -> None:
+    db = SessionLocal()
+    try:
+        seed(db)
+        db.commit()
+        logger.info(
+            "Seed complete: %d groups, %d permissions, %d poles.",
+            len(GROUPS),
+            len(PERMISSIONS),
+            len(POLES),
+        )
+        print("RBAC seed complete.")
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    main()

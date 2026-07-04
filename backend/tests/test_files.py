@@ -1,0 +1,264 @@
+"""Member file endpoint tests (cahier §18.8, §22.8)."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.conftest import auth_headers
+
+PDF_MAGIC = b"%PDF-1.4\n%mock pdf content\n" + b"0" * 32
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+SVG_CONTENT = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
+HTML_CONTENT = b"<!DOCTYPE html><html><body><script>alert(1)</script></body></html>"
+
+
+@pytest.fixture(autouse=True)
+def _media_tmp(monkeypatch, tmp_path):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    yield
+
+
+def _admin(make_member, grant_permission, group_code="file_admin"):
+    for perm in ("members.read", "members.update"):
+        grant_permission(group_code, perm)
+    return make_member(groups=[group_code])
+
+
+# --- photo upload ----------------------------------------------------------------
+
+
+def test_upload_photo_success(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["member_id"] == str(target.id)
+    assert body["url"] == f"/api/v1/members/{target.id}/photo"
+
+
+def test_upload_photo_rejects_svg(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("evil.svg", SVG_CONTENT, "image/svg+xml")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_upload_photo_rejects_html_masquerading_as_png(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("evil.png", HTML_CONTENT, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_upload_photo_rejects_oversized(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    big = PNG_MAGIC + b"\x00" * (6 * 1024 * 1024)
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("big.png", big, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_upload_photo_rejects_wrong_type(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("doc.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_upload_photo_requires_write_access(client, make_member):
+    stranger = make_member()
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(stranger.google_sub, stranger.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_upload_own_photo_allowed_without_permission(client, make_member):
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(target.google_sub, target.email),
+    )
+    assert resp.status_code == 200
+
+
+# --- membership form upload -----------------------------------------------------
+
+
+def test_upload_membership_form_success(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("form.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["url"] == f"/api/v1/members/{target.id}/membership-form"
+
+
+def test_upload_membership_form_rejects_non_pdf(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("form.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_upload_membership_form_rejects_oversized(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    big = PDF_MAGIC + b"\x00" * (11 * 1024 * 1024)
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("big.pdf", big, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+# --- download / authorization ----------------------------------------------------
+
+
+def test_download_photo_requires_authorization(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    stranger = make_member()
+    resp = client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(stranger.google_sub, stranger.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_download_photo_self_allowed(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(target.google_sub, target.email),
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "image/png"
+
+
+def test_download_photo_authorized_reader_allowed(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+
+
+def test_download_missing_photo_404(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 404
+
+
+def test_download_membership_form_requires_authorization(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("form.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    stranger = make_member()
+    resp = client.get(
+        f"/api/v1/members/{target.id}/membership-form",
+        headers=auth_headers(stranger.google_sub, stranger.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_file_access_is_audited(client, make_member, grant_permission):
+    from app.core.db import SessionLocal
+    from app.models import AuditLog
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    session = SessionLocal()
+    try:
+        updated = session.query(AuditLog).filter_by(action="member.photo.updated").all()
+        accessed = session.query(AuditLog).filter_by(action="member.photo.accessed").all()
+        assert any(str(e.resource_id) == str(target.id) for e in updated)
+        assert any(str(e.resource_id) == str(target.id) for e in accessed)
+    finally:
+        session.close()

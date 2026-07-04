@@ -1,0 +1,108 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { meApi } from "../api/me";
+import { AUTH_EVENT, ApiError } from "../api/client";
+import { clearToken, getToken, setToken } from "./tokenStorage";
+import type { MeResponse } from "../types/api";
+
+interface AuthContextValue {
+  me: MeResponse | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  error: string | null;
+  /** Store a bearer token (Google ID token or mock token) and load /me. */
+  loginWithToken: (token: string) => Promise<void>;
+  logout: () => void;
+  /** True when `me.permissions` includes the given code. Server remains authoritative. */
+  hasPermission: (permission: string) => boolean;
+  refresh: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<MeResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadMe = useCallback(async () => {
+    setError(null);
+    try {
+      const response = await meApi.get();
+      setMe(response);
+    } catch (err) {
+      setMe(null);
+      clearToken();
+      if (err instanceof ApiError) {
+        if (err.status === 403) {
+          setError("Votre compte est désactivé.");
+        } else if (err.status === 404) {
+          setError("Ce compte Google n'est associé à aucun membre connu.");
+        } else if (err.status !== 401) {
+          setError(err.message);
+        }
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (getToken()) {
+      loadMe();
+    } else {
+      setIsLoading(false);
+    }
+  }, [loadMe]);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setMe(null);
+      setError("Session expirée. Merci de vous reconnecter.");
+    };
+    window.addEventListener(AUTH_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(AUTH_EVENT, handleUnauthorized);
+  }, []);
+
+  const loginWithToken = useCallback(
+    async (token: string) => {
+      setToken(token);
+      setIsLoading(true);
+      await loadMe();
+    },
+    [loadMe],
+  );
+
+  const logout = useCallback(() => {
+    clearToken();
+    setMe(null);
+    setError(null);
+  }, []);
+
+  const hasPermission = useCallback(
+    (permission: string) => me?.permissions.includes(permission) ?? false,
+    [me],
+  );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      me,
+      isAuthenticated: !!me,
+      isLoading,
+      error,
+      loginWithToken,
+      logout,
+      hasPermission,
+      refresh: loadMe,
+    }),
+    [me, isLoading, error, loginWithToken, logout, hasPermission, loadMe],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used within an AuthProvider");
+  return ctx;
+}

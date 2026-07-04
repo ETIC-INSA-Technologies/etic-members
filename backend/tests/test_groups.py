@@ -1,0 +1,330 @@
+"""Group management tests (cahier §13, §14.5, §14.6, §17.1, §18.3)."""
+
+from __future__ import annotations
+
+import uuid
+
+from app.core.db import SessionLocal
+from app.models import Group, MemberGroup, Permission
+from app.services import rbac
+from tests.conftest import auth_headers
+
+
+def _make_system_group(code: str = "core_system") -> Group:
+    session = SessionLocal()
+    try:
+        group = Group(code=code, name=code.title(), is_system=True)
+        session.add(group)
+        session.commit()
+        session.refresh(group)
+        session.expunge(group)
+        return group
+    finally:
+        session.close()
+
+
+def _make_permission(code: str, is_system: bool = False) -> Permission:
+    session = SessionLocal()
+    try:
+        perm = session.query(Permission).filter_by(code=code).one_or_none()
+        if perm is None:
+            perm = Permission(code=code, name=code, is_system=is_system)
+            session.add(perm)
+            session.commit()
+            session.refresh(perm)
+        session.expunge(perm)
+        return perm
+    finally:
+        session.close()
+
+
+# --------------------------------------------------------------------------- #
+# GET /groups                                                                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_list_groups_requires_permission(client, make_member):
+    m = make_member()
+    resp = client.get("/api/v1/groups", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "forbidden"
+
+
+def test_list_groups(client, make_member, grant_permission):
+    grant_permission("membre", "groups.read")
+    m = make_member(groups=["membre"])
+    resp = client.get("/api/v1/groups", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 200
+    codes = {g["code"] for g in resp.json()["items"]}
+    assert "membre" in codes
+
+
+# --------------------------------------------------------------------------- #
+# POST /groups                                                                 #
+# --------------------------------------------------------------------------- #
+
+
+def test_create_group(client, make_member, grant_permission):
+    grant_permission("membre", "groups.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    resp = client.post(
+        "/api/v1/groups",
+        json={"code": "responsable_evenements", "name": "Responsable événements"},
+        headers=h,
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["code"] == "responsable_evenements"
+    assert body["is_system"] is False
+
+
+def test_create_group_duplicate_code_is_409(client, make_member, grant_permission):
+    grant_permission("membre", "groups.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    client.post("/api/v1/groups", json={"code": "dup_group", "name": "Dup"}, headers=h)
+    resp = client.post("/api/v1/groups", json={"code": "dup_group", "name": "Dup Again"}, headers=h)
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "conflict"
+
+
+def test_create_group_invalid_code_is_422(client, make_member, grant_permission):
+    grant_permission("membre", "groups.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    resp = client.post("/api/v1/groups", json={"code": "Not Valid!", "name": "x"}, headers=h)
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "validation_error"
+
+
+# --------------------------------------------------------------------------- #
+# PATCH /groups/{id}                                                           #
+# --------------------------------------------------------------------------- #
+
+
+def test_update_group_name(client, make_member, grant_permission):
+    grant_permission("membre", "groups.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    created = client.post(
+        "/api/v1/groups", json={"code": "evenements", "name": "Evenements"}, headers=h
+    ).json()
+    resp = client.patch(f"/api/v1/groups/{created['id']}", json={"name": "Événements"}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "Événements"
+    assert resp.json()["code"] == "evenements"
+
+
+def test_update_group_code_is_rejected(client, make_member, grant_permission):
+    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "groups.read")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    created = client.post(
+        "/api/v1/groups", json={"code": "stable_code", "name": "Stable"}, headers=h
+    ).json()
+    resp = client.patch(f"/api/v1/groups/{created['id']}", json={"code": "renamed_code"}, headers=h)
+    assert resp.status_code == 422  # code is not part of the update schema (extra="forbid")
+
+    # code truly unchanged in DB
+    get_resp = client.get(f"/api/v1/groups/{created['id']}", headers=h)
+    assert get_resp.json()["code"] == "stable_code"
+
+
+def test_update_system_group_requires_special_authorization(client, make_member, grant_permission):
+    system_group = _make_system_group("core_system_a")
+    grant_permission("membre", "groups.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    denied = client.patch(f"/api/v1/groups/{system_group.id}", json={"name": "Renamed"}, headers=h)
+    assert denied.status_code == 403
+    assert denied.json()["error"]["details"]["required_permission"] == "system.manage"
+
+    # Grant the special system-override permission -> now allowed.
+    grant_permission("membre", "system.manage")
+    allowed = client.patch(f"/api/v1/groups/{system_group.id}", json={"name": "Renamed"}, headers=h)
+    assert allowed.status_code == 200
+    assert allowed.json()["name"] == "Renamed"
+
+
+# --------------------------------------------------------------------------- #
+# DELETE /groups/{id}                                                          #
+# --------------------------------------------------------------------------- #
+
+
+def test_delete_system_group_refused(client, make_member, grant_permission):
+    system_group = _make_system_group("core_system_b")
+    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "system.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    resp = client.delete(f"/api/v1/groups/{system_group.id}", headers=h)
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "is_system"
+
+
+def test_delete_group_with_members_requires_confirm(client, make_member, grant_permission):
+    grant_permission("membre", "groups.manage")
+    actor = make_member(groups=["membre"])
+    h = auth_headers(actor.google_sub, actor.email)
+
+    created = client.post(
+        "/api/v1/groups", json={"code": "with_members", "name": "With Members"}, headers=h
+    ).json()
+
+    # Attach a second, unrelated member to the new group.
+    other = make_member(groups=[])
+    session = SessionLocal()
+    try:
+        session.add(MemberGroup(member_id=other.id, group_id=uuid.UUID(created["id"])))
+        session.commit()
+    finally:
+        session.close()
+
+    refused = client.delete(f"/api/v1/groups/{created['id']}", headers=h)
+    assert refused.status_code == 409
+    assert refused.json()["error"]["details"]["member_count"] == 1
+
+    confirmed = client.delete(f"/api/v1/groups/{created['id']}?confirm=true", headers=h)
+    assert confirmed.status_code == 200
+    assert confirmed.json()["deleted"] is True
+
+
+# --------------------------------------------------------------------------- #
+# POST/DELETE /groups/{id}/permissions                                        #
+# --------------------------------------------------------------------------- #
+
+
+def test_attach_permission_propagates_to_members_effective_permissions(
+    client, make_member, grant_permission
+):
+    # Actor is in a distinct "managers" group holding permissions.manage, so attaching a
+    # permission to the "membre" group does not raise the actor's own permissions
+    # (avoids the anti-escalation guard, cahier §18.3).
+    grant_permission("managers", "permissions.manage")
+    _make_permission("events.manage")
+    actor = make_member(groups=["managers"])
+    h = auth_headers(actor.google_sub, actor.email)
+
+    other = make_member(groups=["membre"])
+
+    session = SessionLocal()
+    try:
+        assert "events.manage" not in rbac.effective_permissions(session, other.id)
+    finally:
+        session.close()
+
+    group = session_get_group_by_code("membre")
+    resp = client.post(
+        f"/api/v1/groups/{group.id}/permissions",
+        json={"permission_code": "events.manage"},
+        headers=h,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["assigned"] is True
+
+    session = SessionLocal()
+    try:
+        assert "events.manage" in rbac.effective_permissions(session, other.id)
+    finally:
+        session.close()
+
+    # Detach again -> propagates removal.
+    detach = client.delete(f"/api/v1/groups/{group.id}/permissions/events.manage", headers=h)
+    assert detach.status_code == 200
+    assert detach.json()["removed"] is True
+
+    session = SessionLocal()
+    try:
+        assert "events.manage" not in rbac.effective_permissions(session, other.id)
+    finally:
+        session.close()
+
+
+def test_attach_permission_to_group_requires_permissions_manage(client, make_member):
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+    group = session_get_group_by_code("membre")
+    resp = client.post(
+        f"/api/v1/groups/{group.id}/permissions",
+        json={"permission_code": "events.manage"},
+        headers=h,
+    )
+    assert resp.status_code == 403
+
+
+def test_self_escalation_denied(client, make_member, grant_permission):
+    """A member of a group cannot grant that group a permission they don't already hold
+    themselves — cahier §18.3 anti-escalation."""
+    grant_permission("membre", "permissions.manage")
+    _make_permission("reports.read")
+    actor = make_member(groups=["membre"])  # actor belongs to "membre"
+    h = auth_headers(actor.google_sub, actor.email)
+
+    group = session_get_group_by_code("membre")
+    resp = client.post(
+        f"/api/v1/groups/{group.id}/permissions",
+        json={"permission_code": "reports.read"},
+        headers=h,
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "self_escalation"
+
+
+def test_attach_system_permission_requires_special_authorization(
+    client, make_member, grant_permission
+):
+    grant_permission("autre", "permissions.manage")
+    make_member(groups=["membre"])  # ensure the target group exists
+    _make_permission("critical.override", is_system=True)
+    actor = make_member(groups=["autre"])  # not a member of target group -> no self-escalation
+    h = auth_headers(actor.google_sub, actor.email)
+
+    target_group = session_get_group_by_code("membre")
+    resp = client.post(
+        f"/api/v1/groups/{target_group.id}/permissions",
+        json={"permission_code": "critical.override"},
+        headers=h,
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permission"] == "system.manage"
+
+
+# --------------------------------------------------------------------------- #
+# GET /groups/{id}/members, /groups/{id}/permissions                          #
+# --------------------------------------------------------------------------- #
+
+
+def test_group_members_and_permissions_views(client, make_member, grant_permission):
+    grant_permission("membre", "groups.read")
+    grant_permission("membre", "profile.read")
+    actor = make_member(groups=["membre"])
+    h = auth_headers(actor.google_sub, actor.email)
+
+    group = session_get_group_by_code("membre")
+    members_resp = client.get(f"/api/v1/groups/{group.id}/members", headers=h)
+    assert members_resp.status_code == 200
+    assert any(item["id"] == str(actor.id) for item in members_resp.json()["items"])
+
+    perms_resp = client.get(f"/api/v1/groups/{group.id}/permissions", headers=h)
+    assert perms_resp.status_code == 200
+    codes = {item["code"] for item in perms_resp.json()["items"]}
+    assert "profile.read" in codes
+
+
+def session_get_group_by_code(code: str) -> Group:
+    session = SessionLocal()
+    try:
+        group = session.query(Group).filter_by(code=code).one()
+        session.expunge(group)
+        return group
+    finally:
+        session.close()

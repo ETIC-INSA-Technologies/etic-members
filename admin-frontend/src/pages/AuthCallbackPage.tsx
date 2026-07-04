@@ -1,0 +1,51 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { completeGoogleLogin } from "../auth/googleAuth";
+import { useAuth } from "../auth/AuthContext";
+import { ErrorBanner } from "../components/ErrorBanner";
+import { Loading } from "../components/Loading";
+
+export function AuthCallbackPage() {
+  const { loginWithToken } = useAuth();
+  const navigate = useNavigate();
+  const [error, setError] = useState<unknown>(null);
+  const ran = useRef(false);
+
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code");
+    const state = params.get("state");
+    const oauthError = params.get("error");
+
+    if (oauthError) {
+      setError(new Error(`Connexion Google refusée ou annulée (${oauthError}).`));
+      return;
+    }
+    if (!code || !state) {
+      setError(new Error("Réponse Google incomplète (code ou state manquant)."));
+      return;
+    }
+
+    completeGoogleLogin(code, state)
+      .then((idToken) => loginWithToken(idToken))
+      .then(() => navigate("/members", { replace: true }))
+      .catch((err) => setError(err));
+  }, [loginWithToken, navigate]);
+
+  return (
+    <div className="login-screen">
+      <div className="login-card">
+        <h1>Connexion en cours…</h1>
+        <ErrorBanner error={error} />
+        {!error ? <Loading label="Validation du jeton Google…" /> : (
+          <button type="button" className="btn" style={{ width: "100%" }} onClick={() => navigate("/login")}>
+            Retour à la connexion
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

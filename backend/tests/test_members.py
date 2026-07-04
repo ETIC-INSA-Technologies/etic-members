@@ -1,0 +1,455 @@
+"""Member endpoint tests (cahier §12, §13.5, §13.6, §18.3, §22.2, §22.3)."""
+
+from __future__ import annotations
+
+import uuid
+
+from tests.conftest import auth_headers
+
+
+def _admin(make_member, grant_permission, group_code="admin_group"):
+    for perm in (
+        "members.read",
+        "members.create",
+        "members.update",
+        "members.delete",
+        "members.disable",
+        "groups.manage",
+    ):
+        grant_permission(group_code, perm)
+    return make_member(groups=[group_code])
+
+
+# --- creation ------------------------------------------------------------------
+
+
+def test_create_member_requires_permission(client, make_member):
+    m = make_member()
+    resp = client.post(
+        "/api/v1/members",
+        json={"google_sub": "sub-x", "email": "x@etic-insa.com"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_create_member_success(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-new",
+            "email": "new@etic-insa.com",
+            "first_name": "Jean",
+            "status": "active",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["google_sub"] == "sub-new"
+    assert body["email"] == "new@etic-insa.com"
+    assert body["status"] == "active"
+    assert body["groups"] == []
+    assert body["mandates"] == []
+    assert body["permissions"] == []
+
+
+def test_create_member_duplicate_google_sub_409(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(sub="dup-sub")
+    resp = client.post(
+        "/api/v1/members",
+        json={"google_sub": "dup-sub", "email": "unique2@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "conflict"
+
+
+def test_create_member_duplicate_email_409(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(email="taken@etic-insa.com")
+    resp = client.post(
+        "/api/v1/members",
+        json={"google_sub": "brand-new-sub", "email": "taken@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 409
+
+
+def test_create_member_invalid_email_422(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={"google_sub": "sub-bad-email", "email": "not-an-email"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_create_member_missing_required_field_422(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={"email": "missing-sub@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_create_member_is_audited(client, make_member, grant_permission):
+    from app.core.db import SessionLocal
+    from app.models import AuditLog
+
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={"google_sub": "sub-audit", "email": "audit@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    member_id = resp.json()["id"]
+
+    session = SessionLocal()
+    try:
+        entries = session.query(AuditLog).filter_by(action="member.created").all()
+        assert any(str(e.resource_id) == member_id for e in entries)
+    finally:
+        session.close()
+
+
+# --- listing / detail ------------------------------------------------------------
+
+
+def test_list_members_pagination_shape(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(email="alice@etic-insa.com", status="active")
+    make_member(email="bob@etic-insa.com", status="alumni")
+
+    resp = client.get("/api/v1/members", headers=auth_headers(admin.google_sub, admin.email))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] >= 3
+    assert body["limit"] == 50
+    assert body["offset"] == 0
+    assert set(body["items"][0]) == {"id", "email", "first_name", "last_name", "status"}
+
+
+def test_list_members_filter_by_status(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(email="alice2@etic-insa.com", status="active")
+    make_member(email="bob2@etic-insa.com", status="alumni")
+
+    resp = client.get(
+        "/api/v1/members",
+        params={"status": "alumni"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    emails = [i["email"] for i in resp.json()["items"]]
+    assert emails == ["bob2@etic-insa.com"]
+
+
+def test_list_members_search(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(email="findme@etic-insa.com", first_name="Findme")
+
+    resp = client.get(
+        "/api/v1/members",
+        params={"search": "findme"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    emails = [i["email"] for i in resp.json()["items"]]
+    assert emails == ["findme@etic-insa.com"]
+
+
+def test_list_members_filter_by_group(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    grouped = make_member(groups=["special_group"])
+
+    resp = client.get(
+        "/api/v1/members",
+        params={"group": "special_group"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    ids = [i["id"] for i in resp.json()["items"]]
+    assert ids == [str(grouped.id)]
+
+
+def test_list_members_requires_permission(client, make_member):
+    m = make_member()
+    resp = client.get("/api/v1/members", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 403
+
+
+def test_get_member_detail(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(groups=["membre"])
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["id"] == str(target.id)
+    assert body["groups"] == ["membre"]
+    assert body["mandates"] == []
+    assert set(body) == {
+        "id",
+        "google_sub",
+        "email",
+        "email_verified",
+        "first_name",
+        "last_name",
+        "status",
+        "groups",
+        "mandates",
+        "permissions",
+    }
+
+
+def test_get_member_not_found(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.get(
+        f"/api/v1/members/{uuid.uuid4()}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 404
+
+
+# --- update ------------------------------------------------------------------
+
+
+def test_update_member(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"first_name": "New"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["first_name"] == "New"
+
+
+def test_update_member_forbids_google_sub_change(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"google_sub": "hacked"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_update_member_status_disabled(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"status": "disabled"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "disabled"
+
+
+def test_update_member_duplicate_email_409(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(email="existing@etic-insa.com")
+    target = make_member()
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"email": "existing@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 409
+
+
+# --- disable / delete ----------------------------------------------------------
+
+
+def test_disable_member_endpoint(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/disable",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "disabled"
+    assert body["disabled_at"] is not None
+
+
+def test_delete_member_is_logical(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.delete(
+        f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "disabled"
+
+    get_resp = client.get(
+        f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert get_resp.status_code == 200
+    assert get_resp.json()["status"] == "disabled"
+
+
+# --- group assignment ----------------------------------------------------------
+
+
+def test_assign_and_remove_group(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(groups=["tresorier"])  # ensure the (non-system) group exists
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/groups",
+        json={"group_code": "tresorier"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "member_id": str(target.id),
+        "group_code": "tresorier",
+        "assigned": True,
+    }
+
+    resp2 = client.delete(
+        f"/api/v1/members/{target.id}/groups/tresorier",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp2.status_code == 200
+    assert resp2.json() == {
+        "member_id": str(target.id),
+        "group_code": "tresorier",
+        "removed": True,
+    }
+
+
+def test_assign_group_duplicate_409(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(groups=["tresorier"])
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/groups",
+        json={"group_code": "tresorier"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 409
+
+
+def test_assign_group_unknown_code_404(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/groups",
+        json={"group_code": "does_not_exist"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 404
+
+
+def test_remove_group_not_assigned_404(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    grant_permission("tresorier", "board.read")  # ensure the group exists
+
+    resp = client.delete(
+        f"/api/v1/members/{target.id}/groups/tresorier",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 404
+
+
+def test_group_endpoints_require_permission(client, make_member):
+    m = make_member()
+    resp = client.post(
+        f"/api/v1/members/{m.id}/groups",
+        json={"group_code": "tresorier"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 403
+
+
+# --- anti-privilege-escalation (ARCHITECTURE.md §10, cahier §18.3) -------------
+
+
+def test_anti_escalation_self_system_group_refused(client, make_member, grant_permission):
+    """A member with groups.manage cannot add themselves to a system/critical group,
+    even if that group carries no extra permission."""
+    from app.core.db import SessionLocal
+    from app.models import Group
+
+    grant_permission("manager", "groups.manage")
+    actor = make_member(groups=["manager"])
+
+    session = SessionLocal()
+    try:
+        session.add(Group(code="critical_empty", name="Critical Empty", is_system=True))
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.post(
+        f"/api/v1/members/{actor.id}/groups",
+        json={"group_code": "critical_empty"},
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "self_escalation"
+
+
+def test_anti_escalation_self_permission_gain_refused(client, make_member, grant_permission):
+    """Even a non-system group is refused for self-assignment if it would grant a new
+    effective permission."""
+    grant_permission("manager", "groups.manage")
+    grant_permission("elevated", "members.delete")
+    actor = make_member(groups=["manager"])
+
+    resp = client.post(
+        f"/api/v1/members/{actor.id}/groups",
+        json={"group_code": "elevated"},
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_non_self_group_assignment_by_manager_allowed(client, make_member, grant_permission):
+    """The same elevation is fine when applied to someone else by an authorized manager."""
+    grant_permission("manager", "groups.manage")
+    grant_permission("elevated", "members.delete")
+    actor = make_member(groups=["manager"])
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/groups",
+        json={"group_code": "elevated"},
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 200
+
+
+def test_self_assignment_without_escalation_allowed(client, make_member, grant_permission):
+    """Adding oneself to a non-system group that grants no new permission is fine."""
+    grant_permission("manager", "groups.manage")
+    actor = make_member(groups=["manager"])
+    # "manager" already grants groups.manage; re-add via a synonym group with the same perm.
+    grant_permission("manager_twin", "groups.manage")
+
+    resp = client.post(
+        f"/api/v1/members/{actor.id}/groups",
+        json={"group_code": "manager_twin"},
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 200

@@ -1,0 +1,346 @@
+/**
+ * Types mirror the JSON shapes documented in `etic_members.md` (cahier des
+ * charges) §11-17 and the data model §8. Fields marked "assumed" are not
+ * shown verbatim in an example payload but are documented as columns on the
+ * corresponding table (§8) and are reasonably expected to appear in list/get
+ * responses (e.g. `is_system`, timestamps).
+ */
+
+export type MemberStatus = "active" | "alumni" | "disabled" | "pending";
+
+// ---------------------------------------------------------------------------
+// Error envelope (ARCHITECTURE.md §8 / cahier §11.2)
+// ---------------------------------------------------------------------------
+
+export interface ErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown> | null;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// /me
+// ---------------------------------------------------------------------------
+
+export interface MeResponse {
+  member_id: string;
+  google_sub: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  status: MemberStatus;
+  groups: string[];
+  permissions: string[];
+}
+
+export interface MeGroupsResponse {
+  member_id: string;
+  groups: Array<{ id: string; code: string; name: string }>;
+}
+
+export interface MePermissionsResponse {
+  member_id: string;
+  permissions: string[];
+}
+
+export interface AuthzCheckRequest {
+  permission: string;
+}
+
+export interface AuthzCheckResponse {
+  allowed: boolean;
+  permission: string;
+}
+
+// ---------------------------------------------------------------------------
+// Members
+// ---------------------------------------------------------------------------
+
+export interface Member {
+  id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  status: MemberStatus;
+}
+
+export interface Mandate {
+  id?: string; // assumed
+  role: string;
+  pole: string;
+  school_year: string; // YYYY-YYYY
+}
+
+export interface MemberDetail {
+  id: string;
+  google_sub: string;
+  email: string;
+  email_verified: boolean;
+  first_name: string;
+  last_name: string;
+  status: MemberStatus;
+  groups: string[];
+  mandates: Mandate[];
+  permissions: string[];
+  // assumed present per members table (§8.2), not shown in the example payload
+  profile_picture_url?: string | null;
+  membership_form_url?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  disabled_at?: string | null;
+}
+
+export interface PaginatedMembers {
+  items: Member[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export interface MemberCreateRequest {
+  google_sub: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  status: MemberStatus;
+}
+
+export interface MemberUpdateRequest {
+  email?: string;
+  first_name?: string;
+  last_name?: string;
+  status?: MemberStatus;
+}
+
+export interface MemberDisableResponse {
+  id: string;
+  status: MemberStatus;
+  disabled_at: string;
+}
+
+export interface MemberGroupAssignRequest {
+  group_code: string;
+}
+
+export interface MemberGroupAssignResponse {
+  member_id: string;
+  group_code: string;
+  assigned: boolean;
+}
+
+export interface MemberGroupRemoveResponse {
+  member_id: string;
+  group_code: string;
+  removed: boolean;
+}
+
+export interface MembersListParams {
+  status?: MemberStatus | "";
+  group?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+// ---------------------------------------------------------------------------
+
+export interface Group {
+  id: string;
+  code: string;
+  name: string;
+  description?: string | null;
+  is_system?: boolean; // assumed present per groups table (§8.3)
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface GroupsListResponse {
+  items: Group[];
+}
+
+export interface GroupCreateRequest {
+  code: string;
+  name: string;
+  description?: string;
+}
+
+export interface GroupUpdateRequest {
+  name?: string;
+  description?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------
+
+export interface Permission {
+  id: string;
+  code: string;
+  name: string;
+  description?: string | null;
+  scope?: string | null; // assumed present per permissions table (§8.4)
+  is_system?: boolean; // assumed present per permissions table (§8.4)
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PermissionsListResponse {
+  items: Permission[];
+}
+
+export interface PermissionCreateRequest {
+  code: string;
+  name: string;
+  description?: string;
+}
+
+export interface PermissionUpdateRequest {
+  name?: string;
+  description?: string;
+}
+
+export interface GroupPermissionAssignRequest {
+  permission_code: string;
+}
+
+export interface GroupPermissionAssignResponse {
+  group_id: string;
+  permission_code: string;
+  assigned: boolean;
+}
+
+export interface GroupPermissionRemoveResponse {
+  group_id: string;
+  permission_code: string;
+  removed: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Applications (satellite apps) — shapes assumed from the `applications`
+// table (§8.8); the cahier does not show explicit request/response examples
+// for these endpoints. Confirm exact shape with Agent C.
+// ---------------------------------------------------------------------------
+
+export interface Application {
+  id: string;
+  code: string;
+  name: string;
+  description?: string | null;
+  base_url?: string | null;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ApplicationsListResponse {
+  items: Application[];
+}
+
+export interface ApplicationCreateRequest {
+  code: string;
+  name: string;
+  description?: string;
+  base_url?: string;
+}
+
+export interface ApplicationUpdateRequest {
+  name?: string;
+  description?: string;
+  base_url?: string;
+  is_active?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Association
+// ---------------------------------------------------------------------------
+
+export interface CurrentPresidentResponse {
+  id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  mandate: {
+    type: string;
+    role: string;
+    pole: string;
+    school_year: string;
+  };
+}
+
+export interface BoardMember {
+  id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  role: string;
+  pole: string;
+  school_year: string;
+}
+
+export interface CurrentBoardResponse {
+  items: BoardMember[];
+}
+
+export interface MandateCreateRequest {
+  member_id: string;
+  type: string;
+  title: string;
+  pole: string;
+  school_year: string;
+}
+
+// ---------------------------------------------------------------------------
+// Poles — controlled list, admin-manageable (§17.1, ARCHITECTURE §7).
+// Shape assumed consistent with groups/permissions list style.
+// ---------------------------------------------------------------------------
+
+export interface Pole {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface PolesListResponse {
+  items: Pole[];
+}
+
+export interface PoleCreateRequest {
+  code: string;
+  name: string;
+}
+
+// ---------------------------------------------------------------------------
+// Audit logs
+// ---------------------------------------------------------------------------
+
+export interface AuditLog {
+  id: string;
+  actor_member_id?: string | null;
+  action: string;
+  resource_type: string;
+  resource_id?: string | null;
+  old_value?: Record<string, unknown> | null;
+  new_value?: Record<string, unknown> | null;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  created_at: string;
+}
+
+export interface AuditLogsListParams {
+  action?: string;
+  resource_type?: string;
+  actor_member_id?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PaginatedAuditLogs {
+  items: AuditLog[];
+  limit: number;
+  offset: number;
+  total: number;
+}

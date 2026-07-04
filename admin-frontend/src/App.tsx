@@ -1,0 +1,60 @@
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider } from "./auth/AuthContext";
+import { ProtectedRoute } from "./components/ProtectedRoute";
+import { Layout } from "./components/Layout";
+import { LoginPage } from "./pages/LoginPage";
+import { AuthCallbackPage } from "./pages/AuthCallbackPage";
+import { MembersListPage } from "./pages/members/MembersListPage";
+import { MemberDetailPage } from "./pages/members/MemberDetailPage";
+import { GroupsListPage } from "./pages/groups/GroupsListPage";
+import { GroupDetailPage } from "./pages/groups/GroupDetailPage";
+import { PermissionsListPage } from "./pages/permissions/PermissionsListPage";
+import { ApplicationsListPage } from "./pages/applications/ApplicationsListPage";
+import { AssociationPage } from "./pages/association/AssociationPage";
+import { PolesPage } from "./pages/poles/PolesPage";
+import { AuditLogPage } from "./pages/audit/AuditLogPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <AuthProvider>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/auth/callback" element={<AuthCallbackPage />} />
+
+            <Route element={<ProtectedRoute />}>
+              <Route element={<Layout />}>
+                <Route path="/" element={<Navigate to="/members" replace />} />
+                <Route path="/members" element={<MembersListPage />} />
+                <Route path="/members/:id" element={<MemberDetailPage />} />
+                <Route path="/groups" element={<GroupsListPage />} />
+                <Route path="/groups/:id" element={<GroupDetailPage />} />
+                <Route path="/permissions" element={<PermissionsListPage />} />
+                <Route path="/applications" element={<ApplicationsListPage />} />
+                <Route path="/association" element={<AssociationPage />} />
+                <Route path="/poles" element={<PolesPage />} />
+                <Route path="/audit-logs" element={<AuditLogPage />} />
+              </Route>
+            </Route>
+
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </AuthProvider>
+      </BrowserRouter>
+    </QueryClientProvider>
+  );
+}
+
+export default App;

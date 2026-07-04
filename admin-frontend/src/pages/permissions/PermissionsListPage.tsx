@@ -1,0 +1,170 @@
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { usePermissions } from "../../hooks/usePermissions";
+import { permissionsApi } from "../../api/permissions";
+import { ErrorBanner } from "../../components/ErrorBanner";
+import { Loading } from "../../components/Loading";
+import { PermissionGate } from "../../components/PermissionGate";
+import { RequirePermission } from "../../components/RequirePermission";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { PermissionFormModal } from "./PermissionFormModal";
+import type { Permission } from "../../types/api";
+
+export function PermissionsListPage() {
+  return (
+    <RequirePermission anyOf={["permissions.read"]}>
+      <PermissionsListPageContent />
+    </RequirePermission>
+  );
+}
+
+function PermissionsListPageContent() {
+  const permissionsQuery = usePermissions();
+  const queryClient = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [editing, setEditing] = useState<Permission | null>(null);
+  const [toDelete, setToDelete] = useState<Permission | null>(null);
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["permissions"] });
+
+  const createMutation = useMutation({
+    mutationFn: permissionsApi.create,
+    onSuccess: () => {
+      setShowCreate(false);
+      invalidate();
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: (values: { name: string; description: string }) =>
+      permissionsApi.update(editing!.id, values),
+    onSuccess: () => {
+      setEditing(null);
+      invalidate();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => permissionsApi.remove(id),
+    onSuccess: () => {
+      setToDelete(null);
+      invalidate();
+    },
+  });
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h1>Permissions</h1>
+          <p>Permissions disponibles dans le système RBAC.</p>
+        </div>
+        <PermissionGate permission="permissions.manage">
+          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
+            + Créer une permission
+          </button>
+        </PermissionGate>
+      </div>
+
+      <div className="card">
+        {permissionsQuery.isLoading ? (
+          <Loading />
+        ) : permissionsQuery.isError ? (
+          <div className="card-body">
+            <ErrorBanner error={permissionsQuery.error} />
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Nom</th>
+                  <th>Description</th>
+                  <th />
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {permissionsQuery.data?.items.map((p) => (
+                  <tr key={p.id}>
+                    <td className="mono">
+                      {p.code} {p.is_system ? <span className="badge">système</span> : null}
+                    </td>
+                    <td>{p.name}</td>
+                    <td className="text-muted">{p.description || "—"}</td>
+                    <td>
+                      <PermissionGate permission="permissions.manage">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={p.is_system}
+                          title={p.is_system ? "Permission système : modification bloquée" : undefined}
+                          onClick={() => setEditing(p)}
+                        >
+                          Modifier
+                        </button>
+                      </PermissionGate>
+                    </td>
+                    <td>
+                      <PermissionGate permission="permissions.manage">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          disabled={p.is_system}
+                          title={p.is_system ? "Permission système : suppression bloquée" : undefined}
+                          onClick={() => setToDelete(p)}
+                        >
+                          Supprimer
+                        </button>
+                      </PermissionGate>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {showCreate ? (
+        <PermissionFormModal
+          mode="create"
+          busy={createMutation.isPending}
+          error={createMutation.error}
+          onClose={() => {
+            setShowCreate(false);
+            createMutation.reset();
+          }}
+          onSubmit={(values) => createMutation.mutate(values)}
+        />
+      ) : null}
+
+      {editing ? (
+        <PermissionFormModal
+          mode="edit"
+          initial={editing}
+          busy={updateMutation.isPending}
+          error={updateMutation.error}
+          onClose={() => {
+            setEditing(null);
+            updateMutation.reset();
+          }}
+          onSubmit={(values) =>
+            updateMutation.mutate({ name: values.name, description: values.description })
+          }
+        />
+      ) : null}
+
+      {toDelete ? (
+        <ConfirmDialog
+          title="Supprimer la permission"
+          message={`Supprimer "${toDelete.code}" ? Cette action est journalisée.`}
+          busy={deleteMutation.isPending}
+          onConfirm={() => deleteMutation.mutate(toDelete.id)}
+          onCancel={() => setToDelete(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,350 @@
+"""Business logic for member management (cahier §12, §13.5, §13.6, §18.3).
+
+Endpoints stay thin; all queries, validation and audit calls live here. Every mutation
+follows: permission check (done by the router via ``require_permission``) -> work in the
+request transaction (``flush``, never ``commit``) -> ``audit.record(...)``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError
+from app.models import Group, Member, MemberGroup
+from app.models.member import MEMBER_STATUSES
+from app.schemas.member import MemberCreate, MemberUpdate
+from app.services import audit, rbac
+
+
+def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
+    member = db.get(Member, member_id)
+    if member is None:
+        raise AppError("not_found", "Membre introuvable.", 404)
+    return member
+
+
+def list_members(
+    db: Session,
+    *,
+    status: str | None = None,
+    group: str | None = None,
+    search: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[Member], int]:
+    """Filtered, paginated member listing (cahier §12.1)."""
+    stmt = select(Member)
+    count_stmt = select(Member.id)
+
+    if group:
+        stmt = stmt.join(MemberGroup, MemberGroup.member_id == Member.id).join(
+            Group, Group.id == MemberGroup.group_id
+        )
+        count_stmt = count_stmt.join(MemberGroup, MemberGroup.member_id == Member.id).join(
+            Group, Group.id == MemberGroup.group_id
+        )
+        stmt = stmt.where(Group.code == group)
+        count_stmt = count_stmt.where(Group.code == group)
+
+    if status:
+        stmt = stmt.where(Member.status == status)
+        count_stmt = count_stmt.where(Member.status == status)
+
+    if search:
+        like = f"%{search}%"
+        cond = or_(
+            Member.first_name.ilike(like),
+            Member.last_name.ilike(like),
+            Member.email.ilike(like),
+        )
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
+
+    total = len(db.execute(count_stmt).all())
+    stmt = stmt.order_by(Member.created_at.desc()).limit(limit).offset(offset)
+    items = list(db.execute(stmt).scalars().all())
+    return items, total
+
+
+def get_member_detail(db: Session, member_id: uuid.UUID) -> Member:
+    """Return the ORM member; the router assembles the response schema (needs relationships
+    + effective permissions, which live at different layers)."""
+    return get_member_or_404(db, member_id)
+
+
+def create_member(
+    db: Session,
+    *,
+    data: MemberCreate,
+    actor: Member,
+    request=None,
+) -> Member:
+    """Create a member (cahier §12.3). 409 on duplicate google_sub/email."""
+    existing_sub = db.execute(
+        select(Member).where(Member.google_sub == data.google_sub)
+    ).scalar_one_or_none()
+    if existing_sub is not None:
+        raise AppError(
+            "conflict",
+            "Ce compte Google est déjà associé à un membre.",
+            409,
+            {"field": "google_sub"},
+        )
+    existing_email = db.execute(
+        select(Member).where(Member.email == data.email)
+    ).scalar_one_or_none()
+    if existing_email is not None:
+        raise AppError(
+            "conflict", "Cette adresse e-mail est déjà utilisée.", 409, {"field": "email"}
+        )
+
+    member = Member(
+        google_sub=data.google_sub,
+        email=data.email,
+        email_verified=False,
+        first_name=data.first_name,
+        last_name=data.last_name,
+        status=data.status or "pending",
+    )
+    db.add(member)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppError(
+            "conflict", "Conflit d'unicité (google_sub ou email déjà utilisé).", 409
+        ) from exc
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member.created",
+        resource_type="member",
+        resource_id=member.id,
+        new_value={
+            "google_sub": member.google_sub,
+            "email": member.email,
+            "status": member.status,
+        },
+        request=request,
+    )
+    return member
+
+
+def update_member(
+    db: Session,
+    *,
+    member: Member,
+    data: MemberUpdate,
+    actor: Member,
+    request=None,
+) -> Member:
+    """Apply a partial update (cahier §12.4). Journalises changed fields only."""
+    old_value: dict = {}
+    new_value: dict = {}
+
+    if data.email is not None and data.email != member.email:
+        existing = db.execute(
+            select(Member).where(Member.email == data.email, Member.id != member.id)
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise AppError(
+                "conflict", "Cette adresse e-mail est déjà utilisée.", 409, {"field": "email"}
+            )
+        old_value["email"] = member.email
+        new_value["email"] = data.email
+        member.email = data.email
+
+    if data.first_name is not None and data.first_name != member.first_name:
+        old_value["first_name"] = member.first_name
+        new_value["first_name"] = data.first_name
+        member.first_name = data.first_name
+
+    if data.last_name is not None and data.last_name != member.last_name:
+        old_value["last_name"] = member.last_name
+        new_value["last_name"] = data.last_name
+        member.last_name = data.last_name
+
+    if data.status is not None and data.status != member.status:
+        if data.status not in MEMBER_STATUSES:
+            raise AppError("validation_error", "Statut invalide.", 422, {"field": "status"})
+        old_value["status"] = member.status
+        new_value["status"] = data.status
+        # Status -> disabled must cut off access (cahier §12.4); reactivating clears it.
+        if data.status == "disabled":
+            member.disabled_at = datetime.now(UTC)
+        elif member.status == "disabled":
+            member.disabled_at = None
+        member.status = data.status
+
+    if not new_value:
+        return member
+
+    db.flush()
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member.updated",
+        resource_type="member",
+        resource_id=member.id,
+        old_value=old_value,
+        new_value=new_value,
+        request=request,
+    )
+    return member
+
+
+def disable_member(db: Session, *, member: Member, actor: Member, request=None) -> Member:
+    """``POST /members/{id}/disable`` (cahier §12.6)."""
+    old_status = member.status
+    if member.status != "disabled":
+        member.status = "disabled"
+        member.disabled_at = datetime.now(UTC)
+        db.flush()
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member.disabled",
+        resource_type="member",
+        resource_id=member.id,
+        old_value={"status": old_status},
+        new_value={"status": "disabled"},
+        request=request,
+    )
+    return member
+
+
+def delete_member(db: Session, *, member: Member, actor: Member, request=None) -> Member:
+    """Logical delete (cahier §12.5): status -> disabled, history preserved."""
+    old_status = member.status
+    if member.status != "disabled":
+        member.status = "disabled"
+        member.disabled_at = datetime.now(UTC)
+        db.flush()
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member.deleted",
+        resource_type="member",
+        resource_id=member.id,
+        old_value={"status": old_status},
+        new_value={"status": "disabled"},
+        request=request,
+    )
+    return member
+
+
+def _get_group_or_404(db: Session, group_code: str) -> Group:
+    group = db.execute(select(Group).where(Group.code == group_code)).scalar_one_or_none()
+    if group is None:
+        raise AppError("not_found", "Groupe introuvable.", 404, {"group_code": group_code})
+    return group
+
+
+def assign_group(
+    db: Session,
+    *,
+    member: Member,
+    group_code: str,
+    actor: Member,
+    request=None,
+) -> Group:
+    """``POST /members/{id}/groups`` (cahier §13.5).
+
+    Anti-privilege-escalation (ARCHITECTURE.md §10, cahier §18.3): a member acting on
+    themselves cannot be added to a system/critical group, nor to any group that would
+    raise their own effective permissions.
+    """
+    group = _get_group_or_404(db, group_code)
+
+    existing_link = db.execute(
+        select(MemberGroup).where(
+            MemberGroup.member_id == member.id, MemberGroup.group_id == group.id
+        )
+    ).scalar_one_or_none()
+    if existing_link is not None:
+        raise AppError(
+            "conflict",
+            "Le membre appartient déjà à ce groupe.",
+            409,
+            {"group_code": group_code},
+        )
+
+    if actor.id == member.id:
+        before = rbac.effective_permissions(db, member.id)
+        group_perm_codes = {p.code for p in group.permissions}
+        after = before | group_perm_codes
+        if group.is_system or after != before:
+            raise AppError(
+                "forbidden",
+                "Vous ne pouvez pas vous attribuer un groupe qui augmenterait vos propres droits.",
+                403,
+                {"reason": "self_escalation", "group_code": group_code},
+            )
+
+    groups_before = sorted(g.code for g in member.groups)
+    db.add(MemberGroup(member_id=member.id, group_id=group.id, created_by=actor.id))
+    db.flush()
+    db.refresh(member)
+    groups_after = sorted(g.code for g in member.groups)
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member_group.added",
+        resource_type="member",
+        resource_id=member.id,
+        old_value={"groups": groups_before},
+        new_value={"groups": groups_after},
+        request=request,
+    )
+    return group
+
+
+def remove_group(
+    db: Session,
+    *,
+    member: Member,
+    group_code: str,
+    actor: Member,
+    request=None,
+) -> None:
+    """``DELETE /members/{id}/groups/{group_code}`` (cahier §13.6)."""
+    group = _get_group_or_404(db, group_code)
+
+    link = db.execute(
+        select(MemberGroup).where(
+            MemberGroup.member_id == member.id, MemberGroup.group_id == group.id
+        )
+    ).scalar_one_or_none()
+    if link is None:
+        raise AppError(
+            "not_found",
+            "Le membre n'appartient pas à ce groupe.",
+            404,
+            {"group_code": group_code},
+        )
+
+    groups_before = sorted(g.code for g in member.groups)
+    db.delete(link)
+    db.flush()
+    db.refresh(member)
+    groups_after = sorted(g.code for g in member.groups)
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member_group.removed",
+        resource_type="member",
+        resource_id=member.id,
+        old_value={"groups": groups_before},
+        new_value={"groups": groups_after},
+        request=request,
+    )
