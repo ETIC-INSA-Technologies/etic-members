@@ -104,8 +104,10 @@ expose their app port.
    - service `api` → host `auth.etic-insa.com`, path `/`, container port `8000`, HTTPS + `letsencrypt`.
    - service `admin-frontend` → host `admin.etic-insa.com`, path `/`, container port `80`, HTTPS + `letsencrypt`.
 
-   Point both domains' DNS at the Dokploy host. Keep `APP_BASE_URL`, `GOOGLE_REDIRECT_URI`,
-   `ALLOWED_ORIGINS` and `VITE_API_BASE_URL` consistent with these hosts.
+   Point both domains' DNS at the Dokploy host. Keep `APP_BASE_URL`,
+   `ALLOWED_ORIGINS` and `VITE_API_BASE_URL` consistent with these hosts. The Google
+   OAuth redirect URI (`https://admin.etic-insa.com/auth/callback`) is configured in
+   the Google Cloud console, not via env — see the `GOOGLE_CLIENT_ID` note in `.env.example`.
 4. **Deploy** — Dokploy builds and starts the stack, then wires the domains into Traefik.
 
 The stack brings up:

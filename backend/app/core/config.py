@@ -32,8 +32,8 @@ class Settings(BaseSettings):
 
     # --- Google OpenID Connect ------------------------------------------------
     GOOGLE_CLIENT_ID: str = ""
-    GOOGLE_CLIENT_SECRET: str = ""
-    GOOGLE_REDIRECT_URI: str = ""
+    # NB: no client secret / redirect URI here — login uses a browser-side public
+    # PKCE client. The redirect URI lives in the admin frontend and Google Console.
     # Optional restriction to a single Google Workspace hosted domain (hd claim).
     GOOGLE_ALLOWED_HOSTED_DOMAIN: str | None = None
 
