@@ -10,7 +10,7 @@ permissions) exposed to satellite applications through a REST API.
 
 ## Stack
 
-FastAPI · SQLAlchemy 2 · Alembic · Pydantic v2 · PostgreSQL 16 · Docker Compose · Traefik.
+FastAPI · SQLAlchemy 2 · Alembic · Pydantic v2 · PostgreSQL 16 · Docker Compose · Dokploy (Traefik).
 
 ## Repository layout
 
@@ -21,7 +21,7 @@ backend/            FastAPI app, models, auth, services, migrations, seeds, test
   seeds/            seed_rbac.py
   tests/            pytest suite
 admin-frontend/     React admin UI (separate component)
-docker-compose.yml  api + postgres + traefik + admin-frontend + backup
+docker-compose.yml  api + postgres + admin-frontend + backup (proxied by Dokploy's Traefik)
 .env.example        all environment variables
 ```
 
@@ -87,20 +87,35 @@ Tests use an in-memory SQLite DB and `AUTH_MODE=mock`, so **no PostgreSQL or net
 required**. The real Google verification path is unit-tested with a locally-signed RS256
 token (JWKS injected, no network call).
 
-## Deploy (Docker Compose)
+## Deploy (Dokploy)
 
-```bash
-cp .env.example .env           # fill in real secrets, hosts, ACME email
-docker compose up -d --build
-```
+Dokploy runs its own **Traefik** reverse proxy (TLS + HTTPS redirect + Let's Encrypt)
+on the shared external `dokploy-network`, so this stack does **not** ship its own proxy
+and does **not** publish ports 80/443. Public services join `dokploy-network` and expose
+themselves through Traefik labels (`certResolver=letsencrypt`, `entrypoints=web/websecure`).
 
-Compose brings up:
+1. **Create a Compose service** in Dokploy pointing at this repo (`docker-compose.yml`).
+2. **Environment**: paste `.env.example` into the app's Environment settings and fill in
+   real secrets. Dokploy materialises them into a `.env` file at the compose root, used
+   both for `${VAR}` interpolation and as the `env_file` for `api`/`backup`.
+3. **Domains**: set `API_HOST` (e.g. `auth.etic-insa.com`) and `ADMIN_HOST`
+   (e.g. `admin.etic-insa.com`), point their DNS at the Dokploy host, and register both as
+   **Domains** on the app so Let's Encrypt issues certificates. Keep `APP_BASE_URL`,
+   `GOOGLE_REDIRECT_URI`, `ALLOWED_ORIGINS` and `VITE_API_BASE_URL` consistent with them.
+4. **Deploy** — Dokploy builds and starts the stack; Traefik picks up the labels.
 
-- **postgres** (16) — data on a named volume, **not published to the host**.
-- **api** — runs `alembic upgrade head`, `python -m seeds.seed_rbac`, then uvicorn (non-root).
-- **reverse-proxy** (Traefik) — TLS via Let's Encrypt, HTTP→HTTPS redirect, security via labels.
-- **admin-frontend** — React admin UI (built from `./admin-frontend`).
+The stack brings up:
+
+- **postgres** (16) — data on a named volume, on the private `backend` network, **not
+  published to the host** and **not** on `dokploy-network`.
+- **api** — runs `alembic upgrade head`, `python -m seeds.seed_rbac`, then uvicorn (non-root);
+  on both `backend` (to reach postgres) and `dokploy-network` (to be routed by Traefik).
+- **admin-frontend** — React admin UI (nginx); its browser-facing config
+  (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
 - **backup** — daily `pg_dump` with `BACKUP_RETENTION_DAYS` retention to the `db_backups` volume.
+
+> Local run: `docker compose up -d --build` still works if you `docker network create dokploy-network`
+> first (or run Dokploy locally). Without Dokploy's Traefik nothing is published on 80/443.
 
 ### Production notes
 
@@ -108,7 +123,7 @@ Compose brings up:
   Re-enable only behind authentication + an admin permission and/or an IP allowlist
   (cahier §17.2). See the TODO in `app/main.py`.
 - Secrets come only from the environment; never commit `.env`. Rotate on leak/departure.
-- TLS, HSTS and HTTP→HTTPS redirect are handled by Traefik; the app also sets
+- TLS, HSTS and HTTP→HTTPS redirect are handled by Dokploy's Traefik; the app also sets
   `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
 - Restore-test backups periodically.
 
