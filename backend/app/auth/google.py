@@ -103,6 +103,11 @@ def verify_google_id_token(token: str, settings: Settings) -> GoogleIdentity:
                 "require_iat": True,
                 "verify_aud": True,
                 "verify_iss": False,  # multiple valid issuers; checked manually below
+                # Google ID tokens carry an at_hash (binds the id_token to an access
+                # token). We only consume the id_token, so we don't hold the access
+                # token to compare — disable the check instead of letting python-jose
+                # reject the token ("No access_token provided to compare against at_hash").
+                "verify_at_hash": False,
             },
         )
     except JWTError as exc:

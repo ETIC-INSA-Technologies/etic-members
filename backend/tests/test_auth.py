@@ -161,6 +161,16 @@ def test_google_valid_token(rsa_keypair):
     assert identity.email == "jean@etic-insa.com"
 
 
+def test_google_token_with_at_hash_accepted(rsa_keypair):
+    """Real Google authorization-code ID tokens carry an ``at_hash`` claim. We only
+    consume the ID token (never the access token), so verification must not reject it
+    with "No access_token provided to compare against at_hash claim." (regression)."""
+    private_pem, _ = rsa_keypair
+    claims = _base_claims() | {"at_hash": "some-access-token-hash"}
+    identity = verify_google_id_token(_sign(private_pem, claims), settings)
+    assert identity.sub == "google-sub-123"
+
+
 def test_google_wrong_audience_refused(rsa_keypair):
     private_pem, _ = rsa_keypair
     claims = _base_claims() | {"aud": "some-other-client"}
