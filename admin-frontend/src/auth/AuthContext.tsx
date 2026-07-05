@@ -42,6 +42,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setError(err.message);
         }
       }
+      // Re-throw so callers (e.g. the login callback) can react instead of
+      // silently believing the login succeeded and redirecting to a guarded page.
+      throw err;
     } finally {
       setIsLoading(false);
     }
@@ -49,7 +52,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (getToken()) {
-      loadMe();
+      // On mount we only probe an existing token; swallow the rejection here.
+      loadMe().catch(() => {});
     } else {
       setIsLoading(false);
     }
