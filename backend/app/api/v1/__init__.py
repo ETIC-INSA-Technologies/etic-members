@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from app.api.v1.applications import router as applications_router
 from app.api.v1.association import router as association_router
 from app.api.v1.audit import router as audit_router
+from app.api.v1.auth import router as auth_router
 from app.api.v1.authz import router as authz_router
 from app.api.v1.files import router as files_router
 from app.api.v1.groups import router as groups_router
@@ -20,6 +21,7 @@ from app.api.v1.poles import router as poles_router
 api_v1 = APIRouter(prefix="/api/v1")
 
 # Agent A endpoints
+api_v1.include_router(auth_router)
 api_v1.include_router(me_router)
 api_v1.include_router(authz_router)
 

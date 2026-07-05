@@ -1,8 +1,8 @@
+import { api } from "../api/client";
 import { GOOGLE_CLIENT_ID } from "../config";
 import { generateCodeChallenge, generateCodeVerifier, generateState } from "./pkce";
 
 const GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
-const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 
 const VERIFIER_KEY = "etic_admin_pkce_verifier";
 const STATE_KEY = "etic_admin_pkce_state";
@@ -13,9 +13,9 @@ export function getRedirectUri(): string {
 
 /**
  * Starts the Authorization Code + PKCE flow: builds the Google consent URL
- * and redirects the browser to it. No client secret is used (public client),
- * relying on Google's PKCE support for the code exchange (see README's
- * "Google login" section for the exact OAuth client configuration required).
+ * and redirects the browser to it. The code→token exchange is completed
+ * server-side (see completeGoogleLogin), since Google requires the confidential
+ * client_secret at its token endpoint even with PKCE.
  */
 export async function startGoogleLogin(): Promise<void> {
   if (!GOOGLE_CLIENT_ID) {
@@ -43,18 +43,12 @@ export async function startGoogleLogin(): Promise<void> {
   window.location.assign(`${GOOGLE_AUTH_ENDPOINT}?${params.toString()}`);
 }
 
-interface TokenResponse {
-  id_token?: string;
-  access_token?: string;
-  error?: string;
-  error_description?: string;
-}
-
 /**
- * Completes the flow on the /auth/callback route: validates `state`,
- * exchanges the authorization `code` for tokens directly from the browser
- * (PKCE, no client secret), and returns the Google ID token to send to the
- * API as `Authorization: Bearer <id_token>`.
+ * Completes the flow on the /auth/callback route: validates `state`, then asks
+ * the backend to exchange the authorization `code` (+ PKCE verifier) for tokens.
+ * The exchange runs server-side because Google requires the confidential
+ * client_secret at its token endpoint. Returns the Google ID token to send to
+ * the API as `Authorization: Bearer <id_token>`.
  */
 export async function completeGoogleLogin(code: string, state: string): Promise<string> {
   const expectedState = sessionStorage.getItem(STATE_KEY);
@@ -69,26 +63,10 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
     throw new Error("Vérificateur PKCE introuvable. Réessayez la connexion.");
   }
 
-  const body = new URLSearchParams({
-    client_id: GOOGLE_CLIENT_ID,
+  const { id_token } = await api.post<{ id_token: string }>("/auth/google/token", {
     code,
     code_verifier: verifier,
-    grant_type: "authorization_code",
     redirect_uri: getRedirectUri(),
   });
-
-  const response = await fetch(GOOGLE_TOKEN_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  const data = (await response.json()) as TokenResponse;
-
-  if (!response.ok || !data.id_token) {
-    throw new Error(
-      data.error_description ||
-        "Échec de l'échange du code d'autorisation. Le client OAuth Google doit être configuré pour PKCE sans secret (type Application Web avec 'client public') ou l'échange doit être proxifié par le backend.",
-    );
-  }
-  return data.id_token;
+  return id_token;
 }

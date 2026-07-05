@@ -31,8 +31,10 @@ class Settings(BaseSettings):
 
     # --- Google OpenID Connect ------------------------------------------------
     GOOGLE_CLIENT_ID: str = ""
-    # NB: no client secret / redirect URI here — login uses a browser-side public
-    # PKCE client. The redirect URI lives in the admin frontend and Google Console.
+    # Confidential secret used ONLY server-side for the authorization-code exchange
+    # (see api/v1/auth.py). Google requires it even with PKCE; it is never sent to
+    # the browser. The redirect URI itself lives in the frontend + Google Console.
+    GOOGLE_CLIENT_SECRET: str = ""
     # Optional restriction to a single Google Workspace hosted domain (hd claim).
     GOOGLE_ALLOWED_HOSTED_DOMAIN: str | None = None
 

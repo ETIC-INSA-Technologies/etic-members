@@ -1,0 +1,87 @@
+"""Login endpoints (cahier §9.3).
+
+The admin frontend runs an Authorization Code + PKCE flow in the browser, but Google
+requires the confidential ``client_secret`` at the token endpoint even with PKCE — so
+the code→token exchange cannot happen in the browser. This router performs that exchange
+server-side (secret never leaves the backend) and returns the Google ID token, which the
+frontend then presents as ``Authorization: Bearer`` (verified by app.auth.google).
+
+Unauthenticated by design: this is the entry point that mints the first token.
+"""
+
+from __future__ import annotations
+
+import httpx
+from fastapi import APIRouter
+
+from app.core.config import settings
+from app.core.errors import AppError
+from app.core.logging import get_logger
+from app.schemas.auth import GoogleTokenRequest, GoogleTokenResponse
+
+logger = get_logger("app.api.auth")
+
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/google/token", response_model=GoogleTokenResponse)
+def exchange_google_code(body: GoogleTokenRequest) -> GoogleTokenResponse:
+    """Exchange a Google authorization code (+ PKCE verifier) for an ID token."""
+    if settings.AUTH_MODE != "google":
+        raise AppError("bad_request", "L'échange OAuth Google est désactivé (mode mock).", 400)
+    if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
+        logger.error("Google OAuth exchange requested but client id/secret are not configured.")
+        raise AppError(
+            "server_misconfigured",
+            "Connexion Google indisponible (configuration serveur).",
+            500,
+        )
+
+    try:
+        resp = httpx.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "grant_type": "authorization_code",
+                "code": body.code,
+                "code_verifier": body.code_verifier,
+                "redirect_uri": body.redirect_uri,
+                "client_id": settings.GOOGLE_CLIENT_ID,
+                "client_secret": settings.GOOGLE_CLIENT_SECRET,
+            },
+            headers={"Accept": "application/json"},
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning("Google token endpoint unreachable: %s", exc)
+        raise AppError(
+            "upstream_error",
+            "Impossible de joindre Google pour finaliser la connexion.",
+            502,
+        ) from exc
+
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        logger.warning("Google token endpoint returned non-JSON (status %s).", resp.status_code)
+        raise AppError(
+            "oauth_exchange_failed",
+            "Réponse inattendue de Google lors de la connexion.",
+            502,
+        ) from exc
+
+    if resp.status_code != 200 or not data.get("id_token"):
+        # Log Google's diagnostic; surface a safe message to the client.
+        logger.warning(
+            "Google code exchange failed (status %s): %s",
+            resp.status_code,
+            data.get("error_description") or data.get("error") or "unknown error",
+        )
+        raise AppError(
+            "oauth_exchange_failed",
+            "Échec de l'échange du code d'autorisation Google.",
+            400,
+        )
+
+    return GoogleTokenResponse(id_token=data["id_token"])
