@@ -5,7 +5,7 @@ import { useMember } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
 import { membersApi } from "../../api/members";
 import { filesApi } from "../../api/files";
-import { StatusBadge, BoolBadge } from "../../components/StatusBadge";
+import { StatusBadge, BoolBadge, AccountTypeBadge } from "../../components/StatusBadge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -108,6 +108,7 @@ function MemberDetailPageContent() {
   }
 
   const member = memberQuery.data;
+  const isFunctional = member.account_type === "functional";
   const assignableGroups = (groupsQuery.data?.items ?? []).filter(
     (g) => !member.groups.includes(g.code),
   );
@@ -157,6 +158,7 @@ function MemberDetailPageContent() {
             )}
             <div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+                <AccountTypeBadge accountType={member.account_type} />
                 <StatusBadge status={member.status} />
                 <BoolBadge value={member.email_verified} trueLabel="E-mail vérifié" falseLabel="E-mail non vérifié" />
               </div>
@@ -181,28 +183,30 @@ function MemberDetailPageContent() {
                 <p className="help-text">JPEG/PNG/WebP uniquement (SVG refusé pour sécurité).</p>
                 {uploadPhotoMutation.isError ? <ErrorBanner error={uploadPhotoMutation.error} /> : null}
               </div>
-              <div className="field">
-                <label>Bulletin d'adhésion (PDF)</label>
-                <input
-                  ref={formInputRef}
-                  type="file"
-                  accept="application/pdf"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) uploadFormMutation.mutate(file);
-                  }}
-                />
-                {member.membership_form_url ? (
-                  <p className="help-text">
-                    <a href={member.membership_form_url} target="_blank" rel="noreferrer">
-                      Voir le document actuel
-                    </a>
-                  </p>
-                ) : (
-                  <p className="help-text">Aucun bulletin transmis.</p>
-                )}
-                {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
-              </div>
+              {!isFunctional ? (
+                <div className="field">
+                  <label>Bulletin d'adhésion (PDF)</label>
+                  <input
+                    ref={formInputRef}
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) uploadFormMutation.mutate(file);
+                    }}
+                  />
+                  {member.membership_form_url ? (
+                    <p className="help-text">
+                      <a href={member.membership_form_url} target="_blank" rel="noreferrer">
+                        Voir le document actuel
+                      </a>
+                    </p>
+                  ) : (
+                    <p className="help-text">Aucun bulletin transmis.</p>
+                  )}
+                  {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
+                </div>
+              ) : null}
             </div>
           </PermissionGate>
         </div>
@@ -273,14 +277,16 @@ function MemberDetailPageContent() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Historique des mandats</h2>
+      {!isFunctional ? (
+        <div className="card">
+          <div className="card-header">
+            <h2>Historique des mandats</h2>
+          </div>
+          <div className="card-body">
+            <MandateTimeline mandates={member.mandates} />
+          </div>
         </div>
-        <div className="card-body">
-          <MandateTimeline mandates={member.mandates} />
-        </div>
-      </div>
+      ) : null}
 
       {showEdit ? (
         <MemberFormModal
@@ -298,6 +304,7 @@ function MemberDetailPageContent() {
               first_name: values.first_name,
               last_name: values.last_name,
               status: values.status,
+              account_type: values.account_type,
             })
           }
         />

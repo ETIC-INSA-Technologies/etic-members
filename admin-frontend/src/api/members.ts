@@ -17,6 +17,7 @@ export const membersApi = {
       {
         status: params.status,
         group: params.group,
+        account_type: params.account_type,
         search: params.search,
         limit: params.limit ?? 25,
         offset: params.offset ?? 0,

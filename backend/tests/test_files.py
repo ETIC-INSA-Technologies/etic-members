@@ -132,6 +132,20 @@ def test_upload_membership_form_success(client, make_member, grant_permission):
     assert resp.json()["url"] == f"/api/v1/members/{target.id}/membership-form"
 
 
+def test_upload_membership_form_rejected_for_functional_account(
+    client, make_member, grant_permission
+):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(email="dsi@etic-insa.com", account_type="functional")
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("form.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 409
+
+
 def test_upload_membership_form_rejects_non_pdf(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()

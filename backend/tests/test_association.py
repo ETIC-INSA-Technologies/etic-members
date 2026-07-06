@@ -147,6 +147,25 @@ def test_create_mandate_success_and_audit(client, make_member, grant_permission)
         session.close()
 
 
+def test_create_mandate_rejected_for_functional_account(client, make_member, grant_permission):
+    _ensure_pole("commercial", "Commercial")
+    grant_permission("membre", "board.manage")
+    actor = make_member(groups=["membre"])
+    target = make_member(email="dsi@etic-insa.com", account_type="functional")
+
+    resp = client.post(
+        "/api/v1/association/mandates",
+        json={
+            "member_id": str(target.id),
+            "title": "Responsable commercial",
+            "pole": "commercial",
+            "school_year": "2026-2027",
+        },
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 409
+
+
 def test_create_mandate_invalid_school_year_format(client, make_member, grant_permission):
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "board.manage")

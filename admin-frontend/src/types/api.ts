@@ -8,6 +8,10 @@
 
 export type MemberStatus = "active" | "alumni" | "disabled" | "pending";
 
+// A member is either a real person or a functional/role account (ex.
+// responsable.dsi@etic-insa.com), which has no mandate and no membership form.
+export type AccountType = "person" | "functional";
+
 // ---------------------------------------------------------------------------
 // Error envelope (ARCHITECTURE.md §8 / cahier §11.2)
 // ---------------------------------------------------------------------------
@@ -64,6 +68,7 @@ export interface Member {
   first_name: string;
   last_name: string;
   status: MemberStatus;
+  account_type: AccountType;
 }
 
 export interface Mandate {
@@ -81,6 +86,7 @@ export interface MemberDetail {
   first_name: string;
   last_name: string;
   status: MemberStatus;
+  account_type: AccountType;
   groups: string[];
   mandates: Mandate[];
   permissions: string[];
@@ -105,6 +111,7 @@ export interface MemberCreateRequest {
   first_name: string;
   last_name: string;
   status: MemberStatus;
+  account_type?: AccountType;
 }
 
 export interface MemberUpdateRequest {
@@ -112,6 +119,7 @@ export interface MemberUpdateRequest {
   first_name?: string;
   last_name?: string;
   status?: MemberStatus;
+  account_type?: AccountType;
 }
 
 export interface MemberDisableResponse {
@@ -139,6 +147,7 @@ export interface MemberGroupRemoveResponse {
 export interface MembersListParams {
   status?: MemberStatus | "";
   group?: string;
+  account_type?: AccountType | "";
   search?: string;
   limit?: number;
   offset?: number;

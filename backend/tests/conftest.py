@@ -99,6 +99,7 @@ def make_member():
         groups: list[str] | None = None,
         first_name: str = "Test",
         last_name: str = "Member",
+        account_type: str = "person",
     ) -> Member:
         session = SessionLocal()
         try:
@@ -111,6 +112,7 @@ def make_member():
                 first_name=first_name,
                 last_name=last_name,
                 status=status,
+                account_type=account_type,
             )
             session.add(member)
             session.flush()

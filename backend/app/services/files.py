@@ -162,6 +162,14 @@ def validate_and_store_membership_form(
 ) -> str:
     """Validate + persist the membership-form PDF. Returns the authorized-endpoint URL to
     store in ``members.membership_form_url``."""
+    # A functional account is a position, not a person: it has no membership form.
+    if member.is_functional:
+        raise AppError(
+            "conflict",
+            "Un compte fonctionnel ne peut pas avoir de bulletin d'adhésion.",
+            409,
+            {"reason": "functional_account"},
+        )
     if len(content) == 0:
         raise AppError("validation_error", "Fichier vide.", 422)
     if len(content) > settings.MAX_MEMBERSHIP_FORM_SIZE_BYTES:

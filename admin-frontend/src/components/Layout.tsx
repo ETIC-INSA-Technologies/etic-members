@@ -10,6 +10,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { to: "/members", label: "Membres", anyOf: ["members.read"] },
+  { to: "/functional-accounts", label: "Comptes fonctionnels", anyOf: ["members.read"] },
   { to: "/groups", label: "Groupes", anyOf: ["groups.read"] },
   { to: "/permissions", label: "Permissions", anyOf: ["permissions.read"] },
   { to: "/applications", label: "Applications", anyOf: ["apps.read"] },

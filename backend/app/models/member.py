@@ -13,6 +13,11 @@ from app.models.base import Base, TimestampMixin, uuid_pk
 # Controlled status values (ARCHITECTURE.md §7, cahier §8.2).
 MEMBER_STATUSES = ("active", "alumni", "disabled", "pending")
 
+# Kind of account: a real person vs a functional/role account (ex. responsable.dsi@…).
+# A functional account keeps its RBAC groups/permissions but has no mandate and no
+# membership form (bulletin d'adhésion).
+MEMBER_ACCOUNT_TYPES = ("person", "functional")
+
 
 class Member(Base, TimestampMixin):
     __tablename__ = "members"
@@ -20,6 +25,10 @@ class Member(Base, TimestampMixin):
         CheckConstraint(
             "status IN ('active', 'alumni', 'disabled', 'pending')",
             name="ck_members_status",
+        ),
+        CheckConstraint(
+            "account_type IN ('person', 'functional')",
+            name="ck_members_account_type",
         ),
     )
 
@@ -32,6 +41,9 @@ class Member(Base, TimestampMixin):
     profile_picture_url: Mapped[str | None] = mapped_column(Text)
     membership_form_url: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
+    account_type: Mapped[str] = mapped_column(
+        String(20), default="person", nullable=False, index=True
+    )
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     group_links: Mapped[list[MemberGroup]] = relationship(  # noqa: F821
@@ -52,3 +64,7 @@ class Member(Base, TimestampMixin):
     @property
     def is_disabled(self) -> bool:
         return self.status == "disabled"
+
+    @property
+    def is_functional(self) -> bool:
+        return self.account_type == "functional"

@@ -177,6 +177,15 @@ def create_mandate(
     if member is None:
         raise AppError("not_found", "Membre introuvable.", 404, {"member_id": str(member_id)})
 
+    # A functional account represents a position, not a person: it can hold no mandate.
+    if member.is_functional:
+        raise AppError(
+            "conflict",
+            "Un compte fonctionnel ne peut pas avoir de mandat.",
+            409,
+            {"member_id": str(member_id), "reason": "functional_account"},
+        )
+
     role = (title or type_ or "").strip()
     if not role:
         raise AppError("validation_error", "Le mandat doit avoir un rôle ('type' ou 'title').", 422)

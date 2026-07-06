@@ -55,6 +55,90 @@ def test_create_member_success(client, make_member, grant_permission):
     assert body["permissions"] == []
 
 
+def test_create_functional_account(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-dsi",
+            "email": "responsable.dsi@etic-insa.com",
+            "account_type": "functional",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    assert resp.json()["account_type"] == "functional"
+
+
+def test_create_member_rejects_invalid_account_type(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-bad-type",
+            "email": "badtype@etic-insa.com",
+            "account_type": "robot",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_list_members_filter_by_account_type(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    person = make_member(email="person@etic-insa.com", account_type="person")
+    functional = make_member(email="func@etic-insa.com", account_type="functional")
+    h = auth_headers(admin.google_sub, admin.email)
+
+    func_resp = client.get("/api/v1/members", params={"account_type": "functional"}, headers=h)
+    assert func_resp.status_code == 200
+    func_ids = {item["id"] for item in func_resp.json()["items"]}
+    assert str(functional.id) in func_ids
+    assert str(person.id) not in func_ids
+
+    person_resp = client.get("/api/v1/members", params={"account_type": "person"}, headers=h)
+    person_ids = {item["id"] for item in person_resp.json()["items"]}
+    assert str(functional.id) not in person_ids
+
+
+def test_convert_to_functional_rejected_when_mandate_exists(
+    client, make_member, grant_permission
+):
+    admin = _admin(make_member, grant_permission)
+    grant_permission("admin_group", "board.manage")
+    from app.models import Pole
+    from tests.conftest import SessionLocal
+
+    session = SessionLocal()
+    try:
+        if session.query(Pole).filter_by(code="commercial").one_or_none() is None:
+            session.add(Pole(code="commercial", name="Commercial", is_system=False))
+            session.commit()
+    finally:
+        session.close()
+
+    target = make_member(email="hasmandate@etic-insa.com")
+    h = auth_headers(admin.google_sub, admin.email)
+    mandate_resp = client.post(
+        "/api/v1/association/mandates",
+        json={
+            "member_id": str(target.id),
+            "title": "Responsable commercial",
+            "pole": "commercial",
+            "school_year": "2026-2027",
+        },
+        headers=h,
+    )
+    assert mandate_resp.status_code == 201
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"account_type": "functional"},
+        headers=h,
+    )
+    assert resp.status_code == 409
+
+
 def test_create_member_duplicate_google_sub_409(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     make_member(sub="dup-sub")
@@ -133,7 +217,14 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
     assert body["total"] >= 3
     assert body["limit"] == 50
     assert body["offset"] == 0
-    assert set(body["items"][0]) == {"id", "email", "first_name", "last_name", "status"}
+    assert set(body["items"][0]) == {
+        "id",
+        "email",
+        "first_name",
+        "last_name",
+        "status",
+        "account_type",
+    }
 
 
 def test_list_members_filter_by_status(client, make_member, grant_permission):
@@ -202,10 +293,12 @@ def test_get_member_detail(client, make_member, grant_permission):
         "first_name",
         "last_name",
         "status",
+        "account_type",
         "groups",
         "mandates",
         "permissions",
     }
+    assert body["account_type"] == "person"
 
 
 def test_get_member_not_found(client, make_member, grant_permission):

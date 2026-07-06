@@ -33,6 +33,7 @@ def list_members(
     *,
     status: str | None = None,
     group: str | None = None,
+    account_type: str | None = None,
     search: str | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -40,6 +41,10 @@ def list_members(
     """Filtered, paginated member listing (cahier §12.1)."""
     stmt = select(Member)
     count_stmt = select(Member.id)
+
+    if account_type:
+        stmt = stmt.where(Member.account_type == account_type)
+        count_stmt = count_stmt.where(Member.account_type == account_type)
 
     if group:
         stmt = stmt.join(MemberGroup, MemberGroup.member_id == Member.id).join(
@@ -110,6 +115,7 @@ def create_member(
         first_name=data.first_name,
         last_name=data.last_name,
         status=data.status or "pending",
+        account_type=data.account_type or "person",
     )
     db.add(member)
     try:
@@ -130,6 +136,7 @@ def create_member(
             "google_sub": member.google_sub,
             "email": member.email,
             "status": member.status,
+            "account_type": member.account_type,
         },
         request=request,
     )
@@ -181,6 +188,30 @@ def update_member(
         elif member.status == "disabled":
             member.disabled_at = None
         member.status = data.status
+
+    if data.account_type is not None and data.account_type != member.account_type:
+        # A functional account is a role/position mailbox: it must have neither a mandate
+        # nor a membership form. Refuse the switch while such person-only data exists.
+        if data.account_type == "functional":
+            if member.mandates:
+                raise AppError(
+                    "conflict",
+                    "Impossible de convertir en compte fonctionnel : le membre a des mandats. "
+                    "Supprimez-les d'abord.",
+                    409,
+                    {"field": "account_type", "reason": "has_mandates"},
+                )
+            if member.membership_form_url:
+                raise AppError(
+                    "conflict",
+                    "Impossible de convertir en compte fonctionnel : un bulletin d'adhésion est "
+                    "présent. Retirez-le d'abord.",
+                    409,
+                    {"field": "account_type", "reason": "has_membership_form"},
+                )
+        old_value["account_type"] = member.account_type
+        new_value["account_type"] = data.account_type
+        member.account_type = data.account_type
 
     if not new_value:
         return member

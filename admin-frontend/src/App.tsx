@@ -6,6 +6,7 @@ import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
+import { FunctionalAccountsPage } from "./pages/members/FunctionalAccountsPage";
 import { MemberDetailPage } from "./pages/members/MemberDetailPage";
 import { GroupsListPage } from "./pages/groups/GroupsListPage";
 import { GroupDetailPage } from "./pages/groups/GroupDetailPage";
@@ -38,6 +39,7 @@ function App() {
               <Route element={<Layout />}>
                 <Route path="/" element={<Navigate to="/members" replace />} />
                 <Route path="/members" element={<MembersListPage />} />
+                <Route path="/functional-accounts" element={<FunctionalAccountsPage />} />
                 <Route path="/members/:id" element={<MemberDetailPage />} />
                 <Route path="/groups" element={<GroupsListPage />} />
                 <Route path="/groups/:id" element={<GroupDetailPage />} />

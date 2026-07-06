@@ -8,7 +8,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from app.models.member import MEMBER_STATUSES
+from app.models.member import MEMBER_ACCOUNT_TYPES, MEMBER_STATUSES
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -25,6 +25,14 @@ def _validate_status(value: str) -> str:
     return value
 
 
+def _validate_account_type(value: str) -> str:
+    if value not in MEMBER_ACCOUNT_TYPES:
+        raise ValueError(
+            f"Type de compte invalide. Valeurs autorisées: {', '.join(MEMBER_ACCOUNT_TYPES)}."
+        )
+    return value
+
+
 class MemberListItem(BaseModel):
     """One row of ``GET /members`` (cahier §12.1)."""
 
@@ -35,6 +43,7 @@ class MemberListItem(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     status: str
+    account_type: str
 
 
 class MandateBrief(BaseModel):
@@ -55,6 +64,7 @@ class MemberDetail(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     status: str
+    account_type: str
     groups: list[str]
     mandates: list[MandateBrief]
     permissions: list[str]
@@ -70,6 +80,7 @@ class MemberCreate(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     status: str | None = None
+    account_type: str | None = None
 
     @field_validator("google_sub")
     @classmethod
@@ -90,6 +101,13 @@ class MemberCreate(BaseModel):
             return v
         return _validate_status(v)
 
+    @field_validator("account_type")
+    @classmethod
+    def _check_account_type(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _validate_account_type(v)
+
 
 class MemberUpdate(BaseModel):
     """``PATCH /members/{id}`` request body (cahier §12.4).
@@ -104,6 +122,7 @@ class MemberUpdate(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     status: str | None = None
+    account_type: str | None = None
 
     @field_validator("email")
     @classmethod
@@ -118,6 +137,13 @@ class MemberUpdate(BaseModel):
         if v is None:
             return v
         return _validate_status(v)
+
+    @field_validator("account_type")
+    @classmethod
+    def _check_account_type(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _validate_account_type(v)
 
 
 class MemberDisableResponse(BaseModel):

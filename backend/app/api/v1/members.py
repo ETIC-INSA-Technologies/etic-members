@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import require_permission
 from app.core.db import get_db
+from app.core.errors import AppError
 from app.models import Member
+from app.models.member import MEMBER_ACCOUNT_TYPES
 from app.schemas.member import (
     GroupAssignRequest,
     GroupAssignResponse,
@@ -41,6 +43,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         first_name=member.first_name,
         last_name=member.last_name,
         status=member.status,
+        account_type=member.account_type,
         groups=groups,
         mandates=mandates,
         permissions=permissions,
@@ -51,14 +54,30 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
 def list_members(
     status: str | None = Query(None, description="Filtrer par statut"),
     group: str | None = Query(None, description="Filtrer par code de groupe"),
+    account_type: str | None = Query(
+        None, description="Filtrer par type de compte (person | functional)"
+    ),
     search: str | None = Query(None, description="Recherche nom, prénom ou e-mail"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current: Member = Depends(require_permission("members.read")),
     db: Session = Depends(get_db),
 ) -> dict:
+    if account_type is not None and account_type not in MEMBER_ACCOUNT_TYPES:
+        raise AppError(
+            "validation_error",
+            f"Type de compte invalide. Valeurs autorisées: {', '.join(MEMBER_ACCOUNT_TYPES)}.",
+            422,
+            {"field": "account_type"},
+        )
     items, total = members_service.list_members(
-        db, status=status, group=group, search=search, limit=limit, offset=offset
+        db,
+        status=status,
+        group=group,
+        account_type=account_type,
+        search=search,
+        limit=limit,
+        offset=offset,
     )
     return {
         "items": [
@@ -68,6 +87,7 @@ def list_members(
                 "first_name": m.first_name,
                 "last_name": m.last_name,
                 "status": m.status,
+                "account_type": m.account_type,
             }
             for m in items
         ],
