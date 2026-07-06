@@ -95,7 +95,10 @@ class MemberCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    google_sub: str
+    # Optional: when omitted, the member is created with a placeholder google_sub and its
+    # real Google sub is completed on first login, matching on the verified email (see
+    # app.services.members.create_member and app.auth.deps._try_bootstrap_relink).
+    google_sub: str | None = None
     email: str
     first_name: str | None = None
     last_name: str | None = None
@@ -104,13 +107,6 @@ class MemberCreate(BaseModel):
     role: str | None = None
     status: str | None = None
     account_type: str | None = None
-
-    @field_validator("google_sub")
-    @classmethod
-    def _check_google_sub(cls, v: str) -> str:
-        if not v or not v.strip():
-            raise ValueError("google_sub est obligatoire.")
-        return v
 
     @field_validator("email")
     @classmethod

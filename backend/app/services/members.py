@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.errors import AppError
 from app.models import Group, Member, MemberGroup
 from app.models.member import MEMBER_STATUSES
@@ -102,9 +103,22 @@ def create_member(
     actor: Member,
     request=None,
 ) -> Member:
-    """Create a member (cahier §12.3). 409 on duplicate google_sub/email."""
+    """Create a member (cahier §12.3). 409 on duplicate google_sub/email.
+
+    When ``google_sub`` is omitted, the member is added by email only: it gets a
+    ``bootstrap:<email>`` placeholder and is forced to ``pending`` (no rights granted). Its
+    real Google sub is completed on first login (app.auth.deps._try_bootstrap_relink)."""
+    by_email_only = not (data.google_sub and data.google_sub.strip())
+    if by_email_only:
+        google_sub = f"{BOOTSTRAP_SUB_PREFIX}{data.email}"
+        # Added by email only: never usable until an admin activates it explicitly.
+        status = "pending"
+    else:
+        google_sub = data.google_sub
+        status = data.status or "pending"
+
     existing_sub = db.execute(
-        select(Member).where(Member.google_sub == data.google_sub)
+        select(Member).where(Member.google_sub == google_sub)
     ).scalar_one_or_none()
     if existing_sub is not None:
         raise AppError(
@@ -122,7 +136,7 @@ def create_member(
         )
 
     member = Member(
-        google_sub=data.google_sub,
+        google_sub=google_sub,
         email=data.email,
         email_verified=False,
         first_name=data.first_name,
@@ -130,7 +144,7 @@ def create_member(
         phone=data.phone,
         birth_date=data.birth_date,
         role=data.role,
-        status=data.status or "pending",
+        status=status,
         account_type=data.account_type or "person",
     )
     # Drop any field that does not belong to the chosen account type (person vs functional).

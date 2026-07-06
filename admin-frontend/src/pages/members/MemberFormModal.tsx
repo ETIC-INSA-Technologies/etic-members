@@ -5,7 +5,6 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import type { AccountType, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
-  google_sub: string;
   email: string;
   first_name: string | null;
   last_name: string | null;
@@ -48,7 +47,6 @@ export function MemberFormModal({
   onSubmit,
   onClose,
 }: MemberFormModalProps) {
-  const [googleSub, setGoogleSub] = useState(initial?.google_sub ?? "");
   const [email, setEmail] = useState(initial?.email ?? "");
   const [firstName, setFirstName] = useState(initial?.first_name ?? "");
   const [lastName, setLastName] = useState(initial?.last_name ?? "");
@@ -67,7 +65,6 @@ export function MemberFormModal({
     // Send only the fields that belong to the chosen type; the backend also nulls the rest,
     // which is what lets a conversion succeed without filling the other type's fields.
     onSubmit({
-      google_sub: googleSub,
       email,
       status,
       account_type: accountType,
@@ -97,16 +94,11 @@ export function MemberFormModal({
       <form id="member-form" onSubmit={handleSubmit}>
         <ErrorBanner error={error} />
         {mode === "create" ? (
-          <div className="field">
-            <label htmlFor="google_sub">Google sub</label>
-            <input
-              id="google_sub"
-              value={googleSub}
-              onChange={(e) => setGoogleSub(e.target.value)}
-              required
-            />
-            <p className="help-text">Identifiant Google stable (`sub`), fourni par le membre.</p>
-          </div>
+          <p className="help-text">
+            La personne est ajoutée par son adresse e-mail. Son compte Google est lié
+            automatiquement à sa première connexion. Elle est créée en attente (« pending ») :
+            activez-la et attribuez ses droits ensuite.
+          </p>
         ) : null}
         <div className="field">
           <label htmlFor="email">E-mail</label>
@@ -136,16 +128,18 @@ export function MemberFormModal({
               Un compte fonctionnel (ex. responsable.dsi@) n'a ni mandat ni bulletin d'adhésion.
             </p>
           </div>
-          <div className="field">
-            <label htmlFor="status">Statut</label>
-            <select id="status" value={status} onChange={(e) => setStatus(e.target.value as MemberStatus)}>
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </div>
+          {mode === "edit" ? (
+            <div className="field">
+              <label htmlFor="status">Statut</label>
+              <select id="status" value={status} onChange={(e) => setStatus(e.target.value as MemberStatus)}>
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
         </div>
 
         {isFunctional ? (

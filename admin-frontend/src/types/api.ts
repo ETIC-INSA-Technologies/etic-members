@@ -110,7 +110,9 @@ export interface PaginatedMembers {
 }
 
 export interface MemberCreateRequest {
-  google_sub: string;
+  // Optional: omitted from the admin UI. When absent, the backend stores a placeholder and
+  // completes the real Google sub on first login, matching on the verified email.
+  google_sub?: string;
   email: string;
   first_name?: string | null;
   last_name?: string | null;

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.auth import satellite
 from app.auth.google import GoogleIdentity, TokenVerificationError, verify_token
 from app.core.config import settings
+from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.logging import get_logger
@@ -28,8 +29,7 @@ logger = get_logger("app.auth.deps")
 # Query-param names that must never carry a token (cahier §9.3: no token in URL).
 _FORBIDDEN_TOKEN_PARAMS = ("access_token", "id_token", "token")
 
-# Prefix used by the seed script for bootstrap members not yet linked to a real Google sub.
-BOOTSTRAP_SUB_PREFIX = "bootstrap:"
+# BOOTSTRAP_SUB_PREFIX is re-exported from app.core.constants for backward compatibility.
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -63,9 +63,13 @@ def _auto_enroll(db: Session, identity: GoogleIdentity) -> Member:
 
 
 def _try_bootstrap_relink(db: Session, identity: GoogleIdentity) -> Member | None:
-    """Link a seed-created bootstrap member (placeholder google_sub) to the real sub on
-    first login, matching on the verified email. Only applies to bootstrap placeholders."""
-    if not identity.email:
+    """Link a bootstrap member (placeholder google_sub) to the real sub on first login,
+    matching on the verified email. Only applies to bootstrap placeholders — covers both
+    seed-created admins and members added from the admin UI with only an email."""
+    # Never claim a member on an unverified email: the email is the sole identity anchor
+    # here, so an unverified claim would let anyone hijack the pending member. Defence in
+    # depth — verify_google_id_token already rejects unverified emails upstream.
+    if not identity.email or not identity.email_verified:
         return None
     stmt = select(Member).where(
         Member.email == identity.email,
