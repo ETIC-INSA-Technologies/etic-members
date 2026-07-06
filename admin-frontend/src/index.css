@@ -93,6 +93,9 @@ a {
   display: flex;
   flex-direction: column;
   padding: 20px 12px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
 }
 
 .sidebar-brand {
@@ -115,6 +118,8 @@ a {
   flex-direction: column;
   gap: 2px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .sidebar-link {
