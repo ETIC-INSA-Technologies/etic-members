@@ -11,6 +11,7 @@ import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { GroupFormModal } from "./GroupFormModal";
+import { useAuth } from "../../auth/AuthContext";
 
 export function GroupDetailPage() {
   return (
@@ -24,6 +25,7 @@ function GroupDetailPageContent() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { isSuperadmin } = useAuth();
 
   const groupQuery = useGroup(id);
   const membersQuery = useGroupMembers(groupQuery.data?.code);
@@ -109,8 +111,12 @@ function GroupDetailPageContent() {
             <button
               type="button"
               className="btn"
-              disabled={group.is_system}
-              title={group.is_system ? "Groupe critique : modification bloquée" : undefined}
+              disabled={group.is_system && !isSuperadmin}
+              title={
+                group.is_system && !isSuperadmin
+                  ? "Groupe critique : modification bloquée"
+                  : undefined
+              }
               onClick={() => setShowEdit(true)}
             >
               Modifier

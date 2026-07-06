@@ -126,8 +126,12 @@ function PermissionsListPageContent() {
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={p.is_system}
-                          title={p.is_system ? "Permission critique : modification bloquée" : undefined}
+                          disabled={p.is_system && !isSuperadmin}
+                          title={
+                            p.is_system && !isSuperadmin
+                              ? "Permission critique : modification bloquée"
+                              : undefined
+                          }
                           onClick={() => setEditing(p)}
                         >
                           Modifier
