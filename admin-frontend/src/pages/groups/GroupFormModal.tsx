@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { RequiredMark } from "../../components/RequiredMark";
 import type { Group } from "../../types/api";
 
 interface GroupFormValues {
@@ -47,7 +48,7 @@ export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }
       <form id="group-form" onSubmit={handleSubmit}>
         <ErrorBanner error={error} />
         <div className="field">
-          <label htmlFor="code">Code</label>
+          <label htmlFor="code">Code<RequiredMark /></label>
           <input
             id="code"
             value={code}
@@ -59,7 +60,7 @@ export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }
           <p className="help-text">snake_case, stable, non modifiable après création.</p>
         </div>
         <div className="field">
-          <label htmlFor="name">Nom affiché</label>
+          <label htmlFor="name">Nom affiché<RequiredMark /></label>
           <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
         </div>
         <div className="field">

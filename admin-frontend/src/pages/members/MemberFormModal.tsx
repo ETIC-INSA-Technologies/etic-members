@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { RequiredMark } from "../../components/RequiredMark";
 import type { AccountType, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
@@ -135,7 +136,7 @@ export function MemberFormModal({
           </p>
         ) : null}
         <div className="field">
-          <label htmlFor="email">E-mail</label>
+          <label htmlFor="email">E-mail<RequiredMark /></label>
           <input
             id="email"
             type="email"

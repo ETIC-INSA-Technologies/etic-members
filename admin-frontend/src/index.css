@@ -348,6 +348,11 @@ label {
   margin-bottom: 4px;
 }
 
+.required-mark {
+  color: var(--color-danger);
+  margin-left: 2px;
+}
+
 .field {
   margin-bottom: 14px;
 }

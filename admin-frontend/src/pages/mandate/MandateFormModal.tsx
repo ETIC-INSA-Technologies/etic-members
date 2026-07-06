@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { RequiredMark } from "../../components/RequiredMark";
 import { useMembers } from "../../hooks/useMembers";
 import { usePoles } from "../../hooks/usePoles";
 import { getCurrentSchoolYear, isValidSchoolYear } from "../../utils/schoolYear";
@@ -60,7 +61,7 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
       <form id="mandate-form" onSubmit={handleSubmit}>
         <ErrorBanner error={error} />
         <div className="field">
-          <label htmlFor="member">Membre</label>
+          <label htmlFor="member">Membre<RequiredMark /></label>
           <select id="member" value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
             <option value="">Sélectionner…</option>
             {membersQuery.data?.items.map((m) => (
@@ -82,7 +83,7 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
             </select>
           </div>
           <div className="field">
-            <label htmlFor="school_year">Année scolaire</label>
+            <label htmlFor="school_year">Année scolaire<RequiredMark /></label>
             <input
               id="school_year"
               value={schoolYear}
@@ -95,7 +96,7 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
         </div>
         <div className="field-row">
           <div className="field">
-            <label htmlFor="title">Rôle</label>
+            <label htmlFor="title">Rôle<RequiredMark /></label>
             <input
               id="title"
               value={title}
@@ -105,7 +106,7 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
             />
           </div>
           <div className="field">
-            <label htmlFor="pole">Pôle</label>
+            <label htmlFor="pole">Pôle<RequiredMark /></label>
             <select id="pole" value={pole} onChange={(e) => setPole(e.target.value)} required>
               <option value="">Sélectionner…</option>
               {polesQuery.data?.items.map((p) => (

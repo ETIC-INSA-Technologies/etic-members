@@ -6,6 +6,7 @@ import { startGoogleLogin } from "../auth/googleAuth";
 import { buildMockToken } from "../auth/mockToken";
 import { AUTH_MODE, GOOGLE_CLIENT_ID } from "../config";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { RequiredMark } from "../components/RequiredMark";
 
 export function LoginPage() {
   const { loginWithToken } = useAuth();
@@ -78,11 +79,11 @@ export function LoginPage() {
         ) : (
           <form onSubmit={handleMockLogin}>
             <div className="field">
-              <label htmlFor="sub">Google sub (identifiant simulé)</label>
+              <label htmlFor="sub">Google sub (identifiant simulé)<RequiredMark /></label>
               <input id="sub" value={sub} onChange={(e) => setSub(e.target.value)} required />
             </div>
             <div className="field">
-              <label htmlFor="email">E-mail</label>
+              <label htmlFor="email">E-mail<RequiredMark /></label>
               <input
                 id="email"
                 type="email"
