@@ -7,7 +7,7 @@ export function FunctionalAccountsPage() {
       <MemberListView
         accountType="functional"
         title="Comptes fonctionnels"
-        subtitle="Comptes rattachés à un poste (ex. responsable.dsi@) et non à une personne : sans mandat ni bulletin d'adhésion."
+        subtitle="Comptes rattachés à un poste (ex. responsable.dsi@) et non à une personne."
         createLabel="+ Ajouter un compte fonctionnel"
       />
     </RequirePermission>

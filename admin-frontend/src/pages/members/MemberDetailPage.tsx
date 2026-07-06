@@ -9,6 +9,7 @@ import { StatusBadge, BoolBadge, AccountTypeBadge } from "../../components/Statu
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { PermissionGate } from "../../components/PermissionGate";
+import { PermissionGroups } from "../../components/PermissionGroups";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MemberFormModal } from "./MemberFormModal";
@@ -187,7 +188,7 @@ function MemberDetailPageContent() {
                     if (file) uploadPhotoMutation.mutate(file);
                   }}
                 />
-                <p className="help-text">JPEG/PNG/WebP uniquement (SVG refusé pour sécurité).</p>
+                <p className="help-text">JPEG/PNG/WebP uniquement.</p>
                 {uploadPhotoMutation.isError ? <ErrorBanner error={uploadPhotoMutation.error} /> : null}
               </div>
               {!isFunctional ? (
@@ -271,16 +272,7 @@ function MemberDetailPageContent() {
           <h2>Permissions effectives</h2>
         </div>
         <div className="card-body">
-          <div className="chip-list">
-            {member.permissions.map((p) => (
-              <span className="chip" key={p}>
-                {p}
-              </span>
-            ))}
-            {member.permissions.length === 0 ? (
-              <span className="text-muted">Aucune permission.</span>
-            ) : null}
-          </div>
+          <PermissionGroups permissions={member.permissions} />
         </div>
       </div>
 

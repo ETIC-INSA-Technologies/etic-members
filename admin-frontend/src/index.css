@@ -504,6 +504,33 @@ tbody tr:hover {
   gap: 6px;
 }
 
+.permission-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.permission-group {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) 1fr;
+  align-items: start;
+  gap: 12px;
+}
+
+.permission-group-name {
+  font-weight: 600;
+  font-size: 13px;
+  padding-top: 4px;
+  word-break: break-word;
+}
+
+@media (max-width: 520px) {
+  .permission-group {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
