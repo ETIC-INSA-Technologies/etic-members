@@ -6,7 +6,7 @@ export function MembersListPage() {
     <RequirePermission anyOf={["members.read"]}>
       <MemberListView
         accountType="person"
-        title="Membres"
+        title="Comptes membres"
         subtitle="Rechercher, filtrer et administrer les membres de l'association."
         createLabel="+ Ajouter un membre"
       />

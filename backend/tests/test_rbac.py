@@ -61,7 +61,7 @@ def test_require_permission_denies_and_audits(make_member, grant_permission):
 
     from app.auth.deps import require_permission
     from app.core.errors import register_exception_handlers
-    from app.models import AuditLog, Member
+    from app.models import Log, Member
 
     app = FastAPI()
     register_exception_handlers(app)
@@ -78,7 +78,7 @@ def test_require_permission_denies_and_audits(make_member, grant_permission):
 
     session = SessionLocal()
     try:
-        denials = session.query(AuditLog).filter_by(action="authz.denied").all()
+        denials = session.query(Log).filter_by(action="authz.denied").all()
         assert len(denials) == 1
         assert denials[0].new_value == {"required_permission": "members.delete"}
     finally:

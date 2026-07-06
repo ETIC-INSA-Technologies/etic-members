@@ -7,7 +7,7 @@ from app.models.associations import (
     GroupPermission,
     MemberGroup,
 )
-from app.models.audit_log import AuditLog
+from app.models.log import Log
 from app.models.base import Base
 from app.models.group import Group
 from app.models.mandate import Mandate
@@ -25,6 +25,6 @@ __all__ = [
     "ApplicationPermission",
     "Mandate",
     "Application",
-    "AuditLog",
+    "Log",
     "Pole",
 ]

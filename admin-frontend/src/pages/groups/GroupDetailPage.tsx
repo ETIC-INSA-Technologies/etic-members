@@ -100,7 +100,7 @@ function GroupDetailPageContent() {
             ← Groupes
           </Link>
           <h1>
-            {group.name} {group.is_system ? <span className="badge">système</span> : null}
+            {group.name} {group.is_system ? <span className="badge">critique</span> : null}
           </h1>
           <p className="mono">{group.code}</p>
         </div>
@@ -110,7 +110,7 @@ function GroupDetailPageContent() {
               type="button"
               className="btn"
               disabled={group.is_system}
-              title={group.is_system ? "Groupe système : modification bloquée" : undefined}
+              title={group.is_system ? "Groupe critique : modification bloquée" : undefined}
               onClick={() => setShowEdit(true)}
             >
               Modifier
@@ -121,7 +121,7 @@ function GroupDetailPageContent() {
               type="button"
               className="btn btn-danger"
               disabled={group.is_system}
-              title={group.is_system ? "Groupe système : suppression bloquée" : undefined}
+              title={group.is_system ? "Groupe critique : suppression bloquée" : undefined}
               onClick={() => setShowDelete(true)}
             >
               Supprimer

@@ -163,9 +163,9 @@ internal Docker service name — adjust per your Traefik/Nginx routing setup.
   permissions of the group (attach/detach).
 - `/permissions` — list, create, edit, delete (blocked for `is_system`).
 - `/applications` — list, create, edit, activate/revoke, delete.
-- `/association` — current president, current board, create mandate.
+- `/mandate` — current president, current board, create mandate.
 - `/poles` — list, add, remove.
-- `/audit-logs` — read-only table (actor, action, resource, timestamps,
+- `/logs` — read-only table (actor, action, resource, timestamps,
   expandable old/new value diff), filterable by action/resource type.
 
 Every write action is wrapped in a `PermissionGate`
@@ -197,7 +197,7 @@ used (search for "ASSUMED"/"assumed" in `src/api/*.ts` and `src/types/api.ts`):
 4. **Poles** (`src/types/api.ts` `Pole`): no exact shape published; modeled
    as `{ id, code, name }` with `POST { code, name }` and
    `DELETE /poles/{id}`, consistent with the groups/permissions list style.
-5. **`POST /association/mandates`** request body: the cahier's example
+5. **`POST /mandate/mandates`** request body: the cahier's example
    (§15.3) uses `{ member_id, type, title, pole, school_year }`, while the
    `GET` responses (current-board) use `role` for the human-readable label.
    The create form sends `type` + `title` as documented; consider aligning

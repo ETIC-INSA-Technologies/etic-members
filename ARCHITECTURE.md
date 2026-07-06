@@ -46,7 +46,7 @@ etic_members/
         pole.py
       schemas/               # Pydantic request/response models (each agent adds its own file)
         common.py            # Paginated[T], ErrorEnvelope, etc. (Agent A)
-        me.py member.py group.py permission.py application.py association.py audit.py pole.py
+        me.py member.py group.py permission.py application.py mandate.py logs.py pole.py
       auth/
         google.py            # Google OIDC ID-token verification (real + dev mock) (Agent A)
         deps.py              # get_current_member, require_permission, get_calling_application (Agent A)
@@ -60,7 +60,7 @@ etic_members/
         me.py authz.py health.py       # (Agent A)
         members.py files.py            # (Agent B)
         groups.py permissions.py applications.py   # (Agent C)
-        association.py audit.py poles.py           # (Agent D)
+        mandate.py logs.py poles.py                # (Agent D)
       tests/
         conftest.py          # test app + db fixtures (Agent A)
         test_auth.py test_rbac.py ...  # each agent adds tests for its surface
@@ -73,10 +73,10 @@ etic_members/
 
 | Agent | Owns (creates/edits) |
 |-------|----------------------|
-| **A — socle-auth** | Everything under `core/`, `models/`, `auth/`, `services/rbac.py`, `services/audit.py`, `schemas/common.py` + `schemas/me.py`, `api/v1/__init__.py`, `api/v1/{me,authz,health}.py`, `main.py`, `alembic/`, `seeds/`, `tests/conftest.py`, docker files, `.env.example`, `README.md`, `pyproject.toml`. Creates **empty router stubs** for members/files/groups/permissions/applications/association/audit/poles (see §4). |
+| **A — socle-auth** | Everything under `core/`, `models/`, `auth/`, `services/rbac.py`, `services/audit.py`, `schemas/common.py` + `schemas/me.py`, `api/v1/__init__.py`, `api/v1/{me,authz,health}.py`, `main.py`, `alembic/`, `seeds/`, `tests/conftest.py`, docker files, `.env.example`, `README.md`, `pyproject.toml`. Creates **empty router stubs** for members/files/groups/permissions/applications/mandate/logs/poles (see §4). |
 | **B — membres-fichiers** | `api/v1/members.py`, `api/v1/files.py`, `services/members.py`, `services/files.py`, `schemas/member.py`, `tests/test_members.py`, `tests/test_files.py`. |
 | **C — groupes-perms-apps** | `api/v1/groups.py`, `api/v1/permissions.py`, `api/v1/applications.py`, `services/groups.py`, `services/permissions.py`, `services/applications.py`, extends `auth/satellite.py`, `schemas/group.py`, `schemas/permission.py`, `schemas/application.py`, `tests/test_groups.py`, `tests/test_permissions.py`, `tests/test_applications.py`. |
-| **D — association-audit-poles** | `api/v1/association.py`, `api/v1/audit.py`, `api/v1/poles.py`, `services/mandates.py`, `services/poles.py`, `schemas/association.py`, `schemas/audit.py`, `schemas/pole.py`, `tests/test_association.py`, `tests/test_audit.py`. |
+| **D — mandate-logs-poles** | `api/v1/mandate.py`, `api/v1/logs.py`, `api/v1/poles.py`, `services/mandates.py`, `services/poles.py`, `schemas/mandate.py`, `schemas/logs.py`, `schemas/pole.py`, `tests/test_mandate.py`, `tests/test_logs.py`. |
 | **E — admin-frontend** | `admin-frontend/` (all). |
 
 **Rule:** never edit a file another agent owns. Feature agents *edit the router stubs* Agent A created — they do not recreate `main.py` or `api/v1/__init__.py`.
@@ -94,7 +94,7 @@ router = APIRouter(prefix="/members", tags=["members"])
 
 `app/api/v1/__init__.py` (Agent A) imports every `router` and includes them in a single `api_v1 = APIRouter(prefix="/api/v1")`. `main.py` mounts `api_v1`. Feature agents ONLY add path operations to their stub file. This guarantees no import/registration conflicts.
 
-Prefixes: `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/association`, `/poles`, `/audit-logs`, `/health` (health is unprefixed, mounted at root `/health`). All business endpoints live under `/api/v1`.
+Prefixes: `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/logs`, `/health` (health is unprefixed, mounted at root `/health`). All business endpoints live under `/api/v1`.
 
 ## 5. Cross-cutting APIs every feature agent uses (provided by Agent A)
 
@@ -117,7 +117,7 @@ Agent A must implement these with stable signatures **before** feature agents ru
 
 ## 7. Data model (cahier §8) — Agent A authoritative
 
-Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `mandates`, `applications`, `application_permissions`, `audit_logs`, `poles`. Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value`, `INET` for `ip_address`. Controlled `status` values: `active|alumni|disabled|pending`. `school_year` format `YYYY-YYYY`. `poles` is an admin-manageable controlled list seeded with: marketing, SI, commercial, trésorerie, présidence, performance. `is_system` groups/permissions are not deletable/modifiable via the standard API.
+Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `mandates`, `applications`, `application_permissions`, `logs`, `poles`. Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value`, `INET` for `ip_address`. Controlled `status` values: `active|alumni|disabled|pending`. `school_year` format `YYYY-YYYY`. `poles` is an admin-manageable controlled list seeded with: marketing, SI, commercial, trésorerie, présidence, performance. `is_system` groups/permissions are not deletable/modifiable via the standard API.
 
 ## 8. Standard error envelope (cahier §11.2)
 
@@ -146,11 +146,11 @@ HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permissio
 | `POST/PATCH/DELETE /permissions...`, `POST/DELETE /groups/{id}/permissions...` | `permissions.manage` |
 | `GET /applications` | `apps.read` |
 | `POST/PATCH/DELETE /applications...` | `apps.manage` |
-| `GET /association/current-president` | `president.read` |
-| `GET /association/current-board` | `board.read` |
-| `POST /association/mandates` | `board.manage` |
+| `GET /mandate/current-president` | `president.read` |
+| `GET /mandate/current-board` | `board.read` |
+| `POST /mandate/mandates` | `board.manage` |
 | `GET/POST/DELETE /poles...` | `settings.manage` (read: `settings.read`) |
-| `GET /audit-logs` | `audit.read` |
+| `GET /logs` | `logs.read` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 

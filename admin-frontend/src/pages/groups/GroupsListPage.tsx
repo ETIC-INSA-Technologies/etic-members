@@ -78,7 +78,7 @@ function GroupsListPageContent() {
                 {groupsQuery.data?.items.map((g) => (
                   <tr key={g.id}>
                     <td>
-                      {g.name} {g.is_system ? <span className="badge">système</span> : null}
+                      {g.name} {g.is_system ? <span className="badge">critique</span> : null}
                     </td>
                     <td className="mono">{g.code}</td>
                     <td className="text-muted">{g.description || "—"}</td>
@@ -93,7 +93,7 @@ function GroupsListPageContent() {
                           type="button"
                           className="btn btn-sm btn-danger"
                           disabled={g.is_system}
-                          title={g.is_system ? "Groupe système : suppression bloquée" : undefined}
+                          title={g.is_system ? "Groupe critique : suppression bloquée" : undefined}
                           onClick={() => setToDelete(g)}
                         >
                           Supprimer

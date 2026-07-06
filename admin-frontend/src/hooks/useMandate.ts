@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { associationApi } from "../api/association";
+import { mandateApi } from "../api/mandate";
 
 export function useCurrentPresident() {
   return useQuery({
     queryKey: ["current-president"],
-    queryFn: () => associationApi.currentPresident(),
+    queryFn: () => mandateApi.currentPresident(),
     retry: false,
   });
 }
 
 export function useCurrentBoard() {
-  return useQuery({ queryKey: ["current-board"], queryFn: () => associationApi.currentBoard() });
+  return useQuery({ queryKey: ["current-board"], queryFn: () => mandateApi.currentBoard() });
 }

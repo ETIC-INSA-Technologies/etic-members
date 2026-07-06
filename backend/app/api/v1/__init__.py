@@ -7,8 +7,8 @@ they must not edit this aggregator or ``main.py``.
 from fastapi import APIRouter
 
 from app.api.v1.applications import router as applications_router
-from app.api.v1.association import router as association_router
-from app.api.v1.audit import router as audit_router
+from app.api.v1.mandate import router as mandate_router
+from app.api.v1.logs import router as logs_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.authz import router as authz_router
 from app.api.v1.files import router as files_router
@@ -35,8 +35,8 @@ api_v1.include_router(permissions_router)
 api_v1.include_router(applications_router)
 
 # Agent D
-api_v1.include_router(association_router)
+api_v1.include_router(mandate_router)
 api_v1.include_router(poles_router)
-api_v1.include_router(audit_router)
+api_v1.include_router(logs_router)
 
 __all__ = ["api_v1"]

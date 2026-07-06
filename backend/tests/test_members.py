@@ -234,7 +234,7 @@ def test_convert_to_functional_rejected_when_mandate_exists(
     target = make_member(email="hasmandate@etic-insa.com")
     h = auth_headers(admin.google_sub, admin.email)
     mandate_resp = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
             "title": "Responsable commercial",
@@ -298,7 +298,7 @@ def test_create_member_missing_required_field_422(client, make_member, grant_per
 
 def test_create_member_is_audited(client, make_member, grant_permission):
     from app.core.db import SessionLocal
-    from app.models import AuditLog
+    from app.models import Log
 
     admin = _admin(make_member, grant_permission)
     resp = client.post(
@@ -311,7 +311,7 @@ def test_create_member_is_audited(client, make_member, grant_permission):
 
     session = SessionLocal()
     try:
-        entries = session.query(AuditLog).filter_by(action="member.created").all()
+        entries = session.query(Log).filter_by(action="member.created").all()
         assert any(str(e.resource_id) == member_id for e in entries)
     finally:
         session.close()

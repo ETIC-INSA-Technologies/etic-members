@@ -274,7 +274,7 @@ export interface ApplicationUpdateRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Association
+// Mandat
 // ---------------------------------------------------------------------------
 
 export interface CurrentPresidentResponse {
@@ -333,10 +333,10 @@ export interface PoleCreateRequest {
 }
 
 // ---------------------------------------------------------------------------
-// Audit logs
+// Logs
 // ---------------------------------------------------------------------------
 
-export interface AuditLog {
+export interface LogEntry {
   id: string;
   actor_member_id?: string | null;
   action: string;
@@ -349,7 +349,7 @@ export interface AuditLog {
   created_at: string;
 }
 
-export interface AuditLogsListParams {
+export interface LogsListParams {
   action?: string;
   resource_type?: string;
   actor_member_id?: string;
@@ -357,8 +357,8 @@ export interface AuditLogsListParams {
   offset?: number;
 }
 
-export interface PaginatedAuditLogs {
-  items: AuditLog[];
+export interface PaginatedLogs {
+  items: LogEntry[];
   limit: number;
   offset: number;
   total: number;

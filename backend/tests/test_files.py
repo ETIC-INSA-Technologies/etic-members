@@ -254,7 +254,7 @@ def test_download_membership_form_requires_authorization(client, make_member, gr
 
 def test_file_access_is_audited(client, make_member, grant_permission):
     from app.core.db import SessionLocal
-    from app.models import AuditLog
+    from app.models import Log
 
     admin = _admin(make_member, grant_permission)
     target = make_member()
@@ -270,8 +270,8 @@ def test_file_access_is_audited(client, make_member, grant_permission):
 
     session = SessionLocal()
     try:
-        updated = session.query(AuditLog).filter_by(action="member.photo.updated").all()
-        accessed = session.query(AuditLog).filter_by(action="member.photo.accessed").all()
+        updated = session.query(Log).filter_by(action="member.photo.updated").all()
+        accessed = session.query(Log).filter_by(action="member.photo.accessed").all()
         assert any(str(e.resource_id) == str(target.id) for e in updated)
         assert any(str(e.resource_id) == str(target.id) for e in accessed)
     finally:

@@ -248,7 +248,7 @@ function MemberDetailPageContent() {
                 <option value="">Ajouter un groupe…</option>
                 {assignableGroups.map((g) => (
                   <option key={g.id} value={g.code}>
-                    {g.name} {g.is_system ? "(système)" : ""}
+                    {g.name} {g.is_system ? "(critique)" : ""}
                   </option>
                 ))}
               </select>

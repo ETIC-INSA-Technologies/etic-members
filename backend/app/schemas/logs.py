@@ -1,4 +1,4 @@
-"""Schemas for the audit-log read endpoint (cahier §8.10, §18.2, §22.7)."""
+"""Schemas for the logs read endpoint (cahier §8.10, §18.2, §22.7)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 
-class AuditLogOut(BaseModel):
+class LogOut(BaseModel):
     id: uuid.UUID
     actor_member_id: uuid.UUID | None = None
     application_id: uuid.UUID | None = None

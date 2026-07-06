@@ -1,4 +1,4 @@
-"""Schemas for the association endpoints — mandates, current president/board (cahier §15)."""
+"""Schemas for the mandate endpoints — mandates, current president/board (cahier §15)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class MandateCreate(BaseModel):
-    """Request body for ``POST /association/mandates`` (cahier §15.3).
+    """Request body for ``POST /mandate/mandates`` (cahier §15.3).
 
     The cahier's request body carries both ``type`` (stable category, e.g. ``"president"``)
     and ``title`` (human-readable label, e.g. ``"Président"``). The ``mandates`` table only

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCurrentBoard, useCurrentPresident } from "../../hooks/useAssociation";
-import { associationApi } from "../../api/association";
+import { useCurrentBoard, useCurrentPresident } from "../../hooks/useMandate";
+import { mandateApi } from "../../api/mandate";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -11,22 +11,22 @@ import { MandateFormModal } from "./MandateFormModal";
 import { ApiError } from "../../api/client";
 import type { MandateCreateRequest } from "../../types/api";
 
-export function AssociationPage() {
+export function MandatePage() {
   return (
     <RequirePermission anyOf={["board.read", "president.read"]}>
-      <AssociationPageContent />
+      <MandatePageContent />
     </RequirePermission>
   );
 }
 
-function AssociationPageContent() {
+function MandatePageContent() {
   const presidentQuery = useCurrentPresident();
   const boardQuery = useCurrentBoard();
   const queryClient = useQueryClient();
   const [showMandateForm, setShowMandateForm] = useState(false);
 
   const createMandateMutation = useMutation({
-    mutationFn: (values: MandateCreateRequest) => associationApi.createMandate(values),
+    mutationFn: (values: MandateCreateRequest) => mandateApi.createMandate(values),
     onSuccess: () => {
       setShowMandateForm(false);
       queryClient.invalidateQueries({ queryKey: ["current-president"] });
@@ -42,7 +42,7 @@ function AssociationPageContent() {
     <div className="page">
       <div className="page-header">
         <div>
-          <h1>Association</h1>
+          <h1>Mandat</h1>
           <p>Président actuel, conseil d'administration et mandats.</p>
         </div>
         <PermissionGate permission="board.manage">

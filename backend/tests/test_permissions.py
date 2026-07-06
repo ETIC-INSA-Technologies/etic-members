@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.core.db import SessionLocal
-from app.models import AuditLog, Permission
+from app.models import Log, Permission
 from tests.conftest import auth_headers
 
 
@@ -105,7 +105,7 @@ def test_create_permission_is_audited(client, make_member, grant_permission):
     perm_id = resp.json()["id"]
     session = SessionLocal()
     try:
-        entries = session.query(AuditLog).filter_by(action="permission.created").all()
+        entries = session.query(Log).filter_by(action="permission.created").all()
         assert any(str(e.resource_id) == perm_id for e in entries)
     finally:
         session.close()

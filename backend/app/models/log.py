@@ -1,4 +1,4 @@
-"""``audit_logs`` table (cahier §8.10). Append-only: no update/delete via the API."""
+"""``logs`` table (cahier §8.10). Append-only: no update/delete via the API."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, INETType, JSONBType, uuid_pk
 
 
-class AuditLog(Base):
-    __tablename__ = "audit_logs"
+class Log(Base):
+    __tablename__ = "logs"
 
     id: Mapped[uuid.UUID] = uuid_pk()
     actor_member_id: Mapped[uuid.UUID | None] = mapped_column(

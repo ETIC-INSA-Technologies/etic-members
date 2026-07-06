@@ -1,4 +1,4 @@
-"""Association router — mandates, current president, current board (cahier §15)."""
+"""Mandate router — mandates, current president, current board (cahier §15)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth.deps import require_permission
 from app.core.db import get_db
 from app.models import Member
-from app.schemas.association import (
+from app.schemas.mandate import (
     BoardMemberItem,
     CurrentBoardResponse,
     CurrentPresidentMandate,
@@ -18,7 +18,7 @@ from app.schemas.association import (
 )
 from app.services import mandates as mandates_service
 
-router = APIRouter(prefix="/association", tags=["association"])
+router = APIRouter(prefix="/mandate", tags=["mandate"])
 
 
 @router.get("/current-president", response_model=CurrentPresidentResponse)

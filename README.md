@@ -141,8 +141,8 @@ The stack brings up:
 | `GET /api/v1/me`, `/me/groups`, `/me/permissions` | authenticated active member |
 | `POST /api/v1/authz/check` | authenticated |
 
-Feature routers (`/members`, `/groups`, `/permissions`, `/applications`, `/association`,
-`/poles`, `/audit-logs`) are provided as stubs and implemented by the feature teams.
+Feature routers (`/members`, `/groups`, `/permissions`, `/applications`, `/mandate`,
+`/poles`, `/logs`) are provided as stubs and implemented by the feature teams.
 
 ## Cross-cutting contract for feature code
 

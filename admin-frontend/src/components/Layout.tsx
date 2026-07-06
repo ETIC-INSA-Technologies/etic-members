@@ -9,14 +9,14 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: "/members", label: "Membres", anyOf: ["members.read"] },
+  { to: "/members", label: "Comptes membres", anyOf: ["members.read"] },
   { to: "/functional-accounts", label: "Comptes fonctionnels", anyOf: ["members.read"] },
   { to: "/groups", label: "Groupes", anyOf: ["groups.read"] },
   { to: "/permissions", label: "Permissions", anyOf: ["permissions.read"] },
   { to: "/applications", label: "Applications", anyOf: ["apps.read"] },
-  { to: "/association", label: "Association", anyOf: ["board.read", "president.read"] },
+  { to: "/mandate", label: "Mandat", anyOf: ["board.read", "president.read"] },
   { to: "/poles", label: "Pôles", anyOf: ["settings.read", "settings.manage"] },
-  { to: "/audit-logs", label: "Journal d'audit", anyOf: ["audit.read"] },
+  { to: "/logs", label: "Logs", anyOf: ["logs.read"] },
 ];
 
 export function Layout() {

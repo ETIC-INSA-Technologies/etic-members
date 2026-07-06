@@ -8,7 +8,7 @@ Key design notes (see ARCHITECTURE.md contract deviations for Agent D):
   the association's *president* mandate for its school year when its ``role`` text, once
   lower-cased and stripped of accents, equals ``"president"`` or ``"presidente"`` (i.e. the
   caller passed ``title`` or ``type`` as some case/accent variant of "Président"/"Présidente").
-  This lets ``GET /association/current-president`` reconstruct the president purely from
+  This lets ``GET /mandate/current-president`` reconstruct the president purely from
   stored data without needing a schema change.
 * The "current" school year is the most recent ``school_year`` present in the ``mandates``
   table (string comparison works because the format is always ``YYYY-YYYY``). If no mandate

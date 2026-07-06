@@ -7,14 +7,14 @@ from tests.conftest import auth_headers
 
 def test_audit_logs_requires_permission(client, make_member):
     m = make_member()
-    resp = client.get("/api/v1/audit-logs", headers=auth_headers(m.google_sub, m.email))
+    resp = client.get("/api/v1/logs", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "forbidden"
 
 
 def test_mutation_is_journaled_and_visible(client, make_member, grant_permission):
     grant_permission("membre", "settings.manage")
-    grant_permission("membre", "audit.read")
+    grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -23,7 +23,7 @@ def test_mutation_is_journaled_and_visible(client, make_member, grant_permission
     )
     assert create_resp.status_code == 201
 
-    resp = client.get("/api/v1/audit-logs", headers=h, params={"action": "pole.created"})
+    resp = client.get("/api/v1/logs", headers=h, params={"action": "pole.created"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["total"] >= 1
@@ -33,13 +33,13 @@ def test_mutation_is_journaled_and_visible(client, make_member, grant_permission
 
 def test_audit_logs_filter_by_resource_type(client, make_member, grant_permission):
     grant_permission("membre", "settings.manage")
-    grant_permission("membre", "audit.read")
+    grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
     client.post("/api/v1/poles", json={"code": "filter_pole", "name": "Filter Pole"}, headers=h)
 
-    resp = client.get("/api/v1/audit-logs", headers=h, params={"resource_type": "pole"})
+    resp = client.get("/api/v1/logs", headers=h, params={"resource_type": "pole"})
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert len(items) >= 1
@@ -48,13 +48,13 @@ def test_audit_logs_filter_by_resource_type(client, make_member, grant_permissio
 
 def test_audit_logs_filter_by_actor(client, make_member, grant_permission):
     grant_permission("membre", "settings.manage")
-    grant_permission("membre", "audit.read")
+    grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
     client.post("/api/v1/poles", json={"code": "actor_pole", "name": "Actor Pole"}, headers=h)
 
-    resp = client.get("/api/v1/audit-logs", headers=h, params={"actor_member_id": str(m.id)})
+    resp = client.get("/api/v1/logs", headers=h, params={"actor_member_id": str(m.id)})
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert len(items) >= 1
@@ -63,7 +63,7 @@ def test_audit_logs_filter_by_actor(client, make_member, grant_permission):
 
 def test_audit_logs_pagination(client, make_member, grant_permission):
     grant_permission("membre", "settings.manage")
-    grant_permission("membre", "audit.read")
+    grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -72,7 +72,7 @@ def test_audit_logs_pagination(client, make_member, grant_permission):
             "/api/v1/poles", json={"code": f"page_pole_{i}", "name": f"Page Pole {i}"}, headers=h
         )
 
-    resp = client.get("/api/v1/audit-logs", headers=h, params={"limit": 2, "offset": 0})
+    resp = client.get("/api/v1/logs", headers=h, params={"limit": 2, "offset": 0})
     assert resp.status_code == 200
     body = resp.json()
     assert len(body["items"]) == 2
@@ -81,16 +81,16 @@ def test_audit_logs_pagination(client, make_member, grant_permission):
 
 
 def test_audit_logs_no_secrets_leaked(client, make_member, grant_permission):
-    """AuditLog values are redacted at write time (services/audit.py); sanity check the
+    """Log values are redacted at write time (services/audit.py); sanity check the
     read endpoint doesn't reintroduce any raw secret-shaped keys."""
     grant_permission("membre", "settings.manage")
-    grant_permission("membre", "audit.read")
+    grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
     client.post("/api/v1/poles", json={"code": "secret_pole", "name": "Secret Pole"}, headers=h)
 
-    resp = client.get("/api/v1/audit-logs", headers=h)
+    resp = client.get("/api/v1/logs", headers=h)
     assert resp.status_code == 200
     for item in resp.json()["items"]:
         for blob in (item.get("old_value"), item.get("new_value")):
@@ -101,8 +101,8 @@ def test_audit_logs_no_secrets_leaked(client, make_member, grant_permission):
 
 
 def test_audit_logs_has_no_mutation_routes(client, make_member, grant_permission):
-    grant_permission("membre", "audit.read")
+    grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
-    resp = client.post("/api/v1/audit-logs", json={}, headers=h)
+    resp = client.post("/api/v1/logs", json={}, headers=h)
     assert resp.status_code == 405

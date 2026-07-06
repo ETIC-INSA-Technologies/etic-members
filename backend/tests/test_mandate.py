@@ -1,4 +1,4 @@
-"""Association endpoint tests (cahier §15, §22.6)."""
+"""Mandate endpoint tests (cahier §15, §22.6)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def _create_mandate_row(member_id, role: str, pole: str, school_year: str) -> No
 
 
 # --------------------------------------------------------------------------- #
-# GET /association/current-president                                        #
+# GET /mandate/current-president                                        #
 # --------------------------------------------------------------------------- #
 
 
@@ -36,7 +36,7 @@ def test_current_president_none_returns_clear_error(client, make_member, grant_p
     grant_permission("membre", "president.read")
     m = make_member(groups=["membre"])
     resp = client.get(
-        "/api/v1/association/current-president", headers=auth_headers(m.google_sub, m.email)
+        "/api/v1/mandate/current-president", headers=auth_headers(m.google_sub, m.email)
     )
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "not_found"
@@ -51,7 +51,7 @@ def test_current_president_single(client, make_member, grant_permission):
     _create_mandate_row(president.id, "Président", "presidence", "2026-2027")
 
     resp = client.get(
-        "/api/v1/association/current-president",
+        "/api/v1/mandate/current-president",
         headers=auth_headers(caller.google_sub, caller.email),
     )
     assert resp.status_code == 200
@@ -67,14 +67,14 @@ def test_current_president_single(client, make_member, grant_permission):
 def test_current_president_requires_permission(client, make_member):
     m = make_member()
     resp = client.get(
-        "/api/v1/association/current-president", headers=auth_headers(m.google_sub, m.email)
+        "/api/v1/mandate/current-president", headers=auth_headers(m.google_sub, m.email)
     )
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "forbidden"
 
 
 # --------------------------------------------------------------------------- #
-# GET /association/current-board                                             #
+# GET /mandate/current-board                                             #
 # --------------------------------------------------------------------------- #
 
 
@@ -82,7 +82,7 @@ def test_current_board_empty_when_no_mandates(client, make_member, grant_permiss
     grant_permission("membre", "board.read")
     m = make_member(groups=["membre"])
     resp = client.get(
-        "/api/v1/association/current-board", headers=auth_headers(m.google_sub, m.email)
+        "/api/v1/mandate/current-board", headers=auth_headers(m.google_sub, m.email)
     )
     assert resp.status_code == 200
     assert resp.json() == {"items": []}
@@ -100,7 +100,7 @@ def test_current_board_lists_current_school_year_only(client, make_member, grant
     _create_mandate_row(old_member.id, "Ancien trésorier", "commercial", "2024-2025")
 
     resp = client.get(
-        "/api/v1/association/current-board", headers=auth_headers(caller.google_sub, caller.email)
+        "/api/v1/mandate/current-board", headers=auth_headers(caller.google_sub, caller.email)
     )
     assert resp.status_code == 200
     items = resp.json()["items"]
@@ -110,7 +110,7 @@ def test_current_board_lists_current_school_year_only(client, make_member, grant
 
 
 # --------------------------------------------------------------------------- #
-# POST /association/mandates                                                 #
+# POST /mandate/mandates                                                 #
 # --------------------------------------------------------------------------- #
 
 
@@ -121,7 +121,7 @@ def test_create_mandate_success_and_audit(client, make_member, grant_permission)
     target = make_member(email="target@etic-insa.com")
 
     resp = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
             "title": "Responsable commercial",
@@ -136,11 +136,11 @@ def test_create_mandate_success_and_audit(client, make_member, grant_permission)
     assert body["pole"] == "commercial"
     assert body["school_year"] == "2026-2027"
 
-    from app.models import AuditLog
+    from app.models import Log
 
     session = SessionLocal()
     try:
-        entries = session.query(AuditLog).filter_by(action="mandate.created").all()
+        entries = session.query(Log).filter_by(action="mandate.created").all()
         assert len(entries) == 1
         assert entries[0].new_value["role"] == "Responsable commercial"
     finally:
@@ -154,7 +154,7 @@ def test_create_mandate_rejected_for_functional_account(client, make_member, gra
     target = make_member(email="dsi@etic-insa.com", account_type="functional")
 
     resp = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
             "title": "Responsable commercial",
@@ -173,7 +173,7 @@ def test_create_mandate_invalid_school_year_format(client, make_member, grant_pe
     target = make_member(email="target2@etic-insa.com")
 
     resp = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
             "title": "Responsable commercial",
@@ -192,7 +192,7 @@ def test_create_mandate_inconsistent_school_year(client, make_member, grant_perm
     target = make_member(email="target3@etic-insa.com")
 
     resp = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
             "title": "Responsable commercial",
@@ -217,10 +217,10 @@ def test_create_mandate_rejects_exact_duplicate(client, make_member, grant_permi
         "school_year": "2026-2027",
     }
     h = auth_headers(actor.google_sub, actor.email)
-    first = client.post("/api/v1/association/mandates", json=payload, headers=h)
+    first = client.post("/api/v1/mandate/mandates", json=payload, headers=h)
     assert first.status_code == 201
 
-    second = client.post("/api/v1/association/mandates", json=payload, headers=h)
+    second = client.post("/api/v1/mandate/mandates", json=payload, headers=h)
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "conflict"
 
@@ -234,7 +234,7 @@ def test_create_mandate_enforces_single_current_president(client, make_member, g
     h = auth_headers(actor.google_sub, actor.email)
 
     first = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(p1.id),
             "title": "Président",
@@ -246,7 +246,7 @@ def test_create_mandate_enforces_single_current_president(client, make_member, g
     assert first.status_code == 201
 
     second = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(p2.id),
             "title": "Président",
@@ -265,7 +265,7 @@ def test_create_mandate_unknown_pole_rejected(client, make_member, grant_permiss
     target = make_member(email="target5@etic-insa.com")
 
     resp = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
             "title": "Responsable inconnu",
@@ -280,7 +280,7 @@ def test_create_mandate_unknown_pole_rejected(client, make_member, grant_permiss
 def test_create_mandate_requires_board_manage(client, make_member):
     m = make_member()
     resp = client.post(
-        "/api/v1/association/mandates",
+        "/api/v1/mandate/mandates",
         json={
             "member_id": str(m.id),
             "title": "Test",

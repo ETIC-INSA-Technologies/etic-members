@@ -12,9 +12,9 @@ import { GroupsListPage } from "./pages/groups/GroupsListPage";
 import { GroupDetailPage } from "./pages/groups/GroupDetailPage";
 import { PermissionsListPage } from "./pages/permissions/PermissionsListPage";
 import { ApplicationsListPage } from "./pages/applications/ApplicationsListPage";
-import { AssociationPage } from "./pages/association/AssociationPage";
+import { MandatePage } from "./pages/mandate/MandatePage";
 import { PolesPage } from "./pages/poles/PolesPage";
-import { AuditLogPage } from "./pages/audit/AuditLogPage";
+import { LogsPage } from "./pages/logs/LogsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
 const queryClient = new QueryClient({
@@ -45,9 +45,9 @@ function App() {
                 <Route path="/groups/:id" element={<GroupDetailPage />} />
                 <Route path="/permissions" element={<PermissionsListPage />} />
                 <Route path="/applications" element={<ApplicationsListPage />} />
-                <Route path="/association" element={<AssociationPage />} />
+                <Route path="/mandate" element={<MandatePage />} />
                 <Route path="/poles" element={<PolesPage />} />
-                <Route path="/audit-logs" element={<AuditLogPage />} />
+                <Route path="/logs" element={<LogsPage />} />
               </Route>
             </Route>
 

@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog
+from app.models import Log
 
 # Keys whose values must be masked inside old_value / new_value payloads.
 _SENSITIVE_KEYS = {
@@ -58,7 +58,7 @@ def record(
     new_value: dict[str, Any] | None = None,
     request: Request | None = None,
     application_id: uuid.UUID | None = None,
-) -> AuditLog:
+) -> Log:
     """Insert an audit entry. Flushes (does not commit) so it joins the caller's
     transaction; the request-scoped ``get_db`` commits at the end.
 
@@ -66,7 +66,7 @@ def record(
     """
     user_agent = request.headers.get("user-agent") if request is not None else None
 
-    entry = AuditLog(
+    entry = Log(
         actor_member_id=actor_member_id,
         application_id=application_id,
         action=action,

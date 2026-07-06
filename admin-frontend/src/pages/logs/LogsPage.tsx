@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { useAuditLogs } from "../../hooks/useAuditLogs";
+import { useLogs } from "../../hooks/useLogs";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
@@ -7,21 +7,21 @@ import { RequirePermission } from "../../components/RequirePermission";
 
 const LIMIT = 50;
 
-export function AuditLogPage() {
+export function LogsPage() {
   return (
-    <RequirePermission anyOf={["audit.read"]}>
-      <AuditLogPageContent />
+    <RequirePermission anyOf={["logs.read"]}>
+      <LogsPageContent />
     </RequirePermission>
   );
 }
 
-function AuditLogPageContent() {
+function LogsPageContent() {
   const [action, setAction] = useState("");
   const [resourceType, setResourceType] = useState("");
   const [offset, setOffset] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const logsQuery = useAuditLogs({
+  const logsQuery = useLogs({
     action: action || undefined,
     resource_type: resourceType || undefined,
     limit: LIMIT,
@@ -32,7 +32,7 @@ function AuditLogPageContent() {
     <div className="page">
       <div className="page-header">
         <div>
-          <h1>Journal d'audit</h1>
+          <h1>Logs</h1>
           <p>Actions sensibles journalisées (lecture seule).</p>
         </div>
       </div>

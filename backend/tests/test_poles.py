@@ -43,11 +43,11 @@ def test_create_pole_success_and_audit(client, make_member, grant_permission):
     assert body["code"] == "juridique"
     assert body["is_system"] is False
 
-    from app.models import AuditLog
+    from app.models import Log
 
     session = SessionLocal()
     try:
-        entries = session.query(AuditLog).filter_by(action="pole.created").all()
+        entries = session.query(Log).filter_by(action="pole.created").all()
         assert len(entries) == 1
         assert entries[0].new_value["code"] == "juridique"
     finally:

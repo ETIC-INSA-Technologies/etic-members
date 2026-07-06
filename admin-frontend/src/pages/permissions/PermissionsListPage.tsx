@@ -89,7 +89,7 @@ function PermissionsListPageContent() {
                 {permissionsQuery.data?.items.map((p) => (
                   <tr key={p.id}>
                     <td className="mono">
-                      {p.code} {p.is_system ? <span className="badge">système</span> : null}
+                      {p.code} {p.is_system ? <span className="badge">critique</span> : null}
                     </td>
                     <td>{p.name}</td>
                     <td className="text-muted">{p.description || "—"}</td>
@@ -99,7 +99,7 @@ function PermissionsListPageContent() {
                           type="button"
                           className="btn btn-sm"
                           disabled={p.is_system}
-                          title={p.is_system ? "Permission système : modification bloquée" : undefined}
+                          title={p.is_system ? "Permission critique : modification bloquée" : undefined}
                           onClick={() => setEditing(p)}
                         >
                           Modifier
@@ -112,7 +112,7 @@ function PermissionsListPageContent() {
                           type="button"
                           className="btn btn-sm btn-danger"
                           disabled={p.is_system}
-                          title={p.is_system ? "Permission système : suppression bloquée" : undefined}
+                          title={p.is_system ? "Permission critique : suppression bloquée" : undefined}
                           onClick={() => setToDelete(p)}
                         >
                           Supprimer
