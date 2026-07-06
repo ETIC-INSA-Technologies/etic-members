@@ -16,6 +16,13 @@ import { MemberFormModal } from "./MemberFormModal";
 import { MandateTimeline } from "./MandateTimeline";
 import { memberDisplayName } from "../../utils/memberName";
 
+function formatBirthDate(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
+}
+
 export function MemberDetailPage() {
   return (
     <RequirePermission anyOf={["members.read"]}>
@@ -165,12 +172,7 @@ function MemberDetailPageContent() {
               <div className="text-muted">{member.email}</div>
               {isFunctional ? (
                 <div style={{ marginTop: 4 }}>Rôle : {member.role || "—"}</div>
-              ) : (
-                <div style={{ marginTop: 4, display: "flex", gap: 16, flexWrap: "wrap" }}>
-                  <span>Téléphone : {member.phone || "—"}</span>
-                  <span>Date de naissance : {member.birth_date || "—"}</span>
-                </div>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -218,6 +220,38 @@ function MemberDetailPageContent() {
           </PermissionGate>
         </div>
       </div>
+
+      {!isFunctional ? (
+        <div className="card">
+          <div className="card-header">
+            <h2>Informations personnelles</h2>
+          </div>
+          <div className="card-body">
+            <div className="detail-grid">
+              <div className="detail-item">
+                <div className="label">Téléphone</div>
+                <div className="value">
+                  {member.phone ? (
+                    <a href={`tel:${member.phone}`}>{member.phone}</a>
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
+                </div>
+              </div>
+              <div className="detail-item">
+                <div className="label">Date de naissance</div>
+                <div className="value">
+                  {member.birth_date ? (
+                    formatBirthDate(member.birth_date)
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="card">
         <div className="card-header">

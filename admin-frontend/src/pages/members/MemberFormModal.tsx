@@ -38,6 +38,28 @@ function nullify(value: string): string | null {
   return trimmed === "" ? null : trimmed;
 }
 
+/** Capitalize each word, keeping compound separators (hyphens, spaces) intact. */
+function capitalizeName(value: string): string {
+  return value
+    .split(/([\s-]+)/)
+    .map((part) => (/^[\s-]+$/.test(part) || part === "" ? part : part[0].toUpperCase() + part.slice(1)))
+    .join("");
+}
+
+/**
+ * Derive first/last name from an étic address (prenom.nom@etic-insa.com), just applying
+ * the missing capitalization. Returns null when the local part doesn't fit that shape.
+ */
+function namesFromEmail(email: string): { firstName: string; lastName: string } | null {
+  const local = email.trim().toLowerCase().split("@")[0];
+  const [first, ...rest] = local.split(".");
+  if (!first || rest.length === 0) return null;
+  return {
+    firstName: capitalizeName(first),
+    lastName: capitalizeName(rest.join(" ")),
+  };
+}
+
 export function MemberFormModal({
   mode,
   initial,
@@ -50,6 +72,9 @@ export function MemberFormModal({
   const [email, setEmail] = useState(initial?.email ?? "");
   const [firstName, setFirstName] = useState(initial?.first_name ?? "");
   const [lastName, setLastName] = useState(initial?.last_name ?? "");
+  // Track hand edits so the e-mail auto-fill never overwrites a name typed by the user.
+  const [firstNameTouched, setFirstNameTouched] = useState(false);
+  const [lastNameTouched, setLastNameTouched] = useState(false);
   const [phone, setPhone] = useState(initial?.phone ?? "");
   const [birthDate, setBirthDate] = useState(initial?.birth_date ?? "");
   const [role, setRole] = useState(initial?.role ?? "");
@@ -59,6 +84,15 @@ export function MemberFormModal({
   );
 
   const isFunctional = accountType === "functional";
+
+  /** Fill first/last name from the e-mail, but only fields the user hasn't touched. */
+  function handleEmailChange(value: string) {
+    setEmail(value);
+    const parsed = namesFromEmail(value);
+    if (!parsed) return;
+    if (!firstNameTouched) setFirstName(parsed.firstName);
+    if (!lastNameTouched) setLastName(parsed.lastName);
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -106,7 +140,7 @@ export function MemberFormModal({
             id="email"
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => handleEmailChange(e.target.value)}
             required
           />
         </div>
@@ -161,7 +195,10 @@ export function MemberFormModal({
                 <input
                   id="first_name"
                   value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
+                  onChange={(e) => {
+                    setFirstNameTouched(true);
+                    setFirstName(e.target.value);
+                  }}
                 />
               </div>
               <div className="field">
@@ -169,7 +206,10 @@ export function MemberFormModal({
                 <input
                   id="last_name"
                   value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
+                  onChange={(e) => {
+                    setLastNameTouched(true);
+                    setLastName(e.target.value);
+                  }}
                 />
               </div>
             </div>
