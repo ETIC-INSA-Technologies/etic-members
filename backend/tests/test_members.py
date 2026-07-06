@@ -290,10 +290,66 @@ def test_create_member_missing_required_field_422(client, make_member, grant_per
     admin = _admin(make_member, grant_permission)
     resp = client.post(
         "/api/v1/members",
-        json={"email": "missing-sub@etic-insa.com"},
+        json={"first_name": "No", "last_name": "Email"},  # email is still required
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 422
+
+
+def test_create_member_by_email_only(client, make_member, grant_permission):
+    """Adding a person by email: no google_sub given -> placeholder + forced pending."""
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={"email": "invited@etic-insa.com", "first_name": "Ada", "status": "active"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["google_sub"] == "bootstrap:invited@etic-insa.com"
+    # status is forced to pending regardless of what the client asked for.
+    assert body["status"] == "pending"
+
+
+def test_email_only_member_relinked_on_first_login(client, make_member, grant_permission):
+    """The invited member's real Google sub is completed on first login (matching email)."""
+    admin = _admin(make_member, grant_permission)
+    client.post(
+        "/api/v1/members",
+        json={"email": "future@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    # First login of the invited person with their real Google sub + verified email.
+    resp = client.get(
+        "/api/v1/me",
+        headers=auth_headers("real-google-sub-123", "future@etic-insa.com"),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["google_sub"] == "real-google-sub-123"
+
+    # A second login with a different sub but the same email must NOT re-claim the member
+    # (the placeholder is gone), it is now an unknown account.
+    resp2 = client.get(
+        "/api/v1/me",
+        headers=auth_headers("another-sub", "future@etic-insa.com"),
+    )
+    assert resp2.status_code == 404
+
+
+def test_email_only_member_not_relinked_when_email_unverified(client, make_member, grant_permission):
+    """An unverified email is rejected at the token layer -> the member is never claimed."""
+    admin = _admin(make_member, grant_permission)
+    client.post(
+        "/api/v1/members",
+        json={"email": "careful@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    resp = client.get(
+        "/api/v1/me",
+        headers=auth_headers("attacker-sub", "careful@etic-insa.com", email_verified=False),
+    )
+    assert resp.status_code == 401
 
 
 def test_create_member_is_audited(client, make_member, grant_permission):

@@ -142,7 +142,7 @@ The stack brings up:
 | `POST /api/v1/authz/check` | authenticated |
 
 Feature routers (`/members`, `/groups`, `/permissions`, `/applications`, `/mandate`,
-`/poles`, `/logs`) are provided as stubs and implemented by the feature teams.
+`/poles`, `/audit-logs`) are provided as stubs and implemented by the feature teams.
 
 ## Cross-cutting contract for feature code
 

@@ -94,7 +94,7 @@ router = APIRouter(prefix="/members", tags=["members"])
 
 `app/api/v1/__init__.py` (Agent A) imports every `router` and includes them in a single `api_v1 = APIRouter(prefix="/api/v1")`. `main.py` mounts `api_v1`. Feature agents ONLY add path operations to their stub file. This guarantees no import/registration conflicts.
 
-Prefixes: `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/logs`, `/health` (health is unprefixed, mounted at root `/health`). All business endpoints live under `/api/v1`.
+Prefixes: `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/audit-logs`, `/health` (health is unprefixed, mounted at root `/health`). All business endpoints live under `/api/v1`. The logs feature keeps the network path `/audit-logs` (not `/logs`) so ad-blocker/privacy filters that block `/logs` don't break it; the admin-UI route and label are still "Logs".
 
 ## 5. Cross-cutting APIs every feature agent uses (provided by Agent A)
 
@@ -150,7 +150,7 @@ HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permissio
 | `GET /mandate/current-board` | `board.read` |
 | `POST /mandate/mandates` | `board.manage` |
 | `GET/POST/DELETE /poles...` | `settings.manage` (read: `settings.read`) |
-| `GET /logs` | `logs.read` |
+| `GET /audit-logs` | `logs.read` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 

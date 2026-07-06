@@ -19,7 +19,10 @@ from app.models import Log, Member
 from app.schemas.logs import LogOut
 from app.schemas.common import Paginated
 
-router = APIRouter(prefix="/logs", tags=["logs"])
+# NB: network path stays "/audit-logs" (not "/logs") to avoid ad-blocker / privacy
+# filters that block request paths containing "/logs". The UI page route and label
+# remain "Logs"; only this backend prefix and the frontend fetch path differ.
+router = APIRouter(prefix="/audit-logs", tags=["logs"])
 
 
 @router.get("", response_model=Paginated[LogOut])

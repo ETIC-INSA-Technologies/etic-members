@@ -163,7 +163,6 @@ function MemberDetailPageContent() {
                 <BoolBadge value={member.email_verified} trueLabel="E-mail vérifié" falseLabel="E-mail non vérifié" />
               </div>
               <div className="text-muted">{member.email}</div>
-              <div className="mono text-muted">google_sub: {member.google_sub}</div>
               {isFunctional ? (
                 <div style={{ marginTop: 4 }}>Rôle : {member.role || "—"}</div>
               ) : (
@@ -286,6 +285,13 @@ function MemberDetailPageContent() {
           </div>
         </div>
       ) : null}
+
+      <div
+        className="mono text-muted"
+        style={{ marginTop: 24, textAlign: "center", fontSize: "0.7rem", opacity: 0.6 }}
+      >
+        google_sub : {member.google_sub}
+      </div>
 
       {showEdit ? (
         <MemberFormModal
