@@ -37,6 +37,8 @@ export interface MeResponse {
   status: MemberStatus;
   groups: string[];
   permissions: string[];
+  // True when the member holds the wildcard permission "*" (super administrateur).
+  is_superadmin: boolean;
 }
 
 export interface MeGroupsResponse {
@@ -65,11 +67,15 @@ export interface AuthzCheckResponse {
 export interface Member {
   id: string;
   email: string;
+  email_verified: boolean;
   first_name: string | null;
   last_name: string | null;
+  phone: string | null; // person accounts only
+  birth_date: string | null; // person accounts only, ISO date (YYYY-MM-DD)
   role: string | null; // functional accounts only
   status: MemberStatus;
   account_type: AccountType;
+  is_superadmin: boolean; // holds the wildcard permission "*"
 }
 
 export interface Mandate {
@@ -94,6 +100,7 @@ export interface MemberDetail {
   groups: string[];
   mandates: Mandate[];
   permissions: string[];
+  is_superadmin: boolean; // holds the wildcard permission "*"
   // assumed present per members table (§8.2), not shown in the example payload
   profile_picture_url?: string | null;
   membership_form_url?: string | null;
@@ -192,6 +199,8 @@ export interface GroupCreateRequest {
 export interface GroupUpdateRequest {
   name?: string;
   description?: string;
+  // Add/remove the "critique" tag. Only a super administrateur may change it (server-enforced).
+  is_system?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +231,8 @@ export interface PermissionCreateRequest {
 export interface PermissionUpdateRequest {
   name?: string;
   description?: string;
+  // Add/remove the "critique" tag. Only a super administrateur may change it (server-enforced).
+  is_system?: boolean;
 }
 
 export interface GroupPermissionAssignRequest {

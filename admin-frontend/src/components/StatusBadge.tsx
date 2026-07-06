@@ -43,3 +43,12 @@ export function BoolBadge({ value, trueLabel, falseLabel }: { value: boolean; tr
     </span>
   );
 }
+
+/** Tag shown next to a member's name when they are a super administrateur (holds `*`). */
+export function SuperadminBadge() {
+  return (
+    <span className="badge badge-superadmin" title="Super administrateur — accès total">
+      Superadmin
+    </span>
+  );
+}

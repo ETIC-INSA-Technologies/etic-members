@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import BOOTSTRAP_SUB_PREFIX
 from app.core.config import settings
+from app.core.constants import SUPERADMIN_GROUP_CODE, WILDCARD_PERMISSION
 from app.core.db import SessionLocal
 from app.core.logging import get_logger
 from app.models import (
@@ -30,8 +31,14 @@ from app.models import (
 
 logger = get_logger("seeds.rbac")
 
-# --- Groups (cahier §8.3). All six core groups are system/critical. ----------
+# --- Groups (cahier §8.3). All core groups are system/critical. --------------
 GROUPS: list[dict] = [
+    {
+        "code": SUPERADMIN_GROUP_CODE,
+        "name": "Super administrateur",
+        "description": "Accès total à la plateforme (permission générique '*').",
+        "is_system": True,
+    },
     {
         "code": "membre",
         "name": "Membre",
@@ -73,6 +80,7 @@ GROUPS: list[dict] = [
 # --- Permissions (cahier §8.4 / §10.4). is_system marks critical platform perms. ---
 # (code, name, scope, is_system)
 PERMISSIONS: list[tuple[str, str, str, bool]] = [
+    (WILDCARD_PERMISSION, "Accès total (super administrateur)", "*", True),
     ("profile.read", "Lire son profil", "profile", False),
     ("profile.update", "Modifier son profil", "profile", False),
     ("members.read", "Lire les membres", "members", True),
@@ -99,6 +107,7 @@ PERMISSIONS: list[tuple[str, str, str, bool]] = [
 
 # --- Group -> permissions (cahier §10.2). ------------------------------------
 GROUP_PERMISSIONS: dict[str, list[str]] = {
+    SUPERADMIN_GROUP_CODE: [WILDCARD_PERMISSION],
     "membre": ["profile.read", "profile.update"],
     "conseil_administration": ["members.read", "board.read", "president.read"],
     "president": [
@@ -147,8 +156,15 @@ POLES: list[tuple[str, str]] = [
     ("performance", "Performance"),
 ]
 
-# Groups granted to the bootstrap admin.
-BOOTSTRAP_GROUPS = ["membre", "conseil_administration", "president", "administrateur_application"]
+# Groups granted to the bootstrap admin. Includes the superadministrateur group so the
+# first account has full access and can promote/demote other super administrators.
+BOOTSTRAP_GROUPS = [
+    SUPERADMIN_GROUP_CODE,
+    "membre",
+    "conseil_administration",
+    "president",
+    "administrateur_application",
+]
 
 
 def _upsert_groups(db: Session) -> dict[str, Group]:

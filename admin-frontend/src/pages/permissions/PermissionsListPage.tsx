@@ -8,6 +8,7 @@ import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { PermissionFormModal } from "./PermissionFormModal";
+import { useAuth } from "../../auth/AuthContext";
 import type { Permission } from "../../types/api";
 
 export function PermissionsListPage() {
@@ -21,6 +22,7 @@ export function PermissionsListPage() {
 function PermissionsListPageContent() {
   const permissionsQuery = usePermissions();
   const queryClient = useQueryClient();
+  const { isSuperadmin } = useAuth();
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Permission | null>(null);
   const [toDelete, setToDelete] = useState<Permission | null>(null);
@@ -52,6 +54,12 @@ function PermissionsListPageContent() {
     },
   });
 
+  // Only a super administrateur may add/remove the "critique" (is_system) tag.
+  const critiqueMutation = useMutation({
+    mutationFn: (p: Permission) => permissionsApi.update(p.id, { is_system: !p.is_system }),
+    onSuccess: () => invalidate(),
+  });
+
   return (
     <div className="page">
       <div className="page-header">
@@ -65,6 +73,8 @@ function PermissionsListPageContent() {
           </button>
         </PermissionGate>
       </div>
+
+      {critiqueMutation.isError ? <ErrorBanner error={critiqueMutation.error} /> : null}
 
       <div className="card">
         {permissionsQuery.isLoading ? (
@@ -81,6 +91,7 @@ function PermissionsListPageContent() {
                   <th>Code</th>
                   <th>Nom</th>
                   <th>Description</th>
+                  {isSuperadmin ? <th /> : null}
                   <th />
                   <th />
                 </tr>
@@ -93,6 +104,23 @@ function PermissionsListPageContent() {
                     </td>
                     <td>{p.name}</td>
                     <td className="text-muted">{p.description || "—"}</td>
+                    {isSuperadmin ? (
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={critiqueMutation.isPending}
+                          onClick={() => critiqueMutation.mutate(p)}
+                          title={
+                            p.is_system
+                              ? "Retirer le tag critique"
+                              : "Marquer cette permission comme critique"
+                          }
+                        >
+                          {p.is_system ? "Retirer critique" : "Marquer critique"}
+                        </button>
+                      </td>
+                    ) : null}
                     <td>
                       <PermissionGate permission="permissions.manage">
                         <button

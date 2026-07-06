@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { SuperadminBadge } from "./StatusBadge";
 
 interface NavItem {
   to: string;
@@ -46,7 +47,8 @@ export function Layout() {
         </nav>
         <div className="sidebar-footer">
           <div className="text-muted" style={{ fontSize: 12, padding: "0 10px 8px" }}>
-            {me?.first_name} {me?.last_name}
+            {me?.first_name} {me?.last_name}{" "}
+            {me?.is_superadmin ? <SuperadminBadge /> : null}
             <br />
             {me?.email}
           </div>

@@ -56,11 +56,16 @@ class MemberListItem(BaseModel):
 
     id: uuid.UUID
     email: str
+    email_verified: bool
     first_name: str | None = None
     last_name: str | None = None
+    phone: str | None = None
+    birth_date: date | None = None
     status: str
     account_type: str
     role: str | None = None
+    # True when the member holds the wildcard permission (super administrateur).
+    is_superadmin: bool = False
 
 
 class MandateBrief(BaseModel):
@@ -88,6 +93,8 @@ class MemberDetail(BaseModel):
     groups: list[str]
     mandates: list[MandateBrief]
     permissions: list[str]
+    # True when the member holds the wildcard permission (super administrateur).
+    is_superadmin: bool = False
 
 
 class MemberCreate(BaseModel):

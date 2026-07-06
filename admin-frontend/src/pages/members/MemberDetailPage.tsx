@@ -5,7 +5,7 @@ import { useMember } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
 import { membersApi } from "../../api/members";
 import { filesApi } from "../../api/files";
-import { StatusBadge, BoolBadge, AccountTypeBadge } from "../../components/StatusBadge";
+import { StatusBadge, BoolBadge, AccountTypeBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -129,7 +129,10 @@ function MemberDetailPageContent() {
           <Link to="/members" className="text-muted" style={{ fontSize: 12 }}>
             ← Membres
           </Link>
-          <h1>{memberDisplayName(member)}</h1>
+          <h1 style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+            {memberDisplayName(member)}
+            {member.is_superadmin ? <SuperadminBadge /> : null}
+          </h1>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <PermissionGate permission="members.update">

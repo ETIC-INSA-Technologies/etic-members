@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.auth.deps import require_permission
+from app.core.constants import WILDCARD_PERMISSION
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.models import Member
@@ -34,7 +35,8 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         MandateBrief(role=m.role, pole=m.pole, school_year=m.school_year)
         for m in sorted(member.mandates, key=lambda m: m.school_year)
     ]
-    permissions = sorted(rbac.effective_permissions(db, member.id))
+    effective = rbac.effective_permissions(db, member.id)
+    permissions = sorted(effective)
     return MemberDetail(
         id=member.id,
         google_sub=member.google_sub,
@@ -50,6 +52,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         groups=groups,
         mandates=mandates,
         permissions=permissions,
+        is_superadmin=WILDCARD_PERMISSION in effective,
     )
 
 
@@ -82,16 +85,21 @@ def list_members(
         limit=limit,
         offset=offset,
     )
+    superadmin_ids = rbac.superadmin_member_ids(db, (m.id for m in items))
     return {
         "items": [
             {
                 "id": m.id,
                 "email": m.email,
+                "email_verified": m.email_verified,
                 "first_name": m.first_name,
                 "last_name": m.last_name,
+                "phone": m.phone,
+                "birth_date": m.birth_date,
                 "role": m.role,
                 "status": m.status,
                 "account_type": m.account_type,
+                "is_superadmin": m.id in superadmin_ids,
             }
             for m in items
         ],

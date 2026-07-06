@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_member
+from app.core.constants import WILDCARD_PERMISSION
 from app.core.db import get_db
 from app.models import Member
 from app.schemas.me import (
@@ -24,7 +25,8 @@ def get_me(
     current: Member = Depends(get_current_member),
     db: Session = Depends(get_db),
 ) -> MeResponse:
-    permissions = sorted(rbac.effective_permissions(db, current.id))
+    effective = rbac.effective_permissions(db, current.id)
+    permissions = sorted(effective)
     groups = sorted(g.code for g in current.groups)
     return MeResponse(
         member_id=current.id,
@@ -35,6 +37,7 @@ def get_me(
         status=current.status,
         groups=groups,
         permissions=permissions,
+        is_superadmin=WILDCARD_PERMISSION in effective,
     )
 
 

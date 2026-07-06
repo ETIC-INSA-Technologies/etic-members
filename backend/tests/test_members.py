@@ -390,11 +390,15 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
     assert set(body["items"][0]) == {
         "id",
         "email",
+        "email_verified",
         "first_name",
         "last_name",
+        "phone",
+        "birth_date",
         "role",
         "status",
         "account_type",
+        "is_superadmin",
     }
 
 
@@ -471,6 +475,7 @@ def test_get_member_detail(client, make_member, grant_permission):
         "groups",
         "mandates",
         "permissions",
+        "is_superadmin",
     }
     assert body["account_type"] == "person"
 

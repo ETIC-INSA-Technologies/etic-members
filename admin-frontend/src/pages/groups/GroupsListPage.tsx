@@ -9,6 +9,7 @@ import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { GroupFormModal } from "./GroupFormModal";
+import { useAuth } from "../../auth/AuthContext";
 import type { Group } from "../../types/api";
 
 export function GroupsListPage() {
@@ -22,6 +23,7 @@ export function GroupsListPage() {
 function GroupsListPageContent() {
   const groupsQuery = useGroups();
   const queryClient = useQueryClient();
+  const { isSuperadmin } = useAuth();
   const [showCreate, setShowCreate] = useState(false);
   const [toDelete, setToDelete] = useState<Group | null>(null);
 
@@ -31,6 +33,12 @@ function GroupsListPageContent() {
       setShowCreate(false);
       queryClient.invalidateQueries({ queryKey: ["groups"] });
     },
+  });
+
+  // Only a super administrateur may add/remove the "critique" (is_system) tag.
+  const critiqueMutation = useMutation({
+    mutationFn: (g: Group) => groupsApi.update(g.id, { is_system: !g.is_system }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["groups"] }),
   });
 
   const deleteMutation = useMutation({
@@ -55,6 +63,8 @@ function GroupsListPageContent() {
         </PermissionGate>
       </div>
 
+      {critiqueMutation.isError ? <ErrorBanner error={critiqueMutation.error} /> : null}
+
       <div className="card">
         {groupsQuery.isLoading ? (
           <Loading />
@@ -70,6 +80,7 @@ function GroupsListPageContent() {
                   <th>Nom</th>
                   <th>Code</th>
                   <th>Description</th>
+                  {isSuperadmin ? <th /> : null}
                   <th />
                   <th />
                 </tr>
@@ -82,6 +93,23 @@ function GroupsListPageContent() {
                     </td>
                     <td className="mono">{g.code}</td>
                     <td className="text-muted">{g.description || "—"}</td>
+                    {isSuperadmin ? (
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={critiqueMutation.isPending}
+                          onClick={() => critiqueMutation.mutate(g)}
+                          title={
+                            g.is_system
+                              ? "Retirer le tag critique"
+                              : "Marquer ce groupe comme critique"
+                          }
+                        >
+                          {g.is_system ? "Retirer critique" : "Marquer critique"}
+                        </button>
+                      </td>
+                    ) : null}
                     <td>
                       <Link className="btn btn-sm" to={`/groups/${g.id}`}>
                         Ouvrir

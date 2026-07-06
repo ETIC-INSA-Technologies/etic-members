@@ -74,6 +74,7 @@ def test_me_shape(client, make_member, grant_permission):
     assert body["status"] == "active"
     assert body["groups"] == ["membre"]
     assert body["permissions"] == ["profile.read"]
+    assert body["is_superadmin"] is False
     # exact key set per cahier §11.3
     assert set(body) == {
         "member_id",
@@ -84,6 +85,7 @@ def test_me_shape(client, make_member, grant_permission):
         "status",
         "groups",
         "permissions",
+        "is_superadmin",
     }
 
 

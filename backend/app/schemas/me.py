@@ -18,6 +18,8 @@ class MeResponse(BaseModel):
     status: str
     groups: list[str]
     permissions: list[str]
+    # True when the member holds the wildcard permission (super administrateur).
+    is_superadmin: bool = False
 
 
 class GroupBrief(BaseModel):

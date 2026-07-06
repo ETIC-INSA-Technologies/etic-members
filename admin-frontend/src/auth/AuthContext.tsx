@@ -13,8 +13,11 @@ interface AuthContextValue {
   /** Store a bearer token (Google ID token or mock token) and load /me. */
   loginWithToken: (token: string) => Promise<void>;
   logout: () => void;
-  /** True when `me.permissions` includes the given code. Server remains authoritative. */
+  /** True when `me.permissions` includes the given code (or the wildcard `*`). Server
+   * remains authoritative. */
   hasPermission: (permission: string) => boolean;
+  /** True when the connected member is a super administrateur (holds `*`). */
+  isSuperadmin: boolean;
   refresh: () => Promise<void>;
 }
 
@@ -83,10 +86,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
   }, []);
 
+  // A super administrateur holds the wildcard "*", which grants every permission.
   const hasPermission = useCallback(
-    (permission: string) => me?.permissions.includes(permission) ?? false,
+    (permission: string) =>
+      me?.permissions.includes(permission) || me?.permissions.includes("*") || false,
     [me],
   );
+
+  const isSuperadmin = me?.is_superadmin ?? me?.permissions.includes("*") ?? false;
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -97,9 +104,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginWithToken,
       logout,
       hasPermission,
+      isSuperadmin,
       refresh: loadMe,
     }),
-    [me, isLoading, error, loginWithToken, logout, hasPermission, loadMe],
+    [me, isLoading, error, loginWithToken, logout, hasPermission, isSuperadmin, loadMe],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

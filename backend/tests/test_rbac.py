@@ -43,6 +43,32 @@ def test_has_permission(make_member, grant_permission):
         session.close()
 
 
+def test_superadmin_wildcard_grants_every_permission(make_member, grant_permission):
+    # The superadministrateur group carries the wildcard "*" permission.
+    grant_permission("superadministrateur", "*")
+    m = make_member(groups=["superadministrateur"])
+    session = SessionLocal()
+    try:
+        assert rbac.is_superadmin(session, m.id) is True
+        # Any permission check succeeds, even for codes never granted explicitly.
+        assert rbac.has_permission(session, m.id, "members.delete") is True
+        assert rbac.has_permission(session, m.id, "anything.at.all") is True
+        assert rbac.superadmin_member_ids(session, [m.id]) == {m.id}
+    finally:
+        session.close()
+
+
+def test_non_superadmin_not_flagged(make_member, grant_permission):
+    grant_permission("membre", "profile.read")
+    m = make_member(groups=["membre"])
+    session = SessionLocal()
+    try:
+        assert rbac.is_superadmin(session, m.id) is False
+        assert rbac.superadmin_member_ids(session, [m.id]) == set()
+    finally:
+        session.close()
+
+
 def test_authz_check_endpoint(client, make_member, grant_permission):
     grant_permission("membre", "members.read")
     m = make_member(groups=["membre"])
