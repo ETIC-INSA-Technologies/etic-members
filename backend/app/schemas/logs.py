@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class LogOut(BaseModel):
@@ -23,3 +23,9 @@ class LogOut(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("ip_address", mode="before")
+    @classmethod
+    def _ip_to_str(cls, v: Any) -> Any:
+        """Coerce Postgres INET values (IPv4Address/IPv6Address) to plain strings."""
+        return str(v) if v is not None else v
