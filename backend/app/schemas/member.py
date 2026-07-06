@@ -4,19 +4,35 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
+import phonenumbers
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.models.member import MEMBER_ACCOUNT_TYPES, MEMBER_STATUSES
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
+# Region assumed for numbers typed in national format (ex. "06 12 34 56 78" -> "+336…").
+# Numbers already in international form ("+…") are parsed regardless of this default.
+_DEFAULT_PHONE_REGION = "FR"
+
 
 def _validate_email(value: str) -> str:
     if not _EMAIL_RE.match(value):
         raise ValueError("Adresse e-mail invalide.")
     return value
+
+
+def _validate_phone(value: str) -> str:
+    """Parse, validate and normalise the phone number to E.164 (ex. ``+33612345678``)."""
+    try:
+        parsed = phonenumbers.parse(value, _DEFAULT_PHONE_REGION)
+    except phonenumbers.NumberParseException:
+        raise ValueError("Numéro de téléphone invalide.") from None
+    if not phonenumbers.is_valid_number(parsed):
+        raise ValueError("Numéro de téléphone invalide.")
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
 
 def _validate_status(value: str) -> str:
@@ -44,6 +60,7 @@ class MemberListItem(BaseModel):
     last_name: str | None = None
     status: str
     account_type: str
+    role: str | None = None
 
 
 class MandateBrief(BaseModel):
@@ -63,6 +80,9 @@ class MemberDetail(BaseModel):
     email_verified: bool
     first_name: str | None = None
     last_name: str | None = None
+    phone: str | None = None
+    birth_date: date | None = None
+    role: str | None = None
     status: str
     account_type: str
     groups: list[str]
@@ -79,6 +99,9 @@ class MemberCreate(BaseModel):
     email: str
     first_name: str | None = None
     last_name: str | None = None
+    phone: str | None = None
+    birth_date: date | None = None
+    role: str | None = None
     status: str | None = None
     account_type: str | None = None
 
@@ -93,6 +116,13 @@ class MemberCreate(BaseModel):
     @classmethod
     def _check_email(cls, v: str) -> str:
         return _validate_email(v)
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _validate_phone(v)
 
     @field_validator("status")
     @classmethod
@@ -121,6 +151,9 @@ class MemberUpdate(BaseModel):
     email: str | None = None
     first_name: str | None = None
     last_name: str | None = None
+    phone: str | None = None
+    birth_date: date | None = None
+    role: str | None = None
     status: str | None = None
     account_type: str | None = None
 
@@ -130,6 +163,13 @@ class MemberUpdate(BaseModel):
         if v is None:
             return v
         return _validate_email(v)
+
+    @field_validator("phone")
+    @classmethod
+    def _check_phone(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return _validate_phone(v)
 
     @field_validator("status")
     @classmethod

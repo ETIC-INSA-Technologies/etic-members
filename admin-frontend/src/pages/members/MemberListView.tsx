@@ -6,6 +6,7 @@ import { useGroups } from "../../hooks/useGroups";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { membersApi } from "../../api/members";
 import { StatusBadge } from "../../components/StatusBadge";
+import { memberDisplayName } from "../../utils/memberName";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
@@ -131,9 +132,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
               <tbody>
                 {membersQuery.data?.items.map((m) => (
                   <tr key={m.id}>
-                    <td>
-                      {m.first_name} {m.last_name}
-                    </td>
+                    <td>{memberDisplayName(m)}</td>
                     <td>{m.email}</td>
                     <td>
                       <StatusBadge status={m.status} />

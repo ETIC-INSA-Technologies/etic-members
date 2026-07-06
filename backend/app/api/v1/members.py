@@ -42,6 +42,9 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         email_verified=member.email_verified,
         first_name=member.first_name,
         last_name=member.last_name,
+        phone=member.phone,
+        birth_date=member.birth_date,
+        role=member.role,
         status=member.status,
         account_type=member.account_type,
         groups=groups,
@@ -86,6 +89,7 @@ def list_members(
                 "email": m.email,
                 "first_name": m.first_name,
                 "last_name": m.last_name,
+                "role": m.role,
                 "status": m.status,
                 "account_type": m.account_type,
             }

@@ -70,6 +70,120 @@ def test_create_functional_account(client, make_member, grant_permission):
     assert resp.json()["account_type"] == "functional"
 
 
+def test_create_person_with_phone_and_birth_date(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-person-fields",
+            "email": "person.fields@etic-insa.com",
+            "first_name": "Marie",
+            "last_name": "Curie",
+            "phone": "+33 6 12 34 56 78",
+            "birth_date": "1990-05-04",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    # Normalised to E.164 (spaces stripped).
+    assert body["phone"] == "+33612345678"
+    assert body["birth_date"] == "1990-05-04"
+    assert body["role"] is None
+
+
+def test_phone_national_format_normalised_to_e164(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-national-phone",
+            "email": "national.phone@etic-insa.com",
+            # French national format, no country code
+            "phone": "06 12 34 56 78",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    assert resp.json()["phone"] == "+33612345678"
+
+
+def test_create_functional_clears_person_only_fields(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-func-role",
+            "email": "responsable.dsi@etic-insa.com",
+            "account_type": "functional",
+            "role": "Responsable DSI",
+            # person-only fields sent on a functional account must be dropped
+            "first_name": "Ignored",
+            "phone": "+33 6 00 00 00 00",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["role"] == "Responsable DSI"
+    assert body["first_name"] is None
+    assert body["phone"] is None
+    assert body["birth_date"] is None
+
+
+def test_convert_person_to_functional_clears_identity(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(
+        email="convertme@etic-insa.com", first_name="Jean", last_name="Valjean"
+    )
+    h = auth_headers(admin.google_sub, admin.email)
+
+    # No name/role provided: conversion must still succeed and null the identity fields.
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"account_type": "functional"},
+        headers=h,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["account_type"] == "functional"
+    assert body["first_name"] is None
+    assert body["last_name"] is None
+    assert body["role"] is None
+
+
+def test_convert_functional_to_person_clears_role(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(
+        email="wasfunc@etic-insa.com", account_type="functional"
+    )
+    h = auth_headers(admin.google_sub, admin.email)
+    # seed a role on the functional account
+    client.patch(f"/api/v1/members/{target.id}", json={"role": "Trésorier suppléant"}, headers=h)
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"account_type": "person"},
+        headers=h,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["role"] is None
+
+
+def test_create_member_rejects_invalid_phone(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-bad-phone",
+            "email": "badphone@etic-insa.com",
+            "phone": "not-a-phone!!",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
 def test_create_member_rejects_invalid_account_type(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     resp = client.post(
@@ -222,6 +336,7 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
         "email",
         "first_name",
         "last_name",
+        "role",
         "status",
         "account_type",
     }
@@ -292,6 +407,9 @@ def test_get_member_detail(client, make_member, grant_permission):
         "email_verified",
         "first_name",
         "last_name",
+        "phone",
+        "birth_date",
+        "role",
         "status",
         "account_type",
         "groups",

@@ -4,11 +4,14 @@ import { Modal } from "../../components/Modal";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import type { AccountType, MemberDetail, MemberStatus } from "../../types/api";
 
-interface MemberFormValues {
+export interface MemberFormValues {
   google_sub: string;
   email: string;
-  first_name: string;
-  last_name: string;
+  first_name: string | null;
+  last_name: string | null;
+  phone: string | null;
+  birth_date: string | null;
+  role: string | null;
   status: MemberStatus;
   account_type: AccountType;
 }
@@ -30,6 +33,12 @@ const ACCOUNT_TYPE_OPTIONS: Array<{ value: AccountType; label: string }> = [
   { value: "functional", label: "Compte fonctionnel" },
 ];
 
+/** Empty string -> null, so we never send "" (which fails backend validation). */
+function nullify(value: string): string | null {
+  const trimmed = value.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
 export function MemberFormModal({
   mode,
   initial,
@@ -43,20 +52,30 @@ export function MemberFormModal({
   const [email, setEmail] = useState(initial?.email ?? "");
   const [firstName, setFirstName] = useState(initial?.first_name ?? "");
   const [lastName, setLastName] = useState(initial?.last_name ?? "");
+  const [phone, setPhone] = useState(initial?.phone ?? "");
+  const [birthDate, setBirthDate] = useState(initial?.birth_date ?? "");
+  const [role, setRole] = useState(initial?.role ?? "");
   const [status, setStatus] = useState<MemberStatus>(initial?.status ?? "pending");
   const [accountType, setAccountType] = useState<AccountType>(
     initial?.account_type ?? defaultAccountType ?? "person",
   );
 
+  const isFunctional = accountType === "functional";
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    // Send only the fields that belong to the chosen type; the backend also nulls the rest,
+    // which is what lets a conversion succeed without filling the other type's fields.
     onSubmit({
       google_sub: googleSub,
       email,
-      first_name: firstName,
-      last_name: lastName,
       status,
       account_type: accountType,
+      first_name: isFunctional ? null : nullify(firstName),
+      last_name: isFunctional ? null : nullify(lastName),
+      phone: isFunctional ? null : nullify(phone),
+      birth_date: isFunctional ? null : nullify(birthDate),
+      role: isFunctional ? nullify(role) : null,
     });
   }
 
@@ -101,26 +120,6 @@ export function MemberFormModal({
         </div>
         <div className="field-row">
           <div className="field">
-            <label htmlFor="first_name">Prénom</label>
-            <input
-              id="first_name"
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
-              required
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="last_name">Nom</label>
-            <input
-              id="last_name"
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              required
-            />
-          </div>
-        </div>
-        <div className="field-row">
-          <div className="field">
             <label htmlFor="account_type">Type de compte</label>
             <select
               id="account_type"
@@ -148,6 +147,61 @@ export function MemberFormModal({
             </select>
           </div>
         </div>
+
+        {isFunctional ? (
+          <div className="field">
+            <label htmlFor="role">Rôle</label>
+            <input
+              id="role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              placeholder="ex. Responsable DSI"
+            />
+            <p className="help-text">Intitulé du poste rattaché à ce compte.</p>
+          </div>
+        ) : (
+          <>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="first_name">Prénom</label>
+                <input
+                  id="first_name"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="last_name">Nom</label>
+                <input
+                  id="last_name"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="phone">Téléphone</label>
+                <input
+                  id="phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+33 6 12 34 56 78"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="birth_date">Date de naissance</label>
+                <input
+                  id="birth_date"
+                  type="date"
+                  value={birthDate}
+                  onChange={(e) => setBirthDate(e.target.value)}
+                />
+              </div>
+            </div>
+          </>
+        )}
       </form>
     </Modal>
   );

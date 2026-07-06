@@ -21,6 +21,19 @@ from app.schemas.member import MemberCreate, MemberUpdate
 from app.services import audit, rbac
 
 
+def _clear_foreign_type_fields(member: Member) -> dict[str, object]:
+    """Null out the profile fields that do not belong to ``member``'s account type
+    (person vs functional). Returns the fields that were actually cleared, mapped to their
+    previous (JSON-serialisable) value, for auditing."""
+    cleared: dict[str, object] = {}
+    for field in member.foreign_type_fields():
+        current = getattr(member, field)
+        if current is not None:
+            cleared[field] = current.isoformat() if hasattr(current, "isoformat") else current
+            setattr(member, field, None)
+    return cleared
+
+
 def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
     member = db.get(Member, member_id)
     if member is None:
@@ -114,9 +127,14 @@ def create_member(
         email_verified=False,
         first_name=data.first_name,
         last_name=data.last_name,
+        phone=data.phone,
+        birth_date=data.birth_date,
+        role=data.role,
         status=data.status or "pending",
         account_type=data.account_type or "person",
     )
+    # Drop any field that does not belong to the chosen account type (person vs functional).
+    _clear_foreign_type_fields(member)
     db.add(member)
     try:
         db.flush()
@@ -177,6 +195,21 @@ def update_member(
         new_value["last_name"] = data.last_name
         member.last_name = data.last_name
 
+    if data.phone is not None and data.phone != member.phone:
+        old_value["phone"] = member.phone
+        new_value["phone"] = data.phone
+        member.phone = data.phone
+
+    if data.birth_date is not None and data.birth_date != member.birth_date:
+        old_value["birth_date"] = member.birth_date.isoformat() if member.birth_date else None
+        new_value["birth_date"] = data.birth_date.isoformat()
+        member.birth_date = data.birth_date
+
+    if data.role is not None and data.role != member.role:
+        old_value["role"] = member.role
+        new_value["role"] = data.role
+        member.role = data.role
+
     if data.status is not None and data.status != member.status:
         if data.status not in MEMBER_STATUSES:
             raise AppError("validation_error", "Statut invalide.", 422, {"field": "status"})
@@ -212,6 +245,14 @@ def update_member(
         old_value["account_type"] = member.account_type
         new_value["account_type"] = data.account_type
         member.account_type = data.account_type
+
+    # Enforce the person/functional invariant: nulls out the fields that no longer belong to
+    # the account type (e.g. converting to functional drops name/phone/birth date). This is
+    # what makes a type conversion possible without providing the other type's fields.
+    _cleared = _clear_foreign_type_fields(member)
+    for field, previous in _cleared.items():
+        old_value.setdefault(field, previous)
+        new_value.setdefault(field, None)
 
     if not new_value:
         return member

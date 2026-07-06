@@ -65,8 +65,9 @@ export interface AuthzCheckResponse {
 export interface Member {
   id: string;
   email: string;
-  first_name: string;
-  last_name: string;
+  first_name: string | null;
+  last_name: string | null;
+  role: string | null; // functional accounts only
   status: MemberStatus;
   account_type: AccountType;
 }
@@ -83,8 +84,11 @@ export interface MemberDetail {
   google_sub: string;
   email: string;
   email_verified: boolean;
-  first_name: string;
-  last_name: string;
+  first_name: string | null;
+  last_name: string | null;
+  phone: string | null; // person accounts only
+  birth_date: string | null; // person accounts only, ISO date (YYYY-MM-DD)
+  role: string | null; // functional accounts only
   status: MemberStatus;
   account_type: AccountType;
   groups: string[];
@@ -108,16 +112,22 @@ export interface PaginatedMembers {
 export interface MemberCreateRequest {
   google_sub: string;
   email: string;
-  first_name: string;
-  last_name: string;
-  status: MemberStatus;
+  first_name?: string | null;
+  last_name?: string | null;
+  phone?: string | null;
+  birth_date?: string | null;
+  role?: string | null;
+  status?: MemberStatus;
   account_type?: AccountType;
 }
 
 export interface MemberUpdateRequest {
   email?: string;
-  first_name?: string;
-  last_name?: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  phone?: string | null;
+  birth_date?: string | null;
+  role?: string | null;
   status?: MemberStatus;
   account_type?: AccountType;
 }

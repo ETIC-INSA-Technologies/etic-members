@@ -13,6 +13,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MemberFormModal } from "./MemberFormModal";
 import { MandateTimeline } from "./MandateTimeline";
+import { memberDisplayName } from "../../utils/memberName";
 
 export function MemberDetailPage() {
   return (
@@ -120,9 +121,7 @@ function MemberDetailPageContent() {
           <Link to="/members" className="text-muted" style={{ fontSize: 12 }}>
             ← Membres
           </Link>
-          <h1>
-            {member.first_name} {member.last_name}
-          </h1>
+          <h1>{memberDisplayName(member)}</h1>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <PermissionGate permission="members.update">
@@ -164,6 +163,14 @@ function MemberDetailPageContent() {
               </div>
               <div className="text-muted">{member.email}</div>
               <div className="mono text-muted">google_sub: {member.google_sub}</div>
+              {isFunctional ? (
+                <div style={{ marginTop: 4 }}>Rôle : {member.role || "—"}</div>
+              ) : (
+                <div style={{ marginTop: 4, display: "flex", gap: 16, flexWrap: "wrap" }}>
+                  <span>Téléphone : {member.phone || "—"}</span>
+                  <span>Date de naissance : {member.birth_date || "—"}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -303,6 +310,9 @@ function MemberDetailPageContent() {
               email: values.email,
               first_name: values.first_name,
               last_name: values.last_name,
+              phone: values.phone,
+              birth_date: values.birth_date,
+              role: values.role,
               status: values.status,
               account_type: values.account_type,
             })
@@ -313,7 +323,7 @@ function MemberDetailPageContent() {
       {confirmAction === "disable" ? (
         <ConfirmDialog
           title="Désactiver le membre"
-          message={`Désactiver ${member.first_name} ${member.last_name} ? Cette personne perdra l'accès aux applications satellites.`}
+          message={`Désactiver ${memberDisplayName(member)} ? Ce compte perdra l'accès aux applications satellites.`}
           confirmLabel="Désactiver"
           busy={disableMutation.isPending}
           onConfirm={() => disableMutation.mutate()}

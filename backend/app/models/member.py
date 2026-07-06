@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, String, Text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, uuid_pk
@@ -36,8 +36,13 @@ class Member(Base, TimestampMixin):
     google_sub: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Person-only identity fields (NULL on a functional account).
     first_name: Mapped[str | None] = mapped_column(String(255))
     last_name: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(30))
+    birth_date: Mapped[date | None] = mapped_column(Date)
+    # Functional-only field: label of the position (ex. "Responsable DSI"); NULL on a person.
+    role: Mapped[str | None] = mapped_column(String(255))
     profile_picture_url: Mapped[str | None] = mapped_column(Text)
     membership_form_url: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
@@ -68,3 +73,11 @@ class Member(Base, TimestampMixin):
     @property
     def is_functional(self) -> bool:
         return self.account_type == "functional"
+
+    # Fields that belong to exactly one account type; the other type keeps them NULL.
+    PERSON_ONLY_FIELDS = ("first_name", "last_name", "phone", "birth_date")
+    FUNCTIONAL_ONLY_FIELDS = ("role",)
+
+    def foreign_type_fields(self) -> tuple[str, ...]:
+        """Names of the profile fields that must stay NULL for this account type."""
+        return self.FUNCTIONAL_ONLY_FIELDS if not self.is_functional else self.PERSON_ONLY_FIELDS
