@@ -360,6 +360,9 @@ export interface LogEntry {
   ip_address?: string | null;
   user_agent?: string | null;
   created_at: string;
+  // Human-readable labels resolved server-side; raw ids remain for the detail view.
+  actor_label?: string | null;
+  resource_label?: string | null;
 }
 
 export interface LogsListParams {

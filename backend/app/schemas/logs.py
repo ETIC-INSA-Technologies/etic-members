@@ -21,6 +21,10 @@ class LogOut(BaseModel):
     ip_address: str | None = None
     user_agent: str | None = None
     created_at: datetime
+    # Human-readable labels resolved server-side (name/role of the actor, name of the
+    # resource). The raw ids above stay available for the log detail view.
+    actor_label: str | None = None
+    resource_label: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

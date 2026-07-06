@@ -85,13 +85,12 @@ function LogsPageContent() {
                   <Fragment key={log.id}>
                     <tr>
                       <td>{new Date(log.created_at).toLocaleString("fr-FR")}</td>
-                      <td className="mono">{log.actor_member_id ?? "—"}</td>
+                      <td>{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
                       <td>
                         <span className="badge">{log.action}</span>
                       </td>
                       <td>
-                        {log.resource_type}
-                        {log.resource_id ? <span className="mono text-muted"> #{log.resource_id.slice(0, 8)}</span> : null}
+                        {log.resource_label ?? log.resource_type}
                       </td>
                       <td className="text-muted">{log.ip_address ?? "—"}</td>
                       <td>
@@ -117,6 +116,18 @@ function LogsPageContent() {
                               <pre className="mono">{JSON.stringify(log.new_value ?? {}, null, 2)}</pre>
                             </div>
                           </div>
+                          <p className="help-text">
+                            Acteur (id) : <span className="mono">{log.actor_member_id ?? "—"}</span>
+                          </p>
+                          <p className="help-text">
+                            Ressource : {log.resource_type}
+                            {log.resource_id ? (
+                              <>
+                                {" "}
+                                (id : <span className="mono">{log.resource_id}</span>)
+                              </>
+                            ) : null}
+                          </p>
                           <p className="help-text">User-Agent : {log.user_agent ?? "—"}</p>
                         </td>
                       </tr>

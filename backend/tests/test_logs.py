@@ -100,6 +100,49 @@ def test_audit_logs_no_secrets_leaked(client, make_member, grant_permission):
                 assert "password" not in blob
 
 
+def test_audit_logs_resolve_human_labels(client, make_member, grant_permission):
+    """The actor and resource are exposed as readable labels (name/role) alongside the
+    raw ids, so the UI can keep ids in the detail view only."""
+    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "logs.read")
+    m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
+    h = auth_headers(m.google_sub, m.email)
+
+    client.post("/api/v1/poles", json={"code": "label_pole", "name": "Label Pole"}, headers=h)
+
+    resp = client.get("/api/v1/audit-logs", headers=h, params={"action": "pole.created"})
+    assert resp.status_code == 200
+    item = resp.json()["items"][0]
+    assert item["actor_label"] == "Alice Martin"
+    assert item["resource_label"] == "Label Pole"
+    # Raw ids remain available for the detail view.
+    assert item["actor_member_id"] == str(m.id)
+    assert item["resource_id"]
+
+
+def test_audit_logs_functional_actor_shows_role(client, make_member, grant_permission):
+    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "logs.read")
+    m = make_member(
+        groups=["membre"], account_type="functional", first_name=None, last_name=None
+    )
+    # Give the functional account a role label.
+    from app.core.db import SessionLocal
+    from app.models import Member
+
+    session = SessionLocal()
+    session.query(Member).filter_by(id=m.id).update({"role": "Trésorier"})
+    session.commit()
+    session.close()
+
+    h = auth_headers(m.google_sub, m.email)
+    client.post("/api/v1/poles", json={"code": "func_pole", "name": "Func Pole"}, headers=h)
+
+    resp = client.get("/api/v1/audit-logs", headers=h, params={"action": "pole.created"})
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["actor_label"] == "Trésorier"
+
+
 def test_audit_logs_has_no_mutation_routes(client, make_member, grant_permission):
     grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
