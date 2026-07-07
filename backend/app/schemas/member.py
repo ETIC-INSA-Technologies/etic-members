@@ -64,6 +64,8 @@ class MemberListItem(BaseModel):
     status: str
     account_type: str
     role: str | None = None
+    created_at: datetime
+    last_login_at: datetime | None = None
     # True when the member holds the wildcard permission (super administrateur).
     is_superadmin: bool = False
 
@@ -93,6 +95,8 @@ class MemberDetail(BaseModel):
     groups: list[str]
     mandates: list[MandateBrief]
     permissions: list[str]
+    created_at: datetime
+    last_login_at: datetime | None = None
     # True when the member holds the wildcard permission (super administrateur).
     is_superadmin: bool = False
 

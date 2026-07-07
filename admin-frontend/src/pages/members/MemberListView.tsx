@@ -13,7 +13,7 @@ import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
 import { PermissionGate } from "../../components/PermissionGate";
 import { MemberFormModal } from "./MemberFormModal";
-import type { AccountType, Member, MemberStatus } from "../../types/api";
+import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
 
 const LIMIT = 25;
 
@@ -29,6 +29,19 @@ function formatDate(value: string | null): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) return "Jamais";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 // Every column is optional and reorderable — only the name and the action link are fixed.
@@ -50,12 +63,18 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
   },
   { key: "phone", label: "Téléphone", render: (m) => m.phone || "—" },
   { key: "birth_date", label: "Date de naissance", render: (m) => formatDate(m.birth_date) },
+  { key: "created_at", label: "Création du compte", render: (m) => formatDateTime(m.created_at) },
+  {
+    key: "last_login_at",
+    label: "Dernière connexion",
+    render: (m) => formatDateTime(m.last_login_at),
+  },
 ];
 
 const ALL_KEYS = OPTIONAL_COLUMNS.map((c) => c.key);
 const COLUMN_BY_KEY = new Map(OPTIONAL_COLUMNS.map((c) => [c.key, c]));
-// Shown by default, matching the historical E-mail / Statut layout.
-const DEFAULT_VISIBLE = ["email", "status"];
+// Shown by default: the historical E-mail / Statut plus the two account timestamps.
+const DEFAULT_VISIBLE = ["email", "status", "created_at", "last_login_at"];
 
 /** Persisted layout: the full column ordering plus which of them are shown. */
 interface ColumnPrefs {
@@ -196,6 +215,33 @@ function ColumnPicker({ order, visible, onToggle, onReorder }: ColumnPickerProps
   );
 }
 
+interface SortableHeaderProps {
+  label: string;
+  sortKey: string;
+  sort: { by: string; dir: SortDir };
+  onSort: (key: string) => void;
+}
+
+/** Clickable column header: sorts by ``sortKey`` and shows the active direction arrow. */
+function SortableHeader({ label, sortKey, sort, onSort }: SortableHeaderProps) {
+  const active = sort.by === sortKey;
+  const arrow = active ? (sort.dir === "asc" ? "▲" : "▼") : "";
+  return (
+    <th aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        className={`sort-header${active ? " is-active" : ""}`}
+        onClick={() => onSort(sortKey)}
+      >
+        {label}
+        <span className="sort-arrow" aria-hidden="true">
+          {arrow}
+        </span>
+      </button>
+    </th>
+  );
+}
+
 interface MemberListViewProps {
   /** Fixed account type this view lists and creates. */
   accountType: AccountType;
@@ -213,7 +259,21 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
   const [status, setStatus] = useState<MemberStatus | "">("");
   const [group, setGroup] = useState("");
   const [offset, setOffset] = useState(0);
+  const [sort, setSort] = useState<{ by: string; dir: SortDir }>({
+    by: "created_at",
+    dir: "desc",
+  });
   const [showCreate, setShowCreate] = useState(false);
+
+  // Click a header: toggle direction if it's already the sort key, else sort ascending on it.
+  function sortBy(key: string) {
+    setSort((prev) =>
+      prev.by === key
+        ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
+        : { by: key, dir: "asc" },
+    );
+    setOffset(0);
+  }
 
   const debouncedSearch = useDebouncedValue(search);
   const groupsQuery = useGroups();
@@ -231,6 +291,8 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
     status: status || undefined,
     group: group || undefined,
     account_type: accountType,
+    sort_by: sort.by,
+    sort_dir: sort.dir,
     limit: LIMIT,
     offset,
   });
@@ -317,9 +379,15 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
             <table>
               <thead>
                 <tr>
-                  <th>Nom</th>
+                  <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
                   {activeColumns.map((c) => (
-                    <th key={c.key}>{c.label}</th>
+                    <SortableHeader
+                      key={c.key}
+                      label={c.label}
+                      sortKey={c.key}
+                      sort={sort}
+                      onSort={sortBy}
+                    />
                   ))}
                   <th />
                 </tr>

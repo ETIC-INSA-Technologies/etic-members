@@ -50,6 +50,8 @@ class Member(Base, TimestampMixin):
         String(20), default="person", nullable=False, index=True
     )
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Last time this account authenticated (admin view or satellite app); NULL if never.
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
     group_links: Mapped[list[MemberGroup]] = relationship(  # noqa: F821
         back_populates="member",

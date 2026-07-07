@@ -159,9 +159,6 @@ export function MemberFormModal({
                 </option>
               ))}
             </select>
-            <p className="help-text">
-              Un compte fonctionnel (ex. responsable.dsi@) n'a ni mandat ni bulletin d'adhésion.
-            </p>
           </div>
           {mode === "edit" ? (
             <div className="field">

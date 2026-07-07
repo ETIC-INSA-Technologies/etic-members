@@ -10,7 +10,7 @@ from app.auth.deps import require_permission
 from app.core.db import get_db
 from app.models import Member
 from app.schemas.common import OkResponse
-from app.schemas.pole import PoleCreate, PoleListResponse, PoleOut
+from app.schemas.pole import PoleCreate, PoleListResponse, PoleOut, PoleUpdate
 from app.services import poles as poles_service
 
 router = APIRouter(prefix="/poles", tags=["poles"])
@@ -35,6 +35,25 @@ def create_pole(
     pole = poles_service.create_pole(
         db,
         code=payload.code,
+        name=payload.name,
+        description=payload.description,
+        actor_member_id=current.id,
+        request=request,
+    )
+    return PoleOut.model_validate(pole)
+
+
+@router.patch("/{code}", response_model=PoleOut)
+def update_pole(
+    code: str,
+    payload: PoleUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("settings.manage")),
+) -> PoleOut:
+    pole = poles_service.update_pole(
+        db,
+        code=code,
         name=payload.name,
         description=payload.description,
         actor_member_id=current.id,

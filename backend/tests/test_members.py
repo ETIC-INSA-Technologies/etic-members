@@ -398,6 +398,8 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
         "role",
         "status",
         "account_type",
+        "created_at",
+        "last_login_at",
         "is_superadmin",
     }
 
@@ -475,6 +477,8 @@ def test_get_member_detail(client, make_member, grant_permission):
         "groups",
         "mandates",
         "permissions",
+        "created_at",
+        "last_login_at",
         "is_superadmin",
     }
     assert body["account_type"] == "person"
@@ -725,3 +729,52 @@ def test_self_assignment_without_escalation_allowed(client, make_member, grant_p
         headers=auth_headers(actor.google_sub, actor.email),
     )
     assert resp.status_code == 200
+
+
+# --- sorting & last login ------------------------------------------------------
+
+
+def test_list_members_sort_by_last_name(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    make_member(last_name="Zoubida", first_name="A")
+    make_member(last_name="Abbas", first_name="B")
+    make_member(last_name="Martin", first_name="C")
+
+    resp = client.get(
+        "/api/v1/members",
+        params={"sort_by": "name", "sort_dir": "asc", "account_type": "person"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    last_names = [i["last_name"] for i in resp.json()["items"]]
+    assert last_names == sorted(last_names)
+
+
+def test_list_members_invalid_sort_field(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.get(
+        "/api/v1/members",
+        params={"sort_by": "not_a_column"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_last_login_recorded_on_authenticated_request(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    # A freshly created member has never authenticated.
+    detail = client.get(
+        f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    assert detail["last_login_at"] is None
+
+    # The target uses the auth service (any authenticated call) -> last_login_at is set.
+    me = client.get("/api/v1/me", headers=auth_headers(target.google_sub, target.email))
+    assert me.status_code == 200
+
+    detail = client.get(
+        f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    assert detail["last_login_at"] is not None

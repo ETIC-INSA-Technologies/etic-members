@@ -75,6 +75,8 @@ export interface Member {
   role: string | null; // functional accounts only
   status: MemberStatus;
   account_type: AccountType;
+  created_at: string; // ISO timestamp, account creation
+  last_login_at: string | null; // ISO timestamp of last authentication, null if never
   is_superadmin: boolean; // holds the wildcard permission "*"
 }
 
@@ -100,11 +102,12 @@ export interface MemberDetail {
   groups: string[];
   mandates: Mandate[];
   permissions: string[];
+  created_at: string; // ISO timestamp, account creation
+  last_login_at: string | null; // ISO timestamp of last authentication, null if never
   is_superadmin: boolean; // holds the wildcard permission "*"
   // assumed present per members table (§8.2), not shown in the example payload
   profile_picture_url?: string | null;
   membership_form_url?: string | null;
-  created_at?: string;
   updated_at?: string;
   disabled_at?: string | null;
 }
@@ -168,9 +171,13 @@ export interface MembersListParams {
   group?: string;
   account_type?: AccountType | "";
   search?: string;
+  sort_by?: string;
+  sort_dir?: SortDir;
   limit?: number;
   offset?: number;
 }
+
+export type SortDir = "asc" | "desc";
 
 // ---------------------------------------------------------------------------
 // Groups
@@ -343,6 +350,11 @@ export interface PolesListResponse {
 export interface PoleCreateRequest {
   code: string;
   name: string;
+}
+
+export interface PoleUpdateRequest {
+  name: string;
+  description?: string | null;
 }
 
 // ---------------------------------------------------------------------------

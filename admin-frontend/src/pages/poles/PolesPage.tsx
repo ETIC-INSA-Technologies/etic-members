@@ -23,6 +23,8 @@ function PolesPageContent() {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [toDelete, setToDelete] = useState<Pole | null>(null);
+  const [editing, setEditing] = useState<Pole | null>(null);
+  const [editName, setEditName] = useState("");
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["poles"] });
 
@@ -35,13 +37,34 @@ function PolesPageContent() {
     },
   });
 
+  const updateMutation = useMutation({
+    mutationFn: ({ code, label }: { code: string; label: string }) =>
+      polesApi.update(code, { name: label }),
+    onSuccess: () => {
+      setEditing(null);
+      setEditName("");
+      invalidate();
+    },
+  });
+
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => polesApi.remove(id),
+    mutationFn: (code: string) => polesApi.remove(code),
     onSuccess: () => {
       setToDelete(null);
       invalidate();
     },
   });
+
+  function startEdit(p: Pole) {
+    setEditing(p);
+    setEditName(p.name);
+  }
+
+  function saveEdit() {
+    if (editing && editName.trim()) {
+      updateMutation.mutate({ code: editing.code, label: editName.trim() });
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -75,6 +98,10 @@ function PolesPageContent() {
         </div>
       </PermissionGate>
 
+      {updateMutation.isError ? (
+        <ErrorBanner error={updateMutation.error} />
+      ) : null}
+
       <div className="card">
         {polesQuery.isLoading ? (
           <Loading />
@@ -95,13 +122,52 @@ function PolesPageContent() {
               <tbody>
                 {polesQuery.data?.items.map((p) => (
                   <tr key={p.id}>
-                    <td>{p.name}</td>
+                    <td>
+                      {editing?.id === p.id ? (
+                        <input
+                          value={editName}
+                          autoFocus
+                          onChange={(e) => setEditName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") saveEdit();
+                            if (e.key === "Escape") setEditing(null);
+                          }}
+                        />
+                      ) : (
+                        p.name
+                      )}
+                    </td>
                     <td className="mono">{p.code}</td>
                     <td>
                       <PermissionGate permission="settings.manage">
-                        <button type="button" className="btn btn-sm btn-danger" onClick={() => setToDelete(p)}>
-                          Supprimer
-                        </button>
+                        {editing?.id === p.id ? (
+                          <div className="tag-select-row">
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              disabled={updateMutation.isPending || !editName.trim()}
+                              onClick={saveEdit}
+                            >
+                              Enregistrer
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setEditing(null)}
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="tag-select-row">
+                            <button type="button" className="btn btn-sm" onClick={() => startEdit(p)}>
+                              Modifier le libellé
+                            </button>
+                            <button type="button" className="btn btn-sm btn-danger" onClick={() => setToDelete(p)}>
+                              Supprimer
+                            </button>
+                          </div>
+                        )}
                       </PermissionGate>
                     </td>
                   </tr>
@@ -117,7 +183,7 @@ function PolesPageContent() {
           title="Supprimer le pôle"
           message={`Supprimer le pôle "${toDelete.name}" ?`}
           busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate(toDelete.id)}
+          onConfirm={() => deleteMutation.mutate(toDelete.code)}
           onCancel={() => setToDelete(null)}
         />
       ) : null}

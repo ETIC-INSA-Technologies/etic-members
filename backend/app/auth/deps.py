@@ -9,6 +9,7 @@ Public signatures (do not change without notifying all feature agents):
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request
 from sqlalchemy import select
@@ -30,6 +31,21 @@ logger = get_logger("app.auth.deps")
 _FORBIDDEN_TOKEN_PARAMS = ("access_token", "id_token", "token")
 
 # BOOTSTRAP_SUB_PREFIX is re-exported from app.core.constants for backward compatibility.
+
+# get_current_member runs on every authenticated request, so refresh last_login_at at most
+# once per this window rather than writing on each call.
+_LAST_LOGIN_THROTTLE = timedelta(minutes=5)
+
+
+def _touch_last_login(db: Session, member: Member) -> None:
+    """Record that ``member`` just authenticated, throttled to one write per window."""
+    now = datetime.now(UTC)
+    last = member.last_login_at
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    if last is None or now - last >= _LAST_LOGIN_THROTTLE:
+        member.last_login_at = now
+        db.flush()
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -113,6 +129,7 @@ def get_current_member(request: Request, db: Session = Depends(get_db)) -> Membe
     if member.status == "disabled":
         raise AppError("forbidden", "Compte désactivé.", 403)
 
+    _touch_last_login(db, member)
     return member
 
 

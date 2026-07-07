@@ -38,3 +38,10 @@ class PoleCreate(BaseModel):
                 "Le code du pôle doit être en snake_case (minuscules, chiffres, underscores)."
             )
         return v
+
+
+class PoleUpdate(BaseModel):
+    """Only the label (``name``) and description can be edited; ``code`` is immutable."""
+
+    name: str = Field(..., min_length=1, max_length=255)
+    description: str | None = None

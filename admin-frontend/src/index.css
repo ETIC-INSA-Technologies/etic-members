@@ -450,6 +450,34 @@ tbody tr:hover {
   background: var(--color-neutral-bg);
 }
 
+/* Clickable sortable column headers. */
+.sort-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+}
+
+.sort-header:hover {
+  color: var(--color-text);
+}
+
+.sort-header.is-active {
+  color: var(--color-text);
+}
+
+.sort-arrow {
+  font-size: 9px;
+  line-height: 1;
+}
+
 .table-wrap {
   overflow-x: auto;
 }

@@ -25,6 +25,7 @@ from app.schemas.member import (
 )
 from app.services import members as members_service
 from app.services import rbac
+from app.services.members import SORTABLE_FIELDS
 
 router = APIRouter(prefix="/members", tags=["members"])
 
@@ -52,6 +53,8 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         groups=groups,
         mandates=mandates,
         permissions=permissions,
+        created_at=member.created_at,
+        last_login_at=member.last_login_at,
         is_superadmin=WILDCARD_PERMISSION in effective,
     )
 
@@ -64,6 +67,8 @@ def list_members(
         None, description="Filtrer par type de compte (person | functional)"
     ),
     search: str | None = Query(None, description="Recherche nom, prénom ou e-mail"),
+    sort_by: str = Query("created_at", description="Champ de tri"),
+    sort_dir: str = Query("desc", description="Sens du tri (asc | desc)"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     current: Member = Depends(require_permission("members.read")),
@@ -76,12 +81,28 @@ def list_members(
             422,
             {"field": "account_type"},
         )
+    if sort_by not in SORTABLE_FIELDS:
+        raise AppError(
+            "validation_error",
+            f"Tri invalide. Valeurs autorisées: {', '.join(SORTABLE_FIELDS)}.",
+            422,
+            {"field": "sort_by"},
+        )
+    if sort_dir not in ("asc", "desc"):
+        raise AppError(
+            "validation_error",
+            "Sens de tri invalide. Valeurs autorisées: asc, desc.",
+            422,
+            {"field": "sort_dir"},
+        )
     items, total = members_service.list_members(
         db,
         status=status,
         group=group,
         account_type=account_type,
         search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
         limit=limit,
         offset=offset,
     )
@@ -99,6 +120,8 @@ def list_members(
                 "role": m.role,
                 "status": m.status,
                 "account_type": m.account_type,
+                "created_at": m.created_at,
+                "last_login_at": m.last_login_at,
                 "is_superadmin": m.id in superadmin_ids,
             }
             for m in items

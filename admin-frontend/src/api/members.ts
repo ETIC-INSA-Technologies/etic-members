@@ -19,6 +19,8 @@ export const membersApi = {
         group: params.group,
         account_type: params.account_type,
         search: params.search,
+        sort_by: params.sort_by,
+        sort_dir: params.sort_dir,
         limit: params.limit ?? 25,
         offset: params.offset ?? 0,
       },

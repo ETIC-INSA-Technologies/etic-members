@@ -62,6 +62,37 @@ def create_pole(
     return pole
 
 
+def update_pole(
+    db: Session,
+    *,
+    code: str,
+    name: str,
+    description: str | None,
+    actor_member_id: uuid.UUID,
+    request: Request | None = None,
+) -> Pole:
+    pole = db.execute(select(Pole).where(Pole.code == code)).scalar_one_or_none()
+    if pole is None:
+        raise AppError("not_found", "Pôle introuvable.", 404, {"code": code})
+
+    old_value = {"name": pole.name, "description": pole.description}
+    pole.name = name
+    pole.description = description
+    db.flush()
+
+    audit.record(
+        db,
+        actor_member_id=actor_member_id,
+        action="pole.updated",
+        resource_type="pole",
+        resource_id=pole.id,
+        old_value=old_value,
+        new_value={"name": name, "description": description},
+        request=request,
+    )
+    return pole
+
+
 def delete_pole(
     db: Session,
     *,

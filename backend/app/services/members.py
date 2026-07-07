@@ -21,6 +21,23 @@ from app.models.member import MEMBER_STATUSES
 from app.schemas.member import MemberCreate, MemberUpdate
 from app.services import audit, rbac
 
+# Sort keys the listing accepts, mapped to the ORM column(s) to order by. A key mapping to
+# several columns sorts by them in sequence (ex. "name" -> last name then first name).
+SORTABLE_FIELDS: dict[str, tuple] = {
+    "name": (Member.last_name, Member.first_name),
+    "first_name": (Member.first_name,),
+    "last_name": (Member.last_name,),
+    "email": (Member.email,),
+    "status": (Member.status,),
+    "account_type": (Member.account_type,),
+    "role": (Member.role,),
+    "phone": (Member.phone,),
+    "birth_date": (Member.birth_date,),
+    "email_verified": (Member.email_verified,),
+    "created_at": (Member.created_at,),
+    "last_login_at": (Member.last_login_at,),
+}
+
 
 def _clear_foreign_type_fields(member: Member) -> dict[str, object]:
     """Null out the profile fields that do not belong to ``member``'s account type
@@ -49,10 +66,12 @@ def list_members(
     group: str | None = None,
     account_type: str | None = None,
     search: str | None = None,
+    sort_by: str = "created_at",
+    sort_dir: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[Member], int]:
-    """Filtered, paginated member listing (cahier §12.1)."""
+    """Filtered, sorted, paginated member listing (cahier §12.1)."""
     stmt = select(Member)
     count_stmt = select(Member.id)
 
@@ -85,7 +104,13 @@ def list_members(
         count_stmt = count_stmt.where(cond)
 
     total = len(db.execute(count_stmt).all())
-    stmt = stmt.order_by(Member.created_at.desc()).limit(limit).offset(offset)
+
+    columns = SORTABLE_FIELDS.get(sort_by, SORTABLE_FIELDS["created_at"])
+    descending = sort_dir == "desc"
+    order_by = [col.desc() if descending else col.asc() for col in columns]
+    # Stable tiebreaker so equal keys keep a deterministic order across pages.
+    order_by.append(Member.id.asc())
+    stmt = stmt.order_by(*order_by).limit(limit).offset(offset)
     items = list(db.execute(stmt).scalars().all())
     return items, total
 

@@ -79,6 +79,66 @@ def test_create_pole_invalid_code_rejected(client, make_member, grant_permission
     assert resp.status_code == 422
 
 
+def test_update_pole_label(client, make_member, grant_permission):
+    grant_permission("membre", "settings.manage")
+    m = make_member(groups=["membre"])
+    session = SessionLocal()
+    try:
+        session.add(Pole(code="marketing", name="Marketing", is_system=True))
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.patch(
+        "/api/v1/poles/marketing",
+        json={"name": "Marketing & Communication"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["code"] == "marketing"
+    assert body["name"] == "Marketing & Communication"
+
+    from app.models import Log
+
+    session = SessionLocal()
+    try:
+        entries = session.query(Log).filter_by(action="pole.updated").all()
+        assert len(entries) == 1
+        assert entries[0].new_value["name"] == "Marketing & Communication"
+    finally:
+        session.close()
+
+
+def test_update_pole_requires_manage(client, make_member, grant_permission):
+    grant_permission("membre", "settings.read")
+    m = make_member(groups=["membre"])
+    session = SessionLocal()
+    try:
+        session.add(Pole(code="si", name="SI", is_system=True))
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.patch(
+        "/api/v1/poles/si",
+        json={"name": "Systèmes d'Information"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_update_pole_not_found(client, make_member, grant_permission):
+    grant_permission("membre", "settings.manage")
+    m = make_member(groups=["membre"])
+    resp = client.patch(
+        "/api/v1/poles/does-not-exist",
+        json={"name": "Nope"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 404
+
+
 def test_delete_pole_in_use_refused_without_force(client, make_member, grant_permission):
     grant_permission("membre", "settings.manage")
     m = make_member(groups=["membre"])
