@@ -1,6 +1,9 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { SuperadminBadge } from "./StatusBadge";
+import { MemberViewContext } from "./memberViewContext";
+import type { AccountType } from "../types/api";
 
 interface NavItem {
   to: string;
@@ -23,12 +26,34 @@ const NAV_ITEMS: NavItem[] = [
 
 export function Layout() {
   const { me, hasPermission, logout } = useAuth();
+  const location = useLocation();
+  // Account type of the member currently open at /members/:id (both types share that
+  // route); lets us highlight the right nav item. null when not on a member detail.
+  const [viewedAccountType, setViewedAccountType] = useState<AccountType | null>(null);
 
   const visibleItems = NAV_ITEMS.filter(
     (item) => !item.anyOf || item.anyOf.some((p) => hasPermission(p)),
   );
 
+  const path = location.pathname;
+  // A member detail page (/members/:id) — distinct from the /members list itself.
+  const onMemberDetail = /^\/members\/[^/]+$/.test(path);
+
+  function isItemActive(to: string): boolean {
+    // Both member lists must react to the detail page's account type, not just the URL.
+    if (to === "/members") {
+      return onMemberDetail ? viewedAccountType !== "functional" : path === "/members";
+    }
+    if (to === "/functional-accounts") {
+      if (onMemberDetail) return viewedAccountType === "functional";
+      return path === to || path.startsWith(`${to}/`);
+    }
+    // Default: active on the section root and any of its subpaths.
+    return path === to || path.startsWith(`${to}/`);
+  }
+
   return (
+    <MemberViewContext.Provider value={{ setViewedAccountType }}>
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
@@ -40,7 +65,7 @@ export function Layout() {
             <NavLink
               key={item.to}
               to={item.to}
-              className={({ isActive }) => `sidebar-link${isActive ? " active" : ""}`}
+              className={`sidebar-link${isItemActive(item.to) ? " active" : ""}`}
             >
               {item.label}
             </NavLink>
@@ -62,5 +87,6 @@ export function Layout() {
         <Outlet />
       </div>
     </div>
+    </MemberViewContext.Provider>
   );
 }

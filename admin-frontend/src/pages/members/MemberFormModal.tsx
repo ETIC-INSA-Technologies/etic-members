@@ -112,8 +112,8 @@ export function MemberFormModal({
       phone: isFunctional ? null : nullify(phone),
       birth_date: isFunctional ? null : nullify(birthDate),
       role: isFunctional ? nullify(role) : null,
-      hubspot_id: nullify(hubspotId),
-      slack_id: nullify(slackId),
+      hubspot_id: isFunctional ? null : nullify(hubspotId),
+      slack_id: isFunctional ? null : nullify(slackId),
     });
   }
 
@@ -242,26 +242,28 @@ export function MemberFormModal({
           </>
         )}
 
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor="hubspot_id">Identifiant HubSpot</label>
-            <input
-              id="hubspot_id"
-              value={hubspotId}
-              onChange={(e) => setHubspotId(e.target.value)}
-              placeholder="ex. 83871199"
-            />
+        {!isFunctional ? (
+          <div className="field-row">
+            <div className="field">
+              <label htmlFor="hubspot_id">Identifiant HubSpot</label>
+              <input
+                id="hubspot_id"
+                value={hubspotId}
+                onChange={(e) => setHubspotId(e.target.value)}
+                placeholder="ex. 83871199"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="slack_id">Identifiant Slack</label>
+              <input
+                id="slack_id"
+                value={slackId}
+                onChange={(e) => setSlackId(e.target.value)}
+                placeholder="ex. U09BG3TKT32"
+              />
+            </div>
           </div>
-          <div className="field">
-            <label htmlFor="slack_id">Identifiant Slack</label>
-            <input
-              id="slack_id"
-              value={slackId}
-              onChange={(e) => setSlackId(e.target.value)}
-              placeholder="ex. U09BG3TKT32"
-            />
-          </div>
-        </div>
+        ) : null}
       </form>
     </Modal>
   );

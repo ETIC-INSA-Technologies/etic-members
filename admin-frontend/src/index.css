@@ -615,13 +615,20 @@ tbody tr:hover {
   margin-bottom: 0;
 }
 
-/* Match the select's box metrics to .btn so both controls are the same height. */
+/* Match the select's box to .btn so both controls are the same height. A native
+   <select> has an intrinsic minimum height that ignores line-height, so drop the
+   native appearance and draw our own caret — height then comes from padding + border. */
 .page-size select {
+  appearance: none;
+  -webkit-appearance: none;
   width: auto;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 8px 28px 8px 10px;
   font-size: 13px;
   line-height: 1.2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
 }
 
 /* Bottom page navigation — centered. */

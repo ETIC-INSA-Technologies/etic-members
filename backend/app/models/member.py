@@ -80,7 +80,7 @@ class Member(Base, TimestampMixin):
         return self.account_type == "functional"
 
     # Fields that belong to exactly one account type; the other type keeps them NULL.
-    PERSON_ONLY_FIELDS = ("first_name", "last_name", "phone", "birth_date")
+    PERSON_ONLY_FIELDS = ("first_name", "last_name", "phone", "birth_date", "hubspot_id", "slack_id")
     FUNCTIONAL_ONLY_FIELDS = ("role",)
 
     def foreign_type_fields(self) -> tuple[str, ...]:

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthContext";
@@ -17,6 +17,7 @@ import { BackButton } from "../../components/BackButton";
 import { MemberFormModal } from "./MemberFormModal";
 import { MandateTimeline } from "./MandateTimeline";
 import { memberDisplayName } from "../../utils/memberName";
+import { useMemberView } from "../../components/memberViewContext";
 
 function formatBirthDate(value: string | null): string {
   if (!value) return "—";
@@ -112,6 +113,15 @@ function MemberDetailPageContent() {
     mutationFn: (file: File) => filesApi.uploadMembershipForm(id as string, file),
     onSuccess: invalidate,
   });
+
+  // Tell the sidebar which account type is on screen so it highlights the matching nav
+  // item (person → "Comptes membres", functional → "Comptes fonctionnels").
+  const { setViewedAccountType } = useMemberView();
+  const viewedAccountType = memberQuery.data?.account_type ?? null;
+  useEffect(() => {
+    setViewedAccountType(viewedAccountType);
+    return () => setViewedAccountType(null);
+  }, [viewedAccountType, setViewedAccountType]);
 
   if (memberQuery.isLoading) {
     return (
@@ -291,34 +301,34 @@ function MemberDetailPageContent() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Informations supplémentaires</h2>
-        </div>
-        <div className="card-body">
-          <div className="detail-grid">
-            <div className="detail-item">
-              <div className="label">Identifiant HubSpot</div>
-              <div className="value">
-                {member.hubspot_id ? (
-                  <span className="mono">{member.hubspot_id}</span>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="label">Identifiant Slack</div>
-              <div className="value">
-                {member.slack_id ? (
-                  <span className="mono">{member.slack_id}</span>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </div>
-            </div>
+      {!isFunctional ? (
+        <div className="card">
+          <div className="card-header">
+            <h2>Informations supplémentaires</h2>
           </div>
-          {!isFunctional ? (
+          <div className="card-body">
+            <div className="detail-grid">
+              <div className="detail-item">
+                <div className="label">Identifiant HubSpot</div>
+                <div className="value">
+                  {member.hubspot_id ? (
+                    <span className="mono">{member.hubspot_id}</span>
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
+                </div>
+              </div>
+              <div className="detail-item">
+                <div className="label">Identifiant Slack</div>
+                <div className="value">
+                  {member.slack_id ? (
+                    <span className="mono">{member.slack_id}</span>
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
+                </div>
+              </div>
+            </div>
             <PermissionGate permission="members.update">
               <div className="field-row" style={{ marginTop: 20 }}>
                 <div className="field">
@@ -345,9 +355,9 @@ function MemberDetailPageContent() {
                 </div>
               </div>
             </PermissionGate>
-          ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {!isFunctional ? (
         <div className="card">
