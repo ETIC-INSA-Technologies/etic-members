@@ -241,6 +241,84 @@ function MemberDetailPageContent() {
           ) : null}
 
           {!isFunctional ? (
+            <div className="detail-grid" style={{ marginTop: 20 }}>
+              <div className="detail-item">
+                <div className="label">Téléphone</div>
+                <div className="value">
+                  {member.phone ? (
+                    <a href={`tel:${member.phone}`}>{member.phone}</a>
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
+                </div>
+              </div>
+              <div className="detail-item">
+                <div className="label">Date de naissance</div>
+                <div className="value">
+                  {member.birth_date ? (
+                    formatBirthDate(member.birth_date)
+                  ) : (
+                    <span className="text-muted">—</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2>Activité du compte</h2>
+        </div>
+        <div className="card-body">
+          <div className="detail-grid">
+            <div className="detail-item">
+              <div className="label">Date de création</div>
+              <div className="value">
+                {formatDateTime(member.created_at) ?? <span className="text-muted">—</span>}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="label">Dernière connexion</div>
+              <div className="value">
+                {formatDateTime(member.last_login_at) ?? (
+                  <span className="text-muted">Jamais connecté</span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2>Informations supplémentaires</h2>
+        </div>
+        <div className="card-body">
+          <div className="detail-grid">
+            <div className="detail-item">
+              <div className="label">Identifiant HubSpot</div>
+              <div className="value">
+                {member.hubspot_id ? (
+                  <span className="mono">{member.hubspot_id}</span>
+                ) : (
+                  <span className="text-muted">—</span>
+                )}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="label">Identifiant Slack</div>
+              <div className="value">
+                {member.slack_id ? (
+                  <span className="mono">{member.slack_id}</span>
+                ) : (
+                  <span className="text-muted">—</span>
+                )}
+              </div>
+            </div>
+          </div>
+          {!isFunctional ? (
             <PermissionGate permission="members.update">
               <div className="field-row" style={{ marginTop: 20 }}>
                 <div className="field">
@@ -271,91 +349,20 @@ function MemberDetailPageContent() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Activité du compte</h2>
-        </div>
-        <div className="card-body">
-          <div className="detail-grid">
-            <div className="detail-item">
-              <div className="label">Date de création</div>
-              <div className="value">
-                {formatDateTime(member.created_at) ?? <span className="text-muted">—</span>}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="label">Dernière connexion</div>
-              <div className="value">
-                {formatDateTime(member.last_login_at) ?? (
-                  <span className="text-muted">Jamais connecté</span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
       {!isFunctional ? (
         <div className="card">
           <div className="card-header">
-            <h2>Informations personnelles</h2>
+            <h2>Historique des mandats</h2>
           </div>
           <div className="card-body">
-            <div className="detail-grid">
-              <div className="detail-item">
-                <div className="label">Téléphone</div>
-                <div className="value">
-                  {member.phone ? (
-                    <a href={`tel:${member.phone}`}>{member.phone}</a>
-                  ) : (
-                    <span className="text-muted">—</span>
-                  )}
-                </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">Date de naissance</div>
-                <div className="value">
-                  {member.birth_date ? (
-                    formatBirthDate(member.birth_date)
-                  ) : (
-                    <span className="text-muted">—</span>
-                  )}
-                </div>
-              </div>
-            </div>
+            <MandateTimeline
+              memberId={member.id}
+              memberLabel={`${memberDisplayName(member)} (${member.email})`}
+              mandates={member.mandates}
+            />
           </div>
         </div>
       ) : null}
-
-      <div className="card">
-        <div className="card-header">
-          <h2>Informations techniques</h2>
-        </div>
-        <div className="card-body">
-          <div className="detail-grid">
-            <div className="detail-item">
-              <div className="label">Identifiant HubSpot</div>
-              <div className="value">
-                {member.hubspot_id ? (
-                  <span className="mono">{member.hubspot_id}</span>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="label">Identifiant Slack</div>
-              <div className="value">
-                {member.slack_id ? (
-                  <span className="mono">{member.slack_id}</span>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
 
       <div className="card">
         <div className="card-header">
@@ -412,21 +419,6 @@ function MemberDetailPageContent() {
           <PermissionGroups permissions={member.permissions} />
         </div>
       </div>
-
-      {!isFunctional ? (
-        <div className="card">
-          <div className="card-header">
-            <h2>Historique des mandats</h2>
-          </div>
-          <div className="card-body">
-            <MandateTimeline
-              memberId={member.id}
-              memberLabel={`${memberDisplayName(member)} (${member.email})`}
-              mandates={member.mandates}
-            />
-          </div>
-        </div>
-      ) : null}
 
       <div
         className="mono text-muted"

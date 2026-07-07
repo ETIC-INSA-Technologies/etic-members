@@ -381,13 +381,6 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
             </option>
           ))}
         </select>
-        <span className="spacer" />
-        <ColumnPicker
-          order={pickerOrder}
-          visible={pickerVisible}
-          onToggle={toggle}
-          onReorder={reorder}
-        />
       </div>
 
       {membersQuery.data ? (
@@ -397,7 +390,14 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
           count={membersQuery.data.items.length}
           pageSize={pageSize}
           onPageSizeChange={setPageSize}
-        />
+        >
+          <ColumnPicker
+            order={pickerOrder}
+            visible={pickerVisible}
+            onToggle={toggle}
+            onReorder={reorder}
+          />
+        </ListControls>
       ) : null}
 
       <div className="card">

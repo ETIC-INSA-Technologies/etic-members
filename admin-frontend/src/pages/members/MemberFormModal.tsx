@@ -233,6 +233,7 @@ export function MemberFormModal({
                 <input
                   id="birth_date"
                   type="date"
+                  className={birthDate ? undefined : "date-empty"}
                   value={birthDate}
                   onChange={(e) => setBirthDate(e.target.value)}
                 />
@@ -248,7 +249,7 @@ export function MemberFormModal({
               id="hubspot_id"
               value={hubspotId}
               onChange={(e) => setHubspotId(e.target.value)}
-              placeholder="ex. 83890687"
+              placeholder="ex. 83871199"
             />
           </div>
           <div className="field">
@@ -257,7 +258,7 @@ export function MemberFormModal({
               id="slack_id"
               value={slackId}
               onChange={(e) => setSlackId(e.target.value)}
-              placeholder="ex. U09KF3TFT43"
+              placeholder="ex. U09BG3TKT32"
             />
           </div>
         </div>

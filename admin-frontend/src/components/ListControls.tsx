@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { PAGE_SIZE_OPTIONS } from "../hooks/usePagination";
 
 interface ListControlsProps {
@@ -9,11 +10,15 @@ interface ListControlsProps {
   count: number;
   pageSize: number;
   onPageSizeChange: (size: number) => void;
+  /** Extra controls rendered on the right, just after the page-size selector
+   * (e.g. the member list's column picker). */
+  children?: ReactNode;
 }
 
 /**
  * The header shown above a paginated table: on the left, how many items match and
- * which slice is on screen; on the right, an adjustable page size.
+ * which slice is on screen; on the right, an adjustable page size followed by any
+ * page-specific controls passed as children.
  */
 export function ListControls({
   total,
@@ -21,6 +26,7 @@ export function ListControls({
   count,
   pageSize,
   onPageSizeChange,
+  children,
 }: ListControlsProps) {
   const from = count === 0 ? 0 : offset + 1;
   const to = offset + count;
@@ -37,16 +43,19 @@ export function ListControls({
           </span>
         ) : null}
       </span>
-      <label className="page-size">
-        <span className="text-muted">Par page</span>
-        <select value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
-          {PAGE_SIZE_OPTIONS.map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="list-controls-actions">
+        <label className="page-size">
+          <span className="text-muted">Par page</span>
+          <select value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
+            {PAGE_SIZE_OPTIONS.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        {children}
+      </div>
     </div>
   );
 }

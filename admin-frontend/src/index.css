@@ -345,6 +345,12 @@ textarea:focus {
   outline-offset: 1px;
 }
 
+/* An empty date input shows its jj/mm/aaaa placeholder in the input's text colour;
+   grey it out so it reads as a placeholder rather than a filled value. */
+input[type="date"].date-empty::-webkit-datetime-edit {
+  color: var(--color-text-muted);
+}
+
 label {
   font-size: 13px;
   font-weight: 500;
@@ -591,6 +597,13 @@ tbody tr:hover {
 
 .list-count strong {
   color: var(--color-text);
+}
+
+/* Right cluster: page size + any page-specific controls (e.g. column picker). */
+.list-controls-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .page-size {
