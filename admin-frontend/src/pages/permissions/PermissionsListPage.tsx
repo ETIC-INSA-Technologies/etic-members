@@ -105,7 +105,6 @@ function PermissionsListPageContent() {
                   <th>Description</th>
                   {isSuperadmin ? <th /> : null}
                   <th />
-                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -137,23 +136,6 @@ function PermissionsListPageContent() {
                         </button>
                       </td>
                     ) : null}
-                    <td>
-                      <PermissionGate permission="permissions.manage">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={p.is_system && !isSuperadmin}
-                          title={
-                            p.is_system && !isSuperadmin
-                              ? "Permission critique : modification bloquée"
-                              : undefined
-                          }
-                          onClick={() => setEditing(p)}
-                        >
-                          Modifier
-                        </button>
-                      </PermissionGate>
-                    </td>
                     <td>
                       <PermissionGate permission="permissions.manage">
                         <button
