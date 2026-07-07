@@ -1,10 +1,11 @@
-"""Server-events router — read-only listing + resolve, for monitoring server-side
-incidents (unhandled exceptions, backup failures, background-task errors) from the
-admin UI.
+"""Server-management router (/system/*): error events, health metrics and the
+backups inventory for the admin "Gestion serveur" page.
 
-The network prefix is "/system-events" (rather than "/errors"/"/logs") to avoid
-ad-blocker / privacy filters that block those path substrings; the UI route and
-label stay "Erreurs serveur".
+All endpoints require ``logs.read`` — deliberately the same permission as the
+audit-log page, so one right governs both observability surfaces.
+
+The network prefix is "/system" (rather than "/errors"/"/logs") to avoid
+ad-blocker / privacy filters that block those path substrings.
 """
 
 from __future__ import annotations
@@ -21,9 +22,10 @@ from app.core.db import get_db
 from app.core.errors import not_found
 from app.models import Member, ServerEvent
 from app.schemas.common import Paginated
-from app.schemas.server_events import ServerEventOut
+from app.schemas.system import BackupsOverviewOut, ServerEventOut, SystemMetricsOut
+from app.services import system as system_service
 
-router = APIRouter(prefix="/system-events", tags=["server-events"])
+router = APIRouter(prefix="/system", tags=["system"])
 
 
 def _member_label(m: Member) -> str:
@@ -33,7 +35,22 @@ def _member_label(m: Member) -> str:
     return full_name or m.email
 
 
-@router.get("", response_model=Paginated[ServerEventOut])
+@router.get("/metrics", response_model=SystemMetricsOut)
+def get_system_metrics(
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("logs.read")),
+) -> SystemMetricsOut:
+    return SystemMetricsOut.model_validate(system_service.collect_metrics(db))
+
+
+@router.get("/backups", response_model=BackupsOverviewOut)
+def get_backups_overview(
+    current: Member = Depends(require_permission("logs.read")),
+) -> BackupsOverviewOut:
+    return BackupsOverviewOut.model_validate(system_service.backups_overview())
+
+
+@router.get("/events", response_model=Paginated[ServerEventOut])
 def list_server_events(
     level: str | None = Query(None, description="Filter by severity (warning/error/critical)."),
     source: str | None = Query(None, description="Filter by source (exception/backup/…)."),
@@ -83,7 +100,7 @@ def list_server_events(
     return Paginated[ServerEventOut](items=out_items, total=total, limit=limit, offset=offset)
 
 
-@router.patch("/{event_id}/resolve", response_model=ServerEventOut)
+@router.patch("/events/{event_id}/resolve", response_model=ServerEventOut)
 def resolve_server_event(
     event_id: uuid.UUID,
     resolved: bool = Query(True, description="Set to false to re-open the incident."),

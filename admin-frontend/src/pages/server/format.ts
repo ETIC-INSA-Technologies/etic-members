@@ -1,0 +1,40 @@
+/** French-locale formatting helpers for the server-management page. */
+
+const BYTE_UNITS = ["o", "Ko", "Mo", "Go", "To"];
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined) return "—";
+  if (bytes === 0) return "0 o";
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = value >= 100 || unit === 0 ? 0 : 1;
+  return `${value.toLocaleString("fr-FR", { maximumFractionDigits: digits })} ${BYTE_UNITS[unit]}`;
+}
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "—";
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const min = Math.floor((seconds % 3600) / 60);
+  if (d > 0) return `${d} j ${h} h`;
+  if (h > 0) return `${h} h ${min} min`;
+  if (min > 0) return `${min} min`;
+  return `${Math.floor(seconds)} s`;
+}
+
+/** "il y a 3 j", "il y a 2 h"… (rounded, for backup ages). */
+export function formatAge(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const ageSeconds = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (ageSeconds < 60) return "à l'instant";
+  return `il y a ${formatDuration(ageSeconds)}`;
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+}

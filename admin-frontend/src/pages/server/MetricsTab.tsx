@@ -1,0 +1,152 @@
+import { useSystemMetrics } from "../../hooks/useSystem";
+import { ErrorBanner } from "../../components/ErrorBanner";
+import { Loading } from "../../components/Loading";
+import { formatAge, formatBytes, formatDuration } from "./format";
+
+/** Meter severity: normal below 70%, warning below 90%, danger above. */
+function meterClass(ratio: number): string {
+  if (ratio >= 0.9) return "meter danger";
+  if (ratio >= 0.7) return "meter warning";
+  return "meter";
+}
+
+function Meter({ label, used, total }: { label: string; used: number; total: number }) {
+  const ratio = total > 0 ? used / total : 0;
+  return (
+    <div className={meterClass(ratio)}>
+      <div className="meter-header">
+        <span>{label}</span>
+        <span className="meter-detail">
+          {formatBytes(used)} / {formatBytes(total)} ({Math.round(ratio * 100)} %)
+        </span>
+      </div>
+      <div className="meter-track">
+        <div className="meter-fill" style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function MetricsTab() {
+  const metricsQuery = useSystemMetrics();
+
+  if (metricsQuery.isLoading) return <Loading />;
+  if (metricsQuery.isError) return <ErrorBanner error={metricsQuery.error} />;
+  const m = metricsQuery.data;
+  if (!m) return null;
+
+  const openTotal =
+    m.incidents.open_critical + m.incidents.open_error + m.incidents.open_warning;
+  const memUsed =
+    m.system.memory.total_bytes !== null && m.system.memory.available_bytes !== null
+      ? m.system.memory.total_bytes - m.system.memory.available_bytes
+      : null;
+
+  return (
+    <div className="stack-gap">
+      <div className="stat-grid" style={{ marginBottom: 0 }}>
+        <div className="stat-tile">
+          <div className="stat-label">Base de données</div>
+          <div className="stat-value">
+            {m.database.reachable ? (
+              <span className="badge badge-success">✓ Opérationnelle</span>
+            ) : (
+              <span className="badge badge-danger">✗ Injoignable</span>
+            )}
+          </div>
+          <div className="stat-hint">
+            {m.database.latency_ms !== null ? `Latence ${m.database.latency_ms} ms` : "—"}
+          </div>
+        </div>
+
+        <div className="stat-tile">
+          <div className="stat-label">Erreurs ouvertes</div>
+          <div className="stat-value">
+            {openTotal === 0 ? (
+              <span className="badge badge-success">✓ Aucune</span>
+            ) : (
+              <span className={m.incidents.open_critical > 0 ? "badge badge-danger" : "badge badge-warning"}>
+                {openTotal}
+              </span>
+            )}
+          </div>
+          <div className="stat-hint">
+            {m.incidents.open_critical > 0
+              ? `dont ${m.incidents.open_critical} critique${m.incidents.open_critical > 1 ? "s" : ""}`
+              : `${m.incidents.last_24h} événement${m.incidents.last_24h > 1 ? "s" : ""} sur 24 h`}
+          </div>
+        </div>
+
+        <div className="stat-tile">
+          <div className="stat-label">Sauvegardes</div>
+          <div className="stat-value">
+            {m.backups.db_backup_overdue || m.backups.media_backup_overdue ? (
+              <span className="badge badge-danger">⚠ En retard</span>
+            ) : m.backups.last_db_backup_at === null &&
+              m.backups.last_media_snapshot_at === null ? (
+              <span className="text-muted">Inconnues</span>
+            ) : (
+              <span className="badge badge-success">✓ À jour</span>
+            )}
+          </div>
+          <div className="stat-hint">
+            BDD {formatAge(m.backups.last_db_backup_at)} · media{" "}
+            {formatAge(m.backups.last_media_snapshot_at)}
+          </div>
+        </div>
+
+        <div className="stat-tile">
+          <div className="stat-label">API en ligne depuis</div>
+          <div className="stat-value">{formatDuration(m.app.uptime_seconds)}</div>
+          <div className="stat-hint">
+            env. {m.app.environment} · Python {m.app.python_version}
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-body">
+          <h3 className="section-title">Système</h3>
+          {memUsed !== null && m.system.memory.total_bytes !== null ? (
+            <Meter label="Mémoire (RAM)" used={memUsed} total={m.system.memory.total_bytes} />
+          ) : null}
+          <Meter
+            label="Disque"
+            used={m.system.disk.used_bytes}
+            total={m.system.disk.total_bytes}
+          />
+          <dl className="kv-list">
+            <dt>Charge CPU (1 / 5 / 15 min)</dt>
+            <dd>
+              {m.system.load_1m !== null
+                ? `${m.system.load_1m.toFixed(2)} / ${m.system.load_5m?.toFixed(2)} / ${m.system.load_15m?.toFixed(2)}`
+                : "—"}
+              {m.system.cpu_count ? ` — ${m.system.cpu_count} cœurs` : ""}
+            </dd>
+            <dt>Espace disque libre</dt>
+            <dd>{formatBytes(m.system.disk.free_bytes)}</dd>
+          </dl>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-body">
+          <h3 className="section-title">Base de données</h3>
+          <dl className="kv-list">
+            <dt>Moteur</dt>
+            <dd>{m.database.engine}</dd>
+            <dt>Taille</dt>
+            <dd>{formatBytes(m.database.size_bytes)}</dd>
+            <dt>Connexions actives</dt>
+            <dd>{m.database.active_connections ?? "—"}</dd>
+          </dl>
+        </div>
+      </div>
+
+      <p className="help-text">
+        Instantané du {new Date(m.generated_at).toLocaleString("fr-FR")} — actualisation
+        automatique toutes les 30 secondes.
+      </p>
+    </div>
+  );
+}

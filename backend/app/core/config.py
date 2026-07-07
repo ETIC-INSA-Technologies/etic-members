@@ -58,6 +58,29 @@ class Settings(BaseSettings):
     ADMIN_BOOTSTRAP_EMAIL: str | None = None
     BACKUP_RETENTION_DAYS: int = 30
 
+    # --- Server management page (backups visibility) ---------------------------
+    # Where the backup volumes are mounted (read-only) inside the api container so
+    # the "Gestion serveur" page can inventory them. See docker-compose.yml: the
+    # `backup` service writes db dumps to db_backups, `media-backup` writes the
+    # mirror + snapshots to media_backups. Empty/missing directory = feature shows
+    # "volume non monté" instead of failing.
+    DB_BACKUPS_DIR: str = "./var/backups/db"
+    MEDIA_BACKUPS_DIR: str = "./var/backups/media"
+    # Cadences of the backup services (must mirror the values used by scripts/
+    # backup.sh and scripts/media_backup.sh) so the UI can flag an overdue backup —
+    # an overdue backup usually means the backup service is silently failing.
+    BACKUP_INTERVAL_SECONDS: int = 604800  # weekly pg_dump
+    MEDIA_BACKUP_INTERVAL_SECONDS: int = 86400  # daily media cycle
+    MEDIA_BACKUP_SNAPSHOTS: int = 14
+    # Grace period for the media reaper: a file younger than this is NEVER deleted,
+    # even if it currently looks unreferenced. An upload writes the file to disk
+    # *before* its DB reference is committed, and the reaper runs in a separate
+    # transaction that can't see the uncommitted reference — so without this delay a
+    # just-uploaded photo/PDF could be reaped between write and commit. Any value
+    # comfortably above the request/transaction lifetime is safe; genuine orphans are
+    # simply reaped on a later cycle. Default: 1 hour.
+    MEDIA_REAP_MIN_AGE_SECONDS: int = 3600
+
     # --- Member files (Agent B: cahier §18.8, §22.8) ---------------------------
     # Private local storage root for membership-form PDFs and profile photos. Never
     # served as static files — always streamed through an authorized endpoint that

@@ -1,12 +1,12 @@
 import { Fragment, useState } from "react";
+import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useServerEvents } from "../../hooks/useServerEvents";
-import { serverEventsApi } from "../../api/serverEvents";
+import { useServerEvents } from "../../hooks/useSystem";
+import { systemApi } from "../../api/system";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
-import { PermissionGate } from "../../components/PermissionGate";
-import { RequirePermission } from "../../components/RequirePermission";
+import { isRowActivation } from "../../utils/rowActivation";
 import type { ServerEventLevel } from "../../types/api";
 
 const LIMIT = 50;
@@ -23,21 +23,18 @@ const LEVEL_CLASS: Record<ServerEventLevel, string> = {
   critical: "badge-danger",
 };
 
-export function ServerErrorsPage() {
-  return (
-    <RequirePermission anyOf={["logs.read"]}>
-      <ServerErrorsPageContent />
-    </RequirePermission>
-  );
-}
-
-function ServerErrorsPageContent() {
+export function ErrorsTab() {
   const [level, setLevel] = useState<"" | ServerEventLevel>("");
   const [source, setSource] = useState("");
   const [status, setStatus] = useState<"all" | "open" | "resolved">("open");
   const [offset, setOffset] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
   const queryClient = useQueryClient();
+
+  function toggleRow(e: MouseEvent<HTMLTableRowElement>, id: string) {
+    if (!isRowActivation(e)) return;
+    setExpanded((cur) => (cur === id ? null : id));
+  }
 
   const eventsQuery = useServerEvents({
     level: level || undefined,
@@ -49,22 +46,16 @@ function ServerErrorsPageContent() {
 
   const resolveMutation = useMutation({
     mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>
-      serverEventsApi.resolve(id, resolved),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["server-events"] }),
+      systemApi.resolveEvent(id, resolved),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["server-events"] });
+      // The metrics tab shows open-incident counts — keep them in sync.
+      queryClient.invalidateQueries({ queryKey: ["system-metrics"] });
+    },
   });
 
   return (
-    <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Erreurs serveur</h1>
-          <p>
-            Incidents techniques : exceptions non gérées, échecs de sauvegarde et erreurs de tâches
-            de fond (lecture seule).
-          </p>
-        </div>
-      </div>
-
+    <>
       <div className="toolbar">
         <select
           value={level}
@@ -94,15 +85,13 @@ function ServerErrorsPageContent() {
             setOffset(0);
           }}
         >
-          <option value="open">Non résolus</option>
-          <option value="resolved">Résolus</option>
-          <option value="all">Tous</option>
+          <option value="open">Non résolues</option>
+          <option value="resolved">Résolues</option>
+          <option value="all">Toutes</option>
         </select>
       </div>
 
-      {resolveMutation.isError ? (
-        <ErrorBanner error={resolveMutation.error} />
-      ) : null}
+      {resolveMutation.isError ? <ErrorBanner error={resolveMutation.error} /> : null}
 
       <div className="card">
         {eventsQuery.isLoading ? (
@@ -129,7 +118,7 @@ function ServerErrorsPageContent() {
               <tbody>
                 {eventsQuery.data?.items.map((evt) => (
                   <Fragment key={evt.id}>
-                    <tr>
+                    <tr className="clickable-row" onClick={(e) => toggleRow(e, evt.id)}>
                       <td>{new Date(evt.created_at).toLocaleString("fr-FR")}</td>
                       <td>
                         <span className={`badge ${LEVEL_CLASS[evt.level] ?? ""}`}>
@@ -143,10 +132,10 @@ function ServerErrorsPageContent() {
                       <td>
                         {evt.resolved ? (
                           <span className="text-muted">
-                            Résolu{evt.resolved_by_label ? ` · ${evt.resolved_by_label}` : ""}
+                            Résolue{evt.resolved_by_label ? ` · ${evt.resolved_by_label}` : ""}
                           </span>
                         ) : (
-                          <span className="badge badge-danger">Ouvert</span>
+                          <span className="badge badge-danger">Ouverte</span>
                         )}
                       </td>
                       <td style={{ whiteSpace: "nowrap" }}>
@@ -157,19 +146,17 @@ function ServerErrorsPageContent() {
                         >
                           {expanded === evt.id ? "Masquer" : "Détails"}
                         </button>
-                        <PermissionGate permission="logs.read">
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            style={{ marginLeft: 6 }}
-                            disabled={resolveMutation.isPending}
-                            onClick={() =>
-                              resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
-                            }
-                          >
-                            {evt.resolved ? "Rouvrir" : "Résoudre"}
-                          </button>
-                        </PermissionGate>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ marginLeft: 6 }}
+                          disabled={resolveMutation.isPending}
+                          onClick={() =>
+                            resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
+                          }
+                        >
+                          {evt.resolved ? "Rouvrir" : "Résoudre"}
+                        </button>
                       </td>
                     </tr>
                     {expanded === evt.id ? (
@@ -200,7 +187,7 @@ function ServerErrorsPageContent() {
                           ) : null}
                           {evt.resolved && evt.resolved_at ? (
                             <p className="help-text">
-                              Résolu le {new Date(evt.resolved_at).toLocaleString("fr-FR")}
+                              Résolue le {new Date(evt.resolved_at).toLocaleString("fr-FR")}
                               {evt.resolved_by_label ? ` par ${evt.resolved_by_label}` : ""}
                             </p>
                           ) : null}
@@ -226,6 +213,6 @@ function ServerErrorsPageContent() {
           onOffsetChange={setOffset}
         />
       ) : null}
-    </div>
+    </>
   );
 }

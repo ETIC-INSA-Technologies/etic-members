@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCurrentOfficers, useMandatesByYear, useSchoolYears } from "../../hooks/useMandate";
@@ -11,6 +12,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MandateFormModal } from "./MandateFormModal";
 import type { MandateFormValues } from "./MandateFormModal";
 import { getCurrentSchoolYear } from "../../utils/schoolYear";
+import { useAuth } from "../../auth/AuthContext";
+import { isRowActivation } from "../../utils/rowActivation";
 import { mandateTypeLabel } from "../../types/api";
 import type { MandateListItem, Officer } from "../../types/api";
 
@@ -43,6 +46,8 @@ function MandatePageContent() {
   const officersQuery = useCurrentOfficers();
   const schoolYearsQuery = useSchoolYears();
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
+  const canManage = hasPermission("board.manage");
 
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -103,6 +108,13 @@ function MandatePageContent() {
       invalidate();
     },
   });
+
+  // Click a mandate row to edit it. The member name stays a real link (handled by
+  // isRowActivation), so it still navigates to the member instead of editing.
+  function openEdit(e: MouseEvent<HTMLTableRowElement>, m: MandateListItem) {
+    if (!isRowActivation(e) || !canManage) return;
+    setEditing(m);
+  }
 
   const officers = officersQuery.data;
   const years = schoolYearsQuery.data?.items ?? [];
@@ -184,7 +196,11 @@ function MandatePageContent() {
               </thead>
               <tbody>
                 {mandatesQuery.data?.items.map((m) => (
-                  <tr key={m.id}>
+                  <tr
+                    key={m.id}
+                    className={canManage ? "clickable-row" : undefined}
+                    onClick={(e) => openEdit(e, m)}
+                  >
                     <td>
                       <Link to={`/members/${m.member_id}`}>
                         {m.first_name} {m.last_name}

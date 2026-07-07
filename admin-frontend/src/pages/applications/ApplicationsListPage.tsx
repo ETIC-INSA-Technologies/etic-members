@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApplications } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
@@ -9,6 +10,8 @@ import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ApplicationFormModal } from "./ApplicationFormModal";
+import { useAuth } from "../../auth/AuthContext";
+import { isRowActivation } from "../../utils/rowActivation";
 import type { Application } from "../../types/api";
 
 export function ApplicationsListPage() {
@@ -22,7 +25,14 @@ export function ApplicationsListPage() {
 function ApplicationsListPageContent() {
   const applicationsQuery = useApplications();
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
+  const canManage = hasPermission("apps.manage");
   const [showCreate, setShowCreate] = useState(false);
+
+  function openEdit(e: MouseEvent<HTMLTableRowElement>, a: Application) {
+    if (!isRowActivation(e) || !canManage) return;
+    setEditing(a);
+  }
   const [editing, setEditing] = useState<Application | null>(null);
   const [toDelete, setToDelete] = useState<Application | null>(null);
 
@@ -95,7 +105,11 @@ function ApplicationsListPageContent() {
               </thead>
               <tbody>
                 {applicationsQuery.data?.items.map((a) => (
-                  <tr key={a.id}>
+                  <tr
+                    key={a.id}
+                    className={canManage ? "clickable-row" : undefined}
+                    onClick={(e) => openEdit(e, a)}
+                  >
                     <td>{a.name}</td>
                     <td className="mono">{a.code}</td>
                     <td className="text-muted">{a.base_url || "—"}</td>

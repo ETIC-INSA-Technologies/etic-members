@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMembers } from "../../hooks/useMembers";
@@ -8,6 +8,7 @@ import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { membersApi } from "../../api/members";
 import { StatusBadge, AccountTypeBadge, BoolBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { memberDisplayName } from "../../utils/memberName";
+import { isRowActivation } from "../../utils/rowActivation";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
@@ -266,10 +267,8 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
   const [showCreate, setShowCreate] = useState(false);
   const navigate = useNavigate();
 
-  // Open a member on row click, but not when the user is (or just was) selecting
-  // text — that keeps copy-pasting the e-mail and other cell values easy.
-  function openMember(id: string) {
-    if (window.getSelection()?.toString()) return;
+  function openMember(e: MouseEvent<HTMLTableRowElement>, id: string) {
+    if (!isRowActivation(e)) return;
     navigate(`/members/${id}`);
   }
 
@@ -403,7 +402,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
                   <tr
                     key={m.id}
                     className="clickable-row"
-                    onClick={() => openMember(m.id)}
+                    onClick={(e) => openMember(e, m.id)}
                   >
                     <td>
                       {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}

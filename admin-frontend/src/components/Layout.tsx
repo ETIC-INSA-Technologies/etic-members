@@ -18,7 +18,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/mandate", label: "Mandat", anyOf: ["board.read", "president.read"] },
   { to: "/poles", label: "Pôles", anyOf: ["settings.read", "settings.manage"] },
   { to: "/logs", label: "Logs", anyOf: ["logs.read"] },
-  { to: "/server-errors", label: "Erreurs serveur", anyOf: ["logs.read"] },
+  { to: "/server", label: "Gestion serveur", anyOf: ["logs.read"] },
 ];
 
 export function Layout() {

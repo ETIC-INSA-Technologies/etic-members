@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePermissions } from "../../hooks/usePermissions";
 import { permissionsApi } from "../../api/permissions";
@@ -9,6 +10,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { PermissionFormModal } from "./PermissionFormModal";
 import { useAuth } from "../../auth/AuthContext";
+import { isRowActivation } from "../../utils/rowActivation";
 import type { Permission } from "../../types/api";
 
 export function PermissionsListPage() {
@@ -22,7 +24,17 @@ export function PermissionsListPage() {
 function PermissionsListPageContent() {
   const permissionsQuery = usePermissions();
   const queryClient = useQueryClient();
-  const { isSuperadmin } = useAuth();
+  const { isSuperadmin, hasPermission } = useAuth();
+
+  // A row opens the edit modal, mirroring the "Modifier" button's own guard:
+  // needs manage rights, and a critique permission stays locked to super admins.
+  const canEdit = (p: Permission) =>
+    hasPermission("permissions.manage") && !(p.is_system && !isSuperadmin);
+
+  function openEdit(e: MouseEvent<HTMLTableRowElement>, p: Permission) {
+    if (!isRowActivation(e) || !canEdit(p)) return;
+    setEditing(p);
+  }
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Permission | null>(null);
   const [toDelete, setToDelete] = useState<Permission | null>(null);
@@ -98,7 +110,11 @@ function PermissionsListPageContent() {
               </thead>
               <tbody>
                 {permissionsQuery.data?.items.map((p) => (
-                  <tr key={p.id}>
+                  <tr
+                    key={p.id}
+                    className={canEdit(p) ? "clickable-row" : undefined}
+                    onClick={(e) => openEdit(e, p)}
+                  >
                     <td className="mono">
                       {p.code} {p.is_system ? <span className="badge">critique</span> : null}
                     </td>

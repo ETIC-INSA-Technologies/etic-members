@@ -455,6 +455,30 @@ tbody tr:hover {
   cursor: pointer;
 }
 
+/* Poles list: the name column takes the free space so the code stays compact and
+   the actions sit flush right — the row fills its width instead of bunching left. */
+.poles-table th:nth-child(2),
+.poles-table td:nth-child(2),
+.poles-table .col-actions,
+.poles-table td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.poles-table .col-actions,
+.poles-table td:last-child {
+  text-align: right;
+}
+
+.poles-table td:last-child .tag-select-row {
+  justify-content: flex-end;
+}
+
+.poles-table td:first-child input {
+  width: 100%;
+  max-width: 320px;
+}
+
 /* Clickable sortable column headers. */
 .sort-header {
   display: inline-flex;
@@ -868,4 +892,133 @@ tbody tr:hover {
   font-size: 12px;
   color: var(--color-text-muted);
   margin-top: 4px;
+}
+
+/* --- Server management page (tabs, stat tiles, meters) --- */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 16px;
+}
+
+.tab {
+  appearance: none;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 8px 14px;
+  font-size: 14px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--color-text);
+}
+
+.tab.active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+  font-weight: 600;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stat-tile {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.stat-tile .stat-label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-bottom: 4px;
+}
+
+.stat-tile .stat-value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.stat-tile .stat-hint {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 4px;
+}
+
+.meter {
+  margin-bottom: 12px;
+}
+
+.meter-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+.meter-header .meter-detail {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.meter-track {
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--color-primary);
+  transition: width 0.3s ease;
+}
+
+.meter.warning .meter-track {
+  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
+}
+
+.meter.warning .meter-fill {
+  background: var(--color-warning);
+}
+
+.meter.danger .meter-track {
+  background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+}
+
+.meter.danger .meter-fill {
+  background: var(--color-danger);
+}
+
+.kv-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 20px;
+  font-size: 13px;
+}
+
+.kv-list dt {
+  color: var(--color-text-muted);
+}
+
+.kv-list dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+td.num {
+  font-variant-numeric: tabular-nums;
 }

@@ -12,6 +12,8 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { GroupFormModal } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
+import { isRowActivation } from "../../utils/rowActivation";
+import type { MouseEvent } from "react";
 
 export function GroupDetailPage() {
   return (
@@ -26,6 +28,11 @@ function GroupDetailPageContent() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { isSuperadmin } = useAuth();
+
+  function openMember(e: MouseEvent<HTMLTableRowElement>, memberId: string) {
+    if (!isRowActivation(e)) return;
+    navigate(`/members/${memberId}`);
+  }
 
   const groupQuery = useGroup(id);
   const membersQuery = useGroupMembers(groupQuery.data?.code);
@@ -218,12 +225,11 @@ function GroupDetailPageContent() {
                   <th>Nom</th>
                   <th>E-mail</th>
                   <th>Statut</th>
-                  <th />
                 </tr>
               </thead>
               <tbody>
                 {membersQuery.data?.items.map((m) => (
-                  <tr key={m.id}>
+                  <tr key={m.id} className="clickable-row" onClick={(e) => openMember(e, m.id)}>
                     <td>
                       {m.first_name} {m.last_name}
                     </td>
@@ -231,16 +237,11 @@ function GroupDetailPageContent() {
                     <td>
                       <StatusBadge status={m.status} />
                     </td>
-                    <td>
-                      <Link className="btn btn-sm" to={`/members/${m.id}`}>
-                        Voir
-                      </Link>
-                    </td>
                   </tr>
                 ))}
                 {membersQuery.data?.items.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="text-muted">
+                    <td colSpan={3} className="text-muted">
                       Aucun membre dans ce groupe.
                     </td>
                   </tr>

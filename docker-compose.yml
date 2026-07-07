@@ -49,6 +49,15 @@ services:
       sh -c "alembic upgrade head &&
              python -m seeds.seed_rbac &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    # Member photos + membership-form PDFs (MEDIA_ROOT=/app/var/media) MUST live on a
+    # persistent volume, otherwise they are wiped on every redeploy. Shared with the
+    # media-backup service, which reaps + backs them up.
+    # The backup volumes are mounted READ-ONLY so the "Gestion serveur" admin page
+    # can inventory them (paths match DB_BACKUPS_DIR / MEDIA_BACKUPS_DIR defaults).
+    volumes:
+      - media_data:/app/var/media
+      - db_backups:/app/var/backups/db:ro
+      - media_backups:/app/var/backups/media:ro
     # Routing/TLS handled by Dokploy — add a Domain in the UI (service: api, port: 8000).
     # On `backend` to reach postgres, on `dokploy-network` to be reachable by Traefik.
     networks:
@@ -90,9 +99,32 @@ services:
     networks:
       - backend
 
+  # Media backup: reaps orphaned files then keeps a redundant mirror + cheap
+  # hardlinked snapshots of MEDIA_ROOT (photos/PDFs). Built from the api image so it
+  # has the app (ORM reaper), DATABASE_URL and rsync. Shares the media_data volume
+  # read-write with api (it deletes orphans) and writes backups to media_backups.
+  media-backup:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./scripts/media_backup.sh:/usr/local/bin/media_backup.sh:ro
+      - media_data:/app/var/media
+      - media_backups:/backups
+    entrypoint: ["/bin/sh", "/usr/local/bin/media_backup.sh"]
+    networks:
+      - backend
+
 volumes:
   postgres_data:
   db_backups:
+  media_data:
+  media_backups:
 
 networks:
   # Private network for the DB tier — not reachable from Dokploy's Traefik.

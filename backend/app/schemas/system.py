@@ -1,0 +1,140 @@
+"""Schemas for the server-management endpoints (/system/*): error events,
+health metrics and backups inventory."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+
+class ServerEventOut(BaseModel):
+    id: uuid.UUID
+    level: str
+    source: str
+    message: str
+    detail: str | None = None
+    context: dict[str, Any] | None = None
+    http_method: str | None = None
+    path: str | None = None
+    status_code: int | None = None
+    resolved: bool
+    resolved_at: datetime | None = None
+    resolved_by_member_id: uuid.UUID | None = None
+    resolved_by_label: str | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Metrics ------------------------------------------------------------------
+
+
+class AppMetrics(BaseModel):
+    environment: str
+    python_version: str
+    uptime_seconds: int
+
+
+class MemoryMetrics(BaseModel):
+    total_bytes: int | None = None
+    available_bytes: int | None = None
+
+
+class DiskMetrics(BaseModel):
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+
+
+class SystemHostMetrics(BaseModel):
+    cpu_count: int | None = None
+    load_1m: float | None = None
+    load_5m: float | None = None
+    load_15m: float | None = None
+    memory: MemoryMetrics
+    disk: DiskMetrics
+
+
+class DatabaseMetrics(BaseModel):
+    engine: str
+    reachable: bool
+    latency_ms: float | None = None
+    size_bytes: int | None = None
+    active_connections: int | None = None
+
+
+class IncidentMetrics(BaseModel):
+    open_critical: int
+    open_error: int
+    open_warning: int
+    last_24h: int
+
+
+class BackupFreshness(BaseModel):
+    last_db_backup_at: datetime | None = None
+    # None = no backup found yet (unknown), True = older than 1.5x the cadence.
+    db_backup_overdue: bool | None = None
+    last_media_snapshot_at: datetime | None = None
+    media_backup_overdue: bool | None = None
+
+
+class SystemMetricsOut(BaseModel):
+    generated_at: datetime
+    app: AppMetrics
+    system: SystemHostMetrics
+    database: DatabaseMetrics
+    incidents: IncidentMetrics
+    backups: BackupFreshness
+
+
+# --- Backups inventory ----------------------------------------------------------
+
+
+class BackupFileOut(BaseModel):
+    filename: str
+    size_bytes: int
+    created_at: datetime
+
+
+class DbBackupsOut(BaseModel):
+    available: bool
+    directory: str
+    retention_days: int
+    interval_seconds: int
+    count: int
+    total_size_bytes: int
+    last_backup_at: datetime | None = None
+    overdue: bool | None = None
+    backups: list[BackupFileOut]
+
+
+class MediaSnapshotOut(BaseModel):
+    name: str
+    created_at: datetime
+    file_count: int
+    size_bytes: int
+
+
+class MediaBackupsOut(BaseModel):
+    available: bool
+    directory: str
+    interval_seconds: int
+    max_snapshots: int
+    mirror_file_count: int
+    mirror_size_bytes: int
+    mirror_updated_at: datetime | None = None
+    snapshots: list[MediaSnapshotOut]
+    last_snapshot_at: datetime | None = None
+    overdue: bool | None = None
+    # True bytes consumed (hardlinked snapshot files counted once).
+    real_disk_usage_bytes: int
+
+
+class BackupsOverviewOut(BaseModel):
+    generated_at: datetime
+    database: DbBackupsOut
+    media: MediaBackupsOut
+    disk: DiskMetrics

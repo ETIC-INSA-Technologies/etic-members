@@ -12,6 +12,7 @@ Rules enforced here:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import Request, UploadFile
@@ -43,6 +44,27 @@ def _media_root() -> Path:
     root = Path(settings.MEDIA_ROOT)
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def _atomic_write(path: Path, content: bytes) -> None:
+    """Persist ``content`` at ``path`` so it can never be left half-written.
+
+    Writes to a temp file in the same directory, fsyncs it, then atomically renames
+    it over the destination. If the process is interrupted mid-write (crash, disk
+    full), the previous file at ``path`` stays intact and only a stray temp file is
+    left behind (the media reaper cleans it up). This guarantees that replacing a
+    photo/PDF never corrupts or loses the existing one.
+    """
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def _sniff_photo_content_type(content: bytes) -> str | None:
@@ -127,7 +149,7 @@ def validate_and_store_photo(
     root = _media_root() / _PHOTO_SUBDIR
     root.mkdir(parents=True, exist_ok=True)
     path = root / f"{member.id}.bin"
-    path.write_bytes(content)
+    _atomic_write(path, content)
 
     old_url = member.profile_picture_url
     new_url = f"/api/v1/members/{member.id}/photo"
@@ -194,7 +216,7 @@ def validate_and_store_membership_form(
     root = _media_root() / _FORM_SUBDIR
     root.mkdir(parents=True, exist_ok=True)
     path = root / f"{member.id}.pdf"
-    path.write_bytes(content)
+    _atomic_write(path, content)
 
     old_url = member.membership_form_url
     new_url = f"/api/v1/members/{member.id}/membership-form"

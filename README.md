@@ -21,7 +21,7 @@ backend/            FastAPI app, models, auth, services, migrations, seeds, test
   seeds/            seed_rbac.py
   tests/            pytest suite
 admin-frontend/     React admin UI (separate component)
-docker-compose.yml  api + postgres + admin-frontend + backup (proxied by Dokploy's Traefik)
+docker-compose.yml  api + postgres + admin-frontend + backup + media-backup (proxied by Dokploy's Traefik)
 .env.example        all environment variables
 ```
 
@@ -119,6 +119,12 @@ The stack brings up:
 - **admin-frontend** — React admin UI (nginx); its browser-facing config
   (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
 - **backup** — daily `pg_dump` with `BACKUP_RETENTION_DAYS` retention to the `db_backups` volume.
+- **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on the
+  persistent `media_data` volume so they survive redeploys.
+- **media-backup** — every `MEDIA_BACKUP_INTERVAL_SECONDS` (daily): (1) reaps media no longer
+  referenced by the DB so nothing unused accumulates, (2) refreshes a full redundant `mirror`, and
+  (3) takes a hardlinked dated snapshot (keeps `MEDIA_BACKUP_SNAPSHOTS`) — cheap point-in-time
+  history — into the `media_backups` volume.
 
 > Local run: `docker compose up -d --build` still works if you `docker network create dokploy-network`
 > first (or run Dokploy locally). Without Dokploy's Traefik nothing is published on 80/443.

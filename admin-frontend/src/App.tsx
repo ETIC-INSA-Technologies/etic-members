@@ -15,7 +15,7 @@ import { ApplicationsListPage } from "./pages/applications/ApplicationsListPage"
 import { MandatePage } from "./pages/mandate/MandatePage";
 import { PolesPage } from "./pages/poles/PolesPage";
 import { LogsPage } from "./pages/logs/LogsPage";
-import { ServerErrorsPage } from "./pages/server-errors/ServerErrorsPage";
+import { ServerPage } from "./pages/server/ServerPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
 const queryClient = new QueryClient({
@@ -49,7 +49,7 @@ function App() {
                 <Route path="/mandate" element={<MandatePage />} />
                 <Route path="/poles" element={<PolesPage />} />
                 <Route path="/logs" element={<LogsPage />} />
-                <Route path="/server-errors" element={<ServerErrorsPage />} />
+                <Route path="/server" element={<ServerPage />} />
               </Route>
             </Route>
 

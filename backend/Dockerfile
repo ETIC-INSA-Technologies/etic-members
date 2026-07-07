@@ -8,8 +8,9 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # System deps kept minimal; psycopg[binary] ships its own libpq.
+# rsync is used by the media-backup service (mirror + hardlinked snapshots).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl rsync \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy project metadata and source before installing: `pip install .` builds

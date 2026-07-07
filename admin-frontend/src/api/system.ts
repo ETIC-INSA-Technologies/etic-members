@@ -1,0 +1,33 @@
+import { api } from "./client";
+import type {
+  BackupsOverview,
+  PaginatedServerEvents,
+  ServerEvent,
+  ServerEventsListParams,
+  SystemMetrics,
+} from "../types/api";
+
+export const systemApi = {
+  // Network prefix "/system" (not "/errors"/"/logs") to avoid ad-blocker /
+  // privacy filters that block those path substrings. UI label stays "Gestion serveur".
+  metrics: (signal?: AbortSignal) => api.get<SystemMetrics>("/system/metrics", undefined, signal),
+
+  backups: (signal?: AbortSignal) =>
+    api.get<BackupsOverview>("/system/backups", undefined, signal),
+
+  listEvents: (params: ServerEventsListParams = {}, signal?: AbortSignal) =>
+    api.get<PaginatedServerEvents>(
+      "/system/events",
+      {
+        level: params.level,
+        source: params.source,
+        resolved: params.resolved,
+        limit: params.limit ?? 50,
+        offset: params.offset ?? 0,
+      },
+      signal,
+    ),
+
+  resolveEvent: (id: string, resolved: boolean) =>
+    api.patch<ServerEvent>(`/system/events/${id}/resolve?resolved=${resolved}`),
+};

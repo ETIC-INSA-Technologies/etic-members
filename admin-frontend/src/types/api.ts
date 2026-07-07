@@ -498,3 +498,100 @@ export interface PaginatedServerEvents {
   offset: number;
   total: number;
 }
+
+// --- Server management: metrics ------------------------------------------------
+
+export interface DiskMetrics {
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+}
+
+export interface SystemMetrics {
+  generated_at: string;
+  app: {
+    environment: string;
+    python_version: string;
+    uptime_seconds: number;
+  };
+  system: {
+    cpu_count: number | null;
+    load_1m: number | null;
+    load_5m: number | null;
+    load_15m: number | null;
+    memory: {
+      total_bytes: number | null;
+      available_bytes: number | null;
+    };
+    disk: DiskMetrics;
+  };
+  database: {
+    engine: string;
+    reachable: boolean;
+    latency_ms: number | null;
+    size_bytes: number | null;
+    active_connections: number | null;
+  };
+  incidents: {
+    open_critical: number;
+    open_error: number;
+    open_warning: number;
+    last_24h: number;
+  };
+  backups: {
+    last_db_backup_at: string | null;
+    // null = no backup found yet (unknown), true = older than 1.5x the cadence.
+    db_backup_overdue: boolean | null;
+    last_media_snapshot_at: string | null;
+    media_backup_overdue: boolean | null;
+  };
+}
+
+// --- Server management: backups inventory ---------------------------------------
+
+export interface BackupFile {
+  filename: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface DbBackupsInfo {
+  available: boolean;
+  directory: string;
+  retention_days: number;
+  interval_seconds: number;
+  count: number;
+  total_size_bytes: number;
+  last_backup_at: string | null;
+  overdue: boolean | null;
+  backups: BackupFile[];
+}
+
+export interface MediaSnapshot {
+  name: string;
+  created_at: string;
+  file_count: number;
+  size_bytes: number;
+}
+
+export interface MediaBackupsInfo {
+  available: boolean;
+  directory: string;
+  interval_seconds: number;
+  max_snapshots: number;
+  mirror_file_count: number;
+  mirror_size_bytes: number;
+  mirror_updated_at: string | null;
+  snapshots: MediaSnapshot[];
+  last_snapshot_at: string | null;
+  overdue: boolean | null;
+  /** True bytes consumed (hardlinked snapshot files counted once). */
+  real_disk_usage_bytes: number;
+}
+
+export interface BackupsOverview {
+  generated_at: string;
+  database: DbBackupsInfo;
+  media: MediaBackupsInfo;
+  disk: DiskMetrics;
+}

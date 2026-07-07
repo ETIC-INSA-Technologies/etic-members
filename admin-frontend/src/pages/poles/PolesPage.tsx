@@ -111,12 +111,12 @@ function PolesPageContent() {
           </div>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="poles-table">
               <thead>
                 <tr>
                   <th>Nom</th>
                   <th>Code</th>
-                  <th />
+                  <th className="col-actions">Actions</th>
                 </tr>
               </thead>
               <tbody>

@@ -1,9 +1,11 @@
 import { Fragment, useState } from "react";
+import type { MouseEvent } from "react";
 import { useLogs } from "../../hooks/useLogs";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
 import { RequirePermission } from "../../components/RequirePermission";
+import { isRowActivation } from "../../utils/rowActivation";
 
 const LIMIT = 50;
 
@@ -20,6 +22,11 @@ function LogsPageContent() {
   const [resourceType, setResourceType] = useState("");
   const [offset, setOffset] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
+
+  function toggleRow(e: MouseEvent<HTMLTableRowElement>, id: string) {
+    if (!isRowActivation(e)) return;
+    setExpanded((cur) => (cur === id ? null : id));
+  }
 
   const logsQuery = useLogs({
     action: action || undefined,
@@ -83,7 +90,7 @@ function LogsPageContent() {
               <tbody>
                 {logsQuery.data?.items.map((log) => (
                   <Fragment key={log.id}>
-                    <tr>
+                    <tr className="clickable-row" onClick={(e) => toggleRow(e, log.id)}>
                       <td>{new Date(log.created_at).toLocaleString("fr-FR")}</td>
                       <td>{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
                       <td>

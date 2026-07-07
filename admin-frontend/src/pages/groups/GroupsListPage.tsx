@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import type { MouseEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useGroups } from "../../hooks/useGroups";
 import { groupsApi } from "../../api/groups";
@@ -10,6 +11,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { GroupFormModal } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
+import { isRowActivation } from "../../utils/rowActivation";
 import type { Group } from "../../types/api";
 
 export function GroupsListPage() {
@@ -24,8 +26,14 @@ function GroupsListPageContent() {
   const groupsQuery = useGroups();
   const queryClient = useQueryClient();
   const { isSuperadmin } = useAuth();
+  const navigate = useNavigate();
   const [showCreate, setShowCreate] = useState(false);
   const [toDelete, setToDelete] = useState<Group | null>(null);
+
+  function openGroup(e: MouseEvent<HTMLTableRowElement>, id: string) {
+    if (!isRowActivation(e)) return;
+    navigate(`/groups/${id}`);
+  }
 
   const createMutation = useMutation({
     mutationFn: groupsApi.create,
@@ -82,12 +90,11 @@ function GroupsListPageContent() {
                   <th>Description</th>
                   {isSuperadmin ? <th /> : null}
                   <th />
-                  <th />
                 </tr>
               </thead>
               <tbody>
                 {groupsQuery.data?.items.map((g) => (
-                  <tr key={g.id}>
+                  <tr key={g.id} className="clickable-row" onClick={(e) => openGroup(e, g.id)}>
                     <td>
                       {g.name} {g.is_system ? <span className="badge">critique</span> : null}
                     </td>
@@ -110,11 +117,6 @@ function GroupsListPageContent() {
                         </button>
                       </td>
                     ) : null}
-                    <td>
-                      <Link className="btn btn-sm" to={`/groups/${g.id}`}>
-                        Ouvrir
-                      </Link>
-                    </td>
                     <td>
                       <PermissionGate permission="groups.manage">
                         <button
