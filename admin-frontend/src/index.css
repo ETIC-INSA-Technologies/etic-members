@@ -1008,7 +1008,7 @@ tbody tr:hover {
 .help-text {
   font-size: 12px;
   color: var(--color-text-muted);
-  margin-top: 4px;
+  margin: 4px 0 0;
 }
 
 /* --- Server management page (tabs, stat tiles, meters) --- */

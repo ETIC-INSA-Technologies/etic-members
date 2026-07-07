@@ -143,10 +143,6 @@ function MemberDetailPageContent() {
       <div className="page-header">
         <div>
           <BackButton fallback="/members" />
-          <h1 style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-            {memberDisplayName(member)}
-            {member.is_superadmin ? <SuperadminBadge /> : null}
-          </h1>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <PermissionGate permission="members.update">
@@ -171,6 +167,19 @@ function MemberDetailPageContent() {
           </PermissionGate>
         </div>
       </div>
+
+      <h1
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 10,
+          fontSize: 20,
+          margin: "0 0 20px",
+        }}
+      >
+        {memberDisplayName(member)}
+        {member.is_superadmin ? <SuperadminBadge /> : null}
+      </h1>
 
       <div className="card">
         <div className="card-body">
@@ -286,36 +295,6 @@ function MemberDetailPageContent() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Informations techniques</h2>
-        </div>
-        <div className="card-body">
-          <div className="detail-grid">
-            <div className="detail-item">
-              <div className="label">Identifiant HubSpot</div>
-              <div className="value">
-                {member.hubspot_id ? (
-                  <span className="mono">{member.hubspot_id}</span>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="label">Identifiant Slack</div>
-              <div className="value">
-                {member.slack_id ? (
-                  <span className="mono">{member.slack_id}</span>
-                ) : (
-                  <span className="text-muted">—</span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
       {!isFunctional ? (
         <div className="card">
           <div className="card-header">
@@ -347,6 +326,36 @@ function MemberDetailPageContent() {
           </div>
         </div>
       ) : null}
+
+      <div className="card">
+        <div className="card-header">
+          <h2>Informations techniques</h2>
+        </div>
+        <div className="card-body">
+          <div className="detail-grid">
+            <div className="detail-item">
+              <div className="label">Identifiant HubSpot</div>
+              <div className="value">
+                {member.hubspot_id ? (
+                  <span className="mono">{member.hubspot_id}</span>
+                ) : (
+                  <span className="text-muted">—</span>
+                )}
+              </div>
+            </div>
+            <div className="detail-item">
+              <div className="label">Identifiant Slack</div>
+              <div className="value">
+                {member.slack_id ? (
+                  <span className="mono">{member.slack_id}</span>
+                ) : (
+                  <span className="text-muted">—</span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div className="card">
         <div className="card-header">
