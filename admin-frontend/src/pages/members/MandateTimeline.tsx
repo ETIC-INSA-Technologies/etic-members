@@ -1,16 +1,75 @@
-import type { Mandate } from "../../types/api";
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { mandateApi } from "../../api/mandate";
+import { PermissionGate } from "../../components/PermissionGate";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ErrorBanner } from "../../components/ErrorBanner";
+import { MandateFormModal } from "../mandate/MandateFormModal";
+import type { MandateFormValues } from "../mandate/MandateFormModal";
 import { compareSchoolYearsDesc, getCurrentSchoolYear } from "../../utils/schoolYear";
+import { mandateTypeLabel } from "../../types/api";
+import type { Mandate } from "../../types/api";
+
+interface MandateTimelineProps {
+  memberId: string;
+  memberLabel: string;
+  mandates: Mandate[];
+}
 
 /**
- * Groups a member's mandate history by `school_year` and renders it newest
- * first, clearly distinguishing the current school year from past ones
- * (cahier §12.2: "distinguer clairement les années scolaires des mandats
- * précédents et courants").
+ * Renders a member's mandate history grouped by school year (newest first) and
+ * lets an authorised user add, edit and remove mandates (cahier §12.2).
  */
-export function MandateTimeline({ mandates }: { mandates: Mandate[] }) {
-  if (mandates.length === 0) {
-    return <p className="text-muted">Aucun mandat enregistré.</p>;
-  }
+export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTimelineProps) {
+  const queryClient = useQueryClient();
+  const [showCreate, setShowCreate] = useState(false);
+  const [editing, setEditing] = useState<Mandate | null>(null);
+  const [deleting, setDeleting] = useState<Mandate | null>(null);
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["member", memberId] });
+    queryClient.invalidateQueries({ queryKey: ["members"] });
+    queryClient.invalidateQueries({ queryKey: ["current-officers"] });
+    queryClient.invalidateQueries({ queryKey: ["mandate-school-years"] });
+    queryClient.invalidateQueries({ queryKey: ["mandates"] });
+  };
+
+  const createMutation = useMutation({
+    mutationFn: (values: MandateFormValues) =>
+      mandateApi.createMandate({
+        member_id: memberId,
+        type: values.type,
+        title: values.title || undefined,
+        pole: values.pole,
+        school_year: values.school_year,
+      }),
+    onSuccess: () => {
+      setShowCreate(false);
+      invalidate();
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: (values: MandateFormValues) =>
+      mandateApi.updateMandate(editing!.id, {
+        type: values.type,
+        title: values.title || undefined,
+        pole: values.pole,
+        school_year: values.school_year,
+      }),
+    onSuccess: () => {
+      setEditing(null);
+      invalidate();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => mandateApi.deleteMandate(deleting!.id),
+    onSuccess: () => {
+      setDeleting(null);
+      invalidate();
+    },
+  });
 
   const currentYear = getCurrentSchoolYear();
   const bySchoolYear = new Map<string, Mandate[]>();
@@ -22,26 +81,113 @@ export function MandateTimeline({ mandates }: { mandates: Mandate[] }) {
   const years = Array.from(bySchoolYear.keys()).sort(compareSchoolYearsDesc);
 
   return (
-    <div className="mandate-timeline">
-      {years.map((year) => {
-        const isCurrent = year === currentYear;
-        return (
-          <div key={year} className={`mandate-group${isCurrent ? " current" : ""}`}>
-            <div className="mandate-group-header">
-              {year}
-              <span className={`badge ${isCurrent ? "badge-primary" : ""}`}>
-                {isCurrent ? "Année en cours" : "Mandat passé"}
-              </span>
-            </div>
-            {bySchoolYear.get(year)!.map((mandate, idx) => (
-              <div className="mandate-role" key={idx}>
-                <span>{mandate.role}</span>
-                <span>{mandate.pole}</span>
+    <div>
+      <PermissionGate permission="board.manage">
+        <div style={{ marginBottom: 12 }}>
+          <button type="button" className="btn btn-sm" onClick={() => setShowCreate(true)}>
+            + Ajouter un mandat
+          </button>
+        </div>
+      </PermissionGate>
+
+      {mandates.length === 0 ? (
+        <p className="text-muted">Aucun mandat enregistré.</p>
+      ) : (
+        <div className="mandate-timeline">
+          {years.map((year) => {
+            const isCurrent = year === currentYear;
+            return (
+              <div key={year} className={`mandate-group${isCurrent ? " current" : ""}`}>
+                <div className="mandate-group-header">
+                  {year}
+                  <span className={`badge ${isCurrent ? "badge-primary" : ""}`}>
+                    {isCurrent ? "Année en cours" : "Mandat passé"}
+                  </span>
+                </div>
+                {bySchoolYear.get(year)!.map((mandate) => (
+                  <div className="mandate-role" key={mandate.id}>
+                    <span>
+                      <strong>{mandateTypeLabel(mandate.type)}</strong>
+                      {mandate.role && mandate.role !== mandateTypeLabel(mandate.type)
+                        ? ` — ${mandate.role}`
+                        : ""}
+                    </span>
+                    <span>{mandate.pole}</span>
+                    <PermissionGate permission="board.manage">
+                      <span style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => setEditing(mandate)}
+                        >
+                          Modifier
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          onClick={() => setDeleting(mandate)}
+                        >
+                          Supprimer
+                        </button>
+                      </span>
+                    </PermissionGate>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        );
-      })}
+            );
+          })}
+        </div>
+      )}
+
+      {showCreate ? (
+        <MandateFormModal
+          mode="create"
+          busy={createMutation.isPending}
+          error={createMutation.error}
+          lockedMemberId={memberId}
+          lockedMemberLabel={memberLabel}
+          onClose={() => {
+            setShowCreate(false);
+            createMutation.reset();
+          }}
+          onSubmit={(values) => createMutation.mutate(values)}
+        />
+      ) : null}
+
+      {editing ? (
+        <MandateFormModal
+          mode="edit"
+          busy={updateMutation.isPending}
+          error={updateMutation.error}
+          lockedMemberId={memberId}
+          lockedMemberLabel={memberLabel}
+          initial={{
+            member_id: memberId,
+            type: editing.type,
+            title: editing.role,
+            pole: editing.pole,
+            school_year: editing.school_year,
+          }}
+          onClose={() => {
+            setEditing(null);
+            updateMutation.reset();
+          }}
+          onSubmit={(values) => updateMutation.mutate(values)}
+        />
+      ) : null}
+
+      {deleting ? (
+        <ConfirmDialog
+          title="Supprimer le mandat"
+          message={`Supprimer le mandat « ${mandateTypeLabel(deleting.type)} » pour ${deleting.school_year} ?`}
+          confirmLabel="Supprimer"
+          busy={deleteMutation.isPending}
+          onConfirm={() => deleteMutation.mutate()}
+          onCancel={() => setDeleting(null)}
+        />
+      ) : null}
+
+      {createMutation.isError && !showCreate ? <ErrorBanner error={createMutation.error} /> : null}
     </div>
   );
 }

@@ -777,6 +777,8 @@ tbody tr:hover {
 
 .mandate-role {
   display: flex;
+  align-items: center;
+  gap: 12px;
   justify-content: space-between;
   font-size: 13px;
   padding: 3px 0;

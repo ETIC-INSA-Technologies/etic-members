@@ -6,32 +6,50 @@ import { RequiredMark } from "../../components/RequiredMark";
 import { useMembers } from "../../hooks/useMembers";
 import { usePoles } from "../../hooks/usePoles";
 import { getCurrentSchoolYear, isValidSchoolYear } from "../../utils/schoolYear";
-import type { MandateCreateRequest } from "../../types/api";
+import { MANDATE_TYPE_OPTIONS } from "../../types/api";
+import type { MandateType } from "../../types/api";
+
+export interface MandateFormValues {
+  member_id: string;
+  type: MandateType;
+  title: string;
+  pole: string;
+  school_year: string;
+}
 
 interface MandateFormModalProps {
   busy: boolean;
   error: unknown;
-  onSubmit: (values: MandateCreateRequest) => void;
+  mode?: "create" | "edit";
+  /** When set, the member is fixed (e.g. adding a mandate from a member page). */
+  lockedMemberId?: string;
+  lockedMemberLabel?: string;
+  initial?: Partial<MandateFormValues>;
+  onSubmit: (values: MandateFormValues) => void;
   onClose: () => void;
 }
 
-const MANDATE_TYPES = [
-  { value: "president", label: "Président" },
-  { value: "board_member", label: "Membre du conseil d'administration" },
-  { value: "member", label: "Autre rôle / pôle" },
-];
-
-export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateFormModalProps) {
+export function MandateFormModal({
+  busy,
+  error,
+  mode = "create",
+  lockedMemberId,
+  lockedMemberLabel,
+  initial,
+  onSubmit,
+  onClose,
+}: MandateFormModalProps) {
   const membersQuery = useMembers({ status: "active", limit: 200, offset: 0 });
   const polesQuery = usePoles();
 
-  const [memberId, setMemberId] = useState("");
-  const [type, setType] = useState("board_member");
-  const [title, setTitle] = useState("");
-  const [pole, setPole] = useState("");
-  const [schoolYear, setSchoolYear] = useState(getCurrentSchoolYear());
+  const [memberId, setMemberId] = useState(lockedMemberId ?? initial?.member_id ?? "");
+  const [type, setType] = useState<MandateType>(initial?.type ?? "member");
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [pole, setPole] = useState(initial?.pole ?? "");
+  const [schoolYear, setSchoolYear] = useState(initial?.school_year ?? getCurrentSchoolYear());
 
   const schoolYearValid = isValidSchoolYear(schoolYear);
+  const memberFixed = !!lockedMemberId;
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -40,7 +58,7 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
 
   return (
     <Modal
-      title="Créer un mandat"
+      title={mode === "edit" ? "Modifier le mandat" : "Créer un mandat"}
       onClose={onClose}
       footer={
         <>
@@ -51,9 +69,9 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
             type="submit"
             form="mandate-form"
             className="btn btn-primary"
-            disabled={busy || !memberId || !title || !pole || !schoolYearValid}
+            disabled={busy || !memberId || !pole || !schoolYearValid}
           >
-            {busy ? "Enregistrement…" : "Créer"}
+            {busy ? "Enregistrement…" : mode === "edit" ? "Enregistrer" : "Créer"}
           </button>
         </>
       }
@@ -62,20 +80,29 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
         <ErrorBanner error={error} />
         <div className="field">
           <label htmlFor="member">Membre<RequiredMark /></label>
-          <select id="member" value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
-            <option value="">Sélectionner…</option>
-            {membersQuery.data?.items.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.first_name} {m.last_name} ({m.email})
-              </option>
-            ))}
-          </select>
+          {memberFixed ? (
+            <input id="member" value={lockedMemberLabel ?? ""} disabled />
+          ) : (
+            <select id="member" value={memberId} onChange={(e) => setMemberId(e.target.value)} required>
+              <option value="">Sélectionner…</option>
+              {membersQuery.data?.items.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.first_name} {m.last_name} ({m.email})
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="field-row">
           <div className="field">
-            <label htmlFor="type">Type de mandat</label>
-            <select id="type" value={type} onChange={(e) => setType(e.target.value)}>
-              {MANDATE_TYPES.map((t) => (
+            <label htmlFor="type">Type de mandat<RequiredMark /></label>
+            <select
+              id="type"
+              value={type}
+              onChange={(e) => setType(e.target.value as MandateType)}
+              required
+            >
+              {MANDATE_TYPE_OPTIONS.map((t) => (
                 <option key={t.value} value={t.value}>
                   {t.label}
                 </option>
@@ -96,13 +123,12 @@ export function MandateFormModal({ busy, error, onSubmit, onClose }: MandateForm
         </div>
         <div className="field-row">
           <div className="field">
-            <label htmlFor="title">Rôle<RequiredMark /></label>
+            <label htmlFor="title">Libellé (optionnel)</label>
             <input
               id="title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Président, chargé commercial…"
-              required
+              placeholder="Laisser vide pour utiliser le type"
             />
           </div>
           <div className="field">

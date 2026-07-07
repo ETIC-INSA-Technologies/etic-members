@@ -148,6 +148,7 @@ def test_delete_pole_in_use_refused_without_force(client, make_member, grant_per
         session.add(
             Mandate(
                 member_id=m.id,
+                type="other",
                 role="Responsable événements",
                 pole="events",
                 school_year="2026-2027",
@@ -171,6 +172,7 @@ def test_delete_pole_in_use_allowed_with_force(client, make_member, grant_permis
         session.add(
             Mandate(
                 member_id=m.id,
+                type="other",
                 role="Responsable événements",
                 pole="events2",
                 school_year="2026-2027",

@@ -73,6 +73,8 @@ class MemberListItem(BaseModel):
 class MandateBrief(BaseModel):
     """Mandate summary embedded in the member detail (cahier §12.2)."""
 
+    id: uuid.UUID
+    type: str
     role: str
     pole: str
     school_year: str

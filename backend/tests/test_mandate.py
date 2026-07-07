@@ -18,10 +18,20 @@ def _ensure_pole(code: str, name: str | None = None) -> None:
         session.close()
 
 
-def _create_mandate_row(member_id, role: str, pole: str, school_year: str) -> None:
+def _create_mandate_row(
+    member_id, role: str, pole: str, school_year: str, type_: str = "other"
+) -> None:
     session = SessionLocal()
     try:
-        session.add(Mandate(member_id=member_id, role=role, pole=pole, school_year=school_year))
+        session.add(
+            Mandate(
+                member_id=member_id,
+                type=type_,
+                role=role,
+                pole=pole,
+                school_year=school_year,
+            )
+        )
         session.commit()
     finally:
         session.close()
@@ -48,7 +58,7 @@ def test_current_president_single(client, make_member, grant_permission):
     caller = make_member(groups=["membre"])
     president = make_member(email="president@etic-insa.com")
 
-    _create_mandate_row(president.id, "Président", "presidence", "2026-2027")
+    _create_mandate_row(president.id, "Président", "presidence", "2026-2027", "president")
 
     resp = client.get(
         "/api/v1/mandate/current-president",
@@ -96,7 +106,7 @@ def test_current_board_lists_current_school_year_only(client, make_member, grant
     president = make_member(email="president2@etic-insa.com")
     old_member = make_member(email="old@etic-insa.com")
 
-    _create_mandate_row(president.id, "Président", "presidence", "2026-2027")
+    _create_mandate_row(president.id, "Président", "presidence", "2026-2027", "president")
     _create_mandate_row(old_member.id, "Ancien trésorier", "commercial", "2024-2025")
 
     resp = client.get(
@@ -124,6 +134,7 @@ def test_create_mandate_success_and_audit(client, make_member, grant_permission)
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
+            "type": "member",
             "title": "Responsable commercial",
             "pole": "commercial",
             "school_year": "2026-2027",
@@ -157,6 +168,7 @@ def test_create_mandate_rejected_for_functional_account(client, make_member, gra
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
+            "type": "member",
             "title": "Responsable commercial",
             "pole": "commercial",
             "school_year": "2026-2027",
@@ -176,6 +188,7 @@ def test_create_mandate_invalid_school_year_format(client, make_member, grant_pe
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
+            "type": "member",
             "title": "Responsable commercial",
             "pole": "commercial",
             "school_year": "2026/2027",
@@ -195,6 +208,7 @@ def test_create_mandate_inconsistent_school_year(client, make_member, grant_perm
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
+            "type": "member",
             "title": "Responsable commercial",
             "pole": "commercial",
             "school_year": "2026-2028",
@@ -212,7 +226,8 @@ def test_create_mandate_rejects_exact_duplicate(client, make_member, grant_permi
 
     payload = {
         "member_id": str(target.id),
-        "title": "Responsable commercial",
+        "type": "member",
+            "title": "Responsable commercial",
         "pole": "commercial",
         "school_year": "2026-2027",
     }
@@ -237,6 +252,7 @@ def test_create_mandate_enforces_single_current_president(client, make_member, g
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(p1.id),
+            "type": "president",
             "title": "Président",
             "pole": "presidence",
             "school_year": "2026-2027",
@@ -249,6 +265,7 @@ def test_create_mandate_enforces_single_current_president(client, make_member, g
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(p2.id),
+            "type": "president",
             "title": "Président",
             "pole": "presidence",
             "school_year": "2026-2027",
@@ -268,6 +285,7 @@ def test_create_mandate_unknown_pole_rejected(client, make_member, grant_permiss
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
+            "type": "other",
             "title": "Responsable inconnu",
             "pole": "does_not_exist",
             "school_year": "2026-2027",
@@ -283,6 +301,7 @@ def test_create_mandate_requires_board_manage(client, make_member):
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(m.id),
+            "type": "other",
             "title": "Test",
             "pole": "commercial",
             "school_year": "2026-2027",
@@ -290,3 +309,144 @@ def test_create_mandate_requires_board_manage(client, make_member):
         headers=auth_headers(m.google_sub, m.email),
     )
     assert resp.status_code == 403
+
+
+def test_create_mandate_rejects_unknown_type(client, make_member, grant_permission):
+    _ensure_pole("commercial", "Commercial")
+    grant_permission("membre", "board.manage")
+    actor = make_member(groups=["membre"])
+    target = make_member(email="badtype@etic-insa.com")
+
+    resp = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "type": "supreme_leader",
+            "pole": "commercial",
+            "school_year": "2026-2027",
+        },
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_create_mandate_defaults_role_from_type(client, make_member, grant_permission):
+    _ensure_pole("commercial", "Commercial")
+    grant_permission("membre", "board.manage")
+    actor = make_member(groups=["membre"])
+    target = make_member(email="deftype@etic-insa.com")
+
+    resp = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "type": "treasurer",
+            "pole": "commercial",
+            "school_year": "2026-2027",
+        },
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["type"] == "treasurer"
+    assert body["role"] == "Trésorier"
+
+
+def test_single_treasurer_per_school_year(client, make_member, grant_permission):
+    _ensure_pole("commercial", "Commercial")
+    grant_permission("membre", "board.manage")
+    actor = make_member(groups=["membre"])
+    t1 = make_member(email="t1@etic-insa.com")
+    t2 = make_member(email="t2@etic-insa.com")
+    h = auth_headers(actor.google_sub, actor.email)
+
+    base = {"type": "treasurer", "pole": "commercial", "school_year": "2026-2027"}
+    first = client.post("/api/v1/mandate/mandates", json={**base, "member_id": str(t1.id)}, headers=h)
+    assert first.status_code == 201
+    second = client.post(
+        "/api/v1/mandate/mandates", json={**base, "member_id": str(t2.id)}, headers=h
+    )
+    assert second.status_code == 409
+
+
+def test_list_mandates_and_school_years(client, make_member, grant_permission):
+    _ensure_pole("presidence", "Présidence")
+    grant_permission("membre", "board.read")
+    caller = make_member(groups=["membre"])
+    p = make_member(email="listp@etic-insa.com")
+    _create_mandate_row(p.id, "Président", "presidence", "2026-2027", "president")
+    _create_mandate_row(p.id, "Membre", "presidence", "2024-2025", "member")
+    h = auth_headers(caller.google_sub, caller.email)
+
+    years = client.get("/api/v1/mandate/school-years", headers=h)
+    assert years.status_code == 200
+    assert years.json()["items"] == ["2026-2027", "2024-2025"]
+
+    rows = client.get("/api/v1/mandate/mandates?school_year=2024-2025", headers=h)
+    assert rows.status_code == 200
+    items = rows.json()["items"]
+    assert len(items) == 1
+    assert items[0]["school_year"] == "2024-2025"
+    assert items[0]["type"] == "member"
+
+
+def test_update_and_delete_mandate(client, make_member, grant_permission):
+    _ensure_pole("presidence", "Présidence")
+    grant_permission("membre", "board.manage")
+    grant_permission("membre", "board.read")
+    actor = make_member(groups=["membre"])
+    target = make_member(email="upd@etic-insa.com")
+    h = auth_headers(actor.google_sub, actor.email)
+
+    created = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "type": "member",
+            "pole": "presidence",
+            "school_year": "2026-2027",
+        },
+        headers=h,
+    )
+    assert created.status_code == 201
+    mandate_id = created.json()["id"]
+
+    updated = client.patch(
+        f"/api/v1/mandate/mandates/{mandate_id}",
+        json={
+            "type": "treasurer",
+            "title": "Trésorier adjoint",
+            "pole": "presidence",
+            "school_year": "2026-2027",
+        },
+        headers=h,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["type"] == "treasurer"
+    assert updated.json()["role"] == "Trésorier adjoint"
+
+    deleted = client.delete(f"/api/v1/mandate/mandates/{mandate_id}", headers=h)
+    assert deleted.status_code == 204
+
+    rows = client.get("/api/v1/mandate/mandates?school_year=2026-2027", headers=h)
+    assert rows.json()["items"] == []
+
+
+def test_current_officers(client, make_member, grant_permission):
+    _ensure_pole("presidence", "Présidence")
+    grant_permission("membre", "board.read")
+    caller = make_member(groups=["membre"])
+    pres = make_member(email="offp@etic-insa.com")
+    treas = make_member(email="offt@etic-insa.com")
+    _create_mandate_row(pres.id, "Président", "presidence", "2026-2027", "president")
+    _create_mandate_row(treas.id, "Trésorier", "presidence", "2026-2027", "treasurer")
+
+    resp = client.get(
+        "/api/v1/mandate/current-officers", headers=auth_headers(caller.google_sub, caller.email)
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["school_year"] == "2026-2027"
+    assert body["president"]["id"] == str(pres.id)
+    assert body["treasurer"]["id"] == str(treas.id)
+    assert body["secretary_general"] is None

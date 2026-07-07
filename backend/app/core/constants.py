@@ -16,3 +16,20 @@ WILDCARD_PERMISSION = "*"
 
 # Code of the group that carries the wildcard permission.
 SUPERADMIN_GROUP_CODE = "superadministrateur"
+
+# Controlled list of mandate types (cahier §8.7). ``type`` is the stable, machine-readable
+# category; the mapped value is the default human label stored in ``mandates.role`` when the
+# caller does not provide a custom title.
+MANDATE_TYPE_LABELS: dict[str, str] = {
+    "president": "Président",
+    "secretary_general": "Secrétaire général",
+    "treasurer": "Trésorier",
+    "board": "Conseil d'administration",
+    "member": "Membre",
+    "other": "Autre",
+}
+
+# Officer roles that may have at most one holder per school year.
+MANDATE_OFFICER_TYPES: frozenset[str] = frozenset(
+    {"president", "secretary_general", "treasurer"}
+)

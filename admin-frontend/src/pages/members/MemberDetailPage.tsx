@@ -355,7 +355,11 @@ function MemberDetailPageContent() {
             <h2>Historique des mandats</h2>
           </div>
           <div className="card-body">
-            <MandateTimeline mandates={member.mandates} />
+            <MandateTimeline
+              memberId={member.id}
+              memberLabel={`${memberDisplayName(member)} (${member.email})`}
+              mandates={member.mandates}
+            />
           </div>
         </div>
       ) : null}

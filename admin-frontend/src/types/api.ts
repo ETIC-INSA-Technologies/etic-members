@@ -80,8 +80,34 @@ export interface Member {
   is_superadmin: boolean; // holds the wildcard permission "*"
 }
 
+export type MandateType =
+  | "president"
+  | "secretary_general"
+  | "treasurer"
+  | "board"
+  | "member"
+  | "other";
+
+export const MANDATE_TYPE_LABELS: Record<MandateType, string> = {
+  president: "Président",
+  secretary_general: "Secrétaire général",
+  treasurer: "Trésorier",
+  board: "Conseil d'administration",
+  member: "Membre",
+  other: "Autre",
+};
+
+export const MANDATE_TYPE_OPTIONS: { value: MandateType; label: string }[] = (
+  Object.keys(MANDATE_TYPE_LABELS) as MandateType[]
+).map((value) => ({ value, label: MANDATE_TYPE_LABELS[value] }));
+
+export function mandateTypeLabel(type: string): string {
+  return MANDATE_TYPE_LABELS[type as MandateType] ?? type;
+}
+
 export interface Mandate {
-  id?: string; // assumed
+  id: string;
+  type: MandateType;
   role: string;
   pole: string;
   school_year: string; // YYYY-YYYY
@@ -315,6 +341,7 @@ export interface BoardMember {
   first_name: string;
   last_name: string;
   email: string;
+  type: MandateType;
   role: string;
   pole: string;
   school_year: string;
@@ -324,10 +351,56 @@ export interface CurrentBoardResponse {
   items: BoardMember[];
 }
 
+export interface Officer {
+  id: string;
+  member_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string;
+  type: MandateType;
+  role: string;
+  pole: string;
+  school_year: string;
+}
+
+export interface CurrentOfficersResponse {
+  school_year: string | null;
+  president: Officer | null;
+  treasurer: Officer | null;
+  secretary_general: Officer | null;
+}
+
+export interface MandateListItem {
+  id: string;
+  member_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string;
+  type: MandateType;
+  role: string;
+  pole: string;
+  school_year: string;
+}
+
+export interface MandateListResponse {
+  items: MandateListItem[];
+}
+
+export interface SchoolYearsResponse {
+  items: string[];
+}
+
 export interface MandateCreateRequest {
   member_id: string;
-  type: string;
-  title: string;
+  type: MandateType;
+  title?: string;
+  pole: string;
+  school_year: string;
+}
+
+export interface MandateUpdateRequest {
+  type: MandateType;
+  title?: string;
   pole: string;
   school_year: string;
 }

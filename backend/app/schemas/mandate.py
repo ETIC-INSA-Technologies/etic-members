@@ -1,43 +1,88 @@
-"""Schemas for the mandate endpoints — mandates, current president/board (cahier §15)."""
+"""Schemas for the mandate endpoints — mandates, current officers/board (cahier §15)."""
 
 from __future__ import annotations
 
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class MandateCreate(BaseModel):
     """Request body for ``POST /mandate/mandates`` (cahier §15.3).
 
-    The cahier's request body carries both ``type`` (stable category, e.g. ``"president"``)
-    and ``title`` (human-readable label, e.g. ``"Président"``). The ``mandates`` table only
-    has a single ``role`` column (ARCHITECTURE.md contract deviation), so both are mapped to
-    ``role`` at the service layer: ``role = title or type``. At least one of the two is
-    required.
+    ``type`` is the required controlled category (see
+    ``app.core.constants.MANDATE_TYPE_LABELS``). ``title`` is an optional custom label; when
+    omitted the type's French label is stored in ``mandates.role``.
     """
 
     member_id: uuid.UUID
-    type: str | None = Field(None, max_length=255)
+    type: str = Field(..., min_length=1, max_length=50)
     title: str | None = Field(None, max_length=255)
     pole: str = Field(..., min_length=1, max_length=100)
     school_year: str = Field(..., min_length=9, max_length=9)
 
-    @model_validator(mode="after")
-    def _require_role_text(self) -> MandateCreate:
-        if not (self.title or self.type):
-            raise ValueError("Au moins un des champs 'type' ou 'title' est requis.")
-        return self
+
+class MandateUpdate(BaseModel):
+    """Request body for ``PATCH /mandate/mandates/{id}`` — every field replaces the mandate."""
+
+    type: str = Field(..., min_length=1, max_length=50)
+    title: str | None = Field(None, max_length=255)
+    pole: str = Field(..., min_length=1, max_length=100)
+    school_year: str = Field(..., min_length=9, max_length=9)
 
 
 class MandateOut(BaseModel):
     id: uuid.UUID
     member_id: uuid.UUID
+    type: str
     role: str
     pole: str
     school_year: str
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class MandateListItem(BaseModel):
+    """A mandate row enriched with its holder's identity (mandate page rows)."""
+
+    id: uuid.UUID
+    member_id: uuid.UUID
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str
+    type: str
+    role: str
+    pole: str
+    school_year: str
+
+
+class MandateListResponse(BaseModel):
+    items: list[MandateListItem]
+
+
+class SchoolYearsResponse(BaseModel):
+    items: list[str]
+
+
+class OfficerItem(BaseModel):
+    id: uuid.UUID
+    member_id: uuid.UUID
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str
+    type: str
+    role: str
+    pole: str
+    school_year: str
+
+
+class CurrentOfficersResponse(BaseModel):
+    """Current president, treasurer and secretary general (mandate page header)."""
+
+    school_year: str | None = None
+    president: OfficerItem | None = None
+    treasurer: OfficerItem | None = None
+    secretary_general: OfficerItem | None = None
 
 
 class CurrentPresidentMandate(BaseModel):
@@ -60,6 +105,7 @@ class BoardMemberItem(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     email: str
+    type: str
     role: str
     pole: str
     school_year: str

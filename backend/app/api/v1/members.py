@@ -33,7 +33,7 @@ router = APIRouter(prefix="/members", tags=["members"])
 def _to_detail(db: Session, member: Member) -> MemberDetail:
     groups = sorted(g.code for g in member.groups)
     mandates = [
-        MandateBrief(role=m.role, pole=m.pole, school_year=m.school_year)
+        MandateBrief(id=m.id, type=m.type, role=m.role, pole=m.pole, school_year=m.school_year)
         for m in sorted(member.mandates, key=lambda m: m.school_year)
     ]
     effective = rbac.effective_permissions(db, member.id)

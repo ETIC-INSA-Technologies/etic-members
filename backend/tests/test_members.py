@@ -237,6 +237,7 @@ def test_convert_to_functional_rejected_when_mandate_exists(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
+            "type": "member",
             "title": "Responsable commercial",
             "pole": "commercial",
             "school_year": "2026-2027",

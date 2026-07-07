@@ -477,13 +477,31 @@ Cette table est utile pour représenter :
 | ------------ | --------------: | ----------: | ------------------------- |
 | `id`         |            UUID |         Oui | Identifiant du mandat     |
 | `member_id`  |            UUID |         Oui | Membre concerné           |
-| `role`       |         VARCHAR |         Oui | Rôle lisible              |
+| `type`       |         VARCHAR |         Oui | Catégorie contrôlée du mandat (voir ci-dessous) |
+| `role`       |         VARCHAR |         Oui | Rôle lisible ; par défaut le libellé français du `type` |
 | `pole`       |         VARCHAR |         Oui | Pôle durant mandat        |
 | `school_year` |         VARCHAR |         Oui | Année scolaire du mandat  |
 | `created_at` |       TIMESTAMP |         Oui | Date de création          |
 | `updated_at` |       TIMESTAMP |         Oui | Date de modification      |
 
+### Types de mandat (liste contrôlée)
+
+`type` est la catégorie stable et exploitable par la machine ; `role` reste le libellé lisible affiché (personnalisable). Valeurs autorisées et libellé par défaut :
+
+| `type`             | Libellé par défaut (`role`) |
+| ------------------ | --------------------------- |
+| `president`        | Président                   |
+| `secretary_general` | Secrétaire général         |
+| `treasurer`        | Trésorier                   |
+| `board`            | Conseil d'administration    |
+| `member`           | Membre                      |
+| `other`            | Autre                       |
+
+Les types `president`, `secretary_general` et `treasurer` sont des postes de bureau : au plus un titulaire par année scolaire (voir contraintes).
+
 ### Exemples de rôles
+
+`role` contient soit le libellé par défaut du `type`, soit un titre personnalisé fourni à la création, par exemple :
 
 ```text
 responsable commercial
@@ -508,7 +526,7 @@ performance
 * clé étrangère : `member_id` vers `members.id`
 * `school_year` doit suivre le format `YYYY-YYYY`, par exemple `2026-2027`.
 * une même année scolaire peut contenir plusieurs entrées, et l’ensemble de ces entrées permet de reconstituer le mandat de l’année concernée.
-* un seul président actuel doit être autorisé à l’échelle d’une année scolaire donnée.
+* les postes de bureau (`type` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année scolaire.
 * `pole` doit appartenir à une liste contrôlée de pôles administrable depuis l’interface, avec comme valeurs initiales : marketing, SI, commercial, trésorerie, présidence, performance.
 
 ### Règle importante
@@ -626,7 +644,7 @@ group_permission.added
 group_permission.removed
 mandate.created
 mandate.updated
-mandate.closed
+mandate.deleted
 authz.denied
 ```
 
@@ -1257,11 +1275,15 @@ Réponse :
   "groups": ["membre", "president"],
   "mandates": [
     {
+      "id": "uuid",
+      "type": "member",
       "role": "chargé commercial",
       "pole": "commercial",
       "school_year": "2025-2026"
     },
     {
+      "id": "uuid",
+      "type": "president",
       "role": "président",
       "pole": "présidence",
       "school_year": "2026-2027"
@@ -1760,7 +1782,8 @@ Réponse :
       "first_name": "Jean",
       "last_name": "Dupont",
       "email": "jean.dupont@association.fr",
-      "role": "president",
+      "type": "president",
+      "role": "président",
       "pole": "présidence",
       "school_year": "2026-2027"
     }
@@ -1796,7 +1819,10 @@ Règles :
 
 * la création d’un mandat doit être journalisée ;
 * une entrée de mandat correspond à une prise de poste sur une année scolaire donnée ;
+* `type` est obligatoire et doit appartenir à la liste contrôlée des types de mandat (voir §8.7) ;
+* `title` est un libellé personnalisé optionnel ; lorsqu’il est absent, le libellé français par défaut du `type` est enregistré dans `role` ;
 * deux entrées avec la même combinaison `member_id` / `role` / `pole` / `school_year` doivent être refusées ;
+* les postes de bureau (`type` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année scolaire ;
 * les incohérences d’année scolaire doivent être refusées.
 
 ---

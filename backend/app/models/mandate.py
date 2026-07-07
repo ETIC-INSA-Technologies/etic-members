@@ -23,6 +23,9 @@ class Mandate(Base, TimestampMixin):
     member_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # Controlled category (see app.core.constants.MANDATE_TYPE_LABELS).
+    type: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    # Human-readable label; defaults to the type's French label when no custom title is given.
     role: Mapped[str] = mapped_column(String(255), nullable=False)
     pole: Mapped[str] = mapped_column(String(100), nullable=False)
     # Format YYYY-YYYY (e.g. "2026-2027"), validated at the service layer.

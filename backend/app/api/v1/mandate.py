@@ -1,24 +1,97 @@
-"""Mandate router — mandates, current president, current board (cahier §15)."""
+"""Mandate router — mandates, current officers, current board (cahier §15)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, status
+import uuid
+
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.auth.deps import require_permission
 from app.core.db import get_db
-from app.models import Member
+from app.models import Mandate, Member
 from app.schemas.mandate import (
     BoardMemberItem,
     CurrentBoardResponse,
+    CurrentOfficersResponse,
     CurrentPresidentMandate,
     CurrentPresidentResponse,
     MandateCreate,
+    MandateListItem,
+    MandateListResponse,
     MandateOut,
+    MandateUpdate,
+    OfficerItem,
+    SchoolYearsResponse,
 )
 from app.services import mandates as mandates_service
 
 router = APIRouter(prefix="/mandate", tags=["mandate"])
+
+
+def _officer_item(member: Member, mandate: Mandate) -> OfficerItem:
+    return OfficerItem(
+        id=member.id,
+        member_id=member.id,
+        first_name=member.first_name,
+        last_name=member.last_name,
+        email=member.email,
+        type=mandate.type,
+        role=mandate.role,
+        pole=mandate.pole,
+        school_year=mandate.school_year,
+    )
+
+
+@router.get("/current-officers", response_model=CurrentOfficersResponse)
+def get_current_officers(
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("board.read")),
+) -> CurrentOfficersResponse:
+    year, officers = mandates_service.get_current_officers(db)
+    return CurrentOfficersResponse(
+        school_year=year,
+        president=_officer_item(*officers["president"]) if "president" in officers else None,
+        treasurer=_officer_item(*officers["treasurer"]) if "treasurer" in officers else None,
+        secretary_general=(
+            _officer_item(*officers["secretary_general"])
+            if "secretary_general" in officers
+            else None
+        ),
+    )
+
+
+@router.get("/school-years", response_model=SchoolYearsResponse)
+def list_school_years(
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("board.read")),
+) -> SchoolYearsResponse:
+    return SchoolYearsResponse(items=mandates_service.list_school_years(db))
+
+
+@router.get("/mandates", response_model=MandateListResponse)
+def list_mandates(
+    school_year: str | None = Query(None),
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("board.read")),
+) -> MandateListResponse:
+    entries = mandates_service.list_mandates(db, school_year)
+    return MandateListResponse(
+        items=[
+            MandateListItem(
+                id=mandate.id,
+                member_id=member.id,
+                first_name=member.first_name,
+                last_name=member.last_name,
+                email=member.email,
+                type=mandate.type,
+                role=mandate.role,
+                pole=mandate.pole,
+                school_year=mandate.school_year,
+            )
+            for member, mandate in entries
+        ]
+    )
 
 
 @router.get("/current-president", response_model=CurrentPresidentResponse)
@@ -33,7 +106,7 @@ def get_current_president(
         last_name=member.last_name,
         email=member.email,
         mandate=CurrentPresidentMandate(
-            type="president",
+            type=mandate.type,
             role=mandate.role,
             pole=mandate.pole,
             school_year=mandate.school_year,
@@ -54,6 +127,7 @@ def get_current_board(
                 first_name=member.first_name,
                 last_name=member.last_name,
                 email=member.email,
+                type=mandate.type,
                 role=mandate.role,
                 pole=mandate.pole,
                 school_year=mandate.school_year,
@@ -81,3 +155,36 @@ def create_mandate(
         request=request,
     )
     return MandateOut.model_validate(mandate)
+
+
+@router.patch("/mandates/{mandate_id}", response_model=MandateOut)
+def update_mandate(
+    mandate_id: uuid.UUID,
+    payload: MandateUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("board.manage")),
+) -> MandateOut:
+    mandate = mandates_service.update_mandate(
+        db,
+        actor_member_id=current.id,
+        mandate_id=mandate_id,
+        type_=payload.type,
+        title=payload.title,
+        pole_code=payload.pole,
+        school_year=payload.school_year,
+        request=request,
+    )
+    return MandateOut.model_validate(mandate)
+
+
+@router.delete("/mandates/{mandate_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_mandate(
+    mandate_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("board.manage")),
+) -> None:
+    mandates_service.delete_mandate(
+        db, actor_member_id=current.id, mandate_id=mandate_id, request=request
+    )
