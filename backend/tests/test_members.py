@@ -298,18 +298,19 @@ def test_create_member_missing_required_field_422(client, make_member, grant_per
 
 
 def test_create_member_by_email_only(client, make_member, grant_permission):
-    """Adding a person by email: no google_sub given -> placeholder + forced pending."""
+    """Adding a person by email: no google_sub given -> placeholder, active by default."""
     admin = _admin(make_member, grant_permission)
     resp = client.post(
         "/api/v1/members",
-        json={"email": "invited@etic-insa.com", "first_name": "Ada", "status": "active"},
+        json={"email": "invited@etic-insa.com", "first_name": "Ada"},
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 201
     body = resp.json()
     assert body["google_sub"] == "bootstrap:invited@etic-insa.com"
-    # status is forced to pending regardless of what the client asked for.
-    assert body["status"] == "pending"
+    assert body["status"] == "active"
+    # No RBAC groups granted automatically: rights are assigned by an admin afterwards.
+    assert body["groups"] == []
 
 
 def test_email_only_member_relinked_on_first_login(client, make_member, grant_permission):

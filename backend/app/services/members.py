@@ -131,16 +131,15 @@ def create_member(
     """Create a member (cahier §12.3). 409 on duplicate google_sub/email.
 
     When ``google_sub`` is omitted, the member is added by email only: it gets a
-    ``bootstrap:<email>`` placeholder and is forced to ``pending`` (no rights granted). Its
-    real Google sub is completed on first login (app.auth.deps._try_bootstrap_relink)."""
+    ``bootstrap:<email>`` placeholder and its real Google sub is completed on first login
+    (app.auth.deps._try_bootstrap_relink). Access is gated by RBAC groups (none granted
+    here) and by the ``disabled`` status, not by creation."""
     by_email_only = not (data.google_sub and data.google_sub.strip())
     if by_email_only:
         google_sub = f"{BOOTSTRAP_SUB_PREFIX}{data.email}"
-        # Added by email only: never usable until an admin activates it explicitly.
-        status = "pending"
     else:
         google_sub = data.google_sub
-        status = data.status or "pending"
+    status = data.status or "active"
 
     existing_sub = db.execute(
         select(Member).where(Member.google_sub == google_sub)

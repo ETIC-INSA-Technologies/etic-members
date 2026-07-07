@@ -450,6 +450,11 @@ tbody tr:hover {
   background: var(--color-neutral-bg);
 }
 
+/* Rows that navigate on click; cells stay selectable so values can be copied. */
+.clickable-row {
+  cursor: pointer;
+}
+
 /* Clickable sortable column headers. */
 .sort-header {
   display: inline-flex;

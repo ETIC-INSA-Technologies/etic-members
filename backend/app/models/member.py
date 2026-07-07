@@ -11,7 +11,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base, TimestampMixin, uuid_pk
 
 # Controlled status values (ARCHITECTURE.md §7, cahier §8.2).
-MEMBER_STATUSES = ("active", "alumni", "disabled", "pending")
+MEMBER_STATUSES = ("active", "alumni", "disabled")
 
 # Kind of account: a real person vs a functional/role account (ex. responsable.dsi@…).
 # A functional account keeps its RBAC groups/permissions but has no mandate and no
@@ -23,7 +23,7 @@ class Member(Base, TimestampMixin):
     __tablename__ = "members"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('active', 'alumni', 'disabled', 'pending')",
+            "status IN ('active', 'alumni', 'disabled')",
             name="ck_members_status",
         ),
         CheckConstraint(
@@ -45,7 +45,7 @@ class Member(Base, TimestampMixin):
     role: Mapped[str | None] = mapped_column(String(255))
     profile_picture_url: Mapped[str | None] = mapped_column(Text)
     membership_form_url: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", nullable=False, index=True)
     account_type: Mapped[str] = mapped_column(
         String(20), default="person", nullable=False, index=True
     )

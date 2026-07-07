@@ -10,6 +10,7 @@ here so nothing leaks stack traces, secrets or DB internals.
 
 from __future__ import annotations
 
+import traceback
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -20,6 +21,28 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.logging import get_logger
 
 logger = get_logger("app.errors")
+
+
+def _format_traceback(exc: BaseException) -> str:
+    return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+
+
+def _record_incident(request: Request, **kwargs: Any) -> None:
+    """Persist an HTTP-triggered incident to the ``server_events`` table.
+
+    Imported lazily to avoid a circular import (services -> db -> settings) at
+    module load, and wrapped so incident recording never breaks the response.
+    """
+    try:
+        from app.services import server_events
+
+        server_events.record(
+            http_method=request.method,
+            path=request.url.path,
+            **kwargs,
+        )
+    except Exception:  # pragma: no cover - defensive
+        logger.exception("Failed to record server incident")
 
 # Map HTTP status codes to stable error codes for framework-raised errors.
 _STATUS_CODE_MAP: dict[int, str] = {
@@ -87,6 +110,13 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def _app_error_handler(request: Request, exc: AppError) -> JSONResponse:
         if exc.http_status >= 500:
             logger.error("AppError %s: %s", exc.code, exc.message)
+            _record_incident(
+                request,
+                level="error",
+                source="exception",
+                message=f"{exc.code}: {exc.message}",
+                status_code=exc.http_status,
+            )
         return JSONResponse(
             status_code=exc.http_status,
             content=_envelope(exc.code, exc.message, exc.details),
@@ -122,6 +152,14 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def _unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
         # Log the real error server-side; never leak internals to the client.
         logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+        _record_incident(
+            request,
+            level="critical",
+            source="exception",
+            message=f"{type(exc).__name__}: {exc}",
+            detail=_format_traceback(exc),
+            status_code=500,
+        )
         return JSONResponse(
             status_code=500,
             content=_envelope("internal_error", "Erreur interne du serveur."),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMembers } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
@@ -264,6 +264,14 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
     dir: "desc",
   });
   const [showCreate, setShowCreate] = useState(false);
+  const navigate = useNavigate();
+
+  // Open a member on row click, but not when the user is (or just was) selecting
+  // text — that keeps copy-pasting the e-mail and other cell values easy.
+  function openMember(id: string) {
+    if (window.getSelection()?.toString()) return;
+    navigate(`/members/${id}`);
+  }
 
   // Click a header: toggle direction if it's already the sort key, else sort ascending on it.
   function sortBy(key: string) {
@@ -340,7 +348,6 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
           <option value="active">Actif</option>
           <option value="alumni">Alumni</option>
           <option value="disabled">Désactivé</option>
-          <option value="pending">En attente</option>
         </select>
         <select
           value={group}
@@ -389,23 +396,21 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
                       onSort={sortBy}
                     />
                   ))}
-                  <th />
                 </tr>
               </thead>
               <tbody>
                 {membersQuery.data?.items.map((m) => (
-                  <tr key={m.id}>
+                  <tr
+                    key={m.id}
+                    className="clickable-row"
+                    onClick={() => openMember(m.id)}
+                  >
                     <td>
                       {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}
                     </td>
                     {activeColumns.map((c) => (
                       <td key={c.key}>{c.render(m)}</td>
                     ))}
-                    <td>
-                      <Link className="btn btn-sm" to={`/members/${m.id}`}>
-                        Voir
-                      </Link>
-                    </td>
                   </tr>
                 ))}
               </tbody>

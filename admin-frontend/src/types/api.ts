@@ -6,7 +6,7 @@
  * responses (e.g. `is_system`, timestamps).
  */
 
-export type MemberStatus = "active" | "alumni" | "disabled" | "pending";
+export type MemberStatus = "active" | "alumni" | "disabled";
 
 // A member is either a real person or a functional/role account (ex.
 // responsable.dsi@etic-insa.com), which has no mandate and no membership form.
@@ -460,6 +460,40 @@ export interface LogsListParams {
 
 export interface PaginatedLogs {
   items: LogEntry[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
+export type ServerEventLevel = "warning" | "error" | "critical";
+
+export interface ServerEvent {
+  id: string;
+  level: ServerEventLevel;
+  source: string;
+  message: string;
+  detail?: string | null;
+  context?: Record<string, unknown> | null;
+  http_method?: string | null;
+  path?: string | null;
+  status_code?: number | null;
+  resolved: boolean;
+  resolved_at?: string | null;
+  resolved_by_member_id?: string | null;
+  resolved_by_label?: string | null;
+  created_at: string;
+}
+
+export interface ServerEventsListParams {
+  level?: ServerEventLevel;
+  source?: string;
+  resolved?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PaginatedServerEvents {
+  items: ServerEvent[];
   limit: number;
   offset: number;
   total: number;

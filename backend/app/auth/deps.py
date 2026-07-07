@@ -71,7 +71,8 @@ def _auto_enroll(db: Session, identity: GoogleIdentity) -> Member:
         first_name=identity.first_name,
         last_name=identity.last_name,
         profile_picture_url=identity.picture,
-        status="pending",  # no sensitive rights granted automatically (cahier §9.5)
+        status="active",  # no sensitive rights granted automatically: rights come from
+        # RBAC groups (none assigned here), not from the status (cahier §9.5)
     )
     db.add(member)
     db.flush()
@@ -83,7 +84,7 @@ def _try_bootstrap_relink(db: Session, identity: GoogleIdentity) -> Member | Non
     matching on the verified email. Only applies to bootstrap placeholders — covers both
     seed-created admins and members added from the admin UI with only an email."""
     # Never claim a member on an unverified email: the email is the sole identity anchor
-    # here, so an unverified claim would let anyone hijack the pending member. Defence in
+    # here, so an unverified claim would let anyone hijack the member row. Defence in
     # depth — verify_google_id_token already rejects unverified emails upstream.
     if not identity.email or not identity.email_verified:
         return None

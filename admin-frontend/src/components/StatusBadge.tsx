@@ -4,14 +4,12 @@ const STATUS_LABEL: Record<MemberStatus, string> = {
   active: "Actif",
   alumni: "Alumni",
   disabled: "Désactivé",
-  pending: "En attente",
 };
 
 const STATUS_CLASS: Record<MemberStatus, string> = {
   active: "badge-success",
   alumni: "badge",
   disabled: "badge-danger",
-  pending: "badge-warning",
 };
 
 export function StatusBadge({ status }: { status: MemberStatus }) {

@@ -14,6 +14,7 @@ from app.models.mandate import Mandate
 from app.models.member import Member
 from app.models.permission import Permission
 from app.models.pole import Pole
+from app.models.server_event import ServerEvent
 
 __all__ = [
     "Base",
@@ -27,4 +28,5 @@ __all__ = [
     "Application",
     "Log",
     "Pole",
+    "ServerEvent",
 ]

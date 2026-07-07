@@ -27,7 +27,7 @@ interface MemberFormModalProps {
   onClose: () => void;
 }
 
-const STATUS_OPTIONS: MemberStatus[] = ["active", "alumni", "disabled", "pending"];
+const STATUS_OPTIONS: MemberStatus[] = ["active", "alumni", "disabled"];
 const ACCOUNT_TYPE_OPTIONS: Array<{ value: AccountType; label: string }> = [
   { value: "person", label: "Personne" },
   { value: "functional", label: "Compte fonctionnel" },
@@ -79,7 +79,7 @@ export function MemberFormModal({
   const [phone, setPhone] = useState(initial?.phone ?? "");
   const [birthDate, setBirthDate] = useState(initial?.birth_date ?? "");
   const [role, setRole] = useState(initial?.role ?? "");
-  const [status, setStatus] = useState<MemberStatus>(initial?.status ?? "pending");
+  const [status, setStatus] = useState<MemberStatus>(initial?.status ?? "active");
   const [accountType, setAccountType] = useState<AccountType>(
     initial?.account_type ?? defaultAccountType ?? "person",
   );
@@ -131,8 +131,8 @@ export function MemberFormModal({
         {mode === "create" ? (
           <p className="help-text">
             La personne est ajoutée par son adresse e-mail. Son compte Google est lié
-            automatiquement à sa première connexion. Elle est créée en attente (« pending ») :
-            activez-la et attribuez ses droits ensuite.
+            automatiquement à sa première connexion. Pensez à lui attribuer ses groupes
+            (ses droits) après création.
           </p>
         ) : null}
         <div className="field">

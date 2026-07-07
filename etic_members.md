@@ -276,7 +276,6 @@ Stocker les membres connus de l’association.
 active
 alumni
 disabled
-pending
 ```
 
 ### Règles de cohérence
@@ -766,9 +765,9 @@ L’auto-enrôlement peut être ajouté ultérieurement, mais uniquement avec va
 
 Dans ce cas :
 
-* le compte Google est ajouté avec le statut `pending` ;
-* aucun droit sensible n’est accordé automatiquement ;
-* un administrateur doit valider le membre ;
+* le compte Google est ajouté comme membre `active` ;
+* aucun droit sensible n’est accordé automatiquement (les droits proviennent des groupes RBAC, aucun n’est attribué) ;
+* un administrateur doit attribuer ses groupes ;
 * l’action doit être journalisée.
 
 ---

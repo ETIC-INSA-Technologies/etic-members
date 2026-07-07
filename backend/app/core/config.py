@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     # --- Auth behaviour -------------------------------------------------------
     # "google" = real OIDC verification (prod). "mock" = accept dev/test tokens.
     AUTH_MODE: Literal["google", "mock"] = "google"
-    # Auto-enroll unknown-but-valid Google accounts as pending members.
+    # Auto-enroll unknown-but-valid Google accounts as members (no RBAC groups granted).
     AUTO_ENROLL: bool = False
 
     # --- CORS -----------------------------------------------------------------
