@@ -1,13 +1,39 @@
 import { useSystemMetrics } from "../../hooks/useSystem";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { formatAge, formatBytes, formatDuration } from "./format";
+import { formatAge, formatBytes, formatDuration, formatLoadPct } from "./format";
 
 /** Meter severity: normal below 70%, warning below 90%, danger above. */
 function meterClass(ratio: number): string {
   if (ratio >= 0.9) return "meter danger";
   if (ratio >= 0.7) return "meter warning";
   return "meter";
+}
+
+/** Colour a CPU load value by its share of total capacity (same thresholds as the meters). */
+function loadColor(
+  load: number | null | undefined,
+  cpuCount: number | null | undefined,
+): string | undefined {
+  if (load === null || load === undefined || !cpuCount) return undefined;
+  const ratio = load / cpuCount;
+  if (ratio >= 0.9) return "var(--color-danger)";
+  if (ratio >= 0.7) return "var(--color-warning)";
+  return "var(--color-success)";
+}
+
+function LoadPct({
+  load,
+  cpuCount,
+}: {
+  load: number | null | undefined;
+  cpuCount: number | null | undefined;
+}) {
+  return (
+    <span style={{ color: loadColor(load, cpuCount), fontWeight: 600 }}>
+      {formatLoadPct(load, cpuCount)}
+    </span>
+  );
 }
 
 function Meter({ label, used, total }: { label: string; used: number; total: number }) {
@@ -118,9 +144,22 @@ export function MetricsTab() {
           <dl className="kv-list">
             <dt>Charge CPU (1 / 5 / 15 min)</dt>
             <dd>
-              {m.system.load_1m !== null
-                ? `${m.system.load_1m.toFixed(2)} / ${m.system.load_5m?.toFixed(2)} / ${m.system.load_15m?.toFixed(2)}`
-                : "—"}
+              {m.system.load_1m !== null ? (
+                m.system.cpu_count ? (
+                  // Load average as a share of total capacity (load ÷ cœurs).
+                  <>
+                    <LoadPct load={m.system.load_1m} cpuCount={m.system.cpu_count} />
+                    {" / "}
+                    <LoadPct load={m.system.load_5m} cpuCount={m.system.cpu_count} />
+                    {" / "}
+                    <LoadPct load={m.system.load_15m} cpuCount={m.system.cpu_count} />
+                  </>
+                ) : (
+                  `${m.system.load_1m.toFixed(2)} / ${m.system.load_5m?.toFixed(2)} / ${m.system.load_15m?.toFixed(2)}`
+                )
+              ) : (
+                "—"
+              )}
               {m.system.cpu_count ? ` — ${m.system.cpu_count} cœurs` : ""}
             </dd>
             <dt>Espace disque libre</dt>

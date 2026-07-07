@@ -103,7 +103,6 @@ function PermissionsListPageContent() {
                   <th>Code</th>
                   <th>Nom</th>
                   <th>Description</th>
-                  {isSuperadmin ? <th /> : null}
                   <th />
                 </tr>
               </thead>
@@ -119,35 +118,35 @@ function PermissionsListPageContent() {
                     </td>
                     <td>{p.name}</td>
                     <td className="text-muted">{p.description || "—"}</td>
-                    {isSuperadmin ? (
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={critiqueMutation.isPending}
-                          onClick={() => critiqueMutation.mutate(p)}
-                          title={
-                            p.is_system
-                              ? "Retirer le tag critique"
-                              : "Marquer cette permission comme critique"
-                          }
-                        >
-                          {p.is_system ? "Retirer critique" : "Marquer critique"}
-                        </button>
-                      </td>
-                    ) : null}
                     <td>
-                      <PermissionGate permission="permissions.manage">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          disabled={p.is_system}
-                          title={p.is_system ? "Permission critique : suppression bloquée" : undefined}
-                          onClick={() => setToDelete(p)}
-                        >
-                          Supprimer
-                        </button>
-                      </PermissionGate>
+                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        {isSuperadmin ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={critiqueMutation.isPending}
+                            onClick={() => critiqueMutation.mutate(p)}
+                            title={
+                              p.is_system
+                                ? "Retirer le tag critique"
+                                : "Marquer cette permission comme critique"
+                            }
+                          >
+                            {p.is_system ? "Retirer critique" : "Marquer critique"}
+                          </button>
+                        ) : null}
+                        <PermissionGate permission="permissions.manage">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled={p.is_system}
+                            title={p.is_system ? "Permission critique : suppression bloquée" : undefined}
+                            onClick={() => setToDelete(p)}
+                          >
+                            Supprimer
+                          </button>
+                        </PermissionGate>
+                      </div>
                     </td>
                   </tr>
                 ))}

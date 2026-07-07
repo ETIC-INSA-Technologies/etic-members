@@ -3,6 +3,7 @@ import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCurrentOfficers, useMandatesByYear, useSchoolYears } from "../../hooks/useMandate";
+import { usePoles } from "../../hooks/usePoles";
 import { mandateApi } from "../../api/mandate";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
@@ -45,9 +46,14 @@ function OfficerCard({ title, officer }: { title: string; officer: Officer | nul
 function MandatePageContent() {
   const officersQuery = useCurrentOfficers();
   const schoolYearsQuery = useSchoolYears();
+  const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("board.manage");
+
+  // Mandates store the pole *code*; show its human label (fall back to the code).
+  const poleLabel = (code: string) =>
+    polesQuery.data?.items.find((p) => p.code === code)?.name ?? code;
 
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -208,7 +214,7 @@ function MandatePageContent() {
                     </td>
                     <td>{mandateTypeLabel(m.type)}</td>
                     <td>{m.role}</td>
-                    <td>{m.pole}</td>
+                    <td>{poleLabel(m.pole)}</td>
                     <PermissionGate permission="board.manage">
                       <td>
                         <div style={{ display: "flex", gap: 6 }}>

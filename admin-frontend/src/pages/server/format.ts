@@ -34,6 +34,19 @@ export function formatAge(iso: string | null | undefined): string {
   return `il y a ${formatDuration(ageSeconds)}`;
 }
 
+/**
+ * Load average expressed as a share of total CPU capacity: a load equal to the core
+ * count means 100%. The Unix load average is not itself a percentage — dividing by the
+ * number of cores turns it into "how busy the CPUs are overall".
+ */
+export function formatLoadPct(
+  load: number | null | undefined,
+  cpuCount: number | null | undefined,
+): string {
+  if (load === null || load === undefined || !cpuCount) return "—";
+  return `${Math.round((load / cpuCount) * 100)} %`;
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });

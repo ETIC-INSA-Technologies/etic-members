@@ -88,7 +88,6 @@ function GroupsListPageContent() {
                   <th>Nom</th>
                   <th>Code</th>
                   <th>Description</th>
-                  {isSuperadmin ? <th /> : null}
                   <th />
                 </tr>
               </thead>
@@ -100,35 +99,35 @@ function GroupsListPageContent() {
                     </td>
                     <td className="mono">{g.code}</td>
                     <td className="text-muted">{g.description || "—"}</td>
-                    {isSuperadmin ? (
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={critiqueMutation.isPending}
-                          onClick={() => critiqueMutation.mutate(g)}
-                          title={
-                            g.is_system
-                              ? "Retirer le tag critique"
-                              : "Marquer ce groupe comme critique"
-                          }
-                        >
-                          {g.is_system ? "Retirer critique" : "Marquer critique"}
-                        </button>
-                      </td>
-                    ) : null}
                     <td>
-                      <PermissionGate permission="groups.manage">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          disabled={g.is_system}
-                          title={g.is_system ? "Groupe critique : suppression bloquée" : undefined}
-                          onClick={() => setToDelete(g)}
-                        >
-                          Supprimer
-                        </button>
-                      </PermissionGate>
+                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                        {isSuperadmin ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={critiqueMutation.isPending}
+                            onClick={() => critiqueMutation.mutate(g)}
+                            title={
+                              g.is_system
+                                ? "Retirer le tag critique"
+                                : "Marquer ce groupe comme critique"
+                            }
+                          >
+                            {g.is_system ? "Retirer critique" : "Marquer critique"}
+                          </button>
+                        ) : null}
+                        <PermissionGate permission="groups.manage">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled={g.is_system}
+                            title={g.is_system ? "Groupe critique : suppression bloquée" : undefined}
+                            onClick={() => setToDelete(g)}
+                          >
+                            Supprimer
+                          </button>
+                        </PermissionGate>
+                      </div>
                     </td>
                   </tr>
                 ))}
