@@ -1,12 +1,13 @@
 import { useBackups } from "../../hooks/useSystem";
+import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { formatAge, formatBytes, formatDateTime, formatDuration } from "./format";
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
-  if (overdue === null) return <span className="badge">Aucune sauvegarde</span>;
-  if (overdue) return <span className="badge badge-danger">⚠ En retard</span>;
-  return <span className="badge badge-success">✓ À jour</span>;
+  if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;
+  if (overdue) return <Badge variant="danger">⚠ En retard</Badge>;
+  return <Badge variant="success">✓ À jour</Badge>;
 }
 
 export function BackupsTab() {

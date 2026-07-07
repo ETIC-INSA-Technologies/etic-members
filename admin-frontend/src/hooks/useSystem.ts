@@ -20,6 +20,15 @@ export function useBackups() {
   });
 }
 
+/** Internal media storage inventory (walks MEDIA_ROOT server-side; no auto-refresh). */
+export function useStorage() {
+  return useQuery({
+    queryKey: ["system-storage"],
+    queryFn: ({ signal }) => systemApi.storage(signal),
+    staleTime: 60_000,
+  });
+}
+
 export function useServerEvents(params: ServerEventsListParams) {
   return useQuery({
     queryKey: ["server-events", params],

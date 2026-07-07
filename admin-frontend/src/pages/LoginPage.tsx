@@ -5,6 +5,7 @@ import { useAuth } from "../auth/AuthContext";
 import { startGoogleLogin } from "../auth/googleAuth";
 import { buildMockToken } from "../auth/mockToken";
 import { AUTH_MODE, GOOGLE_CLIENT_ID } from "../config";
+import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { RequiredMark } from "../components/RequiredMark";
 
@@ -68,14 +69,9 @@ export function LoginPage() {
         <div className="divider">ou, en développement</div>
 
         {!showMockForm ? (
-          <button
-            type="button"
-            className="btn"
-            style={{ width: "100%" }}
-            onClick={() => setShowMockForm(true)}
-          >
+          <Button style={{ width: "100%" }} onClick={() => setShowMockForm(true)}>
             Connexion de développement (mock)
-          </button>
+          </Button>
         ) : (
           <form onSubmit={handleMockLogin}>
             <div className="field">
@@ -110,9 +106,9 @@ export function LoginPage() {
                 />
               </div>
             </div>
-            <button type="submit" className="btn btn-primary" style={{ width: "100%" }} disabled={busy}>
+            <Button type="submit" variant="primary" style={{ width: "100%" }} disabled={busy}>
               {busy ? "Connexion…" : "Se connecter (mock)"}
-            </button>
+            </Button>
             <p className="help-text">
               Nécessite un backend démarré avec <code>AUTH_MODE=mock</code>. Le jeton envoyé
               contient <code>sub</code> et <code>email</code> ; le membre correspondant doit déjà

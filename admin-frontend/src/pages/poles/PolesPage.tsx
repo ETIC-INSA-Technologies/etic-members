@@ -3,8 +3,10 @@ import type { FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePoles } from "../../hooks/usePoles";
 import { polesApi } from "../../api/poles";
+import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { PageHeader } from "../../components/PageHeader";
+import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -76,12 +78,10 @@ function PolesPageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Pôles</h1>
-          <p>Liste contrôlée des pôles d'organisation (sans impact sur les permissions).</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Pôles"
+        subtitle="Liste contrôlée des pôles d'organisation (sans impact sur les permissions)."
+      />
 
       <PermissionGate permission="settings.manage">
         <div className="card">
@@ -92,9 +92,13 @@ function PolesPageContent() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
-              <button type="submit" className="btn btn-primary" disabled={createMutation.isPending || !name.trim()}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={createMutation.isPending || !name.trim()}
+              >
                 Ajouter
-              </button>
+              </Button>
             </form>
             {createMutation.isError ? <ErrorBanner error={createMutation.error} /> : null}
           </div>
@@ -106,83 +110,75 @@ function PolesPageContent() {
       ) : null}
 
       <div className="card">
-        {polesQuery.isLoading ? (
-          <Loading />
-        ) : polesQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={polesQuery.error} />
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table className="poles-table">
-              <thead>
-                <tr>
-                  <th>Nom</th>
-                  <th>Code</th>
-                  <th className="col-actions">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {polesQuery.data?.items.map((p) => (
-                  <tr key={p.id}>
-                    <td>
-                      {editing?.id === p.id ? (
-                        <input
-                          value={editName}
-                          autoFocus
-                          onChange={(e) => setEditName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") saveEdit();
-                            if (e.key === "Escape") setEditing(null);
-                          }}
-                        />
-                      ) : canManage ? (
-                        <button
-                          type="button"
-                          className="pole-name-edit"
-                          onClick={() => startEdit(p)}
-                          title="Cliquer pour modifier le libellé"
-                        >
-                          {p.name}
-                        </button>
-                      ) : (
-                        p.name
-                      )}
-                    </td>
-                    <td className="mono">{p.code}</td>
-                    <td>
-                      <PermissionGate permission="settings.manage">
-                        {editing?.id === p.id ? (
-                          <div className="tag-select-row">
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
-                              disabled={updateMutation.isPending || !editName.trim()}
-                              onClick={saveEdit}
-                            >
-                              Enregistrer
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => setEditing(null)}
-                            >
-                              Annuler
-                            </button>
-                          </div>
-                        ) : (
-                          <button type="button" className="btn btn-sm btn-danger" onClick={() => setToDelete(p)}>
-                            Supprimer
-                          </button>
-                        )}
-                      </PermissionGate>
-                    </td>
+        <QueryBoundary query={polesQuery} empty="Aucun pôle défini.">
+          {(data) => (
+            <div className="table-wrap">
+              <table className="poles-table">
+                <thead>
+                  <tr>
+                    <th>Nom</th>
+                    <th>Code</th>
+                    <th className="col-actions">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {data.items.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        {editing?.id === p.id ? (
+                          <input
+                            value={editName}
+                            autoFocus
+                            onChange={(e) => setEditName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") saveEdit();
+                              if (e.key === "Escape") setEditing(null);
+                            }}
+                          />
+                        ) : canManage ? (
+                          <button
+                            type="button"
+                            className="pole-name-edit"
+                            onClick={() => startEdit(p)}
+                            title="Cliquer pour modifier le libellé"
+                          >
+                            {p.name}
+                          </button>
+                        ) : (
+                          p.name
+                        )}
+                      </td>
+                      <td className="mono">{p.code}</td>
+                      <td>
+                        <PermissionGate permission="settings.manage">
+                          {editing?.id === p.id ? (
+                            <div className="tag-select-row">
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={updateMutation.isPending || !editName.trim()}
+                                onClick={saveEdit}
+                              >
+                                Enregistrer
+                              </Button>
+                              <Button size="sm" onClick={() => setEditing(null)}>
+                                Annuler
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button size="sm" variant="danger" onClick={() => setToDelete(p)}>
+                              Supprimer
+                            </Button>
+                          )}
+                        </PermissionGate>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {toDelete ? (

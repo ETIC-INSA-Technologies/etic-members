@@ -1,3 +1,5 @@
+import { Button } from "./Button";
+
 interface PaginationProps {
   total: number;
   limit: number;
@@ -37,14 +39,9 @@ export function Pagination({ total, limit, offset, onOffsetChange }: PaginationP
 
   return (
     <nav className="pagination" aria-label="Pagination">
-      <button
-        type="button"
-        className="btn btn-sm"
-        disabled={page === 1}
-        onClick={() => goTo(page - 1)}
-      >
+      <Button size="sm" disabled={page === 1} onClick={() => goTo(page - 1)}>
         ‹ Précédent
-      </button>
+      </Button>
       <div className="pagination-pages">
         {pageWindow(page, pageCount).map((p, i) =>
           p === "ellipsis" ? (
@@ -52,26 +49,21 @@ export function Pagination({ total, limit, offset, onOffsetChange }: PaginationP
               …
             </span>
           ) : (
-            <button
+            <Button
               key={p}
-              type="button"
-              className={`btn btn-sm pagination-page${p === page ? " is-active" : ""}`}
+              size="sm"
+              className={`pagination-page${p === page ? " is-active" : ""}`}
               aria-current={p === page ? "page" : undefined}
               onClick={() => goTo(p)}
             >
               {p}
-            </button>
+            </Button>
           ),
         )}
       </div>
-      <button
-        type="button"
-        className="btn btn-sm"
-        disabled={page === pageCount}
-        onClick={() => goTo(page + 1)}
-      >
+      <Button size="sm" disabled={page === pageCount} onClick={() => goTo(page + 1)}>
         Suivant ›
-      </button>
+      </Button>
     </nav>
   );
 }

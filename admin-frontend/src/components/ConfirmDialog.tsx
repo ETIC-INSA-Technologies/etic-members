@@ -1,4 +1,5 @@
 import { Modal } from "./Modal";
+import { Button } from "./Button";
 
 interface ConfirmDialogProps {
   title: string;
@@ -25,17 +26,12 @@ export function ConfirmDialog({
       onClose={onCancel}
       footer={
         <>
-          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          <Button onClick={onCancel} disabled={busy}>
             Annuler
-          </button>
-          <button
-            type="button"
-            className={danger ? "btn btn-danger" : "btn btn-primary"}
-            onClick={onConfirm}
-            disabled={busy}
-          >
+          </Button>
+          <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={busy}>
             {busy ? "…" : confirmLabel}
-          </button>
+          </Button>
         </>
       }
     >

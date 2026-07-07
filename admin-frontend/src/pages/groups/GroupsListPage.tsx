@@ -4,8 +4,11 @@ import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useGroups } from "../../hooks/useGroups";
 import { groupsApi } from "../../api/groups";
+import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { PageHeader } from "../../components/PageHeader";
+import { QueryBoundary } from "../../components/QueryBoundary";
+import { CritiqueBadge } from "../../components/StatusBadge";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -59,82 +62,79 @@ function GroupsListPageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Groupes</h1>
-          <p>Groupes de droits et rattachement des membres.</p>
-        </div>
-        <PermissionGate permission="groups.manage">
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-            + Créer un groupe
-          </button>
-        </PermissionGate>
-      </div>
+      <PageHeader
+        title="Groupes"
+        subtitle="Groupes de droits et rattachement des membres."
+        actions={
+          <PermissionGate permission="groups.manage">
+            <Button variant="primary" onClick={() => setShowCreate(true)}>
+              + Créer un groupe
+            </Button>
+          </PermissionGate>
+        }
+      />
 
       {critiqueMutation.isError ? <ErrorBanner error={critiqueMutation.error} /> : null}
 
       <div className="card">
-        {groupsQuery.isLoading ? (
-          <Loading />
-        ) : groupsQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={groupsQuery.error} />
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nom</th>
-                  <th>Code</th>
-                  <th>Description</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {groupsQuery.data?.items.map((g) => (
-                  <tr key={g.id} className="clickable-row" onClick={(e) => openGroup(e, g.id)}>
-                    <td>
-                      {g.name} {g.is_system ? <span className="badge">critique</span> : null}
-                    </td>
-                    <td className="mono">{g.code}</td>
-                    <td className="text-muted">{g.description || "—"}</td>
-                    <td>
-                      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
-                        {isSuperadmin ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={critiqueMutation.isPending}
-                            onClick={() => critiqueMutation.mutate(g)}
-                            title={
-                              g.is_system
-                                ? "Retirer le tag critique"
-                                : "Marquer ce groupe comme critique"
-                            }
-                          >
-                            {g.is_system ? "Retirer critique" : "Marquer critique"}
-                          </button>
-                        ) : null}
-                        <PermissionGate permission="groups.manage">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            disabled={g.is_system}
-                            title={g.is_system ? "Groupe critique : suppression bloquée" : undefined}
-                            onClick={() => setToDelete(g)}
-                          >
-                            Supprimer
-                          </button>
-                        </PermissionGate>
-                      </div>
-                    </td>
+        <QueryBoundary query={groupsQuery}>
+          {(data) => (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nom</th>
+                    <th>Code</th>
+                    <th>Description</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {data.items.map((g) => (
+                    <tr key={g.id} className="clickable-row" onClick={(e) => openGroup(e, g.id)}>
+                      <td>
+                        {g.name} {g.is_system ? <CritiqueBadge /> : null}
+                      </td>
+                      <td className="mono">{g.code}</td>
+                      <td className="text-muted">{g.description || "—"}</td>
+                      <td>
+                        <div className="row-actions">
+                          {isSuperadmin ? (
+                            <Button
+                              size="sm"
+                              disabled={critiqueMutation.isPending}
+                              onClick={() => critiqueMutation.mutate(g)}
+                              title={
+                                g.is_system
+                                  ? "Retirer le tag critique"
+                                  : "Marquer ce groupe comme critique"
+                              }
+                            >
+                              {g.is_system ? "Retirer critique" : "Marquer critique"}
+                            </Button>
+                          ) : null}
+                          <PermissionGate permission="groups.manage">
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              disabled={g.is_system}
+                              title={
+                                g.is_system ? "Groupe critique : suppression bloquée" : undefined
+                              }
+                              onClick={() => setToDelete(g)}
+                            >
+                              Supprimer
+                            </Button>
+                          </PermissionGate>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {showCreate ? (

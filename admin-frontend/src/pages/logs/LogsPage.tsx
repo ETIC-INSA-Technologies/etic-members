@@ -1,8 +1,10 @@
 import { Fragment, useState } from "react";
 import type { MouseEvent } from "react";
 import { useLogs } from "../../hooks/useLogs";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { Badge } from "../../components/Badge";
+import { Button } from "../../components/Button";
+import { PageHeader } from "../../components/PageHeader";
+import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
 import { ListControls } from "../../components/ListControls";
 import { usePagination } from "../../hooks/usePagination";
@@ -37,12 +39,7 @@ function LogsPageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Logs</h1>
-          <p>Actions sensibles journalisées (lecture seule).</p>
-        </div>
-      </div>
+      <PageHeader title="Logs" subtitle="Actions sensibles journalisées (lecture seule)." />
 
       <div className="toolbar">
         <input
@@ -76,48 +73,40 @@ function LogsPageContent() {
       ) : null}
 
       <div className="card">
-        {logsQuery.isLoading ? (
-          <Loading />
-        ) : logsQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={logsQuery.error} />
-          </div>
-        ) : logsQuery.data && logsQuery.data.items.length === 0 ? (
-          <div className="empty-state">Aucun événement pour ces critères.</div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Acteur</th>
-                  <th>Action</th>
-                  <th>Ressource</th>
-                  <th>IP</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {logsQuery.data?.items.map((log) => (
+        <QueryBoundary query={logsQuery} empty="Aucun événement pour ces critères.">
+          {(data) => (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Acteur</th>
+                    <th>Action</th>
+                    <th>Ressource</th>
+                    <th>IP</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((log) => (
                   <Fragment key={log.id}>
                     <tr className="clickable-row" onClick={(e) => toggleRow(e, log.id)}>
                       <td>{new Date(log.created_at).toLocaleString("fr-FR")}</td>
                       <td>{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
                       <td>
-                        <span className="badge">{log.action}</span>
+                        <Badge>{log.action}</Badge>
                       </td>
                       <td>
                         {log.resource_label ?? log.resource_type}
                       </td>
                       <td className="text-muted">{log.ip_address ?? "—"}</td>
                       <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
+                        <Button
+                          size="sm"
                           onClick={() => setExpanded(expanded === log.id ? null : log.id)}
                         >
                           {expanded === log.id ? "Masquer" : "Détails"}
-                        </button>
+                        </Button>
                       </td>
                     </tr>
                     {expanded === log.id ? (
@@ -150,11 +139,12 @@ function LogsPageContent() {
                       </tr>
                     ) : null}
                   </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {logsQuery.data ? (

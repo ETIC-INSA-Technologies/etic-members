@@ -3,8 +3,11 @@ import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerEvents } from "../../hooks/useSystem";
 import { systemApi } from "../../api/system";
+import { Badge } from "../../components/Badge";
+import type { BadgeVariant } from "../../components/Badge";
+import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
 import { ListControls } from "../../components/ListControls";
 import { usePagination } from "../../hooks/usePagination";
@@ -17,10 +20,10 @@ const LEVEL_LABELS: Record<ServerEventLevel, string> = {
   critical: "Critique",
 };
 
-const LEVEL_CLASS: Record<ServerEventLevel, string> = {
-  warning: "badge-warning",
-  error: "badge-danger",
-  critical: "badge-danger",
+const LEVEL_VARIANT: Record<ServerEventLevel, BadgeVariant> = {
+  warning: "warning",
+  error: "danger",
+  critical: "danger",
 };
 
 export function ErrorsTab() {
@@ -104,39 +107,32 @@ export function ErrorsTab() {
       ) : null}
 
       <div className="card">
-        {eventsQuery.isLoading ? (
-          <Loading />
-        ) : eventsQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={eventsQuery.error} />
-          </div>
-        ) : eventsQuery.data && eventsQuery.data.items.length === 0 ? (
-          <div className="empty-state">Aucune erreur pour ces critères.</div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Niveau</th>
-                  <th>Source</th>
-                  <th>Message</th>
-                  <th>Statut</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {eventsQuery.data?.items.map((evt) => (
+        <QueryBoundary query={eventsQuery} empty="Aucune erreur pour ces critères.">
+          {(data) => (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Niveau</th>
+                    <th>Source</th>
+                    <th>Message</th>
+                    <th>Statut</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.items.map((evt) => (
                   <Fragment key={evt.id}>
                     <tr className="clickable-row" onClick={(e) => toggleRow(e, evt.id)}>
                       <td>{new Date(evt.created_at).toLocaleString("fr-FR")}</td>
                       <td>
-                        <span className={`badge ${LEVEL_CLASS[evt.level] ?? ""}`}>
+                        <Badge variant={LEVEL_VARIANT[evt.level] ?? "neutral"}>
                           {LEVEL_LABELS[evt.level] ?? evt.level}
-                        </span>
+                        </Badge>
                       </td>
                       <td>
-                        <span className="badge">{evt.source}</span>
+                        <Badge>{evt.source}</Badge>
                       </td>
                       <td>{evt.message}</td>
                       <td>
@@ -145,28 +141,27 @@ export function ErrorsTab() {
                             Résolue{evt.resolved_by_label ? ` · ${evt.resolved_by_label}` : ""}
                           </span>
                         ) : (
-                          <span className="badge badge-danger">Ouverte</span>
+                          <Badge variant="danger">Ouverte</Badge>
                         )}
                       </td>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => setExpanded(expanded === evt.id ? null : evt.id)}
-                        >
-                          {expanded === evt.id ? "Masquer" : "Détails"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ marginLeft: 6 }}
-                          disabled={resolveMutation.isPending}
-                          onClick={() =>
-                            resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
-                          }
-                        >
-                          {evt.resolved ? "Rouvrir" : "Résoudre"}
-                        </button>
+                        <div className="row-actions">
+                          <Button
+                            size="sm"
+                            onClick={() => setExpanded(expanded === evt.id ? null : evt.id)}
+                          >
+                            {expanded === evt.id ? "Masquer" : "Détails"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={resolveMutation.isPending}
+                            onClick={() =>
+                              resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
+                            }
+                          >
+                            {evt.resolved ? "Rouvrir" : "Résoudre"}
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                     {expanded === evt.id ? (
@@ -208,11 +203,12 @@ export function ErrorsTab() {
                       </tr>
                     ) : null}
                   </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {eventsQuery.data ? (

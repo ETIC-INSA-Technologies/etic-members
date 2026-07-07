@@ -611,3 +611,39 @@ export interface BackupsOverview {
   media: MediaBackupsInfo;
   disk: DiskMetrics;
 }
+
+// --- Server management: internal media storage -----------------------------------
+
+export type StoredFileKind = "photo" | "membership_form";
+
+/** referenced = pointed at by a member row; orphan = will be reaped; temp = in-progress write. */
+export type StoredFileStatus = "referenced" | "orphan" | "temp";
+
+export interface StoredFile {
+  kind: StoredFileKind;
+  filename: string;
+  size_bytes: number;
+  modified_at: string;
+  content_type: string | null;
+  member_id: string | null;
+  member_label: string | null;
+  member_account_type: "person" | "functional" | null;
+  status: StoredFileStatus;
+}
+
+export interface StorageKindStats {
+  count: number;
+  size_bytes: number;
+}
+
+export interface StorageOverview {
+  generated_at: string;
+  available: boolean;
+  directory: string;
+  total_count: number;
+  total_size_bytes: number;
+  photos: StorageKindStats;
+  membership_forms: StorageKindStats;
+  orphan_count: number;
+  files: StoredFile[];
+}

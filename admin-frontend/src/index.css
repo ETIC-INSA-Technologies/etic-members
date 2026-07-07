@@ -244,6 +244,39 @@ a {
   flex: 1;
 }
 
+/* --- Layout utilities (replace ad-hoc inline flex styles) --- */
+
+/* Action-button cluster in a page header (right side). */
+.header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Action-button cluster inside a table row, right-aligned. */
+.row-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* A row of badges/labels sitting next to each other. */
+.inline-badges {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* Detail-page title (used outside .page-header, e.g. under a back button). */
+.detail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 20px;
+  margin: 0 0 20px;
+}
+
 /* Columns dropdown on the member list. Native <details> so it closes on outside click. */
 .column-picker {
   position: relative;
@@ -393,6 +426,7 @@ label {
   cursor: pointer;
   text-decoration: none;
   line-height: 1.2;
+  user-select: none;
 }
 
 .btn:hover {

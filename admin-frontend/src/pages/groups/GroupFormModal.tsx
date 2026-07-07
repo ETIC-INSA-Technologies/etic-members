@@ -1,8 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { Modal } from "../../components/Modal";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { RequiredMark } from "../../components/RequiredMark";
+import { FormModal } from "../../components/FormModal";
+import { Field } from "../../components/Field";
 import type { Group } from "../../types/api";
 
 interface GroupFormValues {
@@ -31,48 +30,40 @@ export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }
   }
 
   return (
-    <Modal
+    <FormModal
       title={mode === "create" ? "Créer un groupe" : "Modifier le groupe"}
+      formId="group-form"
+      busy={busy}
+      error={error}
+      onSubmit={handleSubmit}
       onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Annuler
-          </button>
-          <button type="submit" form="group-form" className="btn btn-primary" disabled={busy}>
-            {busy ? "Enregistrement…" : "Enregistrer"}
-          </button>
-        </>
-      }
     >
-      <form id="group-form" onSubmit={handleSubmit}>
-        <ErrorBanner error={error} />
-        <div className="field">
-          <label htmlFor="code">Code<RequiredMark /></label>
-          <input
-            id="code"
-            value={code}
-            onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
-            disabled={mode === "edit"}
-            required
-            pattern="[a-z0-9_]+"
-          />
-          <p className="help-text">snake_case, stable, non modifiable après création.</p>
-        </div>
-        <div className="field">
-          <label htmlFor="name">Nom affiché<RequiredMark /></label>
-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
-        </div>
-        <div className="field">
-          <label htmlFor="description">Description</label>
-          <textarea
-            id="description"
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </div>
-      </form>
-    </Modal>
+      <Field
+        label="Code"
+        htmlFor="code"
+        required
+        help="snake_case, stable, non modifiable après création."
+      >
+        <input
+          id="code"
+          value={code}
+          onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
+          disabled={mode === "edit"}
+          required
+          pattern="[a-z0-9_]+"
+        />
+      </Field>
+      <Field label="Nom affiché" htmlFor="name" required>
+        <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
+      </Field>
+      <Field label="Description" htmlFor="description">
+        <textarea
+          id="description"
+          rows={3}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </Field>
+    </FormModal>
   );
 }

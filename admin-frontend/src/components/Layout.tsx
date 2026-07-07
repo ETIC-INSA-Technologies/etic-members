@@ -1,9 +1,8 @@
-import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { useMember } from "../hooks/useMembers";
+import { Button } from "./Button";
 import { SuperadminBadge } from "./StatusBadge";
-import { MemberViewContext } from "./memberViewContext";
-import type { AccountType } from "../types/api";
 
 interface NavItem {
   to: string;
@@ -27,33 +26,32 @@ const NAV_ITEMS: NavItem[] = [
 export function Layout() {
   const { me, hasPermission, logout } = useAuth();
   const location = useLocation();
-  // Account type of the member currently open at /members/:id (both types share that
-  // route); lets us highlight the right nav item. null when not on a member detail.
-  const [viewedAccountType, setViewedAccountType] = useState<AccountType | null>(null);
 
   const visibleItems = NAV_ITEMS.filter(
     (item) => !item.anyOf || item.anyOf.some((p) => hasPermission(p)),
   );
 
   const path = location.pathname;
-  // A member detail page (/members/:id) — distinct from the /members list itself.
-  const onMemberDetail = /^\/members\/[^/]+$/.test(path);
+  // The member detail page (/members/:id) serves both account types, so the URL alone
+  // can't say which nav item to highlight. Read the member from the same query the page
+  // uses (deduped, and served synchronously from cache when available) so the highlight
+  // is derived reactively — no guess-then-correct flash as the detail loads.
+  const memberId = path.match(/^\/members\/([^/]+)$/)?.[1];
+  const viewedAccountType = useMember(memberId).data?.account_type;
 
   function isItemActive(to: string): boolean {
-    // Both member lists must react to the detail page's account type, not just the URL.
-    if (to === "/members") {
-      return onMemberDetail ? viewedAccountType !== "functional" : path === "/members";
-    }
-    if (to === "/functional-accounts") {
-      if (onMemberDetail) return viewedAccountType === "functional";
-      return path === to || path.startsWith(`${to}/`);
+    if (memberId) {
+      // On a member detail: highlight strictly by account type, and nothing until it's
+      // known (rather than defaulting to "Comptes membres" and overwriting it).
+      if (to === "/members") return viewedAccountType === "person";
+      if (to === "/functional-accounts") return viewedAccountType === "functional";
+      return false;
     }
     // Default: active on the section root and any of its subpaths.
     return path === to || path.startsWith(`${to}/`);
   }
 
   return (
-    <MemberViewContext.Provider value={{ setViewedAccountType }}>
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
@@ -80,15 +78,14 @@ export function Layout() {
             <br />
             {me?.email}
           </div>
-          <button type="button" className="btn btn-sm" style={{ width: "100%" }} onClick={logout}>
+          <Button size="sm" style={{ width: "100%" }} onClick={logout}>
             Se déconnecter
-          </button>
+          </Button>
         </div>
       </aside>
       <div className="main-area">
         <Outlet />
       </div>
     </div>
-    </MemberViewContext.Provider>
   );
 }

@@ -4,9 +4,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useGroup, useGroupMembers, useGroupPermissions } from "../../hooks/useGroups";
 import { usePermissions } from "../../hooks/usePermissions";
 import { groupsApi } from "../../api/groups";
+import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { StatusBadge } from "../../components/StatusBadge";
+import { QueryBoundary } from "../../components/QueryBoundary";
+import { CritiqueBadge, StatusBadge } from "../../components/StatusBadge";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -109,15 +111,13 @@ function GroupDetailPageContent() {
         <div>
           <BackButton fallback="/groups" />
           <h1>
-            {group.name} {group.is_system ? <span className="badge">critique</span> : null}
+            {group.name} {group.is_system ? <CritiqueBadge /> : null}
           </h1>
           <p className="mono">{group.code}</p>
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div className="header-actions">
           <PermissionGate permission="groups.manage">
-            <button
-              type="button"
-              className="btn"
+            <Button
               disabled={group.is_system && !isSuperadmin}
               title={
                 group.is_system && !isSuperadmin
@@ -127,18 +127,17 @@ function GroupDetailPageContent() {
               onClick={() => setShowEdit(true)}
             >
               Modifier
-            </button>
+            </Button>
           </PermissionGate>
           <PermissionGate permission="groups.manage">
-            <button
-              type="button"
-              className="btn btn-danger"
+            <Button
+              variant="danger"
               disabled={group.is_system}
               title={group.is_system ? "Groupe critique : suppression bloquée" : undefined}
               onClick={() => setShowDelete(true)}
             >
               Supprimer
-            </button>
+            </Button>
           </PermissionGate>
         </div>
       </div>
@@ -190,14 +189,12 @@ function GroupDetailPageContent() {
                       </option>
                     ))}
                   </select>
-                  <button
-                    type="button"
-                    className="btn"
+                  <Button
                     disabled={!permissionToAdd || assignPermissionMutation.isPending}
                     onClick={() => assignPermissionMutation.mutate(permissionToAdd)}
                   >
                     Associer
-                  </button>
+                  </Button>
                 </div>
               </PermissionGate>
             </>
@@ -211,45 +208,41 @@ function GroupDetailPageContent() {
         <div className="card-header">
           <h2>Membres du groupe</h2>
         </div>
-        {membersQuery.isLoading ? (
-          <Loading />
-        ) : membersQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={membersQuery.error} />
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nom</th>
-                  <th>E-mail</th>
-                  <th>Statut</th>
-                </tr>
-              </thead>
-              <tbody>
-                {membersQuery.data?.items.map((m) => (
-                  <tr key={m.id} className="clickable-row" onClick={(e) => openMember(e, m.id)}>
-                    <td>
-                      {m.first_name} {m.last_name}
-                    </td>
-                    <td>{m.email}</td>
-                    <td>
-                      <StatusBadge status={m.status} />
-                    </td>
-                  </tr>
-                ))}
-                {membersQuery.data?.items.length === 0 ? (
+        <QueryBoundary query={membersQuery}>
+          {(data) => (
+            <div className="table-wrap">
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan={3} className="text-muted">
-                      Aucun membre dans ce groupe.
-                    </td>
+                    <th>Nom</th>
+                    <th>E-mail</th>
+                    <th>Statut</th>
                   </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {data.items.map((m) => (
+                    <tr key={m.id} className="clickable-row" onClick={(e) => openMember(e, m.id)}>
+                      <td>
+                        {m.first_name} {m.last_name}
+                      </td>
+                      <td>{m.email}</td>
+                      <td>
+                        <StatusBadge status={m.status} />
+                      </td>
+                    </tr>
+                  ))}
+                  {data.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="text-muted">
+                        Aucun membre dans ce groupe.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {showEdit ? (

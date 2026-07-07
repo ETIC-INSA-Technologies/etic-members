@@ -1,8 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { Modal } from "../../components/Modal";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { RequiredMark } from "../../components/RequiredMark";
+import { FormModal } from "../../components/FormModal";
+import { Field } from "../../components/Field";
 import type { AccountType, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
@@ -118,153 +117,137 @@ export function MemberFormModal({
   }
 
   return (
-    <Modal
+    <FormModal
       title={mode === "create" ? "Ajouter un membre" : "Modifier le membre"}
+      formId="member-form"
+      busy={busy}
+      error={error}
+      onSubmit={handleSubmit}
       onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Annuler
-          </button>
-          <button type="submit" form="member-form" className="btn btn-primary" disabled={busy}>
-            {busy ? "Enregistrement…" : "Enregistrer"}
-          </button>
-        </>
-      }
     >
-      <form id="member-form" onSubmit={handleSubmit}>
-        <ErrorBanner error={error} />
-        {mode === "create" ? (
-          <p className="help-text">
-            La personne est ajoutée par son adresse e-mail. Son compte Google est lié
-            automatiquement à sa première connexion. Pensez à lui attribuer ses groupes
-            (ses droits) après création.
-          </p>
-        ) : null}
-        <div className="field">
-          <label htmlFor="email">E-mail<RequiredMark /></label>
-          <input
-            id="email"
-            type="email"
-            value={email}
-            onChange={(e) => handleEmailChange(e.target.value)}
-            required
-          />
-        </div>
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor="account_type">Type de compte</label>
+      {mode === "create" ? (
+        <p className="help-text">
+          La personne est ajoutée par son adresse e-mail. Son compte Google est lié
+          automatiquement à sa première connexion. Pensez à lui attribuer ses groupes
+          (ses droits) après création.
+        </p>
+      ) : null}
+      <Field label="E-mail" htmlFor="email" required>
+        <input
+          id="email"
+          type="email"
+          value={email}
+          onChange={(e) => handleEmailChange(e.target.value)}
+          required
+        />
+      </Field>
+      <div className="field-row">
+        <Field label="Type de compte" htmlFor="account_type">
+          <select
+            id="account_type"
+            value={accountType}
+            onChange={(e) => setAccountType(e.target.value as AccountType)}
+          >
+            {ACCOUNT_TYPE_OPTIONS.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {mode === "edit" ? (
+          <Field label="Statut" htmlFor="status">
             <select
-              id="account_type"
-              value={accountType}
-              onChange={(e) => setAccountType(e.target.value as AccountType)}
+              id="status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value as MemberStatus)}
             >
-              {ACCOUNT_TYPE_OPTIONS.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
+              {STATUS_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
                 </option>
               ))}
             </select>
-          </div>
-          {mode === "edit" ? (
-            <div className="field">
-              <label htmlFor="status">Statut</label>
-              <select id="status" value={status} onChange={(e) => setStatus(e.target.value as MemberStatus)}>
-                {STATUS_OPTIONS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
-        </div>
-
-        {isFunctional ? (
-          <div className="field">
-            <label htmlFor="role">Rôle</label>
-            <input
-              id="role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              placeholder="ex. Responsable DSI"
-            />
-            <p className="help-text">Intitulé du poste rattaché à ce compte.</p>
-          </div>
-        ) : (
-          <>
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="first_name">Prénom</label>
-                <input
-                  id="first_name"
-                  value={firstName}
-                  onChange={(e) => {
-                    setFirstNameTouched(true);
-                    setFirstName(e.target.value);
-                  }}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="last_name">Nom</label>
-                <input
-                  id="last_name"
-                  value={lastName}
-                  onChange={(e) => {
-                    setLastNameTouched(true);
-                    setLastName(e.target.value);
-                  }}
-                />
-              </div>
-            </div>
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="phone">Téléphone</label>
-                <input
-                  id="phone"
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+33 6 12 34 56 78"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="birth_date">Date de naissance</label>
-                <input
-                  id="birth_date"
-                  type="date"
-                  className={birthDate ? undefined : "date-empty"}
-                  value={birthDate}
-                  onChange={(e) => setBirthDate(e.target.value)}
-                />
-              </div>
-            </div>
-          </>
-        )}
-
-        {!isFunctional ? (
-          <div className="field-row">
-            <div className="field">
-              <label htmlFor="hubspot_id">Identifiant HubSpot</label>
-              <input
-                id="hubspot_id"
-                value={hubspotId}
-                onChange={(e) => setHubspotId(e.target.value)}
-                placeholder="ex. 83871199"
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="slack_id">Identifiant Slack</label>
-              <input
-                id="slack_id"
-                value={slackId}
-                onChange={(e) => setSlackId(e.target.value)}
-                placeholder="ex. U09BG3TKT32"
-              />
-            </div>
-          </div>
+          </Field>
         ) : null}
-      </form>
-    </Modal>
+      </div>
+
+      {isFunctional ? (
+        <Field label="Rôle" htmlFor="role" help="Intitulé du poste rattaché à ce compte.">
+          <input
+            id="role"
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+            placeholder="ex. Responsable DSI"
+          />
+        </Field>
+      ) : (
+        <>
+          <div className="field-row">
+            <Field label="Prénom" htmlFor="first_name">
+              <input
+                id="first_name"
+                value={firstName}
+                onChange={(e) => {
+                  setFirstNameTouched(true);
+                  setFirstName(e.target.value);
+                }}
+              />
+            </Field>
+            <Field label="Nom" htmlFor="last_name">
+              <input
+                id="last_name"
+                value={lastName}
+                onChange={(e) => {
+                  setLastNameTouched(true);
+                  setLastName(e.target.value);
+                }}
+              />
+            </Field>
+          </div>
+          <div className="field-row">
+            <Field label="Téléphone" htmlFor="phone">
+              <input
+                id="phone"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+33 6 12 34 56 78"
+              />
+            </Field>
+            <Field label="Date de naissance" htmlFor="birth_date">
+              <input
+                id="birth_date"
+                type="date"
+                className={birthDate ? undefined : "date-empty"}
+                value={birthDate}
+                onChange={(e) => setBirthDate(e.target.value)}
+              />
+            </Field>
+          </div>
+        </>
+      )}
+
+      {!isFunctional ? (
+        <div className="field-row">
+          <Field label="Identifiant HubSpot" htmlFor="hubspot_id">
+            <input
+              id="hubspot_id"
+              value={hubspotId}
+              onChange={(e) => setHubspotId(e.target.value)}
+              placeholder="ex. 83871199"
+            />
+          </Field>
+          <Field label="Identifiant Slack" htmlFor="slack_id">
+            <input
+              id="slack_id"
+              value={slackId}
+              onChange={(e) => setSlackId(e.target.value)}
+              placeholder="ex. U09BG3TKT32"
+            />
+          </Field>
+        </div>
+      ) : null}
+    </FormModal>
   );
 }

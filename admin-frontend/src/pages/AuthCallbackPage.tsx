@@ -4,6 +4,7 @@ import { completeGoogleLogin } from "../auth/googleAuth";
 import { useAuth } from "../auth/AuthContext";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Loading } from "../components/Loading";
+import { Button } from "../components/Button";
 
 export function AuthCallbackPage() {
   const { loginWithToken } = useAuth();
@@ -41,9 +42,9 @@ export function AuthCallbackPage() {
         <h1>Connexion en cours…</h1>
         <ErrorBanner error={error} />
         {!error ? <Loading label="Validation du jeton Google…" /> : (
-          <button type="button" className="btn" style={{ width: "100%" }} onClick={() => navigate("/login")}>
+          <Button style={{ width: "100%" }} onClick={() => navigate("/login")}>
             Retour à la connexion
-          </button>
+          </Button>
         )}
       </div>
     </div>

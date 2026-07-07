@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthContext";
@@ -15,10 +15,11 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
 import { BackButton } from "../../components/BackButton";
+import { SectionCard } from "../../components/SectionCard";
+import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
 import { MandateTimeline } from "./MandateTimeline";
 import { memberDisplayName } from "../../utils/memberName";
-import { useMemberView } from "../../components/memberViewContext";
 
 function formatBirthDate(value: string | null): string {
   if (!value) return "—";
@@ -115,15 +116,6 @@ function MemberDetailPageContent() {
     onSuccess: invalidate,
   });
 
-  // Tell the sidebar which account type is on screen so it highlights the matching nav
-  // item (person → "Comptes membres", functional → "Comptes fonctionnels").
-  const { setViewedAccountType } = useMemberView();
-  const viewedAccountType = memberQuery.data?.account_type ?? null;
-  useEffect(() => {
-    setViewedAccountType(viewedAccountType);
-    return () => setViewedAccountType(null);
-  }, [viewedAccountType, setViewedAccountType]);
-
   if (memberQuery.isLoading) {
     return (
       <div className="page">
@@ -155,7 +147,7 @@ function MemberDetailPageContent() {
         <div>
           <BackButton fallback="/members" />
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div className="header-actions">
           <PermissionGate permission="members.update">
             <Button onClick={() => setShowEdit(true)}>Modifier</Button>
           </PermissionGate>
@@ -175,15 +167,7 @@ function MemberDetailPageContent() {
         </div>
       </div>
 
-      <h1
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 10,
-          fontSize: 20,
-          margin: "0 0 20px",
-        }}
-      >
+      <h1 className="detail-title">
         {memberDisplayName(member)}
         {member.is_superadmin ? <SuperadminBadge /> : null}
       </h1>
@@ -229,7 +213,7 @@ function MemberDetailPageContent() {
               <div className="avatar" />
             )}
             <div>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 4 }}>
+              <div className="inline-badges" style={{ marginBottom: 4 }}>
                 <AccountTypeBadge accountType={member.account_type} />
                 <StatusBadge status={member.status} />
                 <BoolBadge value={member.email_verified} trueLabel="E-mail vérifié" falseLabel="E-mail non vérifié" />
@@ -249,181 +233,120 @@ function MemberDetailPageContent() {
 
           {!isFunctional ? (
             <div className="detail-grid" style={{ marginTop: 20 }}>
-              <div className="detail-item">
-                <div className="label">Téléphone</div>
-                <div className="value">
-                  {member.phone ? (
-                    <a href={`tel:${member.phone}`}>{member.phone}</a>
-                  ) : (
-                    <span className="text-muted">—</span>
-                  )}
-                </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">Date de naissance</div>
-                <div className="value">
-                  {member.birth_date ? (
-                    formatBirthDate(member.birth_date)
-                  ) : (
-                    <span className="text-muted">—</span>
-                  )}
-                </div>
-              </div>
+              <DetailItem label="Téléphone">
+                {member.phone ? <a href={`tel:${member.phone}`}>{member.phone}</a> : null}
+              </DetailItem>
+              <DetailItem label="Date de naissance">
+                {member.birth_date ? formatBirthDate(member.birth_date) : null}
+              </DetailItem>
             </div>
           ) : null}
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Activité du compte</h2>
+      <SectionCard title="Activité du compte">
+        <div className="detail-grid">
+          <DetailItem label="Date de création">{formatDateTime(member.created_at)}</DetailItem>
+          <DetailItem label="Dernière connexion">
+            {formatDateTime(member.last_login_at) ?? (
+              <span className="text-muted">Jamais connecté</span>
+            )}
+          </DetailItem>
         </div>
-        <div className="card-body">
+      </SectionCard>
+
+      {!isFunctional ? (
+        <SectionCard title="Informations supplémentaires">
           <div className="detail-grid">
-            <div className="detail-item">
-              <div className="label">Date de création</div>
-              <div className="value">
-                {formatDateTime(member.created_at) ?? <span className="text-muted">—</span>}
-              </div>
-            </div>
-            <div className="detail-item">
-              <div className="label">Dernière connexion</div>
-              <div className="value">
-                {formatDateTime(member.last_login_at) ?? (
-                  <span className="text-muted">Jamais connecté</span>
+            <DetailItem label="Identifiant HubSpot">
+              {member.hubspot_id ? <span className="mono">{member.hubspot_id}</span> : null}
+            </DetailItem>
+            <DetailItem label="Identifiant Slack">
+              {member.slack_id ? <span className="mono">{member.slack_id}</span> : null}
+            </DetailItem>
+          </div>
+          <PermissionGate permission="members.update">
+            <div className="field-row" style={{ marginTop: 20 }}>
+              <div className="field">
+                <label>Bulletin d'adhésion (PDF)</label>
+                <input
+                  ref={formInputRef}
+                  type="file"
+                  accept="application/pdf"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) uploadFormMutation.mutate(file);
+                  }}
+                />
+                {member.membership_form_url ? (
+                  <p className="help-text">
+                    <a href={member.membership_form_url} target="_blank" rel="noreferrer">
+                      Voir le document actuel
+                    </a>
+                  </p>
+                ) : (
+                  <p className="help-text">Aucun bulletin transmis.</p>
                 )}
+                {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
               </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {!isFunctional ? (
-        <div className="card">
-          <div className="card-header">
-            <h2>Informations supplémentaires</h2>
-          </div>
-          <div className="card-body">
-            <div className="detail-grid">
-              <div className="detail-item">
-                <div className="label">Identifiant HubSpot</div>
-                <div className="value">
-                  {member.hubspot_id ? (
-                    <span className="mono">{member.hubspot_id}</span>
-                  ) : (
-                    <span className="text-muted">—</span>
-                  )}
-                </div>
-              </div>
-              <div className="detail-item">
-                <div className="label">Identifiant Slack</div>
-                <div className="value">
-                  {member.slack_id ? (
-                    <span className="mono">{member.slack_id}</span>
-                  ) : (
-                    <span className="text-muted">—</span>
-                  )}
-                </div>
-              </div>
-            </div>
-            <PermissionGate permission="members.update">
-              <div className="field-row" style={{ marginTop: 20 }}>
-                <div className="field">
-                  <label>Bulletin d'adhésion (PDF)</label>
-                  <input
-                    ref={formInputRef}
-                    type="file"
-                    accept="application/pdf"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) uploadFormMutation.mutate(file);
-                    }}
-                  />
-                  {member.membership_form_url ? (
-                    <p className="help-text">
-                      <a href={member.membership_form_url} target="_blank" rel="noreferrer">
-                        Voir le document actuel
-                      </a>
-                    </p>
-                  ) : (
-                    <p className="help-text">Aucun bulletin transmis.</p>
-                  )}
-                  {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
-                </div>
-              </div>
-            </PermissionGate>
-          </div>
-        </div>
-      ) : null}
-
-      {!isFunctional ? (
-        <div className="card">
-          <div className="card-header">
-            <h2>Historique des mandats</h2>
-          </div>
-          <div className="card-body">
-            <MandateTimeline
-              memberId={member.id}
-              memberLabel={`${memberDisplayName(member)} (${member.email})`}
-              mandates={member.mandates}
-            />
-          </div>
-        </div>
-      ) : null}
-
-      <div className="card">
-        <div className="card-header">
-          <h2>Groupes</h2>
-        </div>
-        <div className="card-body">
-          <div className="chip-list">
-            {member.groups.map((code) => (
-              <span className="chip" key={code}>
-                {code}
-                <PermissionGate permission="groups.manage">
-                  <button
-                    type="button"
-                    aria-label={`Retirer le groupe ${code}`}
-                    onClick={() => removeGroupMutation.mutate(code)}
-                  >
-                    ✕
-                  </button>
-                </PermissionGate>
-              </span>
-            ))}
-            {member.groups.length === 0 ? <span className="text-muted">Aucun groupe.</span> : null}
-          </div>
-          <PermissionGate permission="groups.manage">
-            <div className="tag-select-row" style={{ marginTop: 12 }}>
-              <select value={groupToAdd} onChange={(e) => setGroupToAdd(e.target.value)}>
-                <option value="">Ajouter un groupe…</option>
-                {assignableGroups.map((g) => (
-                  <option key={g.id} value={g.code}>
-                    {g.name} {g.is_system ? "(critique)" : ""}
-                  </option>
-                ))}
-              </select>
-              <Button
-                disabled={!groupToAdd || assignGroupMutation.isPending}
-                onClick={() => assignGroupMutation.mutate(groupToAdd)}
-              >
-                Ajouter
-              </Button>
             </div>
           </PermissionGate>
-          {assignGroupMutation.isError ? <ErrorBanner error={assignGroupMutation.error} /> : null}
-          {removeGroupMutation.isError ? <ErrorBanner error={removeGroupMutation.error} /> : null}
-        </div>
-      </div>
+        </SectionCard>
+      ) : null}
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Permissions effectives</h2>
+      {!isFunctional ? (
+        <SectionCard title="Historique des mandats">
+          <MandateTimeline
+            memberId={member.id}
+            memberLabel={`${memberDisplayName(member)} (${member.email})`}
+            mandates={member.mandates}
+          />
+        </SectionCard>
+      ) : null}
+
+      <SectionCard title="Groupes">
+        <div className="chip-list">
+          {member.groups.map((code) => (
+            <span className="chip" key={code}>
+              {code}
+              <PermissionGate permission="groups.manage">
+                <button
+                  type="button"
+                  aria-label={`Retirer le groupe ${code}`}
+                  onClick={() => removeGroupMutation.mutate(code)}
+                >
+                  ✕
+                </button>
+              </PermissionGate>
+            </span>
+          ))}
+          {member.groups.length === 0 ? <span className="text-muted">Aucun groupe.</span> : null}
         </div>
-        <div className="card-body">
-          <PermissionGroups permissions={member.permissions} />
-        </div>
-      </div>
+        <PermissionGate permission="groups.manage">
+          <div className="tag-select-row" style={{ marginTop: 12 }}>
+            <select value={groupToAdd} onChange={(e) => setGroupToAdd(e.target.value)}>
+              <option value="">Ajouter un groupe…</option>
+              {assignableGroups.map((g) => (
+                <option key={g.id} value={g.code}>
+                  {g.name} {g.is_system ? "(critique)" : ""}
+                </option>
+              ))}
+            </select>
+            <Button
+              disabled={!groupToAdd || assignGroupMutation.isPending}
+              onClick={() => assignGroupMutation.mutate(groupToAdd)}
+            >
+              Ajouter
+            </Button>
+          </div>
+        </PermissionGate>
+        {assignGroupMutation.isError ? <ErrorBanner error={assignGroupMutation.error} /> : null}
+        {removeGroupMutation.isError ? <ErrorBanner error={removeGroupMutation.error} /> : null}
+      </SectionCard>
+
+      <SectionCard title="Permissions effectives">
+        <PermissionGroups permissions={member.permissions} />
+      </SectionCard>
 
       <div
         className="mono text-muted"

@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { mandateApi } from "../../api/mandate";
+import { Badge } from "../../components/Badge";
+import { Button } from "../../components/Button";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -84,9 +86,9 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     <div>
       <PermissionGate permission="board.manage">
         <div style={{ marginBottom: 12 }}>
-          <button type="button" className="btn btn-sm" onClick={() => setShowCreate(true)}>
+          <Button size="sm" onClick={() => setShowCreate(true)}>
             + Ajouter un mandat
-          </button>
+          </Button>
         </div>
       </PermissionGate>
 
@@ -100,9 +102,9 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
               <div key={year} className={`mandate-group${isCurrent ? " current" : ""}`}>
                 <div className="mandate-group-header">
                   {year}
-                  <span className={`badge ${isCurrent ? "badge-primary" : ""}`}>
+                  <Badge variant={isCurrent ? "primary" : "neutral"}>
                     {isCurrent ? "Année en cours" : "Mandat passé"}
-                  </span>
+                  </Badge>
                 </div>
                 {bySchoolYear.get(year)!.map((mandate) => (
                   <div className="mandate-role" key={mandate.id}>
@@ -114,21 +116,13 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                     </span>
                     <span>{mandate.pole}</span>
                     <PermissionGate permission="board.manage">
-                      <span style={{ display: "flex", gap: 6 }}>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => setEditing(mandate)}
-                        >
+                      <span className="row-actions">
+                        <Button size="sm" onClick={() => setEditing(mandate)}>
                           Modifier
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          onClick={() => setDeleting(mandate)}
-                        >
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => setDeleting(mandate)}>
                           Supprimer
-                        </button>
+                        </Button>
                       </span>
                     </PermissionGate>
                   </div>

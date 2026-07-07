@@ -1,8 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { Modal } from "../../components/Modal";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { RequiredMark } from "../../components/RequiredMark";
+import { FormModal } from "../../components/FormModal";
+import { Field } from "../../components/Field";
 import type { Permission } from "../../types/api";
 
 interface PermissionFormValues {
@@ -38,49 +37,41 @@ export function PermissionFormModal({
   }
 
   return (
-    <Modal
+    <FormModal
       title={mode === "create" ? "Créer une permission" : "Modifier la permission"}
+      formId="permission-form"
+      busy={busy}
+      error={error}
+      onSubmit={handleSubmit}
       onClose={onClose}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Annuler
-          </button>
-          <button type="submit" form="permission-form" className="btn btn-primary" disabled={busy}>
-            {busy ? "Enregistrement…" : "Enregistrer"}
-          </button>
-        </>
-      }
     >
-      <form id="permission-form" onSubmit={handleSubmit}>
-        <ErrorBanner error={error} />
-        <div className="field">
-          <label htmlFor="code">Code<RequiredMark /></label>
-          <input
-            id="code"
-            value={code}
-            onChange={(e) => setCode(e.target.value.trim().toLowerCase())}
-            disabled={mode === "edit"}
-            required
-            placeholder="ressource.action"
-            pattern="[a-z0-9_]+\.[a-z0-9_]+"
-          />
-          <p className="help-text">Convention : ressource.action (ex. members.read).</p>
-        </div>
-        <div className="field">
-          <label htmlFor="name">Nom affiché<RequiredMark /></label>
-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
-        </div>
-        <div className="field">
-          <label htmlFor="description">Description</label>
-          <textarea
-            id="description"
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </div>
-      </form>
-    </Modal>
+      <Field
+        label="Code"
+        htmlFor="code"
+        required
+        help="Convention : ressource.action (ex. members.read)."
+      >
+        <input
+          id="code"
+          value={code}
+          onChange={(e) => setCode(e.target.value.trim().toLowerCase())}
+          disabled={mode === "edit"}
+          required
+          placeholder="ressource.action"
+          pattern="[a-z0-9_]+\.[a-z0-9_]+"
+        />
+      </Field>
+      <Field label="Nom affiché" htmlFor="name" required>
+        <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
+      </Field>
+      <Field label="Description" htmlFor="description">
+        <textarea
+          id="description"
+          rows={3}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </Field>
+    </FormModal>
   );
 }

@@ -9,8 +9,9 @@ import { membersApi } from "../../api/members";
 import { StatusBadge, AccountTypeBadge, BoolBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { memberDisplayName } from "../../utils/memberName";
 import { isRowActivation } from "../../utils/rowActivation";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { Button } from "../../components/Button";
+import { PageHeader } from "../../components/PageHeader";
+import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
 import { ListControls } from "../../components/ListControls";
 import { usePagination } from "../../hooks/usePagination";
@@ -350,17 +351,17 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>{title}</h1>
-          <p>{subtitle}</p>
-        </div>
-        <PermissionGate permission="members.create">
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-            {createLabel}
-          </button>
-        </PermissionGate>
-      </div>
+      <PageHeader
+        title={title}
+        subtitle={subtitle}
+        actions={
+          <PermissionGate permission="members.create">
+            <Button variant="primary" onClick={() => setShowCreate(true)}>
+              {createLabel}
+            </Button>
+          </PermissionGate>
+        }
+      />
 
       <div className="toolbar">
         <input
@@ -418,55 +419,45 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
       ) : null}
 
       <div className="card">
-        {membersQuery.isLoading ? (
-          <Loading />
-        ) : membersQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={membersQuery.error} />
-          </div>
-        ) : membersQuery.data && membersQuery.data.items.length === 0 ? (
-          <div className="empty-state">Aucun compte ne correspond à ces critères.</div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <SortableHeader
-                    label={primaryLabel}
-                    sortKey={primarySortKey}
-                    sort={sort}
-                    onSort={sortBy}
-                  />
-                  {activeColumns.map((c) => (
+        <QueryBoundary query={membersQuery} empty="Aucun compte ne correspond à ces critères.">
+          {(data) => (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
                     <SortableHeader
-                      key={c.key}
-                      label={c.label}
-                      sortKey={c.key}
+                      label={primaryLabel}
+                      sortKey={primarySortKey}
                       sort={sort}
                       onSort={sortBy}
                     />
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {membersQuery.data?.items.map((m) => (
-                  <tr
-                    key={m.id}
-                    className="clickable-row"
-                    onClick={(e) => openMember(e, m.id)}
-                  >
-                    <td>
-                      {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}
-                    </td>
                     {activeColumns.map((c) => (
-                      <td key={c.key}>{c.render(m)}</td>
+                      <SortableHeader
+                        key={c.key}
+                        label={c.label}
+                        sortKey={c.key}
+                        sort={sort}
+                        onSort={sortBy}
+                      />
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {data.items.map((m) => (
+                    <tr key={m.id} className="clickable-row" onClick={(e) => openMember(e, m.id)}>
+                      <td>
+                        {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}
+                      </td>
+                      {activeColumns.map((c) => (
+                        <td key={c.key}>{c.render(m)}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {membersQuery.data ? (

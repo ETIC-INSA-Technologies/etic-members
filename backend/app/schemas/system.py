@@ -1,5 +1,5 @@
 """Schemas for the server-management endpoints (/system/*): error events,
-health metrics and backups inventory."""
+health metrics, backups inventory and internal media storage."""
 
 from __future__ import annotations
 
@@ -138,3 +138,37 @@ class BackupsOverviewOut(BaseModel):
     database: DbBackupsOut
     media: MediaBackupsOut
     disk: DiskMetrics
+
+
+# --- Internal media storage -------------------------------------------------------
+
+
+class StoredFileOut(BaseModel):
+    kind: str  # "photo" | "membership_form"
+    filename: str
+    size_bytes: int
+    modified_at: datetime
+    content_type: str | None = None
+    member_id: uuid.UUID | None = None
+    member_label: str | None = None
+    member_account_type: str | None = None  # "person" | "functional"
+    # referenced = pointed at by a member row; orphan = will be reaped;
+    # temp = in-progress atomic-write file.
+    status: str
+
+
+class StorageKindStats(BaseModel):
+    count: int
+    size_bytes: int
+
+
+class StorageOverviewOut(BaseModel):
+    generated_at: datetime
+    available: bool
+    directory: str
+    total_count: int
+    total_size_bytes: int
+    photos: StorageKindStats
+    membership_forms: StorageKindStats
+    orphan_count: int
+    files: list[StoredFileOut]

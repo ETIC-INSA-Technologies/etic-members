@@ -4,8 +4,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApplications } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
 import { BoolBadge } from "../../components/StatusBadge";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { Button } from "../../components/Button";
+import { PageHeader } from "../../components/PageHeader";
+import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -71,87 +72,78 @@ function ApplicationsListPageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Applications satellites</h1>
-          <p>Applications déclarées pouvant consommer l'API centrale.</p>
-        </div>
-        <PermissionGate permission="apps.manage">
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-            + Déclarer une application
-          </button>
-        </PermissionGate>
-      </div>
+      <PageHeader
+        title="Applications satellites"
+        subtitle="Applications déclarées pouvant consommer l'API centrale."
+        actions={
+          <PermissionGate permission="apps.manage">
+            <Button variant="primary" onClick={() => setShowCreate(true)}>
+              + Déclarer une application
+            </Button>
+          </PermissionGate>
+        }
+      />
 
       <div className="card">
-        {applicationsQuery.isLoading ? (
-          <Loading />
-        ) : applicationsQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={applicationsQuery.error} />
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nom</th>
-                  <th>Code</th>
-                  <th>URL</th>
-                  <th>État</th>
-                  <th />
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {applicationsQuery.data?.items.map((a) => (
-                  <tr
-                    key={a.id}
-                    className={canManage ? "clickable-row" : undefined}
-                    onClick={(e) => openEdit(e, a)}
-                  >
-                    <td>{a.name}</td>
-                    <td className="mono">{a.code}</td>
-                    <td className="text-muted">{a.base_url || "—"}</td>
-                    <td>
-                      <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
-                    </td>
-                    <td>
-                      <PermissionGate permission="apps.manage">
-                        <button type="button" className="btn btn-sm" onClick={() => setEditing(a)}>
-                          Modifier
-                        </button>
-                      </PermissionGate>
-                    </td>
-                    <td style={{ display: "flex", gap: 6 }}>
-                      <PermissionGate permission="apps.manage">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={toggleActiveMutation.isPending}
-                          onClick={() =>
-                            toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
-                          }
-                        >
-                          {a.is_active ? "Révoquer" : "Réactiver"}
-                        </button>
-                      </PermissionGate>
-                      <PermissionGate permission="apps.manage">
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          onClick={() => setToDelete(a)}
-                        >
-                          Supprimer
-                        </button>
-                      </PermissionGate>
-                    </td>
+        <QueryBoundary query={applicationsQuery} empty="Aucune application déclarée.">
+          {(data) => (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nom</th>
+                    <th>Code</th>
+                    <th>URL</th>
+                    <th>État</th>
+                    <th />
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {data.items.map((a) => (
+                    <tr
+                      key={a.id}
+                      className={canManage ? "clickable-row" : undefined}
+                      onClick={(e) => openEdit(e, a)}
+                    >
+                      <td>{a.name}</td>
+                      <td className="mono">{a.code}</td>
+                      <td className="text-muted">{a.base_url || "—"}</td>
+                      <td>
+                        <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
+                      </td>
+                      <td>
+                        <PermissionGate permission="apps.manage">
+                          <Button size="sm" onClick={() => setEditing(a)}>
+                            Modifier
+                          </Button>
+                        </PermissionGate>
+                      </td>
+                      <td style={{ display: "flex", gap: 6 }}>
+                        <PermissionGate permission="apps.manage">
+                          <Button
+                            size="sm"
+                            disabled={toggleActiveMutation.isPending}
+                            onClick={() =>
+                              toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
+                            }
+                          >
+                            {a.is_active ? "Révoquer" : "Réactiver"}
+                          </Button>
+                        </PermissionGate>
+                        <PermissionGate permission="apps.manage">
+                          <Button size="sm" variant="danger" onClick={() => setToDelete(a)}>
+                            Supprimer
+                          </Button>
+                        </PermissionGate>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {showCreate ? (

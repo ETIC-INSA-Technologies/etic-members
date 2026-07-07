@@ -1,4 +1,5 @@
 import { useSystemMetrics } from "../../hooks/useSystem";
+import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { formatAge, formatBytes, formatDuration, formatLoadPct } from "./format";
@@ -75,9 +76,9 @@ export function MetricsTab() {
           <div className="stat-label">Base de données</div>
           <div className="stat-value">
             {m.database.reachable ? (
-              <span className="badge badge-success">✓ Opérationnelle</span>
+              <Badge variant="success">✓ Opérationnelle</Badge>
             ) : (
-              <span className="badge badge-danger">✗ Injoignable</span>
+              <Badge variant="danger">✗ Injoignable</Badge>
             )}
           </div>
           <div className="stat-hint">
@@ -89,7 +90,7 @@ export function MetricsTab() {
           <div className="stat-label">Erreurs ouvertes</div>
           <div className="stat-value">
             {openTotal === 0 ? (
-              <span className="badge badge-success">✓ Aucune</span>
+              <Badge variant="success">✓ Aucune</Badge>
             ) : (
               <span className={m.incidents.open_critical > 0 ? "badge badge-danger" : "badge badge-warning"}>
                 {openTotal}
@@ -107,12 +108,12 @@ export function MetricsTab() {
           <div className="stat-label">Sauvegardes</div>
           <div className="stat-value">
             {m.backups.db_backup_overdue || m.backups.media_backup_overdue ? (
-              <span className="badge badge-danger">⚠ En retard</span>
+              <Badge variant="danger">⚠ En retard</Badge>
             ) : m.backups.last_db_backup_at === null &&
               m.backups.last_media_snapshot_at === null ? (
               <span className="text-muted">Inconnues</span>
             ) : (
-              <span className="badge badge-success">✓ À jour</span>
+              <Badge variant="success">✓ À jour</Badge>
             )}
           </div>
           <div className="stat-hint">

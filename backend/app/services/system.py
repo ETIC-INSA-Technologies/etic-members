@@ -1,5 +1,5 @@
-"""System introspection for the "Gestion serveur" page: health metrics and an
-inventory of the backup volumes.
+"""System introspection for the "Gestion serveur" page: health metrics, an
+inventory of the backup volumes and of the internal media storage.
 
 Everything here is read-only and stdlib-based (no psutil): load average and
 memory come from the OS, disk from ``shutil.disk_usage``, the database size from
@@ -19,6 +19,7 @@ import os
 import platform
 import shutil
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.models import ServerEvent
+from app.models import Member, ServerEvent
+from app.services.files import _FORM_SUBDIR, _PHOTO_SUBDIR, _sniff_photo_content_type
 
 logger = get_logger("app.system")
 
@@ -320,3 +322,130 @@ def backups_overview() -> dict[str, Any]:
             "free_bytes": disk.free,
         },
     }
+
+
+# --- Internal media storage -------------------------------------------------------
+
+# On-disk layout (services/files.py): MEDIA_ROOT/photos/<member_id>.bin and
+# MEDIA_ROOT/membership_forms/<member_id>.pdf. New media kinds must be added here.
+_STORAGE_KINDS: tuple[tuple[str, str], ...] = (
+    ("photo", _PHOTO_SUBDIR),
+    ("membership_form", _FORM_SUBDIR),
+)
+
+
+def _member_display_label(m: Member) -> str:
+    if m.account_type == "functional":
+        return m.role or m.email
+    full_name = f"{m.first_name or ''} {m.last_name or ''}".strip()
+    return full_name or m.email
+
+
+def _photo_content_type(path: Path) -> str | None:
+    """Sniff the real photo format from the magic bytes (files are stored as .bin)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        return None
+    return _sniff_photo_content_type(head)
+
+
+def storage_inventory(db: Session) -> dict[str, Any]:
+    """Every file in the internal media store (MEDIA_ROOT), joined with the member
+    that owns it and whether the database still references it.
+
+    Statuses:
+    - ``referenced``: a member row still points at the file (normal case);
+    - ``orphan``: no live reference — the media reaper will delete it on its next run;
+    - ``temp``: in-progress atomic-write temp file (transient, normally short-lived).
+    """
+    root = Path(settings.MEDIA_ROOT)
+    info: dict[str, Any] = {
+        "generated_at": datetime.now(timezone.utc),
+        "available": root.is_dir(),
+        "directory": str(root),
+        "total_count": 0,
+        "total_size_bytes": 0,
+        "photos": {"count": 0, "size_bytes": 0},
+        "membership_forms": {"count": 0, "size_bytes": 0},
+        "orphan_count": 0,
+        "files": [],
+    }
+    if not info["available"]:
+        return info
+
+    entries: list[dict[str, Any]] = []
+    member_ids: set[uuid.UUID] = set()
+    for kind, subdir in _STORAGE_KINDS:
+        directory = root / subdir
+        if not directory.is_dir():
+            continue
+        for path in directory.iterdir():
+            if not path.is_file():
+                continue
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            is_temp = path.name.startswith(".") and path.name.endswith(".tmp")
+            member_id: uuid.UUID | None = None
+            if not is_temp:
+                try:
+                    member_id = uuid.UUID(path.stem)
+                except ValueError:
+                    pass
+            if member_id:
+                member_ids.add(member_id)
+            if is_temp:
+                content_type = None
+            elif kind == "photo":
+                content_type = _photo_content_type(path)
+            else:
+                content_type = "application/pdf"
+            entries.append(
+                {
+                    "kind": kind,
+                    "filename": path.name,
+                    "size_bytes": st.st_size,
+                    "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
+                    "content_type": content_type,
+                    "member_id": member_id,
+                    "member_label": None,
+                    "member_account_type": None,
+                    "status": "temp" if is_temp else "orphan",
+                }
+            )
+
+    members = (
+        {m.id: m for m in db.execute(select(Member).where(Member.id.in_(member_ids))).scalars()}
+        if member_ids
+        else {}
+    )
+    for entry in entries:
+        member = members.get(entry["member_id"]) if entry["member_id"] else None
+        if member is None:
+            continue
+        entry["member_label"] = _member_display_label(member)
+        entry["member_account_type"] = member.account_type
+        # Same referenced-ness rule as the media reaper (maintenance/media.py).
+        url = (
+            member.profile_picture_url
+            if entry["kind"] == "photo"
+            else member.membership_form_url
+        )
+        if entry["status"] != "temp" and url:
+            entry["status"] = "referenced"
+
+    entries.sort(key=lambda e: e["modified_at"], reverse=True)
+    info["files"] = entries
+    info["total_count"] = len(entries)
+    info["total_size_bytes"] = sum(e["size_bytes"] for e in entries)
+    for kind, key in (("photo", "photos"), ("membership_form", "membership_forms")):
+        kind_entries = [e for e in entries if e["kind"] == kind]
+        info[key] = {
+            "count": len(kind_entries),
+            "size_bytes": sum(e["size_bytes"] for e in kind_entries),
+        }
+    info["orphan_count"] = sum(1 for e in entries if e["status"] == "orphan")
+    return info

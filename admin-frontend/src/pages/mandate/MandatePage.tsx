@@ -5,8 +5,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCurrentOfficers, useMandatesByYear, useSchoolYears } from "../../hooks/useMandate";
 import { usePoles } from "../../hooks/usePoles";
 import { mandateApi } from "../../api/mandate";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { Button } from "../../components/Button";
+import { DetailItem } from "../../components/DetailItem";
+import { PageHeader } from "../../components/PageHeader";
+import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -28,18 +30,15 @@ export function MandatePage() {
 
 function OfficerCard({ title, officer }: { title: string; officer: Officer | null }) {
   return (
-    <div className="detail-item">
-      <div className="label">{title}</div>
-      <div className="value">
-        {officer ? (
-          <Link to={`/members/${officer.member_id}`}>
-            {officer.first_name} {officer.last_name}
-          </Link>
-        ) : (
-          <span className="text-muted">Non défini</span>
-        )}
-      </div>
-    </div>
+    <DetailItem label={title}>
+      {officer ? (
+        <Link to={`/members/${officer.member_id}`}>
+          {officer.first_name} {officer.last_name}
+        </Link>
+      ) : (
+        <span className="text-muted">Non défini</span>
+      )}
+    </DetailItem>
   );
 }
 
@@ -127,38 +126,33 @@ function MandatePageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Mandat</h1>
-          <p>Bureau actuel et historique des mandats par année scolaire.</p>
-        </div>
-        <PermissionGate permission="board.manage">
-          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)}>
-            + Créer un mandat
-          </button>
-        </PermissionGate>
-      </div>
+      <PageHeader
+        title="Mandat"
+        subtitle="Bureau actuel et historique des mandats par année scolaire."
+        actions={
+          <PermissionGate permission="board.manage">
+            <Button variant="primary" onClick={() => setShowCreate(true)}>
+              + Créer un mandat
+            </Button>
+          </PermissionGate>
+        }
+      />
 
       <div className="card">
         <div className="card-header">
           <h2>Bureau actuel{officers?.school_year ? ` — ${officers.school_year}` : ""}</h2>
         </div>
-        <div className="card-body">
-          {officersQuery.isLoading ? (
-            <Loading />
-          ) : officersQuery.isError ? (
-            <ErrorBanner error={officersQuery.error} />
-          ) : (
-            <div className="detail-grid">
-              <OfficerCard title="Président" officer={officers?.president ?? null} />
-              <OfficerCard title="Trésorier" officer={officers?.treasurer ?? null} />
-              <OfficerCard
-                title="Secrétaire général"
-                officer={officers?.secretary_general ?? null}
-              />
+        <QueryBoundary query={officersQuery}>
+          {(data) => (
+            <div className="card-body">
+              <div className="detail-grid">
+                <OfficerCard title="Président" officer={data.president ?? null} />
+                <OfficerCard title="Trésorier" officer={data.treasurer ?? null} />
+                <OfficerCard title="Secrétaire général" officer={data.secretary_general ?? null} />
+              </div>
             </div>
           )}
-        </div>
+        </QueryBoundary>
       </div>
 
       <div className="card">
@@ -180,67 +174,59 @@ function MandatePageContent() {
             </select>
           </div>
         </div>
-        {mandatesQuery.isLoading ? (
-          <Loading />
-        ) : mandatesQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={mandatesQuery.error} />
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Nom</th>
-                  <th>Type</th>
-                  <th>Libellé</th>
-                  <th>Pôle</th>
-                  <PermissionGate permission="board.manage">
-                    <th style={{ width: 1 }}>Actions</th>
-                  </PermissionGate>
-                </tr>
-              </thead>
-              <tbody>
-                {mandatesQuery.data?.items.map((m) => (
-                  <tr
-                    key={m.id}
-                    className={canManage ? "clickable-row" : undefined}
-                    onClick={(e) => openEdit(e, m)}
-                  >
-                    <td>
-                      <Link to={`/members/${m.member_id}`}>
-                        {m.first_name} {m.last_name}
-                      </Link>
-                    </td>
-                    <td>{mandateTypeLabel(m.type)}</td>
-                    <td>{m.role}</td>
-                    <td>{poleLabel(m.pole)}</td>
+        <QueryBoundary query={mandatesQuery}>
+          {(data) => (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nom</th>
+                    <th>Type</th>
+                    <th>Libellé</th>
+                    <th>Pôle</th>
                     <PermissionGate permission="board.manage">
-                      <td>
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            onClick={() => setDeleting(m)}
-                          >
-                            Supprimer
-                          </button>
-                        </div>
-                      </td>
+                      <th style={{ width: 1 }}>Actions</th>
                     </PermissionGate>
                   </tr>
-                ))}
-                {mandatesQuery.data?.items.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="text-muted">
-                      Aucun mandat pour cette année scolaire.
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {data.items.map((m) => (
+                    <tr
+                      key={m.id}
+                      className={canManage ? "clickable-row" : undefined}
+                      onClick={(e) => openEdit(e, m)}
+                    >
+                      <td>
+                        <Link to={`/members/${m.member_id}`}>
+                          {m.first_name} {m.last_name}
+                        </Link>
+                      </td>
+                      <td>{mandateTypeLabel(m.type)}</td>
+                      <td>{m.role}</td>
+                      <td>{poleLabel(m.pole)}</td>
+                      <PermissionGate permission="board.manage">
+                        <td>
+                          <div className="row-actions">
+                            <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
+                              Supprimer
+                            </Button>
+                          </div>
+                        </td>
+                      </PermissionGate>
+                    </tr>
+                  ))}
+                  {data.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-muted">
+                        Aucun mandat pour cette année scolaire.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </QueryBoundary>
       </div>
 
       {showCreate ? (

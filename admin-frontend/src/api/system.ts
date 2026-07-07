@@ -4,6 +4,7 @@ import type {
   PaginatedServerEvents,
   ServerEvent,
   ServerEventsListParams,
+  StorageOverview,
   SystemMetrics,
 } from "../types/api";
 
@@ -14,6 +15,9 @@ export const systemApi = {
 
   backups: (signal?: AbortSignal) =>
     api.get<BackupsOverview>("/system/backups", undefined, signal),
+
+  storage: (signal?: AbortSignal) =>
+    api.get<StorageOverview>("/system/storage", undefined, signal),
 
   listEvents: (params: ServerEventsListParams = {}, signal?: AbortSignal) =>
     api.get<PaginatedServerEvents>(

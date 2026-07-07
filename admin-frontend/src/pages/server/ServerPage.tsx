@@ -1,13 +1,16 @@
 import { useSearchParams } from "react-router-dom";
+import { PageHeader } from "../../components/PageHeader";
 import { RequirePermission } from "../../components/RequirePermission";
 import { MetricsTab } from "./MetricsTab";
 import { ErrorsTab } from "./ErrorsTab";
 import { BackupsTab } from "./BackupsTab";
+import { StorageTab } from "./StorageTab";
 
 const TABS = [
   { id: "metrics", label: "Métriques" },
   { id: "errors", label: "Erreurs" },
   { id: "backups", label: "Sauvegardes" },
+  { id: "storage", label: "Stockage interne" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -28,14 +31,10 @@ function ServerPageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Gestion serveur</h1>
-          <p>
-            Santé de la plateforme : métriques système, erreurs serveur et état des sauvegardes.
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Gestion serveur"
+        subtitle="Santé de la plateforme : métriques système, erreurs serveur, état des sauvegardes et stockage interne des médias."
+      />
 
       <div className="tabs" role="tablist">
         {TABS.map((tab) => (
@@ -55,6 +54,7 @@ function ServerPageContent() {
       {active === "metrics" ? <MetricsTab /> : null}
       {active === "errors" ? <ErrorsTab /> : null}
       {active === "backups" ? <BackupsTab /> : null}
+      {active === "storage" ? <StorageTab /> : null}
     </div>
   );
 }

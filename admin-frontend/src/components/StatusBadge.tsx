@@ -1,4 +1,6 @@
 import type { AccountType, MemberStatus } from "../types/api";
+import { Badge } from "./Badge";
+import type { BadgeVariant } from "./Badge";
 
 const STATUS_LABEL: Record<MemberStatus, string> = {
   active: "Actif",
@@ -6,14 +8,16 @@ const STATUS_LABEL: Record<MemberStatus, string> = {
   disabled: "Désactivé",
 };
 
-const STATUS_CLASS: Record<MemberStatus, string> = {
-  active: "badge-success",
-  alumni: "badge",
-  disabled: "badge-danger",
+const STATUS_VARIANT: Record<MemberStatus, BadgeVariant> = {
+  active: "success",
+  alumni: "neutral",
+  disabled: "danger",
 };
 
 export function StatusBadge({ status }: { status: MemberStatus }) {
-  return <span className={`badge ${STATUS_CLASS[status]}`}>{STATUS_LABEL[status] ?? status}</span>;
+  return (
+    <Badge variant={STATUS_VARIANT[status] ?? "neutral"}>{STATUS_LABEL[status] ?? status}</Badge>
+  );
 }
 
 const ACCOUNT_TYPE_LABEL: Record<AccountType, string> = {
@@ -21,32 +25,43 @@ const ACCOUNT_TYPE_LABEL: Record<AccountType, string> = {
   functional: "Compte fonctionnel",
 };
 
-const ACCOUNT_TYPE_CLASS: Record<AccountType, string> = {
-  person: "badge",
-  functional: "badge-primary",
+const ACCOUNT_TYPE_VARIANT: Record<AccountType, BadgeVariant> = {
+  person: "neutral",
+  functional: "primary",
 };
 
 export function AccountTypeBadge({ accountType }: { accountType: AccountType }) {
   return (
-    <span className={`badge ${ACCOUNT_TYPE_CLASS[accountType]}`}>
+    <Badge variant={ACCOUNT_TYPE_VARIANT[accountType] ?? "neutral"}>
       {ACCOUNT_TYPE_LABEL[accountType] ?? accountType}
-    </span>
+    </Badge>
   );
 }
 
-export function BoolBadge({ value, trueLabel, falseLabel }: { value: boolean; trueLabel: string; falseLabel: string }) {
-  return (
-    <span className={`badge ${value ? "badge-success" : "badge-danger"}`}>
-      {value ? trueLabel : falseLabel}
-    </span>
-  );
+export function BoolBadge({
+  value,
+  trueLabel,
+  falseLabel,
+}: {
+  value: boolean;
+  trueLabel: string;
+  falseLabel: string;
+}) {
+  return <Badge variant={value ? "success" : "danger"}>{value ? trueLabel : falseLabel}</Badge>;
 }
 
 /** Tag shown next to a member's name when they are a super administrateur (holds `*`). */
 export function SuperadminBadge() {
   return (
-    <span className="badge badge-superadmin" title="Super administrateur — accès total">
+    <Badge variant="superadmin" title="Super administrateur — accès total">
       Superadmin
-    </span>
+    </Badge>
+  );
+}
+
+/** Tag marking a system-critical ("critique") group or permission. */
+export function CritiqueBadge() {
+  return (
+    <Badge title="Élément critique du système — protégé contre la suppression">critique</Badge>
   );
 }

@@ -1,4 +1,5 @@
-"""Server-management endpoints tests (/system/*): error events, metrics, backups."""
+"""Server-management endpoints tests (/system/*): error events, metrics, backups,
+internal media storage."""
 
 from __future__ import annotations
 
@@ -244,3 +245,91 @@ def test_backups_inventory(client, make_member, grant_permission, monkeypatch, t
     metrics = client.get("/api/v1/system/metrics", headers=h).json()
     assert metrics["backups"]["last_db_backup_at"] is not None
     assert metrics["backups"]["db_backup_overdue"] is False
+
+
+# --- Internal media storage (/system/storage) ------------------------------------
+
+
+def test_storage_require_permission(client, make_member):
+    m = make_member()
+    resp = client.get("/api/v1/system/storage", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 403
+
+
+def test_storage_unavailable_when_missing(client, make_member, grant_permission, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", "/nonexistent/media-root")
+
+    grant_permission("membre", "logs.read")
+    m = make_member(groups=["membre"])
+    resp = client.get("/api/v1/system/storage", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["available"] is False
+    assert body["total_count"] == 0
+    assert body["files"] == []
+
+
+def test_storage_inventory(client, make_member, grant_permission, monkeypatch, tmp_path):
+    import uuid as uuid_mod
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+
+    grant_permission("membre", "logs.read")
+    grant_permission("membre", "members.update")
+    m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
+    h = auth_headers(m.google_sub, m.email)
+
+    # Referenced photo + membership form, uploaded through the real endpoints.
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+    pdf = b"%PDF-1.4\n%test\n" + b"0" * 64
+    assert (
+        client.post(
+            f"/api/v1/members/{m.id}/photo",
+            files={"file": ("p.png", png, "image/png")},
+            headers=h,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/v1/members/{m.id}/membership-form",
+            files={"file": ("ba.pdf", pdf, "application/pdf")},
+            headers=h,
+        ).status_code
+        == 200
+    )
+
+    # An orphan photo: on disk, but no member row references it.
+    orphan_id = uuid_mod.uuid4()
+    (tmp_path / "photos" / f"{orphan_id}.bin").write_bytes(png)
+
+    resp = client.get("/api/v1/system/storage", headers=h)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["available"] is True
+    assert body["total_count"] == 3
+    assert body["photos"]["count"] == 2
+    assert body["membership_forms"]["count"] == 1
+    assert body["orphan_count"] == 1
+    assert body["total_size_bytes"] == len(png) * 2 + len(pdf)
+
+    by_name = {f["filename"]: f for f in body["files"]}
+    photo = by_name[f"{m.id}.bin"]
+    assert photo["kind"] == "photo"
+    assert photo["status"] == "referenced"
+    assert photo["content_type"] == "image/png"
+    assert photo["member_label"] == "Alice Martin"
+    assert photo["member_id"] == str(m.id)
+
+    form = by_name[f"{m.id}.pdf"]
+    assert form["kind"] == "membership_form"
+    assert form["status"] == "referenced"
+    assert form["content_type"] == "application/pdf"
+
+    orphan = by_name[f"{orphan_id}.bin"]
+    assert orphan["status"] == "orphan"
+    assert orphan["member_label"] is None

@@ -1,5 +1,5 @@
-"""Server-management router (/system/*): error events, health metrics and the
-backups inventory for the admin "Gestion serveur" page.
+"""Server-management router (/system/*): error events, health metrics, backups
+inventory and internal media storage for the admin "Gestion serveur" page.
 
 All endpoints require ``logs.read`` — deliberately the same permission as the
 audit-log page, so one right governs both observability surfaces.
@@ -22,7 +22,12 @@ from app.core.db import get_db
 from app.core.errors import not_found
 from app.models import Member, ServerEvent
 from app.schemas.common import Paginated
-from app.schemas.system import BackupsOverviewOut, ServerEventOut, SystemMetricsOut
+from app.schemas.system import (
+    BackupsOverviewOut,
+    ServerEventOut,
+    StorageOverviewOut,
+    SystemMetricsOut,
+)
 from app.services import system as system_service
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -48,6 +53,14 @@ def get_backups_overview(
     current: Member = Depends(require_permission("logs.read")),
 ) -> BackupsOverviewOut:
     return BackupsOverviewOut.model_validate(system_service.backups_overview())
+
+
+@router.get("/storage", response_model=StorageOverviewOut)
+def get_storage_overview(
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("logs.read")),
+) -> StorageOverviewOut:
+    return StorageOverviewOut.model_validate(system_service.storage_inventory(db))
 
 
 @router.get("/events", response_model=Paginated[ServerEventOut])
