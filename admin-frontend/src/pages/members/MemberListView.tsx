@@ -63,6 +63,16 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
   },
   { key: "phone", label: "Téléphone", render: (m) => m.phone || "—" },
   { key: "birth_date", label: "Date de naissance", render: (m) => formatDate(m.birth_date) },
+  {
+    key: "hubspot_id",
+    label: "ID HubSpot",
+    render: (m) => (m.hubspot_id ? <span className="mono">{m.hubspot_id}</span> : "—"),
+  },
+  {
+    key: "slack_id",
+    label: "ID Slack",
+    render: (m) => (m.slack_id ? <span className="mono">{m.slack_id}</span> : "—"),
+  },
   { key: "created_at", label: "Création du compte", render: (m) => formatDateTime(m.created_at) },
   {
     key: "last_login_at",
@@ -78,7 +88,14 @@ const DEFAULT_VISIBLE = ["email", "status", "created_at", "last_login_at"];
 
 // Functional accounts have no person identity: their role is the primary column, so
 // the name/person-specific columns are neither offered nor selectable for that tab.
-const FUNCTIONAL_HIDDEN_KEYS = new Set(["first_name", "last_name", "phone", "birth_date"]);
+const FUNCTIONAL_HIDDEN_KEYS = new Set([
+  "first_name",
+  "last_name",
+  "phone",
+  "birth_date",
+  "hubspot_id",
+  "slack_id",
+]);
 
 function availableKeysFor(accountType: AccountType): Set<string> {
   if (accountType === "functional") {

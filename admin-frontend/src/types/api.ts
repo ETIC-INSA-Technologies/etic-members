@@ -75,6 +75,8 @@ export interface Member {
   role: string | null; // functional accounts only
   status: MemberStatus;
   account_type: AccountType;
+  hubspot_id: string | null; // external CRM (HubSpot) identifier
+  slack_id: string | null; // Slack member identifier
   created_at: string; // ISO timestamp, account creation
   last_login_at: string | null; // ISO timestamp of last authentication, null if never
   is_superadmin: boolean; // holds the wildcard permission "*"

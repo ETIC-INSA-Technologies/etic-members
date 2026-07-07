@@ -64,6 +64,8 @@ class MemberListItem(BaseModel):
     status: str
     account_type: str
     role: str | None = None
+    hubspot_id: str | None = None
+    slack_id: str | None = None
     created_at: datetime
     last_login_at: datetime | None = None
     # True when the member holds the wildcard permission (super administrateur).

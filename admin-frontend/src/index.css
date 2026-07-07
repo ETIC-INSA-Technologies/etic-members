@@ -611,11 +611,17 @@ tbody tr:hover {
   align-items: center;
   gap: 6px;
   font-size: 13px;
+  /* Override the global <label> bottom margin so it aligns with sibling buttons. */
+  margin-bottom: 0;
 }
 
+/* Match the select's box metrics to .btn so both controls are the same height. */
 .page-size select {
   width: auto;
   min-width: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.2;
 }
 
 /* Bottom page navigation — centered. */
