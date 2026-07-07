@@ -47,6 +47,10 @@ class DiskMetrics(BaseModel):
     total_bytes: int
     used_bytes: int
     free_bytes: int
+    # Mountpoint + device backing the measured path (e.g. "/", "/dev/sda1").
+    # None off Linux or when /proc/mounts is unreadable.
+    mountpoint: str | None = None
+    device: str | None = None
 
 
 class SystemHostMetrics(BaseModel):

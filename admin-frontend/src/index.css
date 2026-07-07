@@ -455,28 +455,34 @@ tbody tr:hover {
   cursor: pointer;
 }
 
-/* Poles list: the name column takes the free space so the code stays compact and
-   the actions sit flush right — the row fills its width instead of bunching left. */
-.poles-table th:nth-child(2),
-.poles-table td:nth-child(2),
-.poles-table .col-actions,
-.poles-table td:last-child {
-  width: 1%;
-  white-space: nowrap;
+/* Poles list: three evenly-sized columns so the row is balanced across its width. */
+.poles-table {
+  table-layout: fixed;
 }
 
-.poles-table .col-actions,
-.poles-table td:last-child {
-  text-align: right;
-}
-
-.poles-table td:last-child .tag-select-row {
-  justify-content: flex-end;
+.poles-table th,
+.poles-table td {
+  width: 33.33%;
 }
 
 .poles-table td:first-child input {
   width: 100%;
-  max-width: 320px;
+}
+
+/* The pole name doubles as the edit trigger: plain text that hints at being editable. */
+.pole-name-edit {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pole-name-edit:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
 }
 
 /* Clickable sortable column headers. */

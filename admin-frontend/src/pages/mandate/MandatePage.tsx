@@ -212,9 +212,6 @@ function MandatePageContent() {
                     <PermissionGate permission="board.manage">
                       <td>
                         <div style={{ display: "flex", gap: 6 }}>
-                          <button type="button" className="btn btn-sm" onClick={() => setEditing(m)}>
-                            Modifier
-                          </button>
                           <button
                             type="button"
                             className="btn btn-sm btn-danger"

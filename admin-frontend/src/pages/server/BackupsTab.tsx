@@ -1,7 +1,7 @@
 import { useBackups } from "../../hooks/useSystem";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { formatAge, formatBytes, formatDateTime, formatDuration } from "./format";
+import { formatAge, formatBytes, formatDateTime, formatDuration, volumeLabel } from "./format";
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <span className="badge">Aucune sauvegarde</span>;
@@ -45,7 +45,10 @@ export function BackupsTab() {
         <div className="stat-tile">
           <div className="stat-label">Espace disque libre</div>
           <div className="stat-value">{formatBytes(data.disk.free_bytes)}</div>
-          <div className="stat-hint">sur {formatBytes(data.disk.total_bytes)}</div>
+          <div className="stat-hint">
+            sur {formatBytes(data.disk.total_bytes)}
+            {volumeLabel(data.disk) ? ` — volume ${volumeLabel(data.disk)}` : ""}
+          </div>
         </div>
       </div>
 

@@ -8,6 +8,7 @@ import { Loading } from "../../components/Loading";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useAuth } from "../../auth/AuthContext";
 import type { Pole } from "../../types/api";
 
 export function PolesPage() {
@@ -21,6 +22,8 @@ export function PolesPage() {
 function PolesPageContent() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
+  const canManage = hasPermission("settings.manage");
   const [name, setName] = useState("");
   const [toDelete, setToDelete] = useState<Pole | null>(null);
   const [editing, setEditing] = useState<Pole | null>(null);
@@ -133,6 +136,15 @@ function PolesPageContent() {
                             if (e.key === "Escape") setEditing(null);
                           }}
                         />
+                      ) : canManage ? (
+                        <button
+                          type="button"
+                          className="pole-name-edit"
+                          onClick={() => startEdit(p)}
+                          title="Cliquer pour modifier le libellé"
+                        >
+                          {p.name}
+                        </button>
                       ) : (
                         p.name
                       )}
@@ -159,14 +171,9 @@ function PolesPageContent() {
                             </button>
                           </div>
                         ) : (
-                          <div className="tag-select-row">
-                            <button type="button" className="btn btn-sm" onClick={() => startEdit(p)}>
-                              Modifier le libellé
-                            </button>
-                            <button type="button" className="btn btn-sm btn-danger" onClick={() => setToDelete(p)}>
-                              Supprimer
-                            </button>
-                          </div>
+                          <button type="button" className="btn btn-sm btn-danger" onClick={() => setToDelete(p)}>
+                            Supprimer
+                          </button>
                         )}
                       </PermissionGate>
                     </td>

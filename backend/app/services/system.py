@@ -68,6 +68,46 @@ def _memory_info() -> dict[str, int | None]:
     return {"total_bytes": total, "available_bytes": available}
 
 
+def _mount_device(path: str) -> tuple[str | None, str | None]:
+    """Best-effort (mountpoint, device) backing ``path`` from /proc/mounts.
+
+    Returns the mountpoint whose path is the longest prefix of ``path`` and the
+    device mounted there (e.g. ("/", "/dev/sda1")). Both None off Linux or when
+    /proc/mounts is unreadable — the UI then just omits the volume label.
+    """
+    try:
+        real = os.path.realpath(path)
+        best_mp: str | None = None
+        best_dev: str | None = None
+        with open("/proc/mounts") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 2:
+                    continue
+                device, mountpoint = parts[0], parts[1].replace("\\040", " ")
+                # Longest matching mountpoint wins (e.g. "/app/var" over "/").
+                if (real == mountpoint or real.startswith(mountpoint.rstrip("/") + "/")) and (
+                    best_mp is None or len(mountpoint) > len(best_mp)
+                ):
+                    best_mp, best_dev = mountpoint, device
+        return best_mp, best_dev
+    except OSError:
+        return None, None
+
+
+def _disk_metrics(path: str = "/") -> dict[str, Any]:
+    """Usage of the filesystem holding ``path`` plus its mountpoint/device label."""
+    usage = shutil.disk_usage(path)
+    mountpoint, device = _mount_device(path)
+    return {
+        "total_bytes": usage.total,
+        "used_bytes": usage.used,
+        "free_bytes": usage.free,
+        "mountpoint": mountpoint,
+        "device": device,
+    }
+
+
 def _db_metrics(db: Session) -> dict[str, Any]:
     """Reachability + latency, and size/connections on PostgreSQL."""
     engine_name = db.get_bind().dialect.name
@@ -126,7 +166,7 @@ def collect_metrics(db: Session) -> dict[str, Any]:
     except OSError:  # not available on some platforms
         load = None
 
-    disk = shutil.disk_usage("/")
+    disk = _disk_metrics("/")
 
     # Open incidents by level + volume of the last 24h (server_events table).
     open_by_level = dict(
@@ -158,11 +198,7 @@ def collect_metrics(db: Session) -> dict[str, Any]:
             "load_5m": load[1] if load else None,
             "load_15m": load[2] if load else None,
             "memory": _memory_info(),
-            "disk": {
-                "total_bytes": disk.total,
-                "used_bytes": disk.used,
-                "free_bytes": disk.free,
-            },
+            "disk": disk,
         },
         "database": _db_metrics(db),
         "incidents": {
@@ -309,14 +345,9 @@ def media_backups_inventory() -> dict[str, Any]:
 
 
 def backups_overview() -> dict[str, Any]:
-    disk = shutil.disk_usage("/")
     return {
         "generated_at": datetime.now(timezone.utc),
         "database": db_backups_inventory(),
         "media": media_backups_inventory(),
-        "disk": {
-            "total_bytes": disk.total,
-            "used_bytes": disk.used,
-            "free_bytes": disk.free,
-        },
+        "disk": _disk_metrics("/"),
     }
