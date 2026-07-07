@@ -98,6 +98,8 @@ def list_members(
         cond = or_(
             Member.first_name.ilike(like),
             Member.last_name.ilike(like),
+            # Functional accounts have no name; their role is their human label.
+            Member.role.ilike(like),
             Member.email.ilike(like),
         )
         stmt = stmt.where(cond)

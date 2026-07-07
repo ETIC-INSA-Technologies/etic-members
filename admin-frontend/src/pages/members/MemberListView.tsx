@@ -77,6 +77,17 @@ const COLUMN_BY_KEY = new Map(OPTIONAL_COLUMNS.map((c) => [c.key, c]));
 // Shown by default: the historical E-mail / Statut plus the two account timestamps.
 const DEFAULT_VISIBLE = ["email", "status", "created_at", "last_login_at"];
 
+// Functional accounts have no person identity: their role is the primary column, so
+// the name/person-specific columns are neither offered nor selectable for that tab.
+const FUNCTIONAL_HIDDEN_KEYS = new Set(["first_name", "last_name", "role", "phone", "birth_date"]);
+
+function availableKeysFor(accountType: AccountType): Set<string> {
+  if (accountType === "functional") {
+    return new Set(ALL_KEYS.filter((k) => !FUNCTIONAL_HIDDEN_KEYS.has(k)));
+  }
+  return new Set(ALL_KEYS);
+}
+
 /** Persisted layout: the full column ordering plus which of them are shown. */
 interface ColumnPrefs {
   order: string[];
@@ -287,9 +298,18 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
   const queryClient = useQueryClient();
   const { prefs, toggle, reorder } = useColumnPrefs(accountType);
 
-  // Render visible columns in the user's chosen order.
+  // A functional account has no name — its primary column is the role.
+  const isFunctional = accountType === "functional";
+  const primaryLabel = isFunctional ? "Rôle" : "Nom";
+  const primarySortKey = isFunctional ? "role" : "name";
+  const availableKeys = availableKeysFor(accountType);
+  const pickerOrder = prefs.order.filter((key) => availableKeys.has(key));
+  const pickerVisible = prefs.visible.filter((key) => availableKeys.has(key));
+
+  // Render visible columns in the user's chosen order, keeping only the ones this
+  // account type may display (older stored prefs may still list hidden keys).
   const activeColumns = prefs.order
-    .filter((key) => prefs.visible.includes(key))
+    .filter((key) => prefs.visible.includes(key) && availableKeys.has(key))
     .map((key) => COLUMN_BY_KEY.get(key))
     .filter((c): c is OptionalColumn => c !== undefined);
 
@@ -328,7 +348,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
 
       <div className="toolbar">
         <input
-          placeholder="Rechercher nom, prénom, e-mail…"
+          placeholder={isFunctional ? "Rechercher rôle, e-mail…" : "Rechercher nom, prénom, e-mail…"}
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
@@ -364,8 +384,8 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
         </select>
         <span className="spacer" />
         <ColumnPicker
-          order={prefs.order}
-          visible={prefs.visible}
+          order={pickerOrder}
+          visible={pickerVisible}
           onToggle={toggle}
           onReorder={reorder}
         />
@@ -385,7 +405,12 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
             <table>
               <thead>
                 <tr>
-                  <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
+                  <SortableHeader
+                    label={primaryLabel}
+                    sortKey={primarySortKey}
+                    sort={sort}
+                    onSort={sortBy}
+                  />
                   {activeColumns.map((c) => (
                     <SortableHeader
                       key={c.key}
