@@ -51,7 +51,6 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
   { key: "status", label: "Statut", render: (m) => <StatusBadge status={m.status} /> },
   { key: "first_name", label: "Prénom", render: (m) => m.first_name || "—" },
   { key: "last_name", label: "Nom de famille", render: (m) => m.last_name || "—" },
-  { key: "role", label: "Rôle", render: (m) => m.role || "—" },
   {
     key: "account_type",
     label: "Type de compte",
@@ -79,7 +78,7 @@ const DEFAULT_VISIBLE = ["email", "status", "created_at", "last_login_at"];
 
 // Functional accounts have no person identity: their role is the primary column, so
 // the name/person-specific columns are neither offered nor selectable for that tab.
-const FUNCTIONAL_HIDDEN_KEYS = new Set(["first_name", "last_name", "role", "phone", "birth_date"]);
+const FUNCTIONAL_HIDDEN_KEYS = new Set(["first_name", "last_name", "phone", "birth_date"]);
 
 function availableKeysFor(accountType: AccountType): Set<string> {
   if (accountType === "functional") {

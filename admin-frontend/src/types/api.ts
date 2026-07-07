@@ -125,6 +125,8 @@ export interface MemberDetail {
   role: string | null; // functional accounts only
   status: MemberStatus;
   account_type: AccountType;
+  hubspot_id: string | null; // external CRM (HubSpot) identifier
+  slack_id: string | null; // Slack member identifier
   groups: string[];
   mandates: Mandate[];
   permissions: string[];
@@ -157,6 +159,8 @@ export interface MemberCreateRequest {
   role?: string | null;
   status?: MemberStatus;
   account_type?: AccountType;
+  hubspot_id?: string | null;
+  slack_id?: string | null;
 }
 
 export interface MemberUpdateRequest {
@@ -168,6 +172,8 @@ export interface MemberUpdateRequest {
   role?: string | null;
   status?: MemberStatus;
   account_type?: AccountType;
+  hubspot_id?: string | null;
+  slack_id?: string | null;
 }
 
 export interface MemberDisableResponse {

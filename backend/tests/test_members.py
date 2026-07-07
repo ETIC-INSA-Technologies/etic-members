@@ -476,6 +476,8 @@ def test_get_member_detail(client, make_member, grant_permission):
         "role",
         "status",
         "account_type",
+        "hubspot_id",
+        "slack_id",
         "groups",
         "mandates",
         "permissions",

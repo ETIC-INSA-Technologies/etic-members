@@ -94,6 +94,8 @@ class MemberDetail(BaseModel):
     role: str | None = None
     status: str
     account_type: str
+    hubspot_id: str | None = None
+    slack_id: str | None = None
     groups: list[str]
     mandates: list[MandateBrief]
     permissions: list[str]
@@ -120,6 +122,8 @@ class MemberCreate(BaseModel):
     role: str | None = None
     status: str | None = None
     account_type: str | None = None
+    hubspot_id: str | None = None
+    slack_id: str | None = None
 
     @field_validator("email")
     @classmethod
@@ -165,6 +169,8 @@ class MemberUpdate(BaseModel):
     role: str | None = None
     status: str | None = None
     account_type: str | None = None
+    hubspot_id: str | None = None
+    slack_id: str | None = None
 
     @field_validator("email")
     @classmethod

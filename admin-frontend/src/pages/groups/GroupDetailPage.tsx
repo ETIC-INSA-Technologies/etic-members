@@ -10,6 +10,7 @@ import { StatusBadge } from "../../components/StatusBadge";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { BackButton } from "../../components/BackButton";
 import { GroupFormModal } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
@@ -106,9 +107,7 @@ function GroupDetailPageContent() {
     <div className="page">
       <div className="page-header">
         <div>
-          <Link to="/groups" className="text-muted" style={{ fontSize: 12 }}>
-            ← Groupes
-          </Link>
+          <BackButton fallback="/groups" />
           <h1>
             {group.name} {group.is_system ? <span className="badge">critique</span> : null}
           </h1>

@@ -419,6 +419,27 @@ label {
   filter: brightness(0.97);
 }
 
+/* "Go back" button, sitting above a detail-page title. */
+.btn-back {
+  margin-bottom: 12px;
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+
+.btn-back:hover {
+  color: var(--color-text);
+}
+
+.btn-back-arrow {
+  font-size: 14px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.btn-back:hover .btn-back-arrow {
+  transform: translateX(-2px);
+}
+
 .btn-sm {
   padding: 5px 10px;
   font-size: 12px;

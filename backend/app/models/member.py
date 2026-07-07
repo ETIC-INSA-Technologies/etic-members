@@ -45,6 +45,9 @@ class Member(Base, TimestampMixin):
     role: Mapped[str | None] = mapped_column(String(255))
     profile_picture_url: Mapped[str | None] = mapped_column(Text)
     membership_form_url: Mapped[str | None] = mapped_column(Text)
+    # External service identifiers (technical), independent of the account type.
+    hubspot_id: Mapped[str | None] = mapped_column(String(64))
+    slack_id: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), default="active", nullable=False, index=True)
     account_type: Mapped[str] = mapped_column(
         String(20), default="person", nullable=False, index=True

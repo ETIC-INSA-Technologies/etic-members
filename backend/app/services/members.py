@@ -170,6 +170,8 @@ def create_member(
         phone=data.phone,
         birth_date=data.birth_date,
         role=data.role,
+        hubspot_id=data.hubspot_id,
+        slack_id=data.slack_id,
         status=status,
         account_type=data.account_type or "person",
     )
@@ -249,6 +251,16 @@ def update_member(
         old_value["role"] = member.role
         new_value["role"] = data.role
         member.role = data.role
+
+    if data.hubspot_id is not None and data.hubspot_id != member.hubspot_id:
+        old_value["hubspot_id"] = member.hubspot_id
+        new_value["hubspot_id"] = data.hubspot_id
+        member.hubspot_id = data.hubspot_id
+
+    if data.slack_id is not None and data.slack_id != member.slack_id:
+        old_value["slack_id"] = member.slack_id
+        new_value["slack_id"] = data.slack_id
+        member.slack_id = data.slack_id
 
     if data.status is not None and data.status != member.status:
         if data.status not in MEMBER_STATUSES:

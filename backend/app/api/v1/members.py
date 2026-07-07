@@ -50,6 +50,8 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         role=member.role,
         status=member.status,
         account_type=member.account_type,
+        hubspot_id=member.hubspot_id,
+        slack_id=member.slack_id,
         groups=groups,
         mandates=mandates,
         permissions=permissions,

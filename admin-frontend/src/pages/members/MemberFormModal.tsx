@@ -14,6 +14,8 @@ export interface MemberFormValues {
   role: string | null;
   status: MemberStatus;
   account_type: AccountType;
+  hubspot_id: string | null;
+  slack_id: string | null;
 }
 
 interface MemberFormModalProps {
@@ -83,6 +85,8 @@ export function MemberFormModal({
   const [accountType, setAccountType] = useState<AccountType>(
     initial?.account_type ?? defaultAccountType ?? "person",
   );
+  const [hubspotId, setHubspotId] = useState(initial?.hubspot_id ?? "");
+  const [slackId, setSlackId] = useState(initial?.slack_id ?? "");
 
   const isFunctional = accountType === "functional";
 
@@ -108,6 +112,8 @@ export function MemberFormModal({
       phone: isFunctional ? null : nullify(phone),
       birth_date: isFunctional ? null : nullify(birthDate),
       role: isFunctional ? nullify(role) : null,
+      hubspot_id: nullify(hubspotId),
+      slack_id: nullify(slackId),
     });
   }
 
@@ -234,6 +240,27 @@ export function MemberFormModal({
             </div>
           </>
         )}
+
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="hubspot_id">Identifiant HubSpot</label>
+            <input
+              id="hubspot_id"
+              value={hubspotId}
+              onChange={(e) => setHubspotId(e.target.value)}
+              placeholder="ex. 83890687"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="slack_id">Identifiant Slack</label>
+            <input
+              id="slack_id"
+              value={slackId}
+              onChange={(e) => setSlackId(e.target.value)}
+              placeholder="ex. U09KF3TFT43"
+            />
+          </div>
+        </div>
       </form>
     </Modal>
   );
