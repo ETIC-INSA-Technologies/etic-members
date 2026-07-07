@@ -13,6 +13,7 @@ import { PermissionGate } from "../../components/PermissionGate";
 import { PermissionGroups } from "../../components/PermissionGroups";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { Button } from "../../components/Button";
 import { BackButton } from "../../components/BackButton";
 import { MemberFormModal } from "./MemberFormModal";
 import { MandateTimeline } from "./MandateTimeline";
@@ -156,24 +157,20 @@ function MemberDetailPageContent() {
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <PermissionGate permission="members.update">
-            <button type="button" className="btn" onClick={() => setShowEdit(true)}>
-              Modifier
-            </button>
+            <Button onClick={() => setShowEdit(true)}>Modifier</Button>
           </PermissionGate>
           <PermissionGate permission="members.disable">
-            <button
-              type="button"
-              className="btn"
+            <Button
               disabled={member.status === "disabled"}
               onClick={() => setConfirmAction("disable")}
             >
               Désactiver
-            </button>
+            </Button>
           </PermissionGate>
           <PermissionGate permission="members.delete">
-            <button type="button" className="btn btn-danger" onClick={() => setConfirmAction("delete")}>
+            <Button variant="danger" onClick={() => setConfirmAction("delete")}>
               Supprimer
-            </button>
+            </Button>
           </PermissionGate>
         </div>
       </div>
@@ -406,14 +403,12 @@ function MemberDetailPageContent() {
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                className="btn"
+              <Button
                 disabled={!groupToAdd || assignGroupMutation.isPending}
                 onClick={() => assignGroupMutation.mutate(groupToAdd)}
               >
                 Ajouter
-              </button>
+              </Button>
             </div>
           </PermissionGate>
           {assignGroupMutation.isError ? <ErrorBanner error={assignGroupMutation.error} /> : null}

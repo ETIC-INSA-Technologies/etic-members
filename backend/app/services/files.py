@@ -13,6 +13,8 @@ Rules enforced here:
 from __future__ import annotations
 
 import os
+import re
+import unicodedata
 from pathlib import Path
 
 from fastapi import Request, UploadFile
@@ -38,6 +40,38 @@ _WEBP_TAG = b"WEBP"
 
 _DANGEROUS_DECLARED_TYPES = {"image/svg+xml", "text/html", "application/xhtml+xml"}
 _DANGEROUS_CONTENT_MARKERS = (b"<svg", b"<!doctype html", b"<html", b"<script", b"<?xml")
+
+# Human-readable download names. On disk every file is keyed by the member UUID (see
+# module docstring / media reaper), but that is opaque when a human downloads and files
+# the document. These helpers build a friendly ``Content-Disposition`` filename of the
+# form ``BA_Nom_Prenom.pdf`` / ``Photo_Nom_Prenom.jpg`` — the type prefix plus the
+# person's name — without touching the stable on-disk name.
+_PHOTO_EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+def _slug_name_part(value: str | None) -> str:
+    """Transliterate a name to a filesystem-safe ASCII token (accents stripped, only
+    letters/digits kept, other runs collapsed to a single hyphen)."""
+    if not value:
+        return ""
+    ascii_str = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^A-Za-z0-9]+", "-", ascii_str).strip("-")
+
+
+def _download_filename(member: Member, *, kind: str, content_type: str | None = None) -> str:
+    """Build the ``Nom_Prenom``-style download filename for a member document.
+
+    ``kind`` is ``"photo"`` or ``"membership_form"``. Falls back to the functional-account
+    role, then a short id fragment, when the person's name is unavailable — so the name is
+    always non-empty and unique enough to file by.
+    """
+    prefix = "Photo" if kind == "photo" else "BA"
+    parts = [_slug_name_part(member.last_name), _slug_name_part(member.first_name)]
+    name = "_".join(p for p in parts if p)
+    if not name:
+        name = _slug_name_part(member.role) or str(member.id)[:8]
+    ext = _PHOTO_EXTENSIONS.get(content_type or "", "bin") if kind == "photo" else "pdf"
+    return f"{prefix}_{name}.{ext}"
 
 
 def _media_root() -> Path:
@@ -238,11 +272,13 @@ def validate_and_store_membership_form(
 
 def get_photo_file(
     db: Session, *, member: Member, actor: Member, request: Request | None = None
-) -> tuple[Path, str]:
+) -> tuple[Path, str, str]:
+    """Returns ``(path, content_type, download_filename)``."""
     path = _media_root() / _PHOTO_SUBDIR / f"{member.id}.bin"
     if not path.exists():
         raise AppError("not_found", "Aucune photo pour ce membre.", 404)
     content_type = _sniff_photo_content_type(path.read_bytes()) or "application/octet-stream"
+    filename = _download_filename(member, kind="photo", content_type=content_type)
 
     audit.record(
         db,
@@ -252,15 +288,17 @@ def get_photo_file(
         resource_id=member.id,
         request=request,
     )
-    return path, content_type
+    return path, content_type, filename
 
 
 def get_membership_form_file(
     db: Session, *, member: Member, actor: Member, request: Request | None = None
-) -> Path:
+) -> tuple[Path, str]:
+    """Returns ``(path, download_filename)``."""
     path = _media_root() / _FORM_SUBDIR / f"{member.id}.pdf"
     if not path.exists():
         raise AppError("not_found", "Aucun bulletin d'adhésion pour ce membre.", 404)
+    filename = _download_filename(member, kind="membership_form")
 
     audit.record(
         db,
@@ -270,4 +308,4 @@ def get_membership_form_file(
         resource_id=member.id,
         request=request,
     )
-    return path
+    return path, filename

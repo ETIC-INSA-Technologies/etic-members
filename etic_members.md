@@ -77,7 +77,7 @@ Le projet inclut :
 * interface d’administration centralisée et endpoints associés ;
 * journalisation des actions sensibles ;
 * déploiement Docker ;
-* sauvegarde de la base de données.
+* sauvegarde de la base de données et des fichiers médias.
 
 ---
 
@@ -2180,6 +2180,51 @@ Règles minimales :
 * journalisation des modifications et accès sensibles ;
 * suppression ou anonymisation selon les règles de conservation applicables.
 
+### Stockage persistant
+
+Les fichiers médias sont stockés sur le disque (répertoire `MEDIA_ROOT`), en dehors
+de la base de données. Ce répertoire **doit** être monté sur un volume persistant,
+distinct du système de fichiers éphémère du conteneur applicatif. Sans cela, les
+photos et bulletins seraient perdus à chaque redéploiement.
+
+Règles de stockage :
+
+* un fichier par membre et par type, nommé de façon déterministe (identifiant du
+  membre) : un remplacement **écrase** le fichier précédent et n’accumule jamais de
+  copies ;
+* écriture **atomique** (fichier temporaire puis renommage) : un envoi interrompu ne
+  peut jamais corrompre ni faire disparaître le fichier déjà en place ;
+* chaque enregistrement de fichier met à jour la référence correspondante en base
+  (`profile_picture_url`, `membership_form_url`).
+
+### Nettoyage automatique des médias (reaper)
+
+Un processus de nettoyage périodique garantit qu’aucun fichier inutile ne subsiste
+sur le disque ni dans les sauvegardes. Son principe est **piloté par la base** : la
+seule source de vérité est l’ensemble des fichiers encore référencés par une ligne
+membre.
+
+À chaque exécution, le reaper :
+
+1. calcule l’ensemble des fichiers référencés en base ;
+2. supprime **définitivement** tout fichier présent sur le disque qui n’est plus
+   référencé — par exemple la photo d’un membre purgé, ou une référence remise à
+   vide ;
+3. **ne supprime jamais** un fichier plus récent qu’un délai de grâce configurable
+   (`MEDIA_REAP_MIN_AGE_SECONDS`, 1 h par défaut).
+
+Le délai de grâce est une sécurité indispensable : lors d’un envoi, le fichier est
+écrit sur le disque **avant** que sa référence ne soit validée (commit) en base, et
+le reaper lit la base dans une transaction distincte. Sans ce délai, un fichier
+fraîchement envoyé pourrait sembler « non référencé » et être supprimé entre son
+écriture et le commit. Un fichier réellement orphelin est simplement supprimé lors
+d’un cycle ultérieur.
+
+Le nettoyage s’exécute **avant** chaque sauvegarde des médias, de sorte que rien
+d’inutile n’est propagé dans les copies de sauvegarde. En cas d’erreur d’accès à la
+base, le reaper s’interrompt **sans supprimer aucun fichier** (aucune suppression de
+masse sur incident transitoire).
+
 ---
 
 ## 18.9 Protection de l’administration
@@ -2446,6 +2491,15 @@ ADMIN_BOOTSTRAP_EMAIL=...
 BACKUP_RETENTION_DAYS=30
 ```
 
+Variables de stockage et sauvegarde des médias :
+
+```text
+MEDIA_ROOT=/app/var/media              # racine des fichiers, sur volume persistant
+MEDIA_BACKUP_INTERVAL_SECONDS=86400    # cadence du cycle médias (défaut : quotidien)
+MEDIA_BACKUP_SNAPSHOTS=14              # nombre d'instantanés datés conservés
+MEDIA_REAP_MIN_AGE_SECONDS=3600        # délai de grâce du nettoyage (défaut : 1 h)
+```
+
 ---
 
 ## 21.2 URL de callback Google
@@ -2486,7 +2540,11 @@ Règles :
 
 ## 21.4 Sauvegardes
 
-La base PostgreSQL doit être sauvegardée régulièrement.
+Deux jeux de données distincts doivent être sauvegardés : la **base PostgreSQL** et
+les **fichiers médias** (photos et bulletins d’adhésion), qui vivent sur le disque et
+ne sont **pas** capturés par les dumps PostgreSQL.
+
+### Base de données
 
 Minimum recommandé :
 
@@ -2503,6 +2561,33 @@ Les sauvegardes doivent être :
 * protégées contre les accès non autorisés ;
 * chiffrées si elles sont stockées hors de l’infrastructure principale ;
 * restaurées périodiquement en environnement de test.
+
+### Fichiers médias
+
+Les médias doivent disposer d’au moins une copie de secours **en tout temps**, tout
+en évitant l’accumulation inutile de stockage. Le cycle de sauvegarde s’exécute
+périodiquement (quotidien par défaut) et enchaîne :
+
+1. **Nettoyage** — exécution du reaper (voir §18.8) : suppression des fichiers non
+   référencés, pour ne jamais sauvegarder de données inutiles ;
+2. **Miroir** — une copie complète et à jour des médias, présente en permanence
+   (redondance) et qui répercute les suppressions : elle ne grossit jamais au-delà
+   de ce qui est réellement utilisé ;
+3. **Instantanés datés** — des instantanés en liens physiques (*hardlinks*) vers le
+   miroir : les fichiers inchangés ne consomment quasiment aucun espace
+   supplémentaire, ce qui offre une restauration à un instant donné (protection
+   contre une suppression accidentelle) à moindre coût. Seuls les
+   `MEDIA_BACKUP_SNAPSHOTS` instantanés les plus récents sont conservés.
+
+Garde-fou : la synchronisation refuse d’écraser un miroir non vide lorsque la source
+est vide (par exemple si le volume des médias n’est pas monté), afin de transformer
+une panne de montage en erreur visible et récupérable plutôt qu’en perte de données
+silencieuse.
+
+Comme pour la base, ces sauvegardes doivent être stockées hors du conteneur
+applicatif, protégées contre les accès non autorisés, et — pour une redondance
+réelle face à une perte de disque ou d’hôte — idéalement répliquées hors site
+(stockage objet distant).
 
 ---
 

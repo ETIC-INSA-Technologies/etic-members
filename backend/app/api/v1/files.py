@@ -54,10 +54,10 @@ def download_photo(
 ) -> FileResponse:
     member = get_member_or_404(db, member_id)
     files_service.assert_read_access(db, current, member)
-    path, content_type = files_service.get_photo_file(
+    path, content_type, filename = files_service.get_photo_file(
         db, member=member, actor=current, request=request
     )
-    return FileResponse(path, media_type=content_type)
+    return FileResponse(path, media_type=content_type, filename=filename)
 
 
 @router.post("/{member_id}/membership-form", response_model=FileUploadResponse)
@@ -86,5 +86,7 @@ def download_membership_form(
 ) -> FileResponse:
     member = get_member_or_404(db, member_id)
     files_service.assert_read_access(db, current, member)
-    path = files_service.get_membership_form_file(db, member=member, actor=current, request=request)
-    return FileResponse(path, media_type="application/pdf")
+    path, filename = files_service.get_membership_form_file(
+        db, member=member, actor=current, request=request
+    )
+    return FileResponse(path, media_type="application/pdf", filename=filename)

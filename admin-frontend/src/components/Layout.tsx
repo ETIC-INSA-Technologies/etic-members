@@ -65,7 +65,9 @@ export function Layout() {
             <NavLink
               key={item.to}
               to={item.to}
-              className={`sidebar-link${isItemActive(item.to) ? " active" : ""}`}
+              // Function form so React Router does not also auto-add its own "active" class
+              // (which would highlight "Comptes membres" on a functional account's detail).
+              className={() => `sidebar-link${isItemActive(item.to) ? " active" : ""}`}
             >
               {item.label}
             </NavLink>

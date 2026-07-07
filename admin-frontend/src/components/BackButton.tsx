@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { Button } from "./Button";
 
 interface BackButtonProps {
   /** Where to go when there is no in-app history to return to (e.g. the detail
@@ -7,7 +8,11 @@ interface BackButtonProps {
   label?: string;
 }
 
-/** A real "go back" button: returns to the previous page rather than a fixed route. */
+/**
+ * A real "go back" button: returns to the previous page rather than a fixed route.
+ * Renders as a standard {@link Button} (so it matches the sibling header actions)
+ * with an animated arrow.
+ */
 export function BackButton({ fallback, label = "Retour" }: BackButtonProps) {
   const navigate = useNavigate();
 
@@ -21,11 +26,11 @@ export function BackButton({ fallback, label = "Retour" }: BackButtonProps) {
   }
 
   return (
-    <button type="button" className="btn btn-sm btn-back" onClick={goBack}>
+    <Button className="btn-back" onClick={goBack}>
       <span className="btn-back-arrow" aria-hidden="true">
         ←
       </span>
       {label}
-    </button>
+    </Button>
   );
 }

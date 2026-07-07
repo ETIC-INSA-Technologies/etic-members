@@ -425,17 +425,7 @@ label {
   filter: brightness(0.97);
 }
 
-/* "Go back" button, sitting above a detail-page title. */
-.btn-back {
-  margin-bottom: 12px;
-  color: var(--color-text-muted);
-  font-weight: 500;
-}
-
-.btn-back:hover {
-  color: var(--color-text);
-}
-
+/* "Go back" button: a standard .btn whose only extra is the animated arrow. */
 .btn-back-arrow {
   font-size: 14px;
   line-height: 1;

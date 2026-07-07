@@ -252,6 +252,41 @@ def test_download_membership_form_requires_authorization(client, make_member, gr
     assert resp.status_code == 403
 
 
+def test_download_photo_uses_readable_filename(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(first_name="Jean", last_name="Dupont")
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("blob.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert "Photo_Dupont_Jean.png" in resp.headers["content-disposition"]
+
+
+def test_download_membership_form_uses_readable_filename(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(first_name="Éloïse", last_name="Le Guen")
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("blob.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/membership-form",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    # Accents transliterated, spaces collapsed to a hyphen, ASCII-safe token.
+    assert "BA_Le-Guen_Eloise.pdf" in resp.headers["content-disposition"]
+
+
 def test_file_access_is_audited(client, make_member, grant_permission):
     from app.core.db import SessionLocal
     from app.models import Log
