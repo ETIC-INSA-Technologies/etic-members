@@ -580,6 +580,9 @@ tbody tr:hover {
   letter-spacing: 0.02em;
   background: var(--color-neutral-bg);
   color: var(--color-text-muted);
+  /* Decorative labels: not text to select, so keep the arrow cursor. */
+  user-select: none;
+  cursor: default;
 }
 
 .badge-success {
@@ -972,6 +975,7 @@ tbody tr:hover {
   object-fit: cover;
   background: var(--color-neutral-bg);
   border: 1px solid var(--color-border);
+  user-select: none;
 }
 
 .profile-header {
