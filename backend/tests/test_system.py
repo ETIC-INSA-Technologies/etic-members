@@ -150,9 +150,6 @@ def test_metrics_snapshot(client, make_member, grant_permission):
     assert body["database"]["reachable"] is True
     assert body["database"]["latency_ms"] is not None
     assert body["system"]["disk"]["total_bytes"] > 0
-    # Disk carries the volume label keys (mountpoint/device may be null off Linux).
-    assert "mountpoint" in body["system"]["disk"]
-    assert "device" in body["system"]["disk"]
     assert body["app"]["uptime_seconds"] >= 0
     assert body["incidents"]["open_critical"] >= 1
     assert body["incidents"]["last_24h"] >= 1

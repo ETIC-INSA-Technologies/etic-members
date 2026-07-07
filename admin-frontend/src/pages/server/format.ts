@@ -38,12 +38,3 @@ export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 }
-
-/** Human label for a disk volume: mountpoint (+ device), e.g. "/ (/dev/sda1)". */
-export function volumeLabel(disk: {
-  mountpoint: string | null;
-  device: string | null;
-}): string | null {
-  if (disk.mountpoint && disk.device) return `${disk.mountpoint} (${disk.device})`;
-  return disk.mountpoint ?? disk.device ?? null;
-}

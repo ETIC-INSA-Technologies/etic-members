@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../../auth/AuthContext";
 import { useMember } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
 import { membersApi } from "../../api/members";
@@ -50,6 +51,7 @@ function MemberDetailPageContent() {
   const queryClient = useQueryClient();
   const memberQuery = useMember(id);
   const groupsQuery = useGroups();
+  const { hasPermission } = useAuth();
 
   const [showEdit, setShowEdit] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | null>(null);
@@ -174,7 +176,39 @@ function MemberDetailPageContent() {
       <div className="card">
         <div className="card-body">
           <div className="profile-header">
-            {member.profile_picture_url ? (
+            {hasPermission("members.update") ? (
+              <button
+                type="button"
+                className="avatar-edit"
+                onClick={() => photoInputRef.current?.click()}
+                disabled={uploadPhotoMutation.isPending}
+                title="Modifier la photo de profil"
+                aria-label="Modifier la photo de profil"
+              >
+                {member.profile_picture_url ? (
+                  <img className="avatar" src={member.profile_picture_url} alt="" />
+                ) : (
+                  <div className="avatar" />
+                )}
+                <span className="avatar-edit-overlay" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                  </svg>
+                </span>
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) uploadPhotoMutation.mutate(file);
+                    e.target.value = "";
+                  }}
+                />
+              </button>
+            ) : member.profile_picture_url ? (
               <img className="avatar" src={member.profile_picture_url} alt="" />
             ) : (
               <div className="avatar" />
@@ -192,23 +226,15 @@ function MemberDetailPageContent() {
             </div>
           </div>
 
-          <PermissionGate permission="members.update">
-            <div className="field-row" style={{ marginTop: 20 }}>
-              <div className="field">
-                <label>Photo de profil</label>
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) uploadPhotoMutation.mutate(file);
-                  }}
-                />
-                <p className="help-text">JPEG/PNG/WebP uniquement.</p>
-                {uploadPhotoMutation.isError ? <ErrorBanner error={uploadPhotoMutation.error} /> : null}
-              </div>
-              {!isFunctional ? (
+          {uploadPhotoMutation.isError ? (
+            <div style={{ marginTop: 12 }}>
+              <ErrorBanner error={uploadPhotoMutation.error} />
+            </div>
+          ) : null}
+
+          {!isFunctional ? (
+            <PermissionGate permission="members.update">
+              <div className="field-row" style={{ marginTop: 20 }}>
                 <div className="field">
                   <label>Bulletin d'adhésion (PDF)</label>
                   <input
@@ -231,9 +257,9 @@ function MemberDetailPageContent() {
                   )}
                   {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
                 </div>
-              ) : null}
-            </div>
-          </PermissionGate>
+              </div>
+            </PermissionGate>
+          ) : null}
         </div>
       </div>
 

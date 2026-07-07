@@ -505,8 +505,6 @@ export interface DiskMetrics {
   total_bytes: number;
   used_bytes: number;
   free_bytes: number;
-  mountpoint: string | null;
-  device: string | null;
 }
 
 export interface SystemMetrics {

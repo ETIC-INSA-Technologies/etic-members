@@ -1,7 +1,7 @@
 import { useSystemMetrics } from "../../hooks/useSystem";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { formatAge, formatBytes, formatDuration, volumeLabel } from "./format";
+import { formatAge, formatBytes, formatDuration } from "./format";
 
 /** Meter severity: normal below 70%, warning below 90%, danger above. */
 function meterClass(ratio: number): string {
@@ -111,11 +111,7 @@ export function MetricsTab() {
             <Meter label="Mémoire (RAM)" used={memUsed} total={m.system.memory.total_bytes} />
           ) : null}
           <Meter
-            label={
-              volumeLabel(m.system.disk)
-                ? `Disque — volume ${volumeLabel(m.system.disk)}`
-                : "Disque"
-            }
+            label="Disque"
             used={m.system.disk.used_bytes}
             total={m.system.disk.total_bytes}
           />
@@ -128,11 +124,7 @@ export function MetricsTab() {
               {m.system.cpu_count ? ` — ${m.system.cpu_count} cœurs` : ""}
             </dd>
             <dt>Espace disque libre</dt>
-            <dd>
-              {formatBytes(m.system.disk.free_bytes)} sur{" "}
-              {formatBytes(m.system.disk.total_bytes)}
-              {volumeLabel(m.system.disk) ? ` — volume ${volumeLabel(m.system.disk)}` : ""}
-            </dd>
+            <dd>{formatBytes(m.system.disk.free_bytes)}</dd>
           </dl>
         </div>
       </div>
