@@ -15,8 +15,14 @@ from app.services import audit
 from app.services.groups import require_system_authority
 
 
-def list_permissions(db: Session) -> list[Permission]:
-    return list(db.execute(select(Permission).order_by(Permission.code)).scalars())
+def list_permissions(
+    db: Session, *, limit: int = 50, offset: int = 0
+) -> tuple[list[Permission], int]:
+    """Return one page of permissions (ordered by code) and the total count."""
+    stmt = select(Permission).order_by(Permission.code)
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    items = list(db.execute(stmt.limit(limit).offset(offset)).scalars())
+    return items, total
 
 
 def get_permission(db: Session, permission_id: uuid.UUID) -> Permission:

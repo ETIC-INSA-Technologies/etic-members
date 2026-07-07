@@ -40,9 +40,28 @@ def test_list_permissions(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
     resp = client.get("/api/v1/permissions", headers=auth_headers(admin.google_sub, admin.email))
     assert resp.status_code == 200
-    codes = {p["code"] for p in resp.json()["items"]}
+    body = resp.json()
+    codes = {p["code"] for p in body["items"]}
     # The manager's own permissions were seeded via grant_permission.
     assert "permissions.manage" in codes
+    # Paginated envelope: total reflects all permissions, not just this page.
+    assert body["total"] >= len(body["items"])
+
+
+def test_list_permissions_pagination(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+
+    full = client.get("/api/v1/permissions", headers=h).json()
+    assert full["total"] >= 2  # at least the seeded manager perms
+
+    page = client.get("/api/v1/permissions", headers=h, params={"limit": 1, "offset": 0}).json()
+    assert len(page["items"]) == 1
+    assert page["total"] == full["total"]
+    assert page["limit"] == 1
+
+    second = client.get("/api/v1/permissions", headers=h, params={"limit": 1, "offset": 1}).json()
+    assert second["items"][0]["code"] != page["items"][0]["code"]
 
 
 # --- creation ----------------------------------------------------------------

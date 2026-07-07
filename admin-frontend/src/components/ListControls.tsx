@@ -1,0 +1,52 @@
+import { PAGE_SIZE_OPTIONS } from "../hooks/usePagination";
+
+interface ListControlsProps {
+  /** Total number of matching items across all pages. */
+  total: number;
+  /** Offset of the current page (0-based index of its first item). */
+  offset: number;
+  /** Number of items actually rendered on the current page. */
+  count: number;
+  pageSize: number;
+  onPageSizeChange: (size: number) => void;
+}
+
+/**
+ * The header shown above a paginated table: on the left, how many items match and
+ * which slice is on screen; on the right, an adjustable page size.
+ */
+export function ListControls({
+  total,
+  offset,
+  count,
+  pageSize,
+  onPageSizeChange,
+}: ListControlsProps) {
+  const from = count === 0 ? 0 : offset + 1;
+  const to = offset + count;
+
+  return (
+    <div className="list-controls">
+      <span className="list-count">
+        <strong>{total.toLocaleString("fr-FR")}</strong> élément{total > 1 ? "s" : ""}
+        {count > 0 ? (
+          <span className="text-muted">
+            {" "}
+            · {from.toLocaleString("fr-FR")}–{to.toLocaleString("fr-FR")} affiché
+            {to - from > 0 ? "s" : ""}
+          </span>
+        ) : null}
+      </span>
+      <label className="page-size">
+        <span className="text-muted">Par page</span>
+        <select value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
+          {PAGE_SIZE_OPTIONS.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
+}

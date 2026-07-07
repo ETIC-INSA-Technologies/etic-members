@@ -4,10 +4,10 @@ import { useLogs } from "../../hooks/useLogs";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
+import { ListControls } from "../../components/ListControls";
+import { usePagination } from "../../hooks/usePagination";
 import { RequirePermission } from "../../components/RequirePermission";
 import { isRowActivation } from "../../utils/rowActivation";
-
-const LIMIT = 50;
 
 export function LogsPage() {
   return (
@@ -20,7 +20,7 @@ export function LogsPage() {
 function LogsPageContent() {
   const [action, setAction] = useState("");
   const [resourceType, setResourceType] = useState("");
-  const [offset, setOffset] = useState(0);
+  const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   function toggleRow(e: MouseEvent<HTMLTableRowElement>, id: string) {
@@ -31,7 +31,7 @@ function LogsPageContent() {
   const logsQuery = useLogs({
     action: action || undefined,
     resource_type: resourceType || undefined,
-    limit: LIMIT,
+    limit: pageSize,
     offset,
   });
 
@@ -64,6 +64,16 @@ function LogsPageContent() {
           style={{ minWidth: 220 }}
         />
       </div>
+
+      {logsQuery.data ? (
+        <ListControls
+          total={logsQuery.data.total}
+          offset={offset}
+          count={logsQuery.data.items.length}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
 
       <div className="card">
         {logsQuery.isLoading ? (
@@ -148,7 +158,12 @@ function LogsPageContent() {
       </div>
 
       {logsQuery.data ? (
-        <Pagination total={logsQuery.data.total} limit={LIMIT} offset={offset} onOffsetChange={setOffset} />
+        <Pagination
+          total={logsQuery.data.total}
+          limit={pageSize}
+          offset={offset}
+          onOffsetChange={setOffset}
+        />
       ) : null}
     </div>
   );

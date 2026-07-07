@@ -27,9 +27,18 @@ router = APIRouter(prefix="/permissions", tags=["permissions"])
     response_model=PermissionListResponse,
     dependencies=[Depends(require_permission("permissions.read"))],
 )
-def list_permissions(db: Session = Depends(get_db)) -> PermissionListResponse:
-    items = permissions_service.list_permissions(db)
-    return PermissionListResponse(items=[PermissionResponse.model_validate(p) for p in items])
+def list_permissions(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+) -> PermissionListResponse:
+    items, total = permissions_service.list_permissions(db, limit=limit, offset=offset)
+    return PermissionListResponse(
+        items=[PermissionResponse.model_validate(p) for p in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post("", response_model=PermissionResponse, status_code=201)

@@ -557,13 +557,65 @@ tbody tr:hover {
   color: #f5f3ff;
 }
 
+/* Top row above a paginated table: result count (left) + page size (right). */
+.list-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.list-count strong {
+  color: var(--color-text);
+}
+
+.page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.page-size select {
+  width: auto;
+  min-width: 0;
+}
+
+/* Bottom page navigation — centered. */
 .pagination {
   display: flex;
   align-items: center;
-  gap: 10px;
-  justify-content: flex-end;
-  margin-top: 14px;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 16px;
   font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.pagination-pages {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pagination-page {
+  min-width: 34px;
+  justify-content: center;
+}
+
+.pagination-page.is-active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-contrast);
+  font-weight: 600;
+}
+
+.pagination-ellipsis {
+  padding: 0 4px;
   color: var(--color-text-muted);
 }
 

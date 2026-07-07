@@ -43,7 +43,7 @@ GROUPS: list[dict] = [
         "code": "membre",
         "name": "Membre",
         "description": "Membre de l'association",
-        "is_system": True,
+        "is_system": False,
     },
     {
         "code": "conseil_administration",
@@ -177,7 +177,10 @@ def _upsert_groups(db: Session) -> dict[str, Group]:
         else:
             group.name = spec["name"]
             group.description = spec["description"]
-            group.is_system = spec["is_system"]
+            # NOTE: is_system is set only on creation. It is an admin-controllable
+            # "critique" flag (super admin can toggle it in the UI), so re-running the
+            # seed must not clobber a deliberate change — otherwise "Retirer critique"
+            # would be undone on every restart.
         by_code[spec["code"]] = group
     db.flush()
     return by_code
@@ -193,7 +196,8 @@ def _upsert_permissions(db: Session) -> dict[str, Permission]:
         else:
             perm.name = name
             perm.scope = scope
-            perm.is_system = is_system
+            # NOTE: is_system is set only on creation — see the matching note in
+            # _upsert_groups. The seed must not overwrite an admin's "critique" toggle.
         by_code[code] = perm
     db.flush()
     return by_code

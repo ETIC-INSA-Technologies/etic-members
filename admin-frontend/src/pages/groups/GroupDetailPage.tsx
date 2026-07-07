@@ -37,7 +37,8 @@ function GroupDetailPageContent() {
   const groupQuery = useGroup(id);
   const membersQuery = useGroupMembers(groupQuery.data?.code);
   const groupPermissionsQuery = useGroupPermissions(id);
-  const allPermissionsQuery = usePermissions();
+  // The assignable-permissions picker needs the full catalogue, not one page.
+  const allPermissionsQuery = usePermissions({ limit: 200 });
 
   const [showEdit, setShowEdit] = useState(false);
   const [showDelete, setShowDelete] = useState(false);

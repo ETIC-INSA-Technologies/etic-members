@@ -2,9 +2,12 @@ import { useState } from "react";
 import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePermissions } from "../../hooks/usePermissions";
+import { usePagination } from "../../hooks/usePagination";
 import { permissionsApi } from "../../api/permissions";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
+import { ListControls } from "../../components/ListControls";
+import { Pagination } from "../../components/Pagination";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -22,7 +25,8 @@ export function PermissionsListPage() {
 }
 
 function PermissionsListPageContent() {
-  const permissionsQuery = usePermissions();
+  const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
+  const permissionsQuery = usePermissions({ limit: pageSize, offset });
   const queryClient = useQueryClient();
   const { isSuperadmin, hasPermission } = useAuth();
 
@@ -87,6 +91,16 @@ function PermissionsListPageContent() {
       </div>
 
       {critiqueMutation.isError ? <ErrorBanner error={critiqueMutation.error} /> : null}
+
+      {permissionsQuery.data ? (
+        <ListControls
+          total={permissionsQuery.data.total}
+          offset={offset}
+          count={permissionsQuery.data.items.length}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
 
       <div className="card">
         {permissionsQuery.isLoading ? (
@@ -155,6 +169,15 @@ function PermissionsListPageContent() {
           </div>
         )}
       </div>
+
+      {permissionsQuery.data ? (
+        <Pagination
+          total={permissionsQuery.data.total}
+          limit={pageSize}
+          offset={offset}
+          onOffsetChange={setOffset}
+        />
+      ) : null}
 
       {showCreate ? (
         <PermissionFormModal

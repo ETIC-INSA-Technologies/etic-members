@@ -12,11 +12,11 @@ import { isRowActivation } from "../../utils/rowActivation";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
+import { ListControls } from "../../components/ListControls";
+import { usePagination } from "../../hooks/usePagination";
 import { PermissionGate } from "../../components/PermissionGate";
 import { MemberFormModal } from "./MemberFormModal";
 import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
-
-const LIMIT = 25;
 
 /** Columns the user can add next to the always-present Nom / E-mail / Statut. */
 interface OptionalColumn {
@@ -270,7 +270,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<MemberStatus | "">("");
   const [group, setGroup] = useState("");
-  const [offset, setOffset] = useState(0);
+  const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
   const [sort, setSort] = useState<{ by: string; dir: SortDir }>({
     by: "created_at",
     dir: "desc",
@@ -320,7 +320,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
     account_type: accountType,
     sort_by: sort.by,
     sort_dir: sort.dir,
-    limit: LIMIT,
+    limit: pageSize,
     offset,
   });
 
@@ -391,6 +391,16 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
         />
       </div>
 
+      {membersQuery.data ? (
+        <ListControls
+          total={membersQuery.data.total}
+          offset={offset}
+          count={membersQuery.data.items.length}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
+
       <div className="card">
         {membersQuery.isLoading ? (
           <Loading />
@@ -446,7 +456,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
       {membersQuery.data ? (
         <Pagination
           total={membersQuery.data.total}
-          limit={LIMIT}
+          limit={pageSize}
           offset={offset}
           onOffsetChange={setOffset}
         />

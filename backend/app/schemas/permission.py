@@ -48,6 +48,9 @@ class PermissionResponse(BaseModel):
 
 class PermissionListResponse(BaseModel):
     items: list[PermissionResponse]
+    total: int = 0
+    limit: int = 0
+    offset: int = 0
 
 
 class PermissionDeleteResponse(BaseModel):

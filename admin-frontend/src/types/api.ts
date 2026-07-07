@@ -253,6 +253,14 @@ export interface Permission {
 
 export interface PermissionsListResponse {
   items: Permission[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PermissionsListParams {
+  limit?: number;
+  offset?: number;
 }
 
 export interface PermissionCreateRequest {

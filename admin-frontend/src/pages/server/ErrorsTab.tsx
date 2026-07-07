@@ -6,10 +6,10 @@ import { systemApi } from "../../api/system";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Pagination } from "../../components/Pagination";
+import { ListControls } from "../../components/ListControls";
+import { usePagination } from "../../hooks/usePagination";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { ServerEventLevel } from "../../types/api";
-
-const LIMIT = 50;
 
 const LEVEL_LABELS: Record<ServerEventLevel, string> = {
   warning: "Avertissement",
@@ -27,7 +27,7 @@ export function ErrorsTab() {
   const [level, setLevel] = useState<"" | ServerEventLevel>("");
   const [source, setSource] = useState("");
   const [status, setStatus] = useState<"all" | "open" | "resolved">("open");
-  const [offset, setOffset] = useState(0);
+  const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
   const [expanded, setExpanded] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
@@ -40,7 +40,7 @@ export function ErrorsTab() {
     level: level || undefined,
     source: source || undefined,
     resolved: status === "all" ? undefined : status === "resolved",
-    limit: LIMIT,
+    limit: pageSize,
     offset,
   });
 
@@ -92,6 +92,16 @@ export function ErrorsTab() {
       </div>
 
       {resolveMutation.isError ? <ErrorBanner error={resolveMutation.error} /> : null}
+
+      {eventsQuery.data ? (
+        <ListControls
+          total={eventsQuery.data.total}
+          offset={offset}
+          count={eventsQuery.data.items.length}
+          pageSize={pageSize}
+          onPageSizeChange={setPageSize}
+        />
+      ) : null}
 
       <div className="card">
         {eventsQuery.isLoading ? (
@@ -208,7 +218,7 @@ export function ErrorsTab() {
       {eventsQuery.data ? (
         <Pagination
           total={eventsQuery.data.total}
-          limit={LIMIT}
+          limit={pageSize}
           offset={offset}
           onOffsetChange={setOffset}
         />
