@@ -88,7 +88,7 @@ export function Layout() {
                 to="/settings"
                 title="Réglages"
                 aria-label="Réglages"
-                className={() => `sidebar-gear${isItemActive("/settings") ? " active" : ""}`}
+                className={() => `btn btn-sm sidebar-gear${isItemActive("/settings") ? " active" : ""}`}
               >
                 <GearIcon />
               </NavLink>

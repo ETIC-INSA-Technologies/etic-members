@@ -96,7 +96,6 @@ function ApplicationsListPageContent() {
                     <th>URL</th>
                     <th>État</th>
                     <th />
-                    <th />
                   </tr>
                 </thead>
                 <tbody>
@@ -111,13 +110,6 @@ function ApplicationsListPageContent() {
                       <td className="text-muted">{a.base_url || "—"}</td>
                       <td>
                         <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
-                      </td>
-                      <td>
-                        <PermissionGate permission="eticmembers.apps.manage">
-                          <Button size="sm" onClick={() => setEditing(a)}>
-                            Modifier
-                          </Button>
-                        </PermissionGate>
                       </td>
                       <td style={{ display: "flex", gap: 6 }}>
                         <PermissionGate permission="eticmembers.apps.manage">

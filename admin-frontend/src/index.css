@@ -185,24 +185,23 @@ a {
   gap: 8px;
 }
 
+/* Square icon button next to "Se déconnecter". Renders with `.btn .btn-sm` so it
+   shares the button's border, radius and hover; the parent's `align-items: stretch`
+   makes it match the logout button's height exactly. */
 .sidebar-gear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
+  padding: 0;
+  width: 36px;
   flex-shrink: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  justify-content: center;
   color: var(--color-text-muted);
-  text-decoration: none;
 }
 
 .sidebar-gear:hover {
-  background: var(--color-neutral-bg);
   color: var(--color-text);
 }
 
-.sidebar-gear.active {
+.sidebar-gear.active,
+.sidebar-gear.active:hover {
   background: var(--color-primary);
   border-color: var(--color-primary);
   color: var(--color-primary-contrast);
@@ -1177,6 +1176,51 @@ tr.is-clickable:hover {
   font-size: 12px;
   color: var(--color-text-muted);
   margin: 4px 0 0;
+}
+
+/* --- Settings page --- */
+
+/* Narrower, more readable column for form-style pages (settings). */
+.page-narrow {
+  max-width: 760px;
+}
+
+/* Uniform control sizes so numeric/CRON/date inputs line up across sections. */
+.input-count {
+  width: 120px;
+}
+
+.input-cron {
+  width: 240px;
+  max-width: 100%;
+}
+
+.input-day {
+  width: 72px;
+}
+
+/* A control cluster (e.g. day + month) sitting on one line. */
+.control-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* CRON cadence presets: a wrapping row of small toggle buttons above the input. */
+.cron-presets {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+/* "✓ Enregistré" confirmation shown next to the save button. */
+.settings-saved {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-success);
 }
 
 /* --- Server management page (tabs, stat tiles, meters) --- */

@@ -108,10 +108,12 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                 </div>
                 {byMandateYear.get(year)!.map((mandate) => (
                   <div className="mandate-role" key={mandate.id}>
-                    <span>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                       <strong>{mandate.position}</strong>
                       {mandate.is_board ? (
-                        <span className="chip" style={{ marginLeft: 8 }}>CA</span>
+                        <Badge variant="primary" title="Conseil d'administration">
+                          CA
+                        </Badge>
                       ) : null}
                     </span>
                     <span>{mandate.pole}</span>

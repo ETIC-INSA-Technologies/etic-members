@@ -55,7 +55,7 @@ def validate_mandate_year(value: str) -> str:
     if end != start + 1:
         raise AppError(
             "validation_error",
-            "Année scolaire incohérente : la seconde année doit suivre la première.",
+            "Année de mandat incohérente : la seconde année doit suivre la première.",
             422,
             {"field": "mandate_year", "mandate_year": value},
         )

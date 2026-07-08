@@ -43,7 +43,7 @@ _RESOURCE_LABELERS: dict[str, tuple[type, Any]] = {
     "permission": (Permission, lambda p: p.name),
     "pole": (Pole, lambda p: p.name),
     "application": (Application, lambda a: a.name),
-    "mandate": (Mandate, lambda m: f"{m.role} ({m.mandate_year})"),
+    "mandate": (Mandate, lambda m: f"{m.position.name} ({m.mandate_year})"),
 }
 
 

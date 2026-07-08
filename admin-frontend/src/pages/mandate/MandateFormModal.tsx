@@ -107,7 +107,7 @@ export function MandateFormModal({
           </select>
         </Field>
         <Field
-          label="Année scolaire"
+          label="Année de mandat"
           htmlFor="mandate_year"
           required
           help={!mandateYearValid ? "Format attendu : YYYY-YYYY." : undefined}

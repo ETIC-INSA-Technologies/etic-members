@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import type { AppSettingsValues } from "../../types/api";
 import { PageHeader } from "../../components/PageHeader";
@@ -12,9 +12,9 @@ import { RequirePermission } from "../../components/RequirePermission";
 
 // Common cadence presets offered next to the free CRON field.
 const CRON_PRESETS: { label: string; value: string }[] = [
-  { label: "Quotidien (03:00)", value: "0 3 * * *" },
-  { label: "Hebdomadaire (dim. 03:00)", value: "0 3 * * 0" },
-  { label: "Mensuel (1er, 03:00)", value: "0 3 1 * *" },
+  { label: "Quotidien", value: "0 3 * * *" },
+  { label: "Hebdomadaire", value: "0 3 * * 0" },
+  { label: "Mensuel", value: "0 3 1 * *" },
 ];
 
 const MONTHS = [
@@ -29,6 +29,20 @@ function parseMmdd(value: string): { month: number; day: number } {
 
 function formatMmdd(month: number, day: number): string {
   return `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function formatMmddLabel(value: string): string {
+  const { month, day } = parseMmdd(value);
+  return `${day} ${MONTHS[month - 1] ?? ""}`.trim();
+}
+
+/** "Défaut : <value>" hint line, with the value emphasised in monospace. */
+function DefaultHint({ children }: { children: ReactNode }) {
+  return (
+    <>
+      Défaut&nbsp;: <span className="mono">{children}</span>
+    </>
+  );
 }
 
 export function SettingsPage() {
@@ -59,7 +73,7 @@ function SettingsPageContent() {
 
   if (settingsQuery.isLoading || !form || !settingsQuery.data) {
     return (
-      <div className="page">
+      <div className="page page-narrow">
         <PageHeader title="Paramètres" subtitle="Configuration de l'application." />
         {settingsQuery.isError ? <ErrorBanner error={settingsQuery.error} /> : <Loading />}
       </div>
@@ -89,74 +103,100 @@ function SettingsPageContent() {
   const changeover = parseMmdd(form.mandate_changeover);
 
   return (
-    <form className="page" onSubmit={handleSubmit}>
+    <form className="page page-narrow" onSubmit={handleSubmit}>
       <PageHeader
         title="Paramètres"
-        subtitle="Réglages de l'application, conservés en base et appliqués sans redémarrage. La valeur par défaut de chaque champ provient du .env."
+        subtitle="Réglages conservés en base et appliqués sans redémarrage. La valeur par défaut de chaque champ provient du .env."
+        actions={
+          <>
+            {saved && !dirty ? <span className="settings-saved">✓ Enregistré</span> : null}
+            <Button type="submit" variant="primary" disabled={!dirty || updateMutation.isPending}>
+              {updateMutation.isPending ? "Enregistrement…" : "Enregistrer"}
+            </Button>
+          </>
+        }
       />
 
-      {settingsQuery.data && updateMutation.isError ? (
-        <ErrorBanner error={updateMutation.error} />
-      ) : null}
+      {updateMutation.isError ? <ErrorBanner error={updateMutation.error} /> : null}
 
       <SectionCard title="Sauvegardes — Base de données">
-        <Field
-          label="Nombre maximum de sauvegardes conservées"
-          htmlFor="db-max"
-          help={`Les dumps les plus anciens sont supprimés au-delà. Défaut : ${defaults.db_backup_max_count}.`}
-        >
-          <input
-            id="db-max"
-            type="number"
-            min={1}
-            value={form.db_backup_max_count}
-            onChange={(e) => set("db_backup_max_count", Number(e.target.value))}
+        <div className="field-row">
+          <Field
+            label="Sauvegardes conservées"
+            htmlFor="db-max"
+            help={
+              <>
+                Les dumps les plus anciens sont supprimés au-delà.{" "}
+                <DefaultHint>{defaults.db_backup_max_count}</DefaultHint>
+              </>
+            }
+          >
+            <input
+              id="db-max"
+              className="input-count"
+              type="number"
+              min={1}
+              value={form.db_backup_max_count}
+              onChange={(e) => set("db_backup_max_count", Number(e.target.value))}
+            />
+          </Field>
+          <CronField
+            idPrefix="db-cron"
+            value={form.db_backup_cron}
+            defaultValue={defaults.db_backup_cron}
+            onChange={(v) => set("db_backup_cron", v)}
           />
-        </Field>
-        <CronField
-          idPrefix="db-cron"
-          label="Cadence de la sauvegarde"
-          value={form.db_backup_cron}
-          defaultValue={defaults.db_backup_cron}
-          onChange={(v) => set("db_backup_cron", v)}
-        />
+        </div>
       </SectionCard>
 
       <SectionCard title="Sauvegardes — Médias (photos & PDF d'adhésion)">
-        <Field
-          label="Nombre maximum de sauvegardes conservées"
-          htmlFor="media-max"
-          help={`Nombre de snapshots datés à conserver. Défaut : ${defaults.media_backup_max_count}.`}
-        >
-          <input
-            id="media-max"
-            type="number"
-            min={1}
-            value={form.media_backup_max_count}
-            onChange={(e) => set("media_backup_max_count", Number(e.target.value))}
+        <div className="field-row">
+          <Field
+            label="Sauvegardes conservées"
+            htmlFor="media-max"
+            help={
+              <>
+                Nombre de snapshots datés à conserver.{" "}
+                <DefaultHint>{defaults.media_backup_max_count}</DefaultHint>
+              </>
+            }
+          >
+            <input
+              id="media-max"
+              className="input-count"
+              type="number"
+              min={1}
+              value={form.media_backup_max_count}
+              onChange={(e) => set("media_backup_max_count", Number(e.target.value))}
+            />
+          </Field>
+          <CronField
+            idPrefix="media-cron"
+            value={form.media_backup_cron}
+            defaultValue={defaults.media_backup_cron}
+            onChange={(v) => set("media_backup_cron", v)}
           />
-        </Field>
-        <CronField
-          idPrefix="media-cron"
-          label="Cadence de la sauvegarde"
-          value={form.media_backup_cron}
-          defaultValue={defaults.media_backup_cron}
-          onChange={(v) => set("media_backup_cron", v)}
-        />
+        </div>
       </SectionCard>
 
       <SectionCard title="Mandat">
         <Field
           label="Date de changement de mandat"
-          help={`Jour où le nouveau mandat commence. Ex. avec le 1er avril : le mandat 2026-2027 commence le 1er avril 2026, précédé par le mandat 2025-2026. Défaut : ${formatMmddLabel(defaults.mandate_changeover)}.`}
+          help={
+            <>
+              Jour où le nouveau mandat commence : avec le 1er avril, le mandat 2026-2027 débute le
+              1er avril 2026 (précédé du mandat 2025-2026).{" "}
+              <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
+            </>
+          }
         >
-          <div className="tag-select-row">
+          <div className="control-row">
             <input
+              className="input-day"
               type="number"
               min={1}
               max={31}
               aria-label="Jour"
-              style={{ width: 90 }}
               value={changeover.day}
               onChange={(e) =>
                 set(
@@ -179,38 +219,30 @@ function SettingsPageContent() {
           </div>
         </Field>
       </SectionCard>
-
-      <div className="tag-select-row" style={{ alignItems: "center" }}>
-        <Button type="submit" variant="primary" disabled={!dirty || updateMutation.isPending}>
-          {updateMutation.isPending ? "Enregistrement…" : "Enregistrer"}
-        </Button>
-        {saved && !dirty ? <span className="text-muted">Modifications enregistrées.</span> : null}
-      </div>
     </form>
   );
 }
 
-function formatMmddLabel(value: string): string {
-  const { month, day } = parseMmdd(value);
-  return `${day} ${MONTHS[month - 1] ?? ""}`.trim();
-}
-
 interface CronFieldProps {
   idPrefix: string;
-  label: string;
   value: string;
   defaultValue: string;
   onChange: (value: string) => void;
 }
 
-function CronField({ idPrefix, label, value, defaultValue, onChange }: CronFieldProps) {
+function CronField({ idPrefix, value, defaultValue, onChange }: CronFieldProps) {
   return (
     <Field
-      label={label}
+      label="Cadence"
       htmlFor={`${idPrefix}-input`}
-      help={`Expression CRON (min heure jour mois jour-semaine). Défaut : ${defaultValue}.`}
+      help={
+        <>
+          Expression CRON (min. heure jour mois jour-sem.).{" "}
+          <DefaultHint>{defaultValue}</DefaultHint>
+        </>
+      }
     >
-      <div className="tag-select-row" style={{ flexWrap: "wrap", marginBottom: 8 }}>
+      <div className="cron-presets">
         {CRON_PRESETS.map((preset) => (
           <Button
             key={preset.value}
@@ -224,7 +256,7 @@ function CronField({ idPrefix, label, value, defaultValue, onChange }: CronField
       </div>
       <input
         id={`${idPrefix}-input`}
-        className="mono"
+        className="input-cron mono"
         placeholder="0 3 * * 0"
         value={value}
         onChange={(e) => onChange(e.target.value)}

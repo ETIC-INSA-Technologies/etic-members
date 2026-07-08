@@ -29,10 +29,10 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.errors import not_found
+from app.core.errors import AppError, not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
-from app.services import audit
+from app.services import audit, rbac
 from app.services.files import (
     _FORM_SUBDIR,
     _PHOTO_SUBDIR,
@@ -516,3 +516,71 @@ def storage_file(
         request=request,
     )
     return path, content_type, filename
+
+
+def delete_storage_file(
+    db: Session,
+    *,
+    kind: str,
+    member_id: uuid.UUID,
+    actor: Member,
+    request: Request | None = None,
+) -> dict[str, Any]:
+    """Permanently delete a stored media file from the storage tab.
+
+    Deleting an **orphan** (unreferenced) file is pure maintenance — the same thing the
+    media reaper does automatically, only immediately. Deleting a file a member row
+    still **references** also removes that member's document, so it requires the stronger
+    ``members.update`` right and clears the reference to keep the database consistent (no
+    dangling URL pointing at a missing file). The action is journalised.
+    """
+    subdirs = dict(_STORAGE_KINDS)
+    subdir = subdirs.get(kind)
+    if subdir is None:
+        raise not_found("Type de fichier inconnu.")
+
+    root = Path(settings.MEDIA_ROOT)
+    path = root / subdir / (f"{member_id}.bin" if kind == "photo" else f"{member_id}.pdf")
+    if not path.is_file():
+        raise not_found("Fichier introuvable.")
+
+    member = db.get(Member, member_id)
+    url_attr = "profile_picture_url" if kind == "photo" else "membership_form_url"
+    referenced = member is not None and getattr(member, url_attr) is not None
+
+    if referenced:
+        if not rbac.has_permission(db, actor.id, "eticmembers.members.update"):
+            raise AppError(
+                "forbidden",
+                "Permission insuffisante pour supprimer un fichier encore référencé par un membre.",
+                403,
+                {"required_permission": "eticmembers.members.update"},
+            )
+        old_url = getattr(member, url_attr)
+        setattr(member, url_attr, None)
+        db.flush()
+        audit.record(
+            db,
+            actor_member_id=actor.id,
+            action=f"member.{'photo' if kind == 'photo' else 'membership_form'}.deleted",
+            resource_type="member",
+            resource_id=member_id,
+            old_value={url_attr: old_url},
+            new_value={url_attr: None},
+            request=request,
+        )
+    else:
+        audit.record(
+            db,
+            actor_member_id=actor.id,
+            action="storage.file.deleted",
+            resource_type="member",
+            resource_id=member_id,
+            new_value={"kind": kind},
+            request=request,
+        )
+
+    # Unlink last: if it raises, get_db rolls back the reference change above so the
+    # filesystem and database stay consistent.
+    path.unlink()
+    return {"deleted": True, "kind": kind, "member_id": str(member_id), "was_referenced": referenced}

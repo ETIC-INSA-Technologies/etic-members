@@ -336,3 +336,105 @@ def test_storage_inventory(client, make_member, grant_permission, monkeypatch, t
     orphan = by_name[f"{orphan_id}.bin"]
     assert orphan["status"] == "orphan"
     assert orphan["member_label"] is None
+
+
+def test_storage_delete_requires_permission(client, make_member):
+    m = make_member()
+    resp = client.delete(
+        f"/api/v1/system/storage/file?kind=photo&member_id={m.id}",
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_storage_delete_orphan(client, make_member, grant_permission, monkeypatch, tmp_path):
+    import uuid as uuid_mod
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    grant_permission("membre", "eticmembers.logs.read")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    orphan_id = uuid_mod.uuid4()
+    (tmp_path / "photos").mkdir(parents=True, exist_ok=True)
+    orphan_path = tmp_path / "photos" / f"{orphan_id}.bin"
+    orphan_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 50)
+
+    # logs.read alone can delete an orphan (no member referenced).
+    resp = client.delete(
+        f"/api/v1/system/storage/file?kind=photo&member_id={orphan_id}", headers=h
+    )
+    assert resp.status_code == 200
+    assert resp.json()["was_referenced"] is False
+    assert not orphan_path.exists()
+
+
+def test_storage_delete_referenced_needs_members_update(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("uploader", "eticmembers.members.update")
+    m = make_member(groups=["membre", "uploader"])
+    h = auth_headers(m.google_sub, m.email)
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+    assert (
+        client.post(
+            f"/api/v1/members/{m.id}/photo",
+            files={"file": ("p.png", png, "image/png")},
+            headers=h,
+        ).status_code
+        == 200
+    )
+    photo_path = tmp_path / "photos" / f"{m.id}.bin"
+    assert photo_path.exists()
+
+    # A user with only logs.read cannot delete a referenced file.
+    grant_permission("readers", "eticmembers.logs.read")
+    reader = make_member(groups=["readers"])
+    rh = auth_headers(reader.google_sub, reader.email)
+    resp = client.delete(f"/api/v1/system/storage/file?kind=photo&member_id={m.id}", headers=rh)
+    assert resp.status_code == 403
+    assert photo_path.exists()
+
+    # With members.update the file is deleted AND the member reference is cleared.
+    resp = client.delete(f"/api/v1/system/storage/file?kind=photo&member_id={m.id}", headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["was_referenced"] is True
+    assert not photo_path.exists()
+    # The member document endpoint now 404s (reference cleared, no dangling URL).
+    assert client.get(f"/api/v1/members/{m.id}/photo", headers=h).status_code == 404
+    # And the file is gone from the storage inventory.
+    inventory = client.get("/api/v1/system/storage", headers=h).json()
+    assert all(f["member_id"] != str(m.id) for f in inventory["files"] if f["kind"] == "photo")
+
+
+def test_storage_delete_unknown_and_missing(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    import uuid as uuid_mod
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    grant_permission("membre", "eticmembers.logs.read")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    assert (
+        client.delete(
+            f"/api/v1/system/storage/file?kind=bogus&member_id={m.id}", headers=h
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/v1/system/storage/file?kind=photo&member_id={uuid_mod.uuid4()}", headers=h
+        ).status_code
+        == 404
+    )

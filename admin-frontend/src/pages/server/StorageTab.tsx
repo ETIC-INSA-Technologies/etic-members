@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useStorage } from "../../hooks/useSystem";
 import { api } from "../../api/client";
+import { systemApi } from "../../api/system";
+import { useAuth } from "../../auth/AuthContext";
 import { Badge } from "../../components/Badge";
+import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Modal } from "../../components/Modal";
@@ -82,6 +87,12 @@ function isPreviewable(f: StoredFile): boolean {
   return ct.startsWith("image/") || ct === "application/pdf";
 }
 
+/** Deletable via the storage endpoint (keyed by member id). Temp files have no stable
+ * id and are cleaned automatically, so they get no delete button. */
+function isDeletable(f: StoredFile): boolean {
+  return !!f.member_id && f.status !== "temp";
+}
+
 function StoragePreviewModal({ file, onClose }: { file: StoredFile; onClose: () => void }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -144,6 +155,25 @@ export function StorageTab() {
   });
   const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
   const [preview, setPreview] = useState<StoredFile | null>(null);
+  const [toDelete, setToDelete] = useState<StoredFile | null>(null);
+
+  const { hasPermission } = useAuth();
+  const queryClient = useQueryClient();
+  const deleteMutation = useMutation({
+    mutationFn: (f: StoredFile) => systemApi.deleteStorageFile(f.kind, f.member_id as string),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["system-storage"] });
+      setToDelete(null);
+    },
+  });
+
+  // Deleting a file a member still references also edits that member, so it needs the
+  // stronger members.update right (the server enforces this too). Orphans only need the
+  // page's own access. Mirrors the backend rule so we don't show a button that would 403.
+  function canDelete(f: StoredFile): boolean {
+    if (!isDeletable(f)) return false;
+    return f.status === "referenced" ? hasPermission("eticmembers.members.update") : true;
+  }
 
   function openPreview(file: StoredFile, target: EventTarget) {
     // Preserve copy/paste: if the user just selected text in the row, a click that
@@ -281,6 +311,7 @@ export function StorageTab() {
                     onSort={sortBy}
                   />
                   <th>Statut</th>
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -326,6 +357,20 @@ export function StorageTab() {
                     <td>
                       <StatusBadge status={f.status} />
                     </td>
+                    <td className="row-actions">
+                      {canDelete(f) ? (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setToDelete(f);
+                          }}
+                        >
+                          Supprimer
+                        </Button>
+                      ) : null}
+                    </td>
                   </tr>
                   );
                 })}
@@ -344,6 +389,30 @@ export function StorageTab() {
 
       {preview ? (
         <StoragePreviewModal file={preview} onClose={() => setPreview(null)} />
+      ) : null}
+
+      {toDelete ? (
+        <ConfirmDialog
+          title="Supprimer le fichier"
+          message={
+            toDelete.status === "referenced"
+              ? `Supprimer définitivement ${KIND_LABELS[toDelete.kind].toLowerCase()} de ${
+                  toDelete.member_label ?? "ce membre"
+                } ? La référence du membre sera également retirée. Cette action est irréversible.`
+              : `Supprimer définitivement ce fichier (${toDelete.filename}) ? Cette action est irréversible.`
+          }
+          confirmLabel="Supprimer"
+          busy={deleteMutation.isPending}
+          onConfirm={() => deleteMutation.mutate(toDelete)}
+          onCancel={() => {
+            deleteMutation.reset();
+            setToDelete(null);
+          }}
+        />
+      ) : null}
+
+      {deleteMutation.isError ? (
+        <ErrorBanner error={deleteMutation.error} />
       ) : null}
     </div>
   );

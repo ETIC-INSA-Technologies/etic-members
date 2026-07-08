@@ -6,19 +6,42 @@ import { systemApi } from "../../api/system";
 import { Badge } from "../../components/Badge";
 import type { BadgeVariant } from "../../components/Badge";
 import { Button } from "../../components/Button";
+import { CopyButton } from "../../components/CopyButton";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
 import { ListControls } from "../../components/ListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { isRowActivation } from "../../utils/rowActivation";
-import type { ServerEventLevel } from "../../types/api";
+import type { ServerEvent, ServerEventLevel } from "../../types/api";
 
 const LEVEL_LABELS: Record<ServerEventLevel, string> = {
   warning: "Avertissement",
   error: "Erreur",
   critical: "Critique",
 };
+
+/** Flatten a server event into a plain-text block suitable for pasting into a
+ * ticket or a message. Omits fields that are empty. */
+function formatEventForCopy(evt: ServerEvent): string {
+  const lines = [
+    `Date : ${new Date(evt.created_at).toLocaleString("fr-FR")}`,
+    `Niveau : ${LEVEL_LABELS[evt.level] ?? evt.level}`,
+    `Source : ${evt.source}`,
+    `Message : ${evt.message}`,
+  ];
+  if (evt.path) {
+    lines.push(
+      `Requête : ${evt.http_method ?? ""} ${evt.path}${
+        evt.status_code ? ` → ${evt.status_code}` : ""
+      }`.trim(),
+    );
+  }
+  if (evt.detail) lines.push("", "Détail :", evt.detail);
+  if (evt.context) lines.push("", "Contexte :", JSON.stringify(evt.context, null, 2));
+  lines.push("", `Identifiant : ${evt.id}`);
+  return lines.join("\n");
+}
 
 const LEVEL_VARIANT: Record<ServerEventLevel, BadgeVariant> = {
   warning: "warning",
@@ -167,6 +190,9 @@ export function ErrorsTab() {
                     {expanded === evt.id ? (
                       <tr>
                         <td colSpan={6}>
+                          <div className="row-actions" style={{ marginBottom: 8 }}>
+                            <CopyButton value={formatEventForCopy(evt)} label="Copier l'erreur" />
+                          </div>
                           {evt.path ? (
                             <p className="help-text">
                               Requête :{" "}
