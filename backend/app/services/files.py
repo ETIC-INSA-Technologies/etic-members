@@ -270,6 +270,31 @@ def validate_and_store_membership_form(
     return new_url
 
 
+def delete_photo(
+    db: Session, *, member: Member, actor: Member, request: Request | None = None
+) -> None:
+    """Remove a member's profile photo: on-disk file + ``profile_picture_url``."""
+    path = _media_root() / _PHOTO_SUBDIR / f"{member.id}.bin"
+    if member.profile_picture_url is None and not path.exists():
+        raise AppError("not_found", "Aucune photo pour ce membre.", 404)
+    path.unlink(missing_ok=True)
+
+    old_url = member.profile_picture_url
+    member.profile_picture_url = None
+    db.flush()
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member.photo.deleted",
+        resource_type="member",
+        resource_id=member.id,
+        old_value={"profile_picture_url": old_url},
+        new_value={"profile_picture_url": None},
+        request=request,
+    )
+
+
 def get_photo_file(
     db: Session, *, member: Member, actor: Member, request: Request | None = None
 ) -> tuple[Path, str, str]:

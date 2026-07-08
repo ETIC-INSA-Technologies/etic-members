@@ -11,6 +11,7 @@ import { api } from "./client";
  *
  *   POST   /members/{id}/photo             multipart "file" -> { profile_picture_url }
  *   GET    /members/{id}/photo              (served/redirected binary)
+ *   DELETE /members/{id}/photo              -> { ok }
  *   POST   /members/{id}/membership-form    multipart "file" -> { membership_form_url }
  *   GET    /members/{id}/membership-form    (served/redirected binary)
  *
@@ -31,6 +32,7 @@ export const filesApi = {
       form,
     );
   },
+  deletePhoto: (memberId: string) => api.delete<{ ok: boolean }>(`/members/${memberId}/photo`),
   // GET endpoints require the Bearer header, so a plain <a href>/<img src> can't reach
   // them — fetch the bytes here and let the caller display them via an object URL.
   fetchPhoto: (memberId: string) => api.getBlob(`/members/${memberId}/photo`),

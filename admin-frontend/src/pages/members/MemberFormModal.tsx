@@ -128,10 +128,9 @@ export function MemberFormModal({
       onClose={onClose}
     >
       {mode === "create" ? (
-        <p className="help-text">
+        <p className="help-text" style={{ marginBottom: 16 }}>
           La personne est ajoutée par son adresse e-mail. Son compte Google est lié
-          automatiquement à sa première connexion. Pensez à lui attribuer ses groupes
-          (ses droits) après création.
+          automatiquement à sa première connexion.
         </p>
       ) : null}
       <FormSection title="Identité">
@@ -193,21 +192,31 @@ export function MemberFormModal({
             <Field label="Prénom" htmlFor="first_name">
               <input
                 id="first_name"
+                type="search"
                 value={firstName}
                 onChange={(e) => {
                   setFirstNameTouched(true);
                   setFirstName(e.target.value);
                 }}
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore
               />
             </Field>
             <Field label="Nom" htmlFor="last_name">
               <input
                 id="last_name"
+                type="search"
                 value={lastName}
                 onChange={(e) => {
                   setLastNameTouched(true);
                   setLastName(e.target.value);
                 }}
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
+                data-bwignore
               />
             </Field>
           </div>

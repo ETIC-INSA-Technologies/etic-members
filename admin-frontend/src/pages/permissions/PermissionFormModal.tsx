@@ -49,7 +49,7 @@ export function PermissionFormModal({
         label="Code"
         htmlFor="code"
         required
-        help="Convention : app.ressource.action — le préfixe est le nom de code de l'application (ex. eticmembers.members.read)."
+        help="Convention : app.ressource.action"
       >
         <input
           id="code"

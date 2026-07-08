@@ -14,6 +14,7 @@ import { PermissionGroups } from "../../components/PermissionGroups";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
+import { FileUploadButton } from "../../components/FileUploadButton";
 import { BackButton } from "../../components/BackButton";
 import { AuthImage } from "../../components/AuthImage";
 import { SectionCard } from "../../components/SectionCard";
@@ -59,10 +60,9 @@ function MemberDetailPageContent() {
   const { hasPermission } = useAuth();
 
   const [showEdit, setShowEdit] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | "deletePhoto" | null>(null);
   const [groupToAdd, setGroupToAdd] = useState("");
   const photoInputRef = useRef<HTMLInputElement>(null);
-  const formInputRef = useRef<HTMLInputElement>(null);
   // Bumped after each photo upload to force AuthImage to re-fetch (the URL is stable).
   const [photoVersion, setPhotoVersion] = useState(0);
 
@@ -113,6 +113,14 @@ function MemberDetailPageContent() {
     mutationFn: (file: File) => filesApi.uploadPhoto(id as string, file),
     onSuccess: () => {
       setPhotoVersion((v) => v + 1);
+      invalidate();
+    },
+  });
+
+  const deletePhotoMutation = useMutation({
+    mutationFn: () => filesApi.deletePhoto(id as string),
+    onSuccess: () => {
+      setConfirmAction(null);
       invalidate();
     },
   });
@@ -201,41 +209,61 @@ function MemberDetailPageContent() {
         <div className="card-body">
           <div className="profile-header">
             {hasPermission("eticmembers.members.update") ? (
-              <button
-                type="button"
-                className="avatar-edit"
-                onClick={() => photoInputRef.current?.click()}
-                disabled={uploadPhotoMutation.isPending}
-                title="Modifier la photo de profil"
-                aria-label="Modifier la photo de profil"
-              >
-                {member.profile_picture_url ? (
-                  <AuthImage
-                    className="avatar"
-                    src={`/members/${member.id}/photo`}
-                    refreshKey={photoVersion}
+              <div className="avatar-wrap">
+                <button
+                  type="button"
+                  className="avatar-edit"
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={uploadPhotoMutation.isPending}
+                  title="Modifier la photo de profil"
+                  aria-label="Modifier la photo de profil"
+                >
+                  {member.profile_picture_url ? (
+                    <AuthImage
+                      className="avatar"
+                      src={`/members/${member.id}/photo`}
+                      refreshKey={photoVersion}
+                    />
+                  ) : (
+                    <div className="avatar" />
+                  )}
+                  <span className="avatar-edit-overlay" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 20h9" />
+                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                    </svg>
+                  </span>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) uploadPhotoMutation.mutate(file);
+                      e.target.value = "";
+                    }}
                   />
-                ) : (
-                  <div className="avatar" />
-                )}
-                <span className="avatar-edit-overlay" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 20h9" />
-                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                  </svg>
-                </span>
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) uploadPhotoMutation.mutate(file);
-                    e.target.value = "";
-                  }}
-                />
-              </button>
+                </button>
+                {member.profile_picture_url ? (
+                  <button
+                    type="button"
+                    className="avatar-delete"
+                    onClick={() => setConfirmAction("deletePhoto")}
+                    disabled={deletePhotoMutation.isPending}
+                    title="Supprimer la photo de profil"
+                    aria-label="Supprimer la photo de profil"
+                  >
+                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 6h18" />
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                      <path d="M10 11v6" />
+                      <path d="M14 11v6" />
+                    </svg>
+                  </button>
+                ) : null}
+              </div>
             ) : member.profile_picture_url ? (
               <AuthImage
                 className="avatar"
@@ -261,6 +289,12 @@ function MemberDetailPageContent() {
           {uploadPhotoMutation.isError ? (
             <div style={{ marginTop: 12 }}>
               <ErrorBanner error={uploadPhotoMutation.error} />
+            </div>
+          ) : null}
+
+          {deletePhotoMutation.isError ? (
+            <div style={{ marginTop: 12 }}>
+              <ErrorBanner error={deletePhotoMutation.error} />
             </div>
           ) : null}
 
@@ -299,29 +333,25 @@ function MemberDetailPageContent() {
             </DetailItem>
           </div>
           <PermissionGate permission="eticmembers.members.update">
-            <div className="field-row" style={{ marginTop: 20 }}>
-              <div className="field">
-                <label>Bulletin d'adhésion (PDF)</label>
-                <input
-                  ref={formInputRef}
-                  type="file"
+            <div className="field" style={{ marginTop: 20 }}>
+              <label>Bulletin d'adhésion (PDF)</label>
+              <div className="file-upload-row">
+                <FileUploadButton
                   accept="application/pdf"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) uploadFormMutation.mutate(file);
-                  }}
-                />
+                  busy={uploadFormMutation.isPending}
+                  onSelect={(file) => uploadFormMutation.mutate(file)}
+                >
+                  {member.membership_form_url ? "Remplacer le document" : "Transmettre un document"}
+                </FileUploadButton>
                 {member.membership_form_url ? (
-                  <p className="help-text">
-                    <button type="button" className="link-button" onClick={openMembershipForm}>
-                      Voir le document actuel
-                    </button>
-                  </p>
+                  <button type="button" className="link-button" onClick={openMembershipForm}>
+                    Voir le document actuel
+                  </button>
                 ) : (
-                  <p className="help-text">Aucun bulletin transmis.</p>
+                  <span className="text-muted">Aucun bulletin transmis.</span>
                 )}
-                {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
               </div>
+              {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
             </div>
           </PermissionGate>
         </SectionCard>
@@ -424,6 +454,17 @@ function MemberDetailPageContent() {
               slack_id: values.slack_id,
             })
           }
+        />
+      ) : null}
+
+      {confirmAction === "deletePhoto" ? (
+        <ConfirmDialog
+          title="Supprimer la photo de profil"
+          message={`Supprimer la photo de profil de ${memberDisplayName(member)} ?`}
+          confirmLabel="Supprimer"
+          busy={deletePhotoMutation.isPending}
+          onConfirm={() => deletePhotoMutation.mutate()}
+          onCancel={() => setConfirmAction(null)}
         />
       ) : null}
 

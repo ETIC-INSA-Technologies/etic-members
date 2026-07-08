@@ -43,7 +43,7 @@ export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }
           label="Code"
           htmlFor="code"
           required
-          help="snake_case, stable, non modifiable après création."
+          help="Snake case, non modifiable après création."
         >
           <input
             id="code"

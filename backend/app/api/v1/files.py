@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.auth.deps import get_current_member
 from app.core.db import get_db
 from app.models import Member
+from app.schemas.common import OkResponse
 from app.services import files as files_service
 from app.services.members import get_member_or_404
 
@@ -58,6 +59,19 @@ def download_photo(
         db, member=member, actor=current, request=request
     )
     return FileResponse(path, media_type=content_type, filename=filename)
+
+
+@router.delete("/{member_id}/photo", response_model=OkResponse)
+def delete_photo(
+    member_id: uuid.UUID,
+    request: Request,
+    current: Member = Depends(get_current_member),
+    db: Session = Depends(get_db),
+) -> OkResponse:
+    member = get_member_or_404(db, member_id)
+    files_service.assert_write_access(db, current, member)
+    files_service.delete_photo(db, member=member, actor=current, request=request)
+    return OkResponse()
 
 
 @router.post("/{member_id}/membership-form", response_model=FileUploadResponse)

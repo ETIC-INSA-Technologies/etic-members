@@ -119,7 +119,12 @@ export function PositionFormModal({
               />
               <span>
                 {g.name}
-                {g.is_system ? <span className="text-muted"> (critique)</span> : null}
+                {g.is_system ? (
+                  <span className="critique-star" aria-label="critique" title="Groupe critique">
+                    {" "}
+                    *
+                  </span>
+                ) : null}
               </span>
             </label>
           ))}
@@ -127,6 +132,11 @@ export function PositionFormModal({
             <span className="text-muted">Aucun groupe disponible.</span>
           ) : null}
         </div>
+        {(groupsQuery.data?.items ?? []).some((g) => g.is_system) ? (
+          <p className="help-text">
+            <span className="critique-star">*</span> groupe critique
+          </p>
+        ) : null}
       </Field>
     </FormModal>
   );

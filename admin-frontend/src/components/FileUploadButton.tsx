@@ -1,0 +1,50 @@
+import { useRef } from "react";
+import type { ReactNode } from "react";
+import { Button } from "./Button";
+import type { ButtonVariant } from "./Button";
+
+interface FileUploadButtonProps {
+  /** MIME filter passed to the hidden input (e.g. "application/pdf"). */
+  accept: string;
+  onSelect: (file: File) => void;
+  /** Disables the button and shows `busyLabel` while an upload is in flight. */
+  busy?: boolean;
+  busyLabel?: string;
+  variant?: ButtonVariant;
+  children: ReactNode;
+}
+
+/**
+ * A file picker that looks like a regular app button instead of the native
+ * "Choisir un fichier" control. The `<input type="file">` stays hidden; its value
+ * is reset after each pick so selecting the same file twice re-triggers `onSelect`.
+ */
+export function FileUploadButton({
+  accept,
+  onSelect,
+  busy = false,
+  busyLabel = "Envoi en cours…",
+  variant = "default",
+  children,
+}: FileUploadButtonProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  return (
+    <>
+      <Button variant={variant} disabled={busy} onClick={() => inputRef.current?.click()}>
+        {busy ? busyLabel : children}
+      </Button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onSelect(file);
+          e.target.value = "";
+        }}
+      />
+    </>
+  );
+}

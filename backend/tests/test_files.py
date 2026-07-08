@@ -116,6 +116,81 @@ def test_upload_own_photo_allowed_without_permission(client, make_member):
     assert resp.status_code == 200
 
 
+# --- photo delete ----------------------------------------------------------------
+
+
+def test_delete_photo_success(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.delete(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+
+    # The photo is gone and the member's profile_picture_url is cleared.
+    resp = client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 404
+    resp = client.get(
+        f"/api/v1/members/{target.id}",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.json()["profile_picture_url"] is None
+
+
+def test_delete_photo_requires_write_access(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    stranger = make_member()
+    resp = client.delete(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(stranger.google_sub, stranger.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_delete_own_photo_allowed_without_permission(client, make_member):
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(target.google_sub, target.email),
+    )
+
+    resp = client.delete(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(target.google_sub, target.email),
+    )
+    assert resp.status_code == 200
+
+
+def test_delete_missing_photo_404(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.delete(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 404
+
+
 # --- membership form upload -----------------------------------------------------
 
 
