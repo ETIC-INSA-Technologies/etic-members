@@ -8,7 +8,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { MandateFormModal } from "../mandate/MandateFormModal";
 import type { MandateFormValues } from "../mandate/MandateFormModal";
-import { compareSchoolYearsDesc, getCurrentSchoolYear } from "../../utils/schoolYear";
+import { useSchoolYears } from "../../hooks/useMandate";
+import { compareSchoolYearsDesc, getCurrentMandateYear } from "../../utils/schoolYear";
 import { mandateTypeLabel } from "../../types/api";
 import type { Mandate } from "../../types/api";
 
@@ -73,7 +74,9 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     },
   });
 
-  const currentYear = getCurrentSchoolYear();
+  // "Current" badge follows the server-computed mandate year (changeover-based);
+  // falls back to the local default if the caller lacks board.read.
+  const currentYear = useSchoolYears().data?.current ?? getCurrentMandateYear();
   const bySchoolYear = new Map<string, Mandate[]>();
   for (const mandate of mandates) {
     const list = bySchoolYear.get(mandate.school_year) ?? [];

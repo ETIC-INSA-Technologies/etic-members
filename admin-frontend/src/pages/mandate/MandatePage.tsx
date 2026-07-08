@@ -14,7 +14,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MandateFormModal } from "./MandateFormModal";
 import type { MandateFormValues } from "./MandateFormModal";
-import { getCurrentSchoolYear } from "../../utils/schoolYear";
+import { getCurrentMandateYear } from "../../utils/schoolYear";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
 import { mandateTypeLabel } from "../../types/api";
@@ -59,12 +59,13 @@ function MandatePageContent() {
   const [editing, setEditing] = useState<MandateListItem | null>(null);
   const [deleting, setDeleting] = useState<MandateListItem | null>(null);
 
-  // Default the selector to the most recent year (or the current school year) once loaded.
+  // Default the selector to the most recent year with data, else the current mandate
+  // year (computed server-side from the mandate changeover date).
   useEffect(() => {
     if (selectedYear !== null) return;
-    const years = schoolYearsQuery.data?.items;
-    if (!years) return;
-    setSelectedYear(years[0] ?? getCurrentSchoolYear());
+    const data = schoolYearsQuery.data;
+    if (!data) return;
+    setSelectedYear(data.items[0] ?? data.current ?? getCurrentMandateYear());
   }, [schoolYearsQuery.data, selectedYear]);
 
   const mandatesQuery = useMandatesByYear(selectedYear);

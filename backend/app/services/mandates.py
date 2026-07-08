@@ -7,15 +7,17 @@ Key design notes (see ARCHITECTURE.md contract deviations for Agent D):
   treasurer and secretary general are identified purely from ``type`` — no text matching.
 * At most one holder per school year is allowed for each *officer* type (president, treasurer,
   secretary general — ``MANDATE_OFFICER_TYPES``).
-* The "current" school year is the most recent ``school_year`` present in the ``mandates``
-  table (string comparison works because the format is always ``YYYY-YYYY``). If no mandate
-  exists at all, there is no current school year.
+* The "current" mandate year is computed from today's date and the **mandate changeover
+  date** (``mandate_changeover`` application setting, MM-DD, default 1st April): the mandate
+  year ``YYYY-(YYYY+1)`` starts on the changeover day of year ``YYYY``. Example with the
+  default: mandate 2026-2027 starts on 2026-04-01, preceded by mandate 2025-2026.
 """
 
 from __future__ import annotations
 
 import re
 import uuid
+from datetime import date
 from typing import Any
 
 from fastapi import Request
@@ -26,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.core.constants import MANDATE_OFFICER_TYPES, MANDATE_TYPE_LABELS
 from app.core.errors import AppError
 from app.models import Mandate, Member, Pole
-from app.services import audit
+from app.services import app_settings, audit
 
 _SCHOOL_YEAR_RE = re.compile(r"^(\d{4})-(\d{4})$")
 
@@ -82,9 +84,19 @@ def _resolve_pole(db: Session, pole_code: str) -> Pole:
     return pole
 
 
-def _current_school_year(db: Session) -> str | None:
-    stmt = select(Mandate.school_year).order_by(Mandate.school_year.desc()).limit(1)
-    return db.execute(stmt).scalars().first()
+def current_school_year(db: Session, today: date | None = None) -> str:
+    """The mandate year we are currently in, delimited by the changeover date.
+
+    The ``mandate_changeover`` setting (MM-DD) is the day a NEW mandate year starts:
+    mandate ``YYYY-(YYYY+1)`` runs from the changeover day of year ``YYYY`` to the eve
+    of the changeover day of year ``YYYY+1``. With the default 1st April, mandate
+    2026-2027 starts on 2026-04-01 (preceded by mandate 2025-2026).
+    """
+    changeover = app_settings.get_value(db, "mandate_changeover")  # validated "MM-DD"
+    month, day = (int(part) for part in changeover.split("-"))
+    today = today or date.today()
+    start_year = today.year if (today.month, today.day) >= (month, day) else today.year - 1
+    return f"{start_year}-{start_year + 1}"
 
 
 def list_school_years(db: Session) -> list[str]:
@@ -98,9 +110,7 @@ def list_mandates(db: Session, school_year: str | None = None) -> list[tuple[Mem
 
     Returns an empty list when there is no mandate for the resolved school year.
     """
-    year = school_year or _current_school_year(db)
-    if year is None:
-        return []
+    year = school_year or current_school_year(db)
     mandates = (
         db.execute(
             select(Mandate).where(Mandate.school_year == year).order_by(Mandate.type, Mandate.role)
@@ -116,15 +126,14 @@ def list_mandates(db: Session, school_year: str | None = None) -> list[tuple[Mem
     return result
 
 
-def get_current_officers(db: Session) -> tuple[str | None, dict[str, tuple[Member, Mandate]]]:
+def get_current_officers(db: Session) -> tuple[str, dict[str, tuple[Member, Mandate]]]:
     """Return ``(school_year, {type: (member, mandate)})`` for the current officers.
 
-    ``type`` is one of the ``MANDATE_OFFICER_TYPES``; only present keys are returned.
+    ``school_year`` is the current mandate year (changeover-based); ``type`` is one of
+    the ``MANDATE_OFFICER_TYPES`` — only present keys are returned.
     """
-    year = _current_school_year(db)
+    year = current_school_year(db)
     officers: dict[str, tuple[Member, Mandate]] = {}
-    if year is None:
-        return None, officers
     mandates = (
         db.execute(
             select(Mandate).where(
@@ -144,12 +153,10 @@ def get_current_officers(db: Session) -> tuple[str | None, dict[str, tuple[Membe
 def get_current_president(db: Session) -> tuple[Member, Mandate]:
     """Return ``(member, mandate)`` for the current president.
 
-    Raises ``not_found`` if no mandate exists at all, or if the current school year has no
+    Raises ``not_found`` if the current mandate year (changeover-based) has no
     president (cahier §15.1).
     """
     year, officers = get_current_officers(db)
-    if year is None:
-        raise AppError("not_found", "Aucun mandat enregistré.", 404)
     if "president" not in officers:
         raise AppError(
             "not_found",

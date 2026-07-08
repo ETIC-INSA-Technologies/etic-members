@@ -62,6 +62,9 @@ class MandateListResponse(BaseModel):
 
 class SchoolYearsResponse(BaseModel):
     items: list[str]
+    # The current mandate year, computed from the changeover date (mandate_changeover
+    # setting) — not necessarily present in ``items`` if it has no mandate yet.
+    current: str
 
 
 class OfficerItem(BaseModel):

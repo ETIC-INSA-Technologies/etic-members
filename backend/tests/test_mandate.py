@@ -450,3 +450,78 @@ def test_current_officers(client, make_member, grant_permission):
     assert body["president"]["id"] == str(pres.id)
     assert body["treasurer"]["id"] == str(treas.id)
     assert body["secretary_general"] is None
+
+
+# --------------------------------------------------------------------------- #
+# Mandate changeover date (current mandate year computation)                   #
+# --------------------------------------------------------------------------- #
+
+
+def test_current_school_year_changeover_boundaries():
+    """User-facing rule: with the default 1st April, mandate 2026-2027 starts on
+    2026-04-01 and is preceded by mandate 2025-2026."""
+    from datetime import date
+
+    from app.services.mandates import current_school_year
+
+    session = SessionLocal()
+    try:
+        # Default changeover (04-01, from the .env default).
+        assert current_school_year(session, today=date(2026, 3, 31)) == "2025-2026"
+        assert current_school_year(session, today=date(2026, 4, 1)) == "2026-2027"
+        assert current_school_year(session, today=date(2026, 12, 15)) == "2026-2027"
+        assert current_school_year(session, today=date(2027, 3, 31)) == "2026-2027"
+    finally:
+        session.close()
+
+
+def test_changeover_setting_drives_current_board(client, make_member, grant_permission):
+    """Changing the mandate_changeover setting flips which year is 'current'."""
+    from datetime import date, timedelta
+
+    _ensure_pole("si")
+    grant_permission("membre", "eticmembers.board.read")
+    grant_permission("membre", "eticmembers.settings.manage")
+    caller = make_member(groups=["membre"])
+    h = auth_headers(caller.google_sub, caller.email)
+    holder = make_member(email="holder@etic-insa.com")
+
+    today = date.today()
+    # A changeover already passed this year vs. one still ahead (skewed by ±1 day;
+    # both stay within the same calendar year thanks to the mid-year test dates used
+    # in CI... but compute defensively from today either way).
+    passed = today - timedelta(days=1)
+    ahead = today + timedelta(days=1)
+
+    year_if_passed = f"{today.year}-{today.year + 1}"
+    year_if_ahead = f"{today.year - 1}-{today.year}"
+
+    _create_mandate_row(holder.id, "Membre CA", "si", year_if_passed, type_="board")
+    _create_mandate_row(holder.id, "Membre CA", "si", year_if_ahead, type_="board")
+
+    def set_changeover(d: date) -> None:
+        resp = client.patch(
+            "/api/v1/settings",
+            json={"mandate_changeover": f"{d.month:02d}-{d.day:02d}"},
+            headers=h,
+        )
+        assert resp.status_code == 200
+
+    def current_years() -> set[str]:
+        body = client.get("/api/v1/mandate/current-board", headers=h).json()
+        return {item["school_year"] for item in body["items"]}
+
+    # Changeover yesterday => the new mandate year has started.
+    if (passed.month, passed.day) <= (today.month, today.day):
+        set_changeover(passed)
+        assert current_years() == {year_if_passed}
+
+    # Changeover tomorrow => still in the previous mandate year.
+    if (ahead.month, ahead.day) >= (today.month, today.day):
+        set_changeover(ahead)
+        assert current_years() == {year_if_ahead}
+
+    # /school-years exposes the computed current year.
+    set_changeover(passed if (passed.month, passed.day) <= (today.month, today.day) else ahead)
+    years_body = client.get("/api/v1/mandate/school-years", headers=h).json()
+    assert "current" in years_body

@@ -70,8 +70,10 @@ class Settings(BaseSettings):
     # once they read the effective value from app_settings.
     BACKUP_DB_CRON: str = "0 3 * * 0"
     BACKUP_MEDIA_CRON: str = "0 3 * * *"
-    # Day (MM-DD) delimiting two mandate ("school") years. Default: 1st April.
-    MANDATE_YEAR_BOUNDARY: str = "04-01"
+    # Mandate changeover day (MM-DD): the date a new mandate year STARTS. With the
+    # default 1st April, mandate 2026-2027 starts on 2026-04-01 (preceded by mandate
+    # 2025-2026). Drives the computation of the current mandate year (services/mandates).
+    MANDATE_CHANGEOVER: str = "04-01"
 
     # --- Server management page (backups visibility) ---------------------------
     # Where the backup volumes are mounted (read-only) inside the api container so

@@ -109,7 +109,7 @@ REGISTRY: tuple[_Setting, ...] = (
     _Setting("media_backup_max_count", "MEDIA_BACKUP_SNAPSHOTS", _coerce_positive_int),
     _Setting("db_backup_cron", "BACKUP_DB_CRON", _coerce_cron),
     _Setting("media_backup_cron", "BACKUP_MEDIA_CRON", _coerce_cron),
-    _Setting("mandate_year_boundary", "MANDATE_YEAR_BOUNDARY", _coerce_mmdd),
+    _Setting("mandate_changeover", "MANDATE_CHANGEOVER", _coerce_mmdd),
 )
 
 _BY_KEY: dict[str, _Setting] = {s.key: s for s in REGISTRY}

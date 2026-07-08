@@ -66,7 +66,10 @@ def list_school_years(
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.board.read")),
 ) -> SchoolYearsResponse:
-    return SchoolYearsResponse(items=mandates_service.list_school_years(db))
+    return SchoolYearsResponse(
+        items=mandates_service.list_school_years(db),
+        current=mandates_service.current_school_year(db),
+    )
 
 
 @router.get("/mandates", response_model=MandateListResponse)

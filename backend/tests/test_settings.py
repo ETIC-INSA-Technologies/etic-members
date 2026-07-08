@@ -16,7 +16,7 @@ def test_get_settings_returns_defaults(client, make_member, grant_permission):
     body = resp.json()
     # Effective values equal the .env defaults when nothing is stored yet.
     assert body["db_backup_max_count"] == body["defaults"]["db_backup_max_count"]
-    assert body["mandate_year_boundary"] == body["defaults"]["mandate_year_boundary"]
+    assert body["mandate_changeover"] == body["defaults"]["mandate_changeover"]
     assert body["db_backup_cron"] == body["defaults"]["db_backup_cron"]
 
 
@@ -45,13 +45,13 @@ def test_update_persists_and_audits(client, make_member, grant_permission):
 
     resp = client.patch(
         "/api/v1/settings",
-        json={"db_backup_max_count": 3, "mandate_year_boundary": "09-01"},
+        json={"db_backup_max_count": 3, "mandate_changeover": "09-01"},
         headers=h,
     )
     assert resp.status_code == 200
     body = resp.json()
     assert body["db_backup_max_count"] == 3
-    assert body["mandate_year_boundary"] == "09-01"
+    assert body["mandate_changeover"] == "09-01"
     # Defaults are unchanged (still reflect the .env).
     assert body["defaults"]["db_backup_max_count"] != 3
 
@@ -85,7 +85,7 @@ def test_update_rejects_invalid_boundary_and_count(client, make_member, grant_pe
     h = auth_headers(m.google_sub, m.email)
 
     bad_boundary = client.patch(
-        "/api/v1/settings", json={"mandate_year_boundary": "13-40"}, headers=h
+        "/api/v1/settings", json={"mandate_changeover": "13-40"}, headers=h
     )
     assert bad_boundary.status_code == 422
     bad_count = client.patch(

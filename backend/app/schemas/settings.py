@@ -15,7 +15,8 @@ class SettingsValues(BaseModel):
     media_backup_max_count: int = Field(..., ge=1)
     db_backup_cron: str
     media_backup_cron: str
-    mandate_year_boundary: str
+    # Mandate changeover day (MM-DD): the date a new mandate year starts.
+    mandate_changeover: str
 
 
 class SettingsOut(SettingsValues):
@@ -28,4 +29,4 @@ class SettingsUpdate(BaseModel):
     media_backup_max_count: int | None = Field(None, ge=1)
     db_backup_cron: str | None = None
     media_backup_cron: str | None = None
-    mandate_year_boundary: str | None = None
+    mandate_changeover: str | None = None

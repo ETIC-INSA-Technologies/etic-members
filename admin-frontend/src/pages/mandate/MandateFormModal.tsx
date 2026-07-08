@@ -4,7 +4,8 @@ import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
 import { useMembers } from "../../hooks/useMembers";
 import { usePoles } from "../../hooks/usePoles";
-import { getCurrentSchoolYear, isValidSchoolYear } from "../../utils/schoolYear";
+import { useSchoolYears } from "../../hooks/useMandate";
+import { getCurrentMandateYear, isValidSchoolYear } from "../../utils/schoolYear";
 import { MANDATE_TYPE_OPTIONS } from "../../types/api";
 import type { MandateType } from "../../types/api";
 
@@ -40,12 +41,17 @@ export function MandateFormModal({
 }: MandateFormModalProps) {
   const membersQuery = useMembers({ status: "active", limit: 200, offset: 0 });
   const polesQuery = usePoles();
+  // Current mandate year computed server-side from the mandate changeover date
+  // (usually already cached by the mandate page); local computation as fallback.
+  const schoolYearsQuery = useSchoolYears();
 
   const [memberId, setMemberId] = useState(lockedMemberId ?? initial?.member_id ?? "");
   const [type, setType] = useState<MandateType>(initial?.type ?? "member");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [pole, setPole] = useState(initial?.pole ?? "");
-  const [schoolYear, setSchoolYear] = useState(initial?.school_year ?? getCurrentSchoolYear());
+  const [schoolYear, setSchoolYear] = useState(
+    initial?.school_year ?? schoolYearsQuery.data?.current ?? getCurrentMandateYear(),
+  );
 
   const schoolYearValid = isValidSchoolYear(schoolYear);
   const memberFixed = !!lockedMemberId;

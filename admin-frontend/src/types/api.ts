@@ -412,6 +412,8 @@ export interface MandateListResponse {
 
 export interface SchoolYearsResponse {
   items: string[];
+  /** Current mandate year, computed server-side from the mandate changeover date. */
+  current: string;
 }
 
 export interface MandateCreateRequest {
@@ -667,8 +669,8 @@ export interface AppSettingsValues {
   media_backup_max_count: number;
   db_backup_cron: string;
   media_backup_cron: string;
-  /** Day (MM-DD) delimiting two mandate years, e.g. "04-01". */
-  mandate_year_boundary: string;
+  /** Mandate changeover day (MM-DD): the date the new mandate year starts, e.g. "04-01". */
+  mandate_changeover: string;
 }
 
 export interface AppSettings extends AppSettingsValues {

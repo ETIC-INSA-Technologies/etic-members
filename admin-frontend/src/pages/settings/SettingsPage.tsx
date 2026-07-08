@@ -86,7 +86,7 @@ function SettingsPageContent() {
     });
   }
 
-  const boundary = parseMmdd(form.mandate_year_boundary);
+  const changeover = parseMmdd(form.mandate_changeover);
 
   return (
     <form className="page" onSubmit={handleSubmit}>
@@ -147,8 +147,8 @@ function SettingsPageContent() {
 
       <SectionCard title="Mandat">
         <Field
-          label="Date de délimitation entre deux années de mandat"
-          help={`Jour qui sépare deux années de mandat. Défaut : ${formatMmddLabel(defaults.mandate_year_boundary)}.`}
+          label="Date de changement de mandat"
+          help={`Jour où le nouveau mandat commence. Ex. avec le 1er avril : le mandat 2026-2027 commence le 1er avril 2026, précédé par le mandat 2025-2026. Défaut : ${formatMmddLabel(defaults.mandate_changeover)}.`}
         >
           <div className="tag-select-row">
             <input
@@ -157,18 +157,18 @@ function SettingsPageContent() {
               max={31}
               aria-label="Jour"
               style={{ width: 90 }}
-              value={boundary.day}
+              value={changeover.day}
               onChange={(e) =>
                 set(
-                  "mandate_year_boundary",
-                  formatMmdd(boundary.month, Math.min(31, Math.max(1, Number(e.target.value) || 1))),
+                  "mandate_changeover",
+                  formatMmdd(changeover.month, Math.min(31, Math.max(1, Number(e.target.value) || 1))),
                 )
               }
             />
             <select
               aria-label="Mois"
-              value={boundary.month}
-              onChange={(e) => set("mandate_year_boundary", formatMmdd(Number(e.target.value), boundary.day))}
+              value={changeover.month}
+              onChange={(e) => set("mandate_changeover", formatMmdd(Number(e.target.value), changeover.day))}
             >
               {MONTHS.map((name, i) => (
                 <option key={name} value={i + 1}>
