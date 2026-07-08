@@ -21,8 +21,8 @@ from app.schemas.mandate import (
     MandateListResponse,
     MandateOut,
     MandateUpdate,
+    MandateYearsResponse,
     OfficerItem,
-    SchoolYearsResponse,
 )
 from app.services import mandates as mandates_service
 
@@ -41,7 +41,7 @@ def _officer_item(member: Member, mandate: Mandate) -> OfficerItem:
         category=mandate.position.category,
         is_board=mandate.position.is_board,
         pole=mandate.pole,
-        school_year=mandate.school_year,
+        mandate_year=mandate.mandate_year,
     )
 
 
@@ -52,7 +52,7 @@ def get_current_officers(
 ) -> CurrentOfficersResponse:
     year, officers = mandates_service.get_current_officers(db)
     return CurrentOfficersResponse(
-        school_year=year,
+        mandate_year=year,
         president=_officer_item(*officers["president"]) if "president" in officers else None,
         treasurer=_officer_item(*officers["treasurer"]) if "treasurer" in officers else None,
         secretary_general=(
@@ -63,24 +63,24 @@ def get_current_officers(
     )
 
 
-@router.get("/school-years", response_model=SchoolYearsResponse)
-def list_school_years(
+@router.get("/mandate-years", response_model=MandateYearsResponse)
+def list_mandate_years(
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.board.read")),
-) -> SchoolYearsResponse:
-    return SchoolYearsResponse(
-        items=mandates_service.list_school_years(db),
-        current=mandates_service.current_school_year(db),
+) -> MandateYearsResponse:
+    return MandateYearsResponse(
+        items=mandates_service.list_mandate_years(db),
+        current=mandates_service.current_mandate_year(db),
     )
 
 
 @router.get("/mandates", response_model=MandateListResponse)
 def list_mandates(
-    school_year: str | None = Query(None),
+    mandate_year: str | None = Query(None),
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.board.read")),
 ) -> MandateListResponse:
-    entries = mandates_service.list_mandates(db, school_year)
+    entries = mandates_service.list_mandates(db, mandate_year)
     return MandateListResponse(
         items=[
             MandateListItem(
@@ -94,7 +94,7 @@ def list_mandates(
                 category=mandate.position.category,
                 is_board=mandate.position.is_board,
                 pole=mandate.pole,
-                school_year=mandate.school_year,
+                mandate_year=mandate.mandate_year,
             )
             for member, mandate in entries
         ]
@@ -116,7 +116,7 @@ def get_current_president(
             position=mandate.position.name,
             category=mandate.position.category,
             pole=mandate.pole,
-            school_year=mandate.school_year,
+            mandate_year=mandate.mandate_year,
         ),
     )
 
@@ -139,7 +139,7 @@ def get_current_board(
                 category=mandate.position.category,
                 is_board=mandate.position.is_board,
                 pole=mandate.pole,
-                school_year=mandate.school_year,
+                mandate_year=mandate.mandate_year,
             )
             for member, mandate in entries
         ]
@@ -159,7 +159,7 @@ def create_mandate(
         member_id=payload.member_id,
         position_id=payload.position_id,
         pole_code=payload.pole,
-        school_year=payload.school_year,
+        mandate_year=payload.mandate_year,
         request=request,
     )
     return MandateOut.model_validate(mandate)
@@ -179,7 +179,7 @@ def update_mandate(
         mandate_id=mandate_id,
         position_id=payload.position_id,
         pole_code=payload.pole,
-        school_year=payload.school_year,
+        mandate_year=payload.mandate_year,
         request=request,
     )
     return MandateOut.model_validate(mandate)

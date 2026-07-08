@@ -18,7 +18,7 @@ class MandateCreate(BaseModel):
     member_id: uuid.UUID
     position_id: uuid.UUID
     pole: str = Field(..., min_length=1, max_length=100)
-    school_year: str = Field(..., min_length=9, max_length=9)
+    mandate_year: str = Field(..., min_length=9, max_length=9)
 
 
 class MandateUpdate(BaseModel):
@@ -26,7 +26,7 @@ class MandateUpdate(BaseModel):
 
     position_id: uuid.UUID
     pole: str = Field(..., min_length=1, max_length=100)
-    school_year: str = Field(..., min_length=9, max_length=9)
+    mandate_year: str = Field(..., min_length=9, max_length=9)
 
 
 class MandateOut(BaseModel):
@@ -34,7 +34,7 @@ class MandateOut(BaseModel):
     member_id: uuid.UUID
     position_id: uuid.UUID
     pole: str
-    school_year: str
+    mandate_year: str
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -52,14 +52,14 @@ class MandateListItem(BaseModel):
     category: str
     is_board: bool
     pole: str
-    school_year: str
+    mandate_year: str
 
 
 class MandateListResponse(BaseModel):
     items: list[MandateListItem]
 
 
-class SchoolYearsResponse(BaseModel):
+class MandateYearsResponse(BaseModel):
     items: list[str]
     # The current mandate year, computed from the changeover date (mandate_changeover
     # setting) — not necessarily present in ``items`` if it has no mandate yet.
@@ -77,13 +77,13 @@ class OfficerItem(BaseModel):
     category: str
     is_board: bool
     pole: str
-    school_year: str
+    mandate_year: str
 
 
 class CurrentOfficersResponse(BaseModel):
     """Current president, treasurer and secretary general (mandate page header)."""
 
-    school_year: str | None = None
+    mandate_year: str | None = None
     president: OfficerItem | None = None
     treasurer: OfficerItem | None = None
     secretary_general: OfficerItem | None = None
@@ -93,7 +93,7 @@ class CurrentPresidentMandate(BaseModel):
     position: str
     category: str
     pole: str
-    school_year: str
+    mandate_year: str
 
 
 class CurrentPresidentResponse(BaseModel):
@@ -114,7 +114,7 @@ class BoardMemberItem(BaseModel):
     category: str
     is_board: bool
     pole: str
-    school_year: str
+    mandate_year: str
 
 
 class CurrentBoardResponse(BaseModel):

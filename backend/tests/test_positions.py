@@ -116,7 +116,7 @@ def test_delete_position_in_use_refused(
         if session.query(Pole).filter_by(code="si").one_or_none() is None:
             session.add(Pole(code="si", name="SI", is_system=False))
         session.add(
-            Mandate(member_id=holder.id, position_id=pos.id, pole="si", school_year="2026-2027")
+            Mandate(member_id=holder.id, position_id=pos.id, pole="si", mandate_year="2026-2027")
         )
         session.commit()
     finally:
@@ -131,7 +131,7 @@ def test_delete_position_in_use_refused(
 # --------------------------------------------------------------------------- #
 
 
-def _add_mandate(member_id, position_id, school_year, pole="si"):
+def _add_mandate(member_id, position_id, mandate_year, pole="si"):
     session = SessionLocal()
     try:
         from app.models import Pole
@@ -143,7 +143,7 @@ def _add_mandate(member_id, position_id, school_year, pole="si"):
                 member_id=member_id,
                 position_id=position_id,
                 pole=pole,
-                school_year=school_year,
+                mandate_year=mandate_year,
             )
         )
         session.commit()
@@ -156,7 +156,7 @@ def test_current_mandate_grants_position_groups(
 ):
     """A member holding a position on the current mandate inherits its groups' permissions."""
     from app.services import rbac
-    from app.services.mandates import current_school_year
+    from app.services.mandates import current_mandate_year
 
     grant_permission("app_rights", "eticdocs.manage")
     pos = make_position(code="responsable_dsi", name="Responsable DSI", groups=["app_rights"])
@@ -164,7 +164,7 @@ def test_current_mandate_grants_position_groups(
 
     session = SessionLocal()
     try:
-        current = current_school_year(session)
+        current = current_mandate_year(session)
     finally:
         session.close()
 
@@ -210,11 +210,11 @@ def test_member_detail_lists_inherited_groups(
     pos = make_position(code="responsable_dsi", name="Responsable DSI", groups=["app_rights"])
     target = make_member(email="dsi.holder@etic-insa.com")
 
-    from app.services.mandates import current_school_year
+    from app.services.mandates import current_mandate_year
 
     session = SessionLocal()
     try:
-        current = current_school_year(session)
+        current = current_mandate_year(session)
     finally:
         session.close()
     _add_mandate(target.id, pos.id, current)

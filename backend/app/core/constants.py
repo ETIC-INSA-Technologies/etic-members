@@ -37,7 +37,7 @@ MANDATE_TYPE_LABELS: dict[str, str] = {
     "other": "Autre",
 }
 
-# Officer roles that may have at most one holder per school year.
+# Officer roles that may have at most one holder per mandate year.
 MANDATE_OFFICER_TYPES: frozenset[str] = frozenset(
     {"president", "secretary_general", "treasurer"}
 )

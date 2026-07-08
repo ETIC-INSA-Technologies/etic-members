@@ -20,14 +20,14 @@ export function useCurrentOfficers() {
   });
 }
 
-export function useSchoolYears() {
-  return useQuery({ queryKey: ["mandate-school-years"], queryFn: () => mandateApi.schoolYears() });
+export function useMandateYears() {
+  return useQuery({ queryKey: ["mandate-years"], queryFn: () => mandateApi.mandateYears() });
 }
 
-export function useMandatesByYear(schoolYear: string | null) {
+export function useMandatesByYear(mandateYear: string | null) {
   return useQuery({
-    queryKey: ["mandates", schoolYear],
-    queryFn: () => mandateApi.listMandates(schoolYear as string),
-    enabled: !!schoolYear,
+    queryKey: ["mandates", mandateYear],
+    queryFn: () => mandateApi.listMandates(mandateYear as string),
+    enabled: !!mandateYear,
   });
 }

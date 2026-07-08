@@ -81,7 +81,7 @@ class MandateBrief(BaseModel):
     category: str
     is_board: bool
     pole: str
-    school_year: str
+    mandate_year: str
 
 
 class InheritedGroupBrief(BaseModel):

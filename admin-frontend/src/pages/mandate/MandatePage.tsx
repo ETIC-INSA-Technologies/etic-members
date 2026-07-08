@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCurrentOfficers, useMandatesByYear, useSchoolYears } from "../../hooks/useMandate";
+import { useCurrentOfficers, useMandatesByYear, useMandateYears } from "../../hooks/useMandate";
 import { usePoles } from "../../hooks/usePoles";
 import { mandateApi } from "../../api/mandate";
 import { Button } from "../../components/Button";
@@ -14,7 +14,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MandateFormModal } from "./MandateFormModal";
 import type { MandateFormValues } from "./MandateFormModal";
-import { getCurrentMandateYear } from "../../utils/schoolYear";
+import { getCurrentMandateYear } from "../../utils/mandateYear";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { MandateListItem, Officer } from "../../types/api";
@@ -43,7 +43,7 @@ function OfficerCard({ title, officer }: { title: string; officer: Officer | nul
 
 function MandatePageContent() {
   const officersQuery = useCurrentOfficers();
-  const schoolYearsQuery = useSchoolYears();
+  const mandateYearsQuery = useMandateYears();
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
@@ -62,16 +62,16 @@ function MandatePageContent() {
   // year (computed server-side from the mandate changeover date).
   useEffect(() => {
     if (selectedYear !== null) return;
-    const data = schoolYearsQuery.data;
+    const data = mandateYearsQuery.data;
     if (!data) return;
     setSelectedYear(data.items[0] ?? data.current ?? getCurrentMandateYear());
-  }, [schoolYearsQuery.data, selectedYear]);
+  }, [mandateYearsQuery.data, selectedYear]);
 
   const mandatesQuery = useMandatesByYear(selectedYear);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["current-officers"] });
-    queryClient.invalidateQueries({ queryKey: ["mandate-school-years"] });
+    queryClient.invalidateQueries({ queryKey: ["mandate-years"] });
     queryClient.invalidateQueries({ queryKey: ["mandates"] });
     queryClient.invalidateQueries({ queryKey: ["members"] });
   };
@@ -82,11 +82,11 @@ function MandatePageContent() {
         member_id: values.member_id,
         position_id: values.position_id,
         pole: values.pole,
-        school_year: values.school_year,
+        mandate_year: values.mandate_year,
       }),
     onSuccess: (_data, values) => {
       setShowCreate(false);
-      setSelectedYear(values.school_year);
+      setSelectedYear(values.mandate_year);
       invalidate();
     },
   });
@@ -96,7 +96,7 @@ function MandatePageContent() {
       mandateApi.updateMandate(editing!.id, {
         position_id: values.position_id,
         pole: values.pole,
-        school_year: values.school_year,
+        mandate_year: values.mandate_year,
       }),
     onSuccess: () => {
       setEditing(null);
@@ -120,13 +120,13 @@ function MandatePageContent() {
   }
 
   const officers = officersQuery.data;
-  const years = schoolYearsQuery.data?.items ?? [];
+  const years = mandateYearsQuery.data?.items ?? [];
 
   return (
     <div className="page">
       <PageHeader
         title="Mandat"
-        subtitle="Bureau actuel et historique des mandats par année scolaire."
+        subtitle="Bureau actuel et historique des mandats par année de mandat."
         actions={
           <PermissionGate permission="eticmembers.board.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
@@ -138,7 +138,7 @@ function MandatePageContent() {
 
       <div className="card">
         <div className="card-header">
-          <h2>Bureau actuel{officers?.school_year ? ` — ${officers.school_year}` : ""}</h2>
+          <h2>Bureau actuel{officers?.mandate_year ? ` — ${officers.mandate_year}` : ""}</h2>
         </div>
         <QueryBoundary query={officersQuery}>
           {(data) => (
@@ -217,7 +217,7 @@ function MandatePageContent() {
                   {data.items.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="text-muted">
-                        Aucun mandat pour cette année scolaire.
+                        Aucun mandat pour cette année de mandat.
                       </td>
                     </tr>
                   ) : null}
@@ -233,7 +233,7 @@ function MandatePageContent() {
           mode="create"
           busy={createMutation.isPending}
           error={createMutation.error}
-          initial={selectedYear ? { school_year: selectedYear } : undefined}
+          initial={selectedYear ? { mandate_year: selectedYear } : undefined}
           onClose={() => {
             setShowCreate(false);
             createMutation.reset();
@@ -253,7 +253,7 @@ function MandatePageContent() {
             member_id: editing.member_id,
             position_id: editing.position_id,
             pole: editing.pole,
-            school_year: editing.school_year,
+            mandate_year: editing.mandate_year,
           }}
           onClose={() => {
             setEditing(null);
@@ -266,7 +266,7 @@ function MandatePageContent() {
       {deleting ? (
         <ConfirmDialog
           title="Supprimer le mandat"
-          message={`Supprimer le mandat « ${deleting.position} » de ${deleting.first_name} ${deleting.last_name} pour ${deleting.school_year} ?`}
+          message={`Supprimer le mandat « ${deleting.position} » de ${deleting.first_name} ${deleting.last_name} pour ${deleting.mandate_year} ?`}
           confirmLabel="Supprimer"
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate()}

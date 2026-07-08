@@ -23,7 +23,7 @@ def _ensure_pole(code: str, name: str | None = None) -> None:
         session.close()
 
 
-def _create_mandate_row(member_id, position_id, pole: str, school_year: str) -> None:
+def _create_mandate_row(member_id, position_id, pole: str, mandate_year: str) -> None:
     session = SessionLocal()
     try:
         session.add(
@@ -31,7 +31,7 @@ def _create_mandate_row(member_id, position_id, pole: str, school_year: str) -> 
                 member_id=member_id,
                 position_id=position_id,
                 pole=pole,
-                school_year=school_year,
+                mandate_year=mandate_year,
             )
         )
         session.commit()
@@ -73,7 +73,7 @@ def test_current_president_single(client, make_member, grant_permission, make_po
     assert body["email"] == president.email
     assert body["mandate"]["position"] == "Président"
     assert body["mandate"]["pole"] == "presidence"
-    assert body["mandate"]["school_year"] == "2026-2027"
+    assert body["mandate"]["mandate_year"] == "2026-2027"
     assert body["mandate"]["category"] == "president"
 
 
@@ -101,7 +101,7 @@ def test_current_board_empty_when_no_mandates(client, make_member, grant_permiss
     assert resp.json() == {"items": []}
 
 
-def test_current_board_lists_current_school_year_only(
+def test_current_board_lists_current_mandate_year_only(
     client, make_member, grant_permission, make_position
 ):
     _ensure_pole("presidence", "Présidence")
@@ -122,7 +122,7 @@ def test_current_board_lists_current_school_year_only(
     assert resp.status_code == 200
     items = resp.json()["items"]
     assert len(items) == 1
-    assert items[0]["school_year"] == "2026-2027"
+    assert items[0]["mandate_year"] == "2026-2027"
     assert items[0]["id"] == str(president.id)
 
 
@@ -146,7 +146,7 @@ def test_create_mandate_success_and_audit(
             "member_id": str(target.id),
             "position_id": str(pos.id),
             "pole": "commercial",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=auth_headers(actor.google_sub, actor.email),
     )
@@ -154,7 +154,7 @@ def test_create_mandate_success_and_audit(
     body = resp.json()
     assert body["position_id"] == str(pos.id)
     assert body["pole"] == "commercial"
-    assert body["school_year"] == "2026-2027"
+    assert body["mandate_year"] == "2026-2027"
 
     from app.models import Log
 
@@ -182,14 +182,14 @@ def test_create_mandate_rejected_for_functional_account(
             "member_id": str(target.id),
             "position_id": str(pos.id),
             "pole": "commercial",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=auth_headers(actor.google_sub, actor.email),
     )
     assert resp.status_code == 409
 
 
-def test_create_mandate_invalid_school_year_format(
+def test_create_mandate_invalid_mandate_year_format(
     client, make_member, grant_permission, make_position
 ):
     _ensure_pole("commercial", "Commercial")
@@ -204,14 +204,14 @@ def test_create_mandate_invalid_school_year_format(
             "member_id": str(target.id),
             "position_id": str(pos.id),
             "pole": "commercial",
-            "school_year": "2026/2027",
+            "mandate_year": "2026/2027",
         },
         headers=auth_headers(actor.google_sub, actor.email),
     )
     assert resp.status_code == 422
 
 
-def test_create_mandate_inconsistent_school_year(
+def test_create_mandate_inconsistent_mandate_year(
     client, make_member, grant_permission, make_position
 ):
     _ensure_pole("commercial", "Commercial")
@@ -226,7 +226,7 @@ def test_create_mandate_inconsistent_school_year(
             "member_id": str(target.id),
             "position_id": str(pos.id),
             "pole": "commercial",
-            "school_year": "2026-2028",
+            "mandate_year": "2026-2028",
         },
         headers=auth_headers(actor.google_sub, actor.email),
     )
@@ -246,7 +246,7 @@ def test_create_mandate_rejects_exact_duplicate(
         "member_id": str(target.id),
         "position_id": str(pos.id),
         "pole": "commercial",
-        "school_year": "2026-2027",
+        "mandate_year": "2026-2027",
     }
     h = auth_headers(actor.google_sub, actor.email)
     first = client.post("/api/v1/mandate/mandates", json=payload, headers=h)
@@ -274,7 +274,7 @@ def test_create_mandate_enforces_single_current_president(
             "member_id": str(p1.id),
             "position_id": str(pos.id),
             "pole": "presidence",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=h,
     )
@@ -286,7 +286,7 @@ def test_create_mandate_enforces_single_current_president(
             "member_id": str(p2.id),
             "position_id": str(pos.id),
             "pole": "presidence",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=h,
     )
@@ -308,7 +308,7 @@ def test_create_mandate_unknown_pole_rejected(
             "member_id": str(target.id),
             "position_id": str(pos.id),
             "pole": "does_not_exist",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=auth_headers(actor.google_sub, actor.email),
     )
@@ -324,7 +324,7 @@ def test_create_mandate_requires_board_manage(client, make_member, make_position
             "member_id": str(m.id),
             "position_id": str(pos.id),
             "pole": "commercial",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=auth_headers(m.google_sub, m.email),
     )
@@ -345,14 +345,14 @@ def test_create_mandate_rejects_unknown_position(client, make_member, grant_perm
             "member_id": str(target.id),
             "position_id": str(_uuid.uuid4()),
             "pole": "commercial",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=auth_headers(actor.google_sub, actor.email),
     )
     assert resp.status_code == 422
 
 
-def test_single_treasurer_per_school_year(
+def test_single_treasurer_per_mandate_year(
     client, make_member, grant_permission, make_position
 ):
     _ensure_pole("commercial", "Commercial")
@@ -363,7 +363,7 @@ def test_single_treasurer_per_school_year(
     pos = make_position(code="tresorier", name="Trésorier", category="treasurer")
     h = auth_headers(actor.google_sub, actor.email)
 
-    base = {"position_id": str(pos.id), "pole": "commercial", "school_year": "2026-2027"}
+    base = {"position_id": str(pos.id), "pole": "commercial", "mandate_year": "2026-2027"}
     first = client.post(
         "/api/v1/mandate/mandates", json={**base, "member_id": str(t1.id)}, headers=h
     )
@@ -374,7 +374,7 @@ def test_single_treasurer_per_school_year(
     assert second.status_code == 409
 
 
-def test_list_mandates_and_school_years(
+def test_list_mandates_and_mandate_years(
     client, make_member, grant_permission, make_position
 ):
     _ensure_pole("presidence", "Présidence")
@@ -387,15 +387,15 @@ def test_list_mandates_and_school_years(
     _create_mandate_row(p.id, memb.id, "presidence", "2024-2025")
     h = auth_headers(caller.google_sub, caller.email)
 
-    years = client.get("/api/v1/mandate/school-years", headers=h)
+    years = client.get("/api/v1/mandate/mandate-years", headers=h)
     assert years.status_code == 200
     assert years.json()["items"] == ["2026-2027", "2024-2025"]
 
-    rows = client.get("/api/v1/mandate/mandates?school_year=2024-2025", headers=h)
+    rows = client.get("/api/v1/mandate/mandates?mandate_year=2024-2025", headers=h)
     assert rows.status_code == 200
     items = rows.json()["items"]
     assert len(items) == 1
-    assert items[0]["school_year"] == "2024-2025"
+    assert items[0]["mandate_year"] == "2024-2025"
     assert items[0]["category"] == "member"
     assert items[0]["position"] == "Membre"
 
@@ -418,7 +418,7 @@ def test_update_and_delete_mandate(
             "member_id": str(target.id),
             "position_id": str(memb.id),
             "pole": "presidence",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=h,
     )
@@ -430,20 +430,20 @@ def test_update_and_delete_mandate(
         json={
             "position_id": str(treas.id),
             "pole": "presidence",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=h,
     )
     assert updated.status_code == 200
     assert updated.json()["position_id"] == str(treas.id)
 
-    rows = client.get("/api/v1/mandate/mandates?school_year=2026-2027", headers=h)
+    rows = client.get("/api/v1/mandate/mandates?mandate_year=2026-2027", headers=h)
     assert rows.json()["items"][0]["category"] == "treasurer"
 
     deleted = client.delete(f"/api/v1/mandate/mandates/{mandate_id}", headers=h)
     assert deleted.status_code == 204
 
-    rows = client.get("/api/v1/mandate/mandates?school_year=2026-2027", headers=h)
+    rows = client.get("/api/v1/mandate/mandates?mandate_year=2026-2027", headers=h)
     assert rows.json()["items"] == []
 
 
@@ -463,7 +463,7 @@ def test_current_officers(client, make_member, grant_permission, make_position):
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["school_year"] == "2026-2027"
+    assert body["mandate_year"] == "2026-2027"
     assert body["president"]["id"] == str(pres.id)
     assert body["treasurer"]["id"] == str(treas.id)
     assert body["secretary_general"] is None
@@ -474,20 +474,20 @@ def test_current_officers(client, make_member, grant_permission, make_position):
 # --------------------------------------------------------------------------- #
 
 
-def test_current_school_year_changeover_boundaries():
+def test_current_mandate_year_changeover_boundaries():
     """User-facing rule: with the default 1st April, mandate 2026-2027 starts on
     2026-04-01 and is preceded by mandate 2025-2026."""
     from datetime import date
 
-    from app.services.mandates import current_school_year
+    from app.services.mandates import current_mandate_year
 
     session = SessionLocal()
     try:
         # Default changeover (04-01, from the .env default).
-        assert current_school_year(session, today=date(2026, 3, 31)) == "2025-2026"
-        assert current_school_year(session, today=date(2026, 4, 1)) == "2026-2027"
-        assert current_school_year(session, today=date(2026, 12, 15)) == "2026-2027"
-        assert current_school_year(session, today=date(2027, 3, 31)) == "2026-2027"
+        assert current_mandate_year(session, today=date(2026, 3, 31)) == "2025-2026"
+        assert current_mandate_year(session, today=date(2026, 4, 1)) == "2026-2027"
+        assert current_mandate_year(session, today=date(2026, 12, 15)) == "2026-2027"
+        assert current_mandate_year(session, today=date(2027, 3, 31)) == "2026-2027"
     finally:
         session.close()
 
@@ -526,7 +526,7 @@ def test_changeover_setting_drives_current_board(
 
     def current_years() -> set[str]:
         body = client.get("/api/v1/mandate/current-board", headers=h).json()
-        return {item["school_year"] for item in body["items"]}
+        return {item["mandate_year"] for item in body["items"]}
 
     # Changeover yesterday => the new mandate year has started.
     if (passed.month, passed.day) <= (today.month, today.day):
@@ -538,7 +538,7 @@ def test_changeover_setting_drives_current_board(
         set_changeover(ahead)
         assert current_years() == {year_if_ahead}
 
-    # /school-years exposes the computed current year.
+    # /mandate-years exposes the computed current year.
     set_changeover(passed if (passed.month, passed.day) <= (today.month, today.day) else ahead)
-    years_body = client.get("/api/v1/mandate/school-years", headers=h).json()
+    years_body = client.get("/api/v1/mandate/mandate-years", headers=h).json()
     assert "current" in years_body

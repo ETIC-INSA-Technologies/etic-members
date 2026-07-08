@@ -8,7 +8,7 @@
  * 2026-2027 starts on 2026-04-01, preceded by mandate 2025-2026.
  *
  * The authoritative current year is computed server-side (it reads the live
- * setting) and exposed as `current` by `GET /mandate/school-years`; prefer it
+ * setting) and exposed as `current` by `GET /mandate/mandate-years`; prefer it
  * when available. This local helper is the fallback, using the default
  * changeover date.
  */
@@ -23,14 +23,14 @@ export function getCurrentMandateYear(
   return started ? `${year}-${year + 1}` : `${year - 1}-${year}`;
 }
 
-export function isValidSchoolYear(value: string): boolean {
+export function isValidMandateYear(value: string): boolean {
   const match = /^(\d{4})-(\d{4})$/.exec(value.trim());
   if (!match) return false;
   return Number(match[2]) === Number(match[1]) + 1;
 }
 
 /** Sorts school years descending (most recent first), tolerant of malformed values. */
-export function compareSchoolYearsDesc(a: string, b: string): number {
+export function compareMandateYearsDesc(a: string, b: string): number {
   const yearOf = (value: string) => Number(value.slice(0, 4)) || 0;
   return yearOf(b) - yearOf(a);
 }

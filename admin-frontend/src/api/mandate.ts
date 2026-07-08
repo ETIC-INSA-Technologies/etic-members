@@ -7,17 +7,17 @@ import type {
   MandateListItem,
   MandateListResponse,
   MandateUpdateRequest,
-  SchoolYearsResponse,
+  MandateYearsResponse,
 } from "../types/api";
 
 export const mandateApi = {
   currentPresident: () => api.get<CurrentPresidentResponse>("/mandate/current-president"),
   currentBoard: () => api.get<CurrentBoardResponse>("/mandate/current-board"),
   currentOfficers: () => api.get<CurrentOfficersResponse>("/mandate/current-officers"),
-  schoolYears: () => api.get<SchoolYearsResponse>("/mandate/school-years"),
-  listMandates: (schoolYear: string) =>
+  mandateYears: () => api.get<MandateYearsResponse>("/mandate/mandate-years"),
+  listMandates: (mandateYear: string) =>
     api.get<MandateListResponse>(
-      `/mandate/mandates?school_year=${encodeURIComponent(schoolYear)}`,
+      `/mandate/mandates?mandate_year=${encodeURIComponent(mandateYear)}`,
     ),
   createMandate: (payload: MandateCreateRequest) =>
     api.post<MandateListItem>("/mandate/mandates", payload),

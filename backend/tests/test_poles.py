@@ -153,7 +153,7 @@ def test_delete_pole_in_use_refused_without_force(
                 member_id=m.id,
                 position_id=pos.id,
                 pole="events",
-                school_year="2026-2027",
+                mandate_year="2026-2027",
             )
         )
         session.commit()
@@ -179,7 +179,7 @@ def test_delete_pole_in_use_allowed_with_force(
                 member_id=m.id,
                 position_id=pos.id,
                 pole="events2",
-                school_year="2026-2027",
+                mandate_year="2026-2027",
             )
         )
         session.commit()

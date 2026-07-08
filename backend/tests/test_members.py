@@ -268,7 +268,7 @@ def test_convert_to_functional_rejected_when_mandate_exists(
             "member_id": str(target.id),
             "position_id": str(pos.id),
             "pole": "commercial",
-            "school_year": "2026-2027",
+            "mandate_year": "2026-2027",
         },
         headers=h,
     )

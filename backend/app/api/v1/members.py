@@ -26,7 +26,7 @@ from app.schemas.member import (
 )
 from app.services import members as members_service
 from app.services import rbac
-from app.services.mandates import current_school_year
+from app.services.mandates import current_mandate_year
 from app.services.members import SORTABLE_FIELDS
 
 router = APIRouter(prefix="/members", tags=["members"])
@@ -38,10 +38,10 @@ def _inherited_groups(db: Session, member: Member) -> list[InheritedGroupBrief]:
     De-duplicated by group code (a group imposed by several current positions appears once,
     attributed to the first). Empty for functional accounts and members without a current
     mandate."""
-    current = current_school_year(db)
+    current = current_mandate_year(db)
     seen: dict[str, InheritedGroupBrief] = {}
     for mandate in member.mandates:
-        if mandate.school_year != current:
+        if mandate.mandate_year != current:
             continue
         position = mandate.position
         for group in position.groups:
@@ -66,9 +66,9 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
             category=m.position.category,
             is_board=m.position.is_board,
             pole=m.pole,
-            school_year=m.school_year,
+            mandate_year=m.mandate_year,
         )
-        for m in sorted(member.mandates, key=lambda m: m.school_year)
+        for m in sorted(member.mandates, key=lambda m: m.mandate_year)
     ]
     effective = rbac.effective_permissions(db, member.id)
     permissions = sorted(effective)

@@ -8,8 +8,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { MandateFormModal } from "../mandate/MandateFormModal";
 import type { MandateFormValues } from "../mandate/MandateFormModal";
-import { useSchoolYears } from "../../hooks/useMandate";
-import { compareSchoolYearsDesc, getCurrentMandateYear } from "../../utils/schoolYear";
+import { useMandateYears } from "../../hooks/useMandate";
+import { compareMandateYearsDesc, getCurrentMandateYear } from "../../utils/mandateYear";
 import type { Mandate } from "../../types/api";
 
 interface MandateTimelineProps {
@@ -32,7 +32,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     queryClient.invalidateQueries({ queryKey: ["member", memberId] });
     queryClient.invalidateQueries({ queryKey: ["members"] });
     queryClient.invalidateQueries({ queryKey: ["current-officers"] });
-    queryClient.invalidateQueries({ queryKey: ["mandate-school-years"] });
+    queryClient.invalidateQueries({ queryKey: ["mandate-years"] });
     queryClient.invalidateQueries({ queryKey: ["mandates"] });
   };
 
@@ -42,7 +42,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
         member_id: memberId,
         position_id: values.position_id,
         pole: values.pole,
-        school_year: values.school_year,
+        mandate_year: values.mandate_year,
       }),
     onSuccess: () => {
       setShowCreate(false);
@@ -55,7 +55,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
       mandateApi.updateMandate(editing!.id, {
         position_id: values.position_id,
         pole: values.pole,
-        school_year: values.school_year,
+        mandate_year: values.mandate_year,
       }),
     onSuccess: () => {
       setEditing(null);
@@ -73,14 +73,14 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
 
   // "Current" badge follows the server-computed mandate year (changeover-based);
   // falls back to the local default if the caller lacks board.read.
-  const currentYear = useSchoolYears().data?.current ?? getCurrentMandateYear();
-  const bySchoolYear = new Map<string, Mandate[]>();
+  const currentYear = useMandateYears().data?.current ?? getCurrentMandateYear();
+  const byMandateYear = new Map<string, Mandate[]>();
   for (const mandate of mandates) {
-    const list = bySchoolYear.get(mandate.school_year) ?? [];
+    const list = byMandateYear.get(mandate.mandate_year) ?? [];
     list.push(mandate);
-    bySchoolYear.set(mandate.school_year, list);
+    byMandateYear.set(mandate.mandate_year, list);
   }
-  const years = Array.from(bySchoolYear.keys()).sort(compareSchoolYearsDesc);
+  const years = Array.from(byMandateYear.keys()).sort(compareMandateYearsDesc);
 
   return (
     <div>
@@ -106,7 +106,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                     {isCurrent ? "Année en cours" : "Mandat passé"}
                   </Badge>
                 </div>
-                {bySchoolYear.get(year)!.map((mandate) => (
+                {byMandateYear.get(year)!.map((mandate) => (
                   <div className="mandate-role" key={mandate.id}>
                     <span>
                       <strong>{mandate.position}</strong>
@@ -159,7 +159,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
             member_id: memberId,
             position_id: editing.position_id,
             pole: editing.pole,
-            school_year: editing.school_year,
+            mandate_year: editing.mandate_year,
           }}
           onClose={() => {
             setEditing(null);
@@ -172,7 +172,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
       {deleting ? (
         <ConfirmDialog
           title="Supprimer le mandat"
-          message={`Supprimer le mandat « ${deleting.position} » pour ${deleting.school_year} ?`}
+          message={`Supprimer le mandat « ${deleting.position} » pour ${deleting.mandate_year} ?`}
           confirmLabel="Supprimer"
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate()}

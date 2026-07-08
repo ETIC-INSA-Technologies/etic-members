@@ -5,14 +5,14 @@ import { Field } from "../../components/Field";
 import { useMembers } from "../../hooks/useMembers";
 import { usePoles } from "../../hooks/usePoles";
 import { usePositions } from "../../hooks/usePositions";
-import { useSchoolYears } from "../../hooks/useMandate";
-import { getCurrentMandateYear, isValidSchoolYear } from "../../utils/schoolYear";
+import { useMandateYears } from "../../hooks/useMandate";
+import { getCurrentMandateYear, isValidMandateYear } from "../../utils/mandateYear";
 
 export interface MandateFormValues {
   member_id: string;
   position_id: string;
   pole: string;
-  school_year: string;
+  mandate_year: string;
 }
 
 interface MandateFormModalProps {
@@ -42,21 +42,21 @@ export function MandateFormModal({
   const positionsQuery = usePositions();
   // Current mandate year computed server-side from the mandate changeover date
   // (usually already cached by the mandate page); local computation as fallback.
-  const schoolYearsQuery = useSchoolYears();
+  const mandateYearsQuery = useMandateYears();
 
   const [memberId, setMemberId] = useState(lockedMemberId ?? initial?.member_id ?? "");
   const [positionId, setPositionId] = useState(initial?.position_id ?? "");
   const [pole, setPole] = useState(initial?.pole ?? "");
-  const [schoolYear, setSchoolYear] = useState(
-    initial?.school_year ?? schoolYearsQuery.data?.current ?? getCurrentMandateYear(),
+  const [mandateYear, setMandateYear] = useState(
+    initial?.mandate_year ?? mandateYearsQuery.data?.current ?? getCurrentMandateYear(),
   );
 
-  const schoolYearValid = isValidSchoolYear(schoolYear);
+  const mandateYearValid = isValidMandateYear(mandateYear);
   const memberFixed = !!lockedMemberId;
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ member_id: memberId, position_id: positionId, pole, school_year: schoolYear });
+    onSubmit({ member_id: memberId, position_id: positionId, pole, mandate_year: mandateYear });
   }
 
   return (
@@ -66,7 +66,7 @@ export function MandateFormModal({
       busy={busy}
       error={error}
       submitLabel={mode === "edit" ? "Enregistrer" : "Créer"}
-      submitDisabled={!memberId || !positionId || !pole || !schoolYearValid}
+      submitDisabled={!memberId || !positionId || !pole || !mandateYearValid}
       onSubmit={handleSubmit}
       onClose={onClose}
     >
@@ -108,14 +108,14 @@ export function MandateFormModal({
         </Field>
         <Field
           label="Année scolaire"
-          htmlFor="school_year"
+          htmlFor="mandate_year"
           required
-          help={!schoolYearValid ? "Format attendu : YYYY-YYYY." : undefined}
+          help={!mandateYearValid ? "Format attendu : YYYY-YYYY." : undefined}
         >
           <input
-            id="school_year"
-            value={schoolYear}
-            onChange={(e) => setSchoolYear(e.target.value)}
+            id="mandate_year"
+            value={mandateYear}
+            onChange={(e) => setMandateYear(e.target.value)}
             placeholder="2026-2027"
             required
           />

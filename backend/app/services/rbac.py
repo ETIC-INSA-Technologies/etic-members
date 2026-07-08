@@ -3,7 +3,7 @@ of all their *effective* groups (cahier §10.1).
 
 Effective groups = groups assigned directly (``member_groups``) **plus** the groups a
 position mandatorily grants, but only while the member holds that position on the mandate
-of the **current** school year (cahier §17). A group inherited from a past mandate is not
+of the **current** mandate year (cahier §17). A group inherited from a past mandate is not
 effective — someone who was president in 2024-2025 but is not today keeps none of the
 president position's groups."""
 
@@ -23,15 +23,15 @@ def _inherited_group_ids_subquery(db: Session, member_ids: Iterable[uuid.UUID] |
     """SELECT of group ids inherited from positions held on the *current* mandate.
 
     Scoped to ``member_ids`` when given (batch case); otherwise unscoped so the caller can
-    add its own ``member_id`` filter. ``current_school_year`` is imported lazily to avoid a
+    add its own ``member_id`` filter. ``current_mandate_year`` is imported lazily to avoid a
     circular import (``mandates`` depends on ``app_settings``/``audit``, not on ``rbac``)."""
-    from app.services.mandates import current_school_year
+    from app.services.mandates import current_mandate_year
 
-    current = current_school_year(db)
+    current = current_mandate_year(db)
     stmt = (
         select(PositionGroup.group_id, Mandate.member_id)
         .join(Mandate, Mandate.position_id == PositionGroup.position_id)
-        .where(Mandate.school_year == current)
+        .where(Mandate.mandate_year == current)
     )
     if member_ids is not None:
         stmt = stmt.where(Mandate.member_id.in_(list(member_ids)))

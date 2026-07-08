@@ -117,7 +117,7 @@ export interface Mandate {
   category: MandateType;
   is_board: boolean;
   pole: string;
-  school_year: string; // YYYY-YYYY
+  mandate_year: string; // YYYY-YYYY
 }
 
 /** A group a member holds because they occupy a position on the current mandate. */
@@ -370,7 +370,7 @@ export interface CurrentPresidentResponse {
     position: string;
     category: string;
     pole: string;
-    school_year: string;
+    mandate_year: string;
   };
 }
 
@@ -384,7 +384,7 @@ export interface BoardMember {
   category: MandateType;
   is_board: boolean;
   pole: string;
-  school_year: string;
+  mandate_year: string;
 }
 
 export interface CurrentBoardResponse {
@@ -402,11 +402,11 @@ export interface Officer {
   category: MandateType;
   is_board: boolean;
   pole: string;
-  school_year: string;
+  mandate_year: string;
 }
 
 export interface CurrentOfficersResponse {
-  school_year: string | null;
+  mandate_year: string | null;
   president: Officer | null;
   treasurer: Officer | null;
   secretary_general: Officer | null;
@@ -423,14 +423,14 @@ export interface MandateListItem {
   category: MandateType;
   is_board: boolean;
   pole: string;
-  school_year: string;
+  mandate_year: string;
 }
 
 export interface MandateListResponse {
   items: MandateListItem[];
 }
 
-export interface SchoolYearsResponse {
+export interface MandateYearsResponse {
   items: string[];
   /** Current mandate year, computed server-side from the mandate changeover date. */
   current: string;
@@ -440,13 +440,13 @@ export interface MandateCreateRequest {
   member_id: string;
   position_id: string;
   pole: string;
-  school_year: string;
+  mandate_year: string;
 }
 
 export interface MandateUpdateRequest {
   position_id: string;
   pole: string;
-  school_year: string;
+  mandate_year: string;
 }
 
 // ---------------------------------------------------------------------------
