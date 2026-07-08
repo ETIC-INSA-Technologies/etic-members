@@ -10,6 +10,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { CritiqueBadge } from "../../components/StatusBadge";
 import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
+import { RowActions } from "../../components/RowActions";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -98,31 +99,27 @@ function GroupsListPageContent() {
                       </td>
                       <td className="mono">{g.code}</td>
                       <td className="text-muted">{g.description || "—"}</td>
-                      <td>
-                        <div className="row-actions">
-                          {isSuperadmin ? (
-                            <CritiqueToggleButton
-                              isCritique={!!g.is_system}
-                              busy={critiqueMutation.isPending}
-                              entityLabel="ce groupe"
-                              onToggle={() => critiqueMutation.mutate(g)}
-                            />
-                          ) : null}
-                          <PermissionGate permission="eticmembers.groups.manage">
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              disabled={g.is_system}
-                              title={
-                                g.is_system ? "Groupe critique : suppression bloquée" : undefined
-                              }
-                              onClick={() => setToDelete(g)}
-                            >
-                              Supprimer
-                            </Button>
-                          </PermissionGate>
-                        </div>
-                      </td>
+                      <RowActions>
+                        {isSuperadmin ? (
+                          <CritiqueToggleButton
+                            isCritique={!!g.is_system}
+                            busy={critiqueMutation.isPending}
+                            entityLabel="ce groupe"
+                            onToggle={() => critiqueMutation.mutate(g)}
+                          />
+                        ) : null}
+                        <PermissionGate permission="eticmembers.groups.manage">
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={g.is_system}
+                            title={g.is_system ? "Groupe critique : suppression bloquée" : undefined}
+                            onClick={() => setToDelete(g)}
+                          >
+                            Supprimer
+                          </Button>
+                        </PermissionGate>
+                      </RowActions>
                     </tr>
                   ))}
                 </tbody>

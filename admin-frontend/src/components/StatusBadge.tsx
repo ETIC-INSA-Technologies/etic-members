@@ -50,6 +50,22 @@ export function BoolBadge({
   return <Badge variant={value ? "success" : "danger"}>{value ? trueLabel : falseLabel}</Badge>;
 }
 
+/**
+ * Board-membership tag for a position: green when the holder sits on the Conseil
+ * d'administration, neutral (never red — it is not an error state) otherwise.
+ */
+export function BoardBadge({ isBoard }: { isBoard: boolean }) {
+  return isBoard ? (
+    <Badge variant="success" title="Membre du conseil d'administration">
+      CA
+    </Badge>
+  ) : (
+    <Badge variant="neutral" title="Hors conseil d'administration">
+      Hors CA
+    </Badge>
+  );
+}
+
 /** Tag shown next to a member's name when they are a super administrateur (holds `*`). */
 export function SuperadminBadge() {
   return (

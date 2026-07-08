@@ -12,6 +12,7 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { Modal } from "../../components/Modal";
 import { ListControls } from "../../components/ListControls";
+import { RowActions } from "../../components/RowActions";
 import { Pagination } from "../../components/Pagination";
 import { usePagination } from "../../hooks/usePagination";
 import { formatAge, formatBytes, formatDateTime } from "./format";
@@ -282,11 +283,7 @@ export function StorageTab() {
             </select>
           </>
         }
-      >
-        <span className="help-text">
-          répertoire : <span className="mono">{data.directory}</span>
-        </span>
-      </ListControls>
+      />
 
       <div className="card">
         {files.length === 0 ? (
@@ -359,20 +356,13 @@ export function StorageTab() {
                     <td>
                       <StatusBadge status={f.status} />
                     </td>
-                    <td className="row-actions">
+                    <RowActions>
                       {canDelete(f) ? (
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setToDelete(f);
-                          }}
-                        >
+                        <Button variant="danger" size="sm" onClick={() => setToDelete(f)}>
                           Supprimer
                         </Button>
                       ) : null}
-                    </td>
+                    </RowActions>
                   </tr>
                   );
                 })}
@@ -388,6 +378,10 @@ export function StorageTab() {
         offset={offset}
         onOffsetChange={setOffset}
       />
+
+      <p className="help-text">
+        répertoire : <span className="mono">{data.directory}</span>
+      </p>
 
       {preview ? (
         <StoragePreviewModal file={preview} onClose={() => setPreview(null)} />

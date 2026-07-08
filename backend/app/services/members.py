@@ -22,9 +22,10 @@ from app.schemas.member import MemberCreate, MemberUpdate
 from app.services import audit, rbac
 
 # Sort keys the listing accepts, mapped to the ORM column(s) to order by. A key mapping to
-# several columns sorts by them in sequence (ex. "name" -> last name then first name).
+# several columns sorts by them in sequence. "name" mirrors the displayed "Prénom Nom", so
+# it orders by first name then last name.
 SORTABLE_FIELDS: dict[str, tuple] = {
-    "name": (Member.last_name, Member.first_name),
+    "name": (Member.first_name, Member.last_name),
     "first_name": (Member.first_name,),
     "last_name": (Member.last_name,),
     "email": (Member.email,),

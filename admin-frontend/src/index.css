@@ -315,6 +315,7 @@ a {
   display: flex;
   gap: 6px;
   justify-content: flex-end;
+  white-space: nowrap;
 }
 
 /* A row of badges/labels sitting next to each other. */

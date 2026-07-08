@@ -11,6 +11,7 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { CritiqueBadge } from "../../components/StatusBadge";
 import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
+import { RowActions } from "../../components/RowActions";
 import { Pagination } from "../../components/Pagination";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
@@ -153,33 +154,29 @@ function PermissionsListPageContent() {
                       </td>
                       <td>{p.name}</td>
                       <td className="text-muted">{p.description || "—"}</td>
-                      <td>
-                        <div className="row-actions">
-                          {isSuperadmin ? (
-                            <CritiqueToggleButton
-                              isCritique={!!p.is_system}
-                              busy={critiqueMutation.isPending}
-                              entityLabel="cette permission"
-                              onToggle={() => critiqueMutation.mutate(p)}
-                            />
-                          ) : null}
-                          <PermissionGate permission="eticmembers.permissions.manage">
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              disabled={p.is_system}
-                              title={
-                                p.is_system
-                                  ? "Permission critique : suppression bloquée"
-                                  : undefined
-                              }
-                              onClick={() => setToDelete(p)}
-                            >
-                              Supprimer
-                            </Button>
-                          </PermissionGate>
-                        </div>
-                      </td>
+                      <RowActions>
+                        {isSuperadmin ? (
+                          <CritiqueToggleButton
+                            isCritique={!!p.is_system}
+                            busy={critiqueMutation.isPending}
+                            entityLabel="cette permission"
+                            onToggle={() => critiqueMutation.mutate(p)}
+                          />
+                        ) : null}
+                        <PermissionGate permission="eticmembers.permissions.manage">
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={p.is_system}
+                            title={
+                              p.is_system ? "Permission critique : suppression bloquée" : undefined
+                            }
+                            onClick={() => setToDelete(p)}
+                          >
+                            Supprimer
+                          </Button>
+                        </PermissionGate>
+                      </RowActions>
                     </tr>
                   ))}
                 </tbody>

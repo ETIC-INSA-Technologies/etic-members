@@ -7,6 +7,7 @@ import { Badge } from "../../components/Badge";
 import type { BadgeVariant } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { CopyButton } from "../../components/CopyButton";
+import { RowActions } from "../../components/RowActions";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
@@ -166,25 +167,23 @@ export function ErrorsTab() {
                           <Badge variant="danger">Ouverte</Badge>
                         )}
                       </td>
-                      <td style={{ whiteSpace: "nowrap" }}>
-                        <div className="row-actions">
-                          <Button
-                            size="sm"
-                            onClick={() => setExpanded(expanded === evt.id ? null : evt.id)}
-                          >
-                            {expanded === evt.id ? "Masquer" : "Détails"}
-                          </Button>
-                          <Button
-                            size="sm"
-                            disabled={resolveMutation.isPending}
-                            onClick={() =>
-                              resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
-                            }
-                          >
-                            {evt.resolved ? "Rouvrir" : "Résoudre"}
-                          </Button>
-                        </div>
-                      </td>
+                      <RowActions>
+                        <Button
+                          size="sm"
+                          onClick={() => setExpanded(expanded === evt.id ? null : evt.id)}
+                        >
+                          {expanded === evt.id ? "Masquer" : "Détails"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={resolveMutation.isPending}
+                          onClick={() =>
+                            resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
+                          }
+                        >
+                          {evt.resolved ? "Rouvrir" : "Résoudre"}
+                        </Button>
+                      </RowActions>
                     </tr>
                     {expanded === evt.id ? (
                       <tr>

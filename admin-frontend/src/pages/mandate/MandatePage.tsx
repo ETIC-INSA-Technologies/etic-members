@@ -11,6 +11,7 @@ import { DetailItem } from "../../components/DetailItem";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
+import { RowActions } from "../../components/RowActions";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MandateFormModal } from "./MandateFormModal";
@@ -211,13 +212,11 @@ function MandatePageContent() {
                       </td>
                       <td>{poleLabel(m.pole)}</td>
                       <PermissionGate permission="eticmembers.board.manage">
-                        <td>
-                          <div className="row-actions">
-                            <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
-                              Supprimer
-                            </Button>
-                          </div>
-                        </td>
+                        <RowActions>
+                          <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
+                            Supprimer
+                          </Button>
+                        </RowActions>
                       </PermissionGate>
                     </tr>
                   ))}

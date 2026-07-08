@@ -770,11 +770,11 @@ def test_self_assignment_without_escalation_allowed(client, make_member, grant_p
 # --- sorting & last login ------------------------------------------------------
 
 
-def test_list_members_sort_by_last_name(client, make_member, grant_permission):
+def test_list_members_sort_by_name_uses_first_name(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
-    make_member(last_name="Zoubida", first_name="A")
-    make_member(last_name="Abbas", first_name="B")
-    make_member(last_name="Martin", first_name="C")
+    make_member(last_name="Zoubida", first_name="Charlie")
+    make_member(last_name="Abbas", first_name="Alice")
+    make_member(last_name="Martin", first_name="Bob")
 
     resp = client.get(
         "/api/v1/members",
@@ -782,8 +782,9 @@ def test_list_members_sort_by_last_name(client, make_member, grant_permission):
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 200
-    last_names = [i["last_name"] for i in resp.json()["items"]]
-    assert last_names == sorted(last_names)
+    # "name" mirrors the displayed "Prénom Nom": it sorts on the first name.
+    first_names = [i["first_name"] for i in resp.json()["items"]]
+    assert first_names == sorted(first_names)
 
 
 def test_list_members_invalid_sort_field(client, make_member, grant_permission):

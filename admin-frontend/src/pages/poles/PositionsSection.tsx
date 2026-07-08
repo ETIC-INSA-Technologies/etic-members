@@ -3,6 +3,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePositions } from "../../hooks/usePositions";
 import { positionsApi } from "../../api/positions";
 import { Button } from "../../components/Button";
+import { BoardBadge } from "../../components/StatusBadge";
+import { RowActions } from "../../components/RowActions";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -113,7 +115,9 @@ export function PositionsSection() {
                       {p.is_system ? <span className="text-muted"> (système)</span> : null}
                     </td>
                     <td>{positionCategoryLabel(p.category)}</td>
-                    <td>{p.is_board ? "Oui" : "—"}</td>
+                    <td>
+                      <BoardBadge isBoard={p.is_board} />
+                    </td>
                     <td>
                       <div className="chip-list">
                         {p.groups.length === 0 ? (
@@ -128,21 +132,19 @@ export function PositionsSection() {
                       </div>
                     </td>
                     <PermissionGate permission="eticmembers.settings.manage">
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <div className="row-actions">
-                          <Button size="sm" onClick={() => setEditing(p)}>
-                            Modifier
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={p.is_system}
-                            onClick={() => setToDelete(p)}
-                          >
-                            Supprimer
-                          </Button>
-                        </div>
-                      </td>
+                      <RowActions>
+                        <Button size="sm" onClick={() => setEditing(p)}>
+                          Modifier
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={p.is_system}
+                          onClick={() => setToDelete(p)}
+                        >
+                          Supprimer
+                        </Button>
+                      </RowActions>
                     </PermissionGate>
                   </tr>
                 ))}

@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePoles } from "../../hooks/usePoles";
 import { polesApi } from "../../api/poles";
 import { Button } from "../../components/Button";
+import { RowActions } from "../../components/RowActions";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -153,10 +154,10 @@ function PolesPageContent() {
                         )}
                       </td>
                       <td className="mono">{p.code}</td>
-                      <td>
+                      <RowActions>
                         <PermissionGate permission="eticmembers.settings.manage">
                           {editing?.id === p.id ? (
-                            <div className="tag-select-row">
+                            <>
                               <Button
                                 size="sm"
                                 variant="primary"
@@ -168,14 +169,14 @@ function PolesPageContent() {
                               <Button size="sm" onClick={() => setEditing(null)}>
                                 Annuler
                               </Button>
-                            </div>
+                            </>
                           ) : (
                             <Button size="sm" variant="danger" onClick={() => setToDelete(p)}>
                               Supprimer
                             </Button>
                           )}
                         </PermissionGate>
-                      </td>
+                      </RowActions>
                     </tr>
                   ))}
                 </tbody>
