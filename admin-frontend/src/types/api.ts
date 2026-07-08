@@ -644,6 +644,6 @@ export interface StorageOverview {
   total_size_bytes: number;
   photos: StorageKindStats;
   membership_forms: StorageKindStats;
-  orphan_count: number;
+  disk: DiskMetrics;
   files: StoredFile[];
 }

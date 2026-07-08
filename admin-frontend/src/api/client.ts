@@ -109,9 +109,38 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return JSON.parse(text) as T;
 }
 
+/**
+ * Fetch a binary resource (image, PDF…) with the same Bearer auth as {@link apiRequest}.
+ * Needed because a plain `<img src>` / `<a href>` can't carry the Authorization header,
+ * so authenticated media must be fetched here and shown via an object URL.
+ */
+export async function apiFetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(path), { method: "GET", headers, signal });
+  } catch {
+    throw new ApiError(0, "network_error", "Impossible de contacter l'API. Vérifiez votre connexion.", null);
+  }
+
+  if (response.status === 401) {
+    clearToken();
+    window.dispatchEvent(new CustomEvent(AUTH_EVENT));
+  }
+  if (!response.ok) {
+    const error = await parseErrorEnvelope(response);
+    throw new ApiError(response.status, error.code, error.message, error.details ?? null);
+  }
+  return response.blob();
+}
+
 export const api = {
   get: <T>(path: string, query?: RequestOptions["query"], signal?: AbortSignal) =>
     apiRequest<T>(path, { method: "GET", query, signal }),
+  getBlob: (path: string, signal?: AbortSignal) => apiFetchBlob(path, signal),
   post: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "POST", body }),
   patch: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "PATCH", body }),
   delete: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "DELETE", body }),

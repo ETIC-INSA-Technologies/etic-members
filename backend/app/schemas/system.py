@@ -170,5 +170,5 @@ class StorageOverviewOut(BaseModel):
     total_size_bytes: int
     photos: StorageKindStats
     membership_forms: StorageKindStats
-    orphan_count: int
+    disk: DiskMetrics
     files: list[StoredFileOut]

@@ -4,6 +4,9 @@ import { useStorage } from "../../hooks/useSystem";
 import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
+import { ListControls } from "../../components/ListControls";
+import { Pagination } from "../../components/Pagination";
+import { usePagination } from "../../hooks/usePagination";
 import { formatAge, formatBytes, formatDateTime } from "./format";
 import type { StoredFile, StoredFileKind, StoredFileStatus } from "../../types/api";
 
@@ -77,6 +80,7 @@ export function StorageTab() {
     by: "modified",
     dir: "desc",
   });
+  const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
 
   function sortBy(key: SortKey) {
     setSort((prev) =>
@@ -84,10 +88,14 @@ export function StorageTab() {
         ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
         : { by: key, dir: "asc" },
     );
+    resetOffset();
   }
 
   const data = storageQuery.data;
 
+  // The endpoint returns the whole inventory at once (bounded by the member count),
+  // so filtering, sorting and paging are all done client-side — same list controls
+  // as the members/permissions tables, just fed from an in-memory slice.
   const files = useMemo(() => {
     if (!data) return [];
     const filtered = data.files.filter(
@@ -96,6 +104,8 @@ export function StorageTab() {
     const factor = sort.dir === "asc" ? 1 : -1;
     return [...filtered].sort((a, b) => factor * compareFiles(a, b, sort.by));
   }, [data, kind, status, sort]);
+
+  const pageFiles = files.slice(offset, offset + pageSize);
 
   if (storageQuery.isLoading) return <Loading />;
   if (storageQuery.isError) return <ErrorBanner error={storageQuery.error} />;
@@ -131,21 +141,30 @@ export function StorageTab() {
           <div className="stat-hint">{formatBytes(data.membership_forms.size_bytes)}</div>
         </div>
         <div className="stat-tile">
-          <div className="stat-label">Fichiers orphelins</div>
-          <div className="stat-value">{data.orphan_count}</div>
-          <div className="stat-hint">purgés automatiquement avant chaque sauvegarde</div>
+          <div className="stat-label">Espace disque libre</div>
+          <div className="stat-value">{formatBytes(data.disk.free_bytes)}</div>
+          <div className="stat-hint">sur {formatBytes(data.disk.total_bytes)}</div>
         </div>
       </div>
 
       <div className="toolbar">
-        <select value={kind} onChange={(e) => setKind(e.target.value as "" | StoredFileKind)}>
+        <select
+          value={kind}
+          onChange={(e) => {
+            setKind(e.target.value as "" | StoredFileKind);
+            resetOffset();
+          }}
+        >
           <option value="">Tous les types</option>
           <option value="photo">Photos de profil</option>
           <option value="membership_form">Bulletins d'adhésion</option>
         </select>
         <select
           value={status}
-          onChange={(e) => setStatus(e.target.value as "" | StoredFileStatus)}
+          onChange={(e) => {
+            setStatus(e.target.value as "" | StoredFileStatus);
+            resetOffset();
+          }}
         >
           <option value="">Tous les statuts</option>
           <option value="referenced">Référencés</option>
@@ -153,10 +172,17 @@ export function StorageTab() {
           <option value="temp">Temporaires</option>
         </select>
         <span className="help-text">
-          {files.length} fichier{files.length > 1 ? "s" : ""} · répertoire :{" "}
-          <span className="mono">{data.directory}</span>
+          répertoire : <span className="mono">{data.directory}</span>
         </span>
       </div>
+
+      <ListControls
+        total={files.length}
+        offset={offset}
+        count={pageFiles.length}
+        pageSize={pageSize}
+        onPageSizeChange={setPageSize}
+      />
 
       <div className="card">
         {files.length === 0 ? (
@@ -186,8 +212,8 @@ export function StorageTab() {
                 </tr>
               </thead>
               <tbody>
-                {files.map((f) => (
-                  <tr key={`${f.kind}/${f.filename}`}>
+                {pageFiles.map((f) => (
+                  <tr key={`${f.kind}/${f.member_id ?? f.filename}`}>
                     <td>
                       <Badge variant={f.kind === "photo" ? "neutral" : "primary"}>
                         {KIND_LABELS[f.kind]}
@@ -220,6 +246,13 @@ export function StorageTab() {
           </div>
         )}
       </div>
+
+      <Pagination
+        total={files.length}
+        limit={pageSize}
+        offset={offset}
+        onOffsetChange={setOffset}
+      />
     </div>
   );
 }

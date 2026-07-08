@@ -2,7 +2,6 @@ import { Fragment, useState } from "react";
 import type { MouseEvent } from "react";
 import { useLogs } from "../../hooks/useLogs";
 import { Badge } from "../../components/Badge";
-import { Button } from "../../components/Button";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
@@ -83,8 +82,6 @@ function LogsPageContent() {
                     <th>Acteur</th>
                     <th>Action</th>
                     <th>Ressource</th>
-                    <th>IP</th>
-                    <th />
                   </tr>
                 </thead>
                 <tbody>
@@ -99,19 +96,10 @@ function LogsPageContent() {
                       <td>
                         {log.resource_label ?? log.resource_type}
                       </td>
-                      <td className="text-muted">{log.ip_address ?? "—"}</td>
-                      <td>
-                        <Button
-                          size="sm"
-                          onClick={() => setExpanded(expanded === log.id ? null : log.id)}
-                        >
-                          {expanded === log.id ? "Masquer" : "Détails"}
-                        </Button>
-                      </td>
                     </tr>
                     {expanded === log.id ? (
                       <tr>
-                        <td colSpan={6}>
+                        <td colSpan={4}>
                           <div className="field-row">
                             <div className="field" style={{ flex: 1 }}>
                               <label>Ancienne valeur</label>

@@ -34,6 +34,18 @@ export function formatAge(iso: string | null | undefined): string {
   return `il y a ${formatDuration(ageSeconds)}`;
 }
 
+/** Compact age — largest unit only, no "il y a" prefix ("3 j", "18 h", "15 min"). */
+export function formatAgeShort(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const ageSeconds = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (ageSeconds < 60) return "à l'instant";
+  const d = Math.floor(ageSeconds / 86400);
+  if (d > 0) return `${d} j`;
+  const h = Math.floor(ageSeconds / 3600);
+  if (h > 0) return `${h} h`;
+  return `${Math.floor(ageSeconds / 60)} min`;
+}
+
 /**
  * Load average expressed as a share of total CPU capacity: a load equal to the core
  * count means 100%. The Unix load average is not itself a percentage — dividing by the

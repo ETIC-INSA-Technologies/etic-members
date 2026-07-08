@@ -15,6 +15,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
 import { BackButton } from "../../components/BackButton";
+import { AuthImage } from "../../components/AuthImage";
 import { SectionCard } from "../../components/SectionCard";
 import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
@@ -62,6 +63,8 @@ function MemberDetailPageContent() {
   const [groupToAdd, setGroupToAdd] = useState("");
   const photoInputRef = useRef<HTMLInputElement>(null);
   const formInputRef = useRef<HTMLInputElement>(null);
+  // Bumped after each photo upload to force AuthImage to re-fetch (the URL is stable).
+  const [photoVersion, setPhotoVersion] = useState(0);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["member", id] });
@@ -108,7 +111,10 @@ function MemberDetailPageContent() {
 
   const uploadPhotoMutation = useMutation({
     mutationFn: (file: File) => filesApi.uploadPhoto(id as string, file),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setPhotoVersion((v) => v + 1);
+      invalidate();
+    },
   });
 
   const uploadFormMutation = useMutation({
@@ -185,7 +191,11 @@ function MemberDetailPageContent() {
                 aria-label="Modifier la photo de profil"
               >
                 {member.profile_picture_url ? (
-                  <img className="avatar" src={member.profile_picture_url} alt="" />
+                  <AuthImage
+                    className="avatar"
+                    src={`/members/${member.id}/photo`}
+                    refreshKey={photoVersion}
+                  />
                 ) : (
                   <div className="avatar" />
                 )}
@@ -208,7 +218,11 @@ function MemberDetailPageContent() {
                 />
               </button>
             ) : member.profile_picture_url ? (
-              <img className="avatar" src={member.profile_picture_url} alt="" />
+              <AuthImage
+                className="avatar"
+                src={`/members/${member.id}/photo`}
+                refreshKey={photoVersion}
+              />
             ) : (
               <div className="avatar" />
             )}

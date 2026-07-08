@@ -314,22 +314,25 @@ def test_storage_inventory(client, make_member, grant_permission, monkeypatch, t
     assert body["total_count"] == 3
     assert body["photos"]["count"] == 2
     assert body["membership_forms"]["count"] == 1
-    assert body["orphan_count"] == 1
     assert body["total_size_bytes"] == len(png) * 2 + len(pdf)
+    assert body["disk"]["total_bytes"] > 0
+    assert body["disk"]["free_bytes"] > 0
 
     by_name = {f["filename"]: f for f in body["files"]}
-    photo = by_name[f"{m.id}.bin"]
+    # Referenced files carry the human-readable download name, not the on-disk UUID.
+    photo = by_name["Photo_Martin_Alice.png"]
     assert photo["kind"] == "photo"
     assert photo["status"] == "referenced"
     assert photo["content_type"] == "image/png"
     assert photo["member_label"] == "Alice Martin"
     assert photo["member_id"] == str(m.id)
 
-    form = by_name[f"{m.id}.pdf"]
+    form = by_name["BA_Martin_Alice.pdf"]
     assert form["kind"] == "membership_form"
     assert form["status"] == "referenced"
     assert form["content_type"] == "application/pdf"
 
+    # An orphan without a member row keeps its raw on-disk name.
     orphan = by_name[f"{orphan_id}.bin"]
     assert orphan["status"] == "orphan"
     assert orphan["member_label"] is None

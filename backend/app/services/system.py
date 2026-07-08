@@ -30,7 +30,12 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
-from app.services.files import _FORM_SUBDIR, _PHOTO_SUBDIR, _sniff_photo_content_type
+from app.services.files import (
+    _FORM_SUBDIR,
+    _PHOTO_SUBDIR,
+    _download_filename,
+    _sniff_photo_content_type,
+)
 
 logger = get_logger("app.system")
 
@@ -361,6 +366,7 @@ def storage_inventory(db: Session) -> dict[str, Any]:
     - ``temp``: in-progress atomic-write temp file (transient, normally short-lived).
     """
     root = Path(settings.MEDIA_ROOT)
+    disk = shutil.disk_usage("/")
     info: dict[str, Any] = {
         "generated_at": datetime.now(timezone.utc),
         "available": root.is_dir(),
@@ -369,7 +375,11 @@ def storage_inventory(db: Session) -> dict[str, Any]:
         "total_size_bytes": 0,
         "photos": {"count": 0, "size_bytes": 0},
         "membership_forms": {"count": 0, "size_bytes": 0},
-        "orphan_count": 0,
+        "disk": {
+            "total_bytes": disk.total,
+            "used_bytes": disk.used,
+            "free_bytes": disk.free,
+        },
         "files": [],
     }
     if not info["available"]:
@@ -428,6 +438,11 @@ def storage_inventory(db: Session) -> dict[str, Any]:
             continue
         entry["member_label"] = _member_display_label(member)
         entry["member_account_type"] = member.account_type
+        # Show the same human-readable name as the download (files.py), instead of the
+        # opaque on-disk UUID. Orphans without a member row keep their raw disk name.
+        entry["filename"] = _download_filename(
+            member, kind=entry["kind"], content_type=entry["content_type"]
+        )
         # Same referenced-ness rule as the media reaper (maintenance/media.py).
         url = (
             member.profile_picture_url
@@ -447,5 +462,4 @@ def storage_inventory(db: Session) -> dict[str, Any]:
             "count": len(kind_entries),
             "size_bytes": sum(e["size_bytes"] for e in kind_entries),
         }
-    info["orphan_count"] = sum(1 for e in entries if e["status"] == "orphan")
     return info

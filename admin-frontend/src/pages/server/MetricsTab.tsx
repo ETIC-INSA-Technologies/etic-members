@@ -2,12 +2,12 @@ import { useSystemMetrics } from "../../hooks/useSystem";
 import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { formatAge, formatBytes, formatDuration, formatLoadPct } from "./format";
+import { formatAgeShort, formatBytes, formatDuration, formatLoadPct } from "./format";
 
 /** Meter severity: normal below 70%, warning below 90%, danger above. */
 function meterClass(ratio: number): string {
-  if (ratio >= 0.9) return "meter danger";
-  if (ratio >= 0.7) return "meter warning";
+  if (ratio >= 0.85) return "meter danger";
+  if (ratio >= 0.6) return "meter warning";
   return "meter";
 }
 
@@ -117,8 +117,8 @@ export function MetricsTab() {
             )}
           </div>
           <div className="stat-hint">
-            BDD {formatAge(m.backups.last_db_backup_at)} · media{" "}
-            {formatAge(m.backups.last_media_snapshot_at)}
+            BDD {formatAgeShort(m.backups.last_db_backup_at)} · media{" "}
+            {formatAgeShort(m.backups.last_media_snapshot_at)}
           </div>
         </div>
 
