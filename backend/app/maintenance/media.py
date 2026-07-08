@@ -10,8 +10,9 @@ the reference is cleared — e.g. a member purged from the database, or a
 This module computes the exact set of files the database still points at and
 deletes everything else under the media subdirectories. It is reference-based and
 idempotent: running it repeatedly is safe, and it only ever removes files that no
-live row references. It is invoked periodically by the ``media-backup`` service
-*before* each backup, so unused bytes are pruned and never propagate to backups.
+live row references. It is invoked periodically by the ``media-reaper`` service
+(scripts/media_reaper.sh), so unused bytes are pruned on the live volume and never
+propagate into Dokploy's off-site Volume Backup of that volume.
 """
 
 from __future__ import annotations

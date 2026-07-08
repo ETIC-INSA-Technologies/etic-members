@@ -20,6 +20,34 @@ def _admin(make_member, grant_permission, group_code="admin_group"):
     return make_member(groups=[group_code])
 
 
+def test_member_detail_exposes_media_urls(client, make_member, grant_permission):
+    """The avatar and the bulletin link are gated on these fields client-side, so the
+    detail response must serialize them once a file is uploaded (regression: they were
+    stored in DB but missing from the schema, so the photo never displayed)."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member(first_name="Jean", last_name="Dupont")
+    h = auth_headers(admin.google_sub, admin.email)
+
+    before = client.get(f"/api/v1/members/{target.id}", headers=h).json()
+    assert before["profile_picture_url"] is None
+    assert before["membership_form_url"] is None
+
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("p.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, "image/png")},
+        headers=h,
+    )
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("f.pdf", b"%PDF-1.4\n" + b"0" * 64, "application/pdf")},
+        headers=h,
+    )
+
+    after = client.get(f"/api/v1/members/{target.id}", headers=h).json()
+    assert after["profile_picture_url"] == f"/api/v1/members/{target.id}/photo"
+    assert after["membership_form_url"] == f"/api/v1/members/{target.id}/membership-form"
+
+
 # --- creation ------------------------------------------------------------------
 
 
@@ -478,6 +506,8 @@ def test_get_member_detail(client, make_member, grant_permission):
         "account_type",
         "hubspot_id",
         "slack_id",
+        "profile_picture_url",
+        "membership_form_url",
         "groups",
         "mandates",
         "permissions",

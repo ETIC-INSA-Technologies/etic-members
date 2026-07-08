@@ -1,16 +1,14 @@
 """System introspection for the "Gestion serveur" page: health metrics, an
-inventory of the backup volumes and of the internal media storage.
+inventory of the off-site backups and of the internal media storage.
 
-Everything here is read-only and stdlib-based (no psutil): load average and
-memory come from the OS, disk from ``shutil.disk_usage``, the database size from
-``pg_database_size`` (PostgreSQL only). Filesystem scans of the backup volumes
-are defensive — a missing mount (local dev, misconfigured compose) degrades to
-``available: False`` instead of erroring.
+Everything here is read-only: load average and memory come from the OS, disk from
+``shutil.disk_usage``, the database size from ``pg_database_size`` (PostgreSQL only).
 
-Backup layout (see docker-compose.yml + scripts/):
-- DB dumps:   ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz`` (weekly, pruned)
-- Media:      ``MEDIA_BACKUPS_DIR/mirror/`` (full copy, always current)
-              ``MEDIA_BACKUPS_DIR/snapshots/YYYYMMDD-HHMMSS/`` (hardlinked)
+Backups are produced off-site by Dokploy (Database Backup of the ``postgres`` service
++ Volume Backup of the ``media_data`` volume) and stored on S3-compatible storage. We
+report their state by LISTING the bucket read-only (``BACKUP_S3_*`` settings, a
+read-only key). All S3 access is best-effort and defensive: not configured or an
+unreachable bucket degrades to ``available: False`` instead of erroring.
 """
 
 from __future__ import annotations
@@ -44,10 +42,6 @@ _PROCESS_STARTED = time.time()
 
 # A backup older than 1.5x its cadence means the backup service is likely broken.
 _OVERDUE_FACTOR = 1.5
-
-
-def _mtime_dt(path: Path) -> datetime:
-    return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
 
 
 def _is_overdue(last: datetime | None, interval_seconds: int) -> bool | None:
@@ -107,21 +101,51 @@ def _db_metrics(db: Session) -> dict[str, Any]:
     return info
 
 
-def _last_db_backup_at() -> datetime | None:
-    d = Path(settings.DB_BACKUPS_DIR)
-    try:
-        dumps = list(d.glob("*.sql.gz"))
-        return max((_mtime_dt(p) for p in dumps), default=None)
-    except OSError:
+def _s3_location(prefix: str) -> str:
+    """Human-readable ``s3://bucket/prefix`` shown in the admin UI."""
+    return f"s3://{settings.BACKUP_S3_BUCKET or '?'}/{prefix}"
+
+
+def _list_s3_backups(prefix: str) -> list[dict[str, Any]] | None:
+    """List backup archives under ``prefix`` in the configured S3 bucket.
+
+    Returns a list of ``{"name", "size_bytes", "created_at"}`` sorted newest-first,
+    or ``None`` when S3 is not configured or unreachable (the page then shows "non
+    configuré" rather than failing). Best-effort — never raises.
+    """
+    if not settings.backup_s3_configured:
         return None
-
-
-def _last_media_snapshot_at() -> datetime | None:
-    d = Path(settings.MEDIA_BACKUPS_DIR) / "snapshots"
     try:
-        snaps = [p for p in d.iterdir() if p.is_dir()]
-        return max((_mtime_dt(p) for p in snaps), default=None)
-    except OSError:
+        import boto3
+        from botocore.config import Config
+
+        client = boto3.client(
+            "s3",
+            endpoint_url=settings.BACKUP_S3_ENDPOINT_URL or None,
+            region_name=settings.BACKUP_S3_REGION or None,
+            aws_access_key_id=settings.BACKUP_S3_ACCESS_KEY_ID,
+            aws_secret_access_key=settings.BACKUP_S3_SECRET_ACCESS_KEY,
+            config=Config(retries={"max_attempts": 2, "mode": "standard"}),
+        )
+        archives: list[dict[str, Any]] = []
+        paginator = client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=settings.BACKUP_S3_BUCKET, Prefix=prefix):
+            for obj in page.get("Contents", []):
+                key = obj["Key"]
+                if key.endswith("/"):  # skip "directory" placeholder keys
+                    continue
+                name = key[len(prefix) :] if key.startswith(prefix) else key
+                archives.append(
+                    {
+                        "name": name,
+                        "size_bytes": obj["Size"],
+                        "created_at": obj["LastModified"].astimezone(timezone.utc),
+                    }
+                )
+        archives.sort(key=lambda a: a["created_at"], reverse=True)
+        return archives
+    except Exception:  # best-effort: any S3/credential/network error -> unavailable
+        logger.exception("Failed to list S3 backups under prefix %s", prefix)
         return None
 
 
@@ -149,8 +173,10 @@ def collect_metrics(db: Session) -> dict[str, Any]:
         .where(ServerEvent.created_at >= datetime.now(timezone.utc) - timedelta(hours=24))
     ).scalar_one()
 
-    last_db_backup = _last_db_backup_at()
-    last_media_snapshot = _last_media_snapshot_at()
+    db_archives = _list_s3_backups(settings.BACKUP_S3_DB_PREFIX)
+    media_archives = _list_s3_backups(settings.BACKUP_S3_MEDIA_PREFIX)
+    last_db_backup = db_archives[0]["created_at"] if db_archives else None
+    last_media_backup = media_archives[0]["created_at"] if media_archives else None
 
     return {
         "generated_at": datetime.now(timezone.utc),
@@ -181,138 +207,52 @@ def collect_metrics(db: Session) -> dict[str, Any]:
         "backups": {
             "last_db_backup_at": last_db_backup,
             "db_backup_overdue": _is_overdue(last_db_backup, settings.BACKUP_INTERVAL_SECONDS),
-            "last_media_snapshot_at": last_media_snapshot,
+            "last_media_backup_at": last_media_backup,
             "media_backup_overdue": _is_overdue(
-                last_media_snapshot, settings.MEDIA_BACKUP_INTERVAL_SECONDS
+                last_media_backup, settings.MEDIA_BACKUP_INTERVAL_SECONDS
             ),
         },
     }
 
 
-def _dir_inventory(root: Path) -> tuple[int, int, datetime | None, set[int]]:
-    """Walk ``root``: (file_count, logical_size, latest_mtime, inodes seen)."""
-    count = 0
-    size = 0
-    latest: datetime | None = None
-    inodes: set[int] = set()
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for name in filenames:
-            p = Path(dirpath) / name
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            count += 1
-            size += st.st_size
-            inodes.add(st.st_ino)
-            mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
-            if latest is None or mtime > latest:
-                latest = mtime
-    return count, size, latest, inodes
+def _backups_inventory(prefix: str, interval_seconds: int) -> dict[str, Any]:
+    """Inventory of the S3 archives under ``prefix`` (shared by DB + media).
 
-
-def _real_disk_usage(root: Path) -> int:
-    """Real bytes consumed under ``root``, counting each hardlinked inode once.
-
-    Media snapshots are hardlinked against the mirror (scripts/media_backup.sh),
-    so summing logical sizes would overstate usage ~15x.
+    ``available`` is False when S3 is not configured or unreachable; True (with an
+    empty list) when the bucket is reachable but no archive exists yet.
     """
-    seen: set[int] = set()
-    total = 0
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for name in filenames:
-            p = Path(dirpath) / name
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            if st.st_ino in seen:
-                continue
-            seen.add(st.st_ino)
-            total += st.st_size
-    return total
-
-
-def db_backups_inventory() -> dict[str, Any]:
-    root = Path(settings.DB_BACKUPS_DIR)
+    archives = _list_s3_backups(prefix)
     info: dict[str, Any] = {
-        "available": root.is_dir(),
-        "directory": str(root),
-        "retention_days": settings.BACKUP_RETENTION_DAYS,
-        "interval_seconds": settings.BACKUP_INTERVAL_SECONDS,
+        "available": archives is not None,
+        "location": _s3_location(prefix),
+        "interval_seconds": interval_seconds,
         "count": 0,
         "total_size_bytes": 0,
         "last_backup_at": None,
         "overdue": None,
         "backups": [],
     }
-    if not info["available"]:
+    if not archives:  # None (unavailable) or [] (reachable but empty)
+        if archives is not None:
+            info["overdue"] = _is_overdue(None, interval_seconds)
         return info
 
-    dumps = []
-    for p in sorted(root.glob("*.sql.gz"), key=lambda p: p.stat().st_mtime, reverse=True):
-        st = p.stat()
-        dumps.append(
-            {
-                "filename": p.name,
-                "size_bytes": st.st_size,
-                "created_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
-            }
-        )
-    info["backups"] = dumps
-    info["count"] = len(dumps)
-    info["total_size_bytes"] = sum(d["size_bytes"] for d in dumps)
-    info["last_backup_at"] = dumps[0]["created_at"] if dumps else None
-    info["overdue"] = _is_overdue(info["last_backup_at"], settings.BACKUP_INTERVAL_SECONDS)
+    info["backups"] = archives
+    info["count"] = len(archives)
+    info["total_size_bytes"] = sum(a["size_bytes"] for a in archives)
+    info["last_backup_at"] = archives[0]["created_at"]
+    info["overdue"] = _is_overdue(info["last_backup_at"], interval_seconds)
     return info
+
+
+def db_backups_inventory() -> dict[str, Any]:
+    return _backups_inventory(settings.BACKUP_S3_DB_PREFIX, settings.BACKUP_INTERVAL_SECONDS)
 
 
 def media_backups_inventory() -> dict[str, Any]:
-    root = Path(settings.MEDIA_BACKUPS_DIR)
-    mirror = root / "mirror"
-    snap_dir = root / "snapshots"
-    info: dict[str, Any] = {
-        "available": root.is_dir(),
-        "directory": str(root),
-        "interval_seconds": settings.MEDIA_BACKUP_INTERVAL_SECONDS,
-        "max_snapshots": settings.MEDIA_BACKUP_SNAPSHOTS,
-        "mirror_file_count": 0,
-        "mirror_size_bytes": 0,
-        "mirror_updated_at": None,
-        "snapshots": [],
-        "last_snapshot_at": None,
-        "overdue": None,
-        "real_disk_usage_bytes": 0,
-    }
-    if not info["available"]:
-        return info
-
-    if mirror.is_dir():
-        count, size, latest, _ = _dir_inventory(mirror)
-        info["mirror_file_count"] = count
-        info["mirror_size_bytes"] = size
-        info["mirror_updated_at"] = latest
-
-    snapshots = []
-    if snap_dir.is_dir():
-        for p in sorted((d for d in snap_dir.iterdir() if d.is_dir()), reverse=True):
-            count, size, _latest, _ = _dir_inventory(p)
-            snapshots.append(
-                {
-                    "name": p.name,
-                    "created_at": _mtime_dt(p),
-                    "file_count": count,
-                    "size_bytes": size,
-                }
-            )
-    info["snapshots"] = snapshots
-    info["last_snapshot_at"] = snapshots[0]["created_at"] if snapshots else None
-    info["overdue"] = _is_overdue(
-        info["last_snapshot_at"], settings.MEDIA_BACKUP_INTERVAL_SECONDS
+    return _backups_inventory(
+        settings.BACKUP_S3_MEDIA_PREFIX, settings.MEDIA_BACKUP_INTERVAL_SECONDS
     )
-    # Snapshots hardlink into the mirror: dedupe by inode for the true footprint.
-    info["real_disk_usage_bytes"] = _real_disk_usage(root)
-    return info
 
 
 def backups_overview() -> dict[str, Any]:
@@ -444,11 +384,7 @@ def storage_inventory(db: Session) -> dict[str, Any]:
             member, kind=entry["kind"], content_type=entry["content_type"]
         )
         # Same referenced-ness rule as the media reaper (maintenance/media.py).
-        url = (
-            member.profile_picture_url
-            if entry["kind"] == "photo"
-            else member.membership_form_url
-        )
+        url = member.profile_picture_url if entry["kind"] == "photo" else member.membership_form_url
         if entry["status"] != "temp" and url:
             entry["status"] = "referenced"
 

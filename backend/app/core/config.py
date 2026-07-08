@@ -56,22 +56,28 @@ class Settings(BaseSettings):
 
     # --- Bootstrap / ops ------------------------------------------------------
     ADMIN_BOOTSTRAP_EMAIL: str | None = None
-    BACKUP_RETENTION_DAYS: int = 30
 
     # --- Server management page (backups visibility) ---------------------------
-    # Where the backup volumes are mounted (read-only) inside the api container so
-    # the "Gestion serveur" page can inventory them. See docker-compose.yml: the
-    # `backup` service writes db dumps to db_backups, `media-backup` writes the
-    # mirror + snapshots to media_backups. Empty/missing directory = feature shows
-    # "volume non monté" instead of failing.
-    DB_BACKUPS_DIR: str = "./var/backups/db"
-    MEDIA_BACKUPS_DIR: str = "./var/backups/media"
-    # Cadences of the backup services (must mirror the values used by scripts/
-    # backup.sh and scripts/media_backup.sh) so the UI can flag an overdue backup —
-    # an overdue backup usually means the backup service is silently failing.
-    BACKUP_INTERVAL_SECONDS: int = 604800  # weekly pg_dump
-    MEDIA_BACKUP_INTERVAL_SECONDS: int = 86400  # daily media cycle
-    MEDIA_BACKUP_SNAPSHOTS: int = 14
+    # Backups are produced off-site by Dokploy (Database Backup of `postgres` +
+    # Volume Backup of `media_data`) and stored on S3-compatible storage. The
+    # "Gestion serveur" page reports their state by LISTING that bucket read-only.
+    # Provide a read-only S3 key scoped to the backup bucket/prefixes. Any of these
+    # left empty (or S3 unreachable) degrades the page to "S3 non configuré" instead
+    # of failing. See app/services/system.py.
+    BACKUP_S3_ENDPOINT_URL: str = ""  # e.g. https://<account>.r2.cloudflarestorage.com
+    BACKUP_S3_REGION: str = "auto"
+    BACKUP_S3_BUCKET: str = ""
+    BACKUP_S3_ACCESS_KEY_ID: str = ""
+    BACKUP_S3_SECRET_ACCESS_KEY: str = ""
+    BACKUP_S3_DB_PREFIX: str = "etic/db/"
+    BACKUP_S3_MEDIA_PREFIX: str = "etic/media/"
+    # Expected cadences of the Dokploy backup jobs (mirror the cron you configure) so
+    # the UI can flag an overdue backup — an overdue backup usually means the Dokploy
+    # job is silently failing.
+    BACKUP_INTERVAL_SECONDS: int = 604800  # weekly db backup
+    MEDIA_BACKUP_INTERVAL_SECONDS: int = 86400  # daily media volume backup
+    # How often the media-reaper service prunes orphaned media (scripts/media_reaper.sh).
+    MEDIA_REAP_INTERVAL_SECONDS: int = 86400  # daily
     # Grace period for the media reaper: a file younger than this is NEVER deleted,
     # even if it currently looks unreferenced. An upload writes the file to disk
     # *before* its DB reference is committed, and the reaper runs in a separate
@@ -80,6 +86,15 @@ class Settings(BaseSettings):
     # comfortably above the request/transaction lifetime is safe; genuine orphans are
     # simply reaped on a later cycle. Default: 1 hour.
     MEDIA_REAP_MIN_AGE_SECONDS: int = 3600
+
+    @property
+    def backup_s3_configured(self) -> bool:
+        """True when enough S3 settings are present to attempt a bucket listing."""
+        return bool(
+            self.BACKUP_S3_BUCKET
+            and self.BACKUP_S3_ACCESS_KEY_ID
+            and self.BACKUP_S3_SECRET_ACCESS_KEY
+        )
 
     # --- Member files (Agent B: cahier §18.8, §22.8) ---------------------------
     # Private local storage root for membership-form PDFs and profile photos. Never

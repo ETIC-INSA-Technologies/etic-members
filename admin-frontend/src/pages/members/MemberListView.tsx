@@ -204,10 +204,21 @@ function ColumnPicker({ order, visible, onToggle, onReorder }: ColumnPickerProps
           ]
             .filter(Boolean)
             .join(" ");
+          const isVisible = visible.includes(key);
           return (
             <div
               key={key}
               className={classes}
+              role="checkbox"
+              aria-checked={isVisible}
+              tabIndex={0}
+              onClick={() => onToggle(key)}
+              onKeyDown={(e) => {
+                if (e.key === " " || e.key === "Enter") {
+                  e.preventDefault();
+                  onToggle(key);
+                }
+              }}
               draggable
               onDragStart={(e) => {
                 setDragKey(key);
@@ -232,10 +243,10 @@ function ColumnPicker({ order, visible, onToggle, onReorder }: ColumnPickerProps
               <span className="column-picker-handle" aria-hidden="true">
                 ⠿
               </span>
-              <label className="column-picker-label">
-                <input type="checkbox" checked={visible.includes(key)} onChange={() => onToggle(key)} />
+              <span className="column-picker-label">
+                <input type="checkbox" checked={isVisible} readOnly tabIndex={-1} aria-hidden="true" />
                 {col.label}
-              </label>
+              </span>
             </div>
           );
         })}
@@ -365,6 +376,9 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
 
       <div className="toolbar">
         <input
+          type="search"
+          autoComplete="off"
+          data-lpignore="true"
           placeholder={isFunctional ? "Rechercher rôle, e-mail…" : "Rechercher nom, prénom, e-mail…"}
           value={search}
           onChange={(e) => {

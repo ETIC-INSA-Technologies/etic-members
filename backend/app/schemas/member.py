@@ -98,6 +98,10 @@ class MemberDetail(BaseModel):
     account_type: str
     hubspot_id: str | None = None
     slack_id: str | None = None
+    # Authorized-endpoint URLs (NULL when no file stored). The frontend gates the avatar
+    # and the "voir le bulletin" link on these — they must be serialized here.
+    profile_picture_url: str | None = None
+    membership_form_url: str | None = None
     groups: list[str]
     mandates: list[MandateBrief]
     permissions: list[str]

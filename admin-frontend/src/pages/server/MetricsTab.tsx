@@ -110,7 +110,7 @@ export function MetricsTab() {
             {m.backups.db_backup_overdue || m.backups.media_backup_overdue ? (
               <Badge variant="danger">⚠ En retard</Badge>
             ) : m.backups.last_db_backup_at === null &&
-              m.backups.last_media_snapshot_at === null ? (
+              m.backups.last_media_backup_at === null ? (
               <span className="text-muted">Inconnues</span>
             ) : (
               <Badge variant="success">✓ À jour</Badge>
@@ -118,7 +118,7 @@ export function MetricsTab() {
           </div>
           <div className="stat-hint">
             BDD {formatAgeShort(m.backups.last_db_backup_at)} · media{" "}
-            {formatAgeShort(m.backups.last_media_snapshot_at)}
+            {formatAgeShort(m.backups.last_media_backup_at)}
           </div>
         </div>
 

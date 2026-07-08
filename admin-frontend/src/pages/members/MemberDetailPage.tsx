@@ -122,6 +122,22 @@ function MemberDetailPageContent() {
     onSuccess: invalidate,
   });
 
+  // Open the (auth-protected) membership-form PDF. A plain link would 401 in the new
+  // tab, so open a blank tab synchronously (during the click) then point it at the
+  // authenticated blob once fetched.
+  async function openMembershipForm() {
+    const win = window.open("", "_blank", "noopener");
+    try {
+      const blob = await filesApi.fetchMembershipForm(id as string);
+      const url = URL.createObjectURL(blob);
+      if (win) win.location.href = url;
+      else window.location.href = url;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      win?.close();
+    }
+  }
+
   if (memberQuery.isLoading) {
     return (
       <div className="page">
@@ -294,9 +310,9 @@ function MemberDetailPageContent() {
                 />
                 {member.membership_form_url ? (
                   <p className="help-text">
-                    <a href={member.membership_form_url} target="_blank" rel="noreferrer">
+                    <button type="button" className="link-button" onClick={openMembershipForm}>
                       Voir le document actuel
-                    </a>
+                    </button>
                   </p>
                 ) : (
                   <p className="help-text">Aucun bulletin transmis.</p>

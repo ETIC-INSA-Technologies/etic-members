@@ -31,4 +31,8 @@ export const filesApi = {
       form,
     );
   },
+  // GET endpoints require the Bearer header, so a plain <a href>/<img src> can't reach
+  // them — fetch the bytes here and let the caller display them via an object URL.
+  fetchPhoto: (memberId: string) => api.getBlob(`/members/${memberId}/photo`),
+  fetchMembershipForm: (memberId: string) => api.getBlob(`/members/${memberId}/membership-form`),
 };
