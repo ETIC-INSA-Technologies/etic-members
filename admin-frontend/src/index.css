@@ -1378,6 +1378,14 @@ tr.is-clickable:hover {
   max-width: 760px;
 }
 
+/* Settings controls share the dialog control height so numeric inputs, selects
+   and the CRON field line up across sections (mirrors the dialog form system).
+   Widths stay compact via the explicit .input-* classes below. */
+.page-narrow .field input,
+.page-narrow .field select {
+  min-height: var(--control-height);
+}
+
 /* Uniform control sizes so numeric/CRON/date inputs line up across sections. */
 .input-count {
   width: 120px;
@@ -1405,6 +1413,22 @@ tr.is-clickable:hover {
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 8px;
+}
+
+/* Sticky save bar at the bottom of a full-page form (settings), mirroring the
+   dialog footer so the primary action sits with the form, not in the header. */
+.form-actions-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg);
 }
 
 /* "✓ Enregistré" confirmation shown next to the save button. */

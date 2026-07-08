@@ -107,14 +107,6 @@ function SettingsPageContent() {
       <PageHeader
         title="Paramètres"
         subtitle="Réglages conservés en base et appliqués sans redémarrage. La valeur par défaut de chaque champ provient du .env."
-        actions={
-          <>
-            {saved && !dirty ? <span className="settings-saved">✓ Enregistré</span> : null}
-            <Button type="submit" variant="primary" disabled={!dirty || updateMutation.isPending}>
-              {updateMutation.isPending ? "Enregistrement…" : "Enregistrer"}
-            </Button>
-          </>
-        }
       />
 
       {updateMutation.isError ? <ErrorBanner error={updateMutation.error} /> : null}
@@ -180,65 +172,74 @@ function SettingsPageContent() {
       </SectionCard>
 
       <SectionCard title="Mandat">
-        <Field
-          label="Date de changement de mandat"
-          help={
-            <>
-              Jour marquant la séparation entre deux mandats.{" "}
-              <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
-            </>
-          }
-        >
-          <div className="control-row">
+        <div className="field-row">
+          <Field
+            label="Date de changement de mandat"
+            help={
+              <>
+                Jour marquant la séparation entre deux mandats.{" "}
+                <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
+              </>
+            }
+          >
+            <div className="control-row">
+              <input
+                className="input-day"
+                type="number"
+                min={1}
+                max={31}
+                aria-label="Jour"
+                value={changeover.day}
+                onChange={(e) =>
+                  set(
+                    "mandate_changeover",
+                    formatMmdd(changeover.month, Math.min(31, Math.max(1, Number(e.target.value) || 1))),
+                  )
+                }
+              />
+              <select
+                aria-label="Mois"
+                value={changeover.month}
+                onChange={(e) => set("mandate_changeover", formatMmdd(Number(e.target.value), changeover.day))}
+              >
+                {MONTHS.map((name, i) => (
+                  <option key={name} value={i + 1}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </Field>
+          <Field
+            label="Première année de mandat"
+            htmlFor="mandate-start-year"
+            help={
+              <>
+                Première année proposée dans le menu « année de mandat » (ex. 2010 →{" "}
+                <span className="mono">2010-2011</span>).{" "}
+                <DefaultHint>{defaults.mandate_start_year}</DefaultHint>
+              </>
+            }
+          >
             <input
-              className="input-day"
+              id="mandate-start-year"
+              className="input-count"
               type="number"
-              min={1}
-              max={31}
-              aria-label="Jour"
-              value={changeover.day}
-              onChange={(e) =>
-                set(
-                  "mandate_changeover",
-                  formatMmdd(changeover.month, Math.min(31, Math.max(1, Number(e.target.value) || 1))),
-                )
-              }
+              min={1900}
+              max={2999}
+              value={form.mandate_start_year}
+              onChange={(e) => set("mandate_start_year", Number(e.target.value))}
             />
-            <select
-              aria-label="Mois"
-              value={changeover.month}
-              onChange={(e) => set("mandate_changeover", formatMmdd(Number(e.target.value), changeover.day))}
-            >
-              {MONTHS.map((name, i) => (
-                <option key={name} value={i + 1}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </Field>
-        <Field
-          label="Première année de mandat"
-          htmlFor="mandate-start-year"
-          help={
-            <>
-              Première année proposée dans le menu « année de mandat » (ex. 2010 →{" "}
-              <span className="mono">2010-2011</span>).{" "}
-              <DefaultHint>{defaults.mandate_start_year}</DefaultHint>
-            </>
-          }
-        >
-          <input
-            id="mandate-start-year"
-            className="input-count"
-            type="number"
-            min={1900}
-            max={2999}
-            value={form.mandate_start_year}
-            onChange={(e) => set("mandate_start_year", Number(e.target.value))}
-          />
-        </Field>
+          </Field>
+        </div>
       </SectionCard>
+
+      <div className="form-actions-bar">
+        {saved && !dirty ? <span className="settings-saved">✓ Enregistré</span> : null}
+        <Button type="submit" variant="primary" disabled={!dirty || updateMutation.isPending}>
+          {updateMutation.isPending ? "Enregistrement…" : "Enregistrer"}
+        </Button>
+      </div>
     </form>
   );
 }
