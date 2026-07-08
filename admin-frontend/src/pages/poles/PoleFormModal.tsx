@@ -35,6 +35,7 @@ export function PoleFormModal({
     <FormModal
       title={mode === "edit" ? "Modifier le pôle" : "Créer un pôle"}
       formId="pole-form"
+      size="sm"
       busy={busy}
       error={error}
       submitLabel={mode === "edit" ? "Enregistrer" : "Créer"}

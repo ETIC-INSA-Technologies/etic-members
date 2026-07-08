@@ -38,24 +38,26 @@ export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }
       onSubmit={handleSubmit}
       onClose={onClose}
     >
-      <Field
-        label="Code"
-        htmlFor="code"
-        required
-        help="snake_case, stable, non modifiable après création."
-      >
-        <input
-          id="code"
-          value={code}
-          onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
-          disabled={mode === "edit"}
+      <div className="field-row">
+        <Field
+          label="Code"
+          htmlFor="code"
           required
-          pattern="[a-z0-9_]+"
-        />
-      </Field>
-      <Field label="Nom affiché" htmlFor="name" required>
-        <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
-      </Field>
+          help="snake_case, stable, non modifiable après création."
+        >
+          <input
+            id="code"
+            value={code}
+            onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
+            disabled={mode === "edit"}
+            required
+            pattern="[a-z0-9_]+"
+          />
+        </Field>
+        <Field label="Nom affiché" htmlFor="name" required>
+          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
+        </Field>
+      </div>
       <Field label="Description" htmlFor="description">
         <textarea
           id="description"

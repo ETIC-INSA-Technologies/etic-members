@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
+import { FormSection } from "../../components/FormSection";
 import { Field } from "../../components/Field";
 import type { AccountType, MemberDetail, MemberStatus } from "../../types/api";
 
@@ -120,6 +121,7 @@ export function MemberFormModal({
     <FormModal
       title={mode === "create" ? "Ajouter un membre" : "Modifier le membre"}
       formId="member-form"
+      size="lg"
       busy={busy}
       error={error}
       onSubmit={handleSubmit}
@@ -132,61 +134,61 @@ export function MemberFormModal({
           (ses droits) après création.
         </p>
       ) : null}
-      <Field label="E-mail" htmlFor="email" required>
-        <input
-          id="email"
-          type="email"
-          value={email}
-          onChange={(e) => handleEmailChange(e.target.value)}
-          required
-          autoComplete="off"
-          data-1p-ignore
-          data-lpignore="true"
-          data-bwignore
-        />
-      </Field>
-      <div className="field-row">
-        <Field label="Type de compte" htmlFor="account_type">
-          <select
-            id="account_type"
-            value={accountType}
-            onChange={(e) => setAccountType(e.target.value as AccountType)}
-          >
-            {ACCOUNT_TYPE_OPTIONS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+      <FormSection title="Identité">
+        <Field label="E-mail" htmlFor="email" required>
+          <input
+            id="email"
+            type="search"
+            inputMode="email"
+            value={email}
+            onChange={(e) => handleEmailChange(e.target.value)}
+            required
+            autoComplete="off"
+            data-1p-ignore
+            data-lpignore="true"
+            data-bwignore
+          />
         </Field>
-        {mode === "edit" ? (
-          <Field label="Statut" htmlFor="status">
+        <div className="field-row">
+          <Field label="Type de compte" htmlFor="account_type">
             <select
-              id="status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as MemberStatus)}
+              id="account_type"
+              value={accountType}
+              onChange={(e) => setAccountType(e.target.value as AccountType)}
             >
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
+              {ACCOUNT_TYPE_OPTIONS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
                 </option>
               ))}
             </select>
           </Field>
-        ) : null}
-      </div>
-
-      {isFunctional ? (
-        <Field label="Rôle" htmlFor="role" help="Intitulé du poste rattaché à ce compte.">
-          <input
-            id="role"
-            value={role}
-            onChange={(e) => setRole(e.target.value)}
-            placeholder="ex. Responsable DSI"
-          />
-        </Field>
-      ) : (
-        <>
+          {mode === "edit" ? (
+            <Field label="Statut" htmlFor="status">
+              <select
+                id="status"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as MemberStatus)}
+              >
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : null}
+        </div>
+        {isFunctional ? (
+          <Field label="Rôle" htmlFor="role" help="Intitulé du poste rattaché à ce compte.">
+            <input
+              id="role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              placeholder="ex. Responsable DSI"
+            />
+          </Field>
+        ) : (
           <div className="field-row">
             <Field label="Prénom" htmlFor="first_name">
               <input
@@ -209,56 +211,65 @@ export function MemberFormModal({
               />
             </Field>
           </div>
-          <div className="field-row">
-            <Field label="Téléphone" htmlFor="phone">
-              <input
-                id="phone"
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+33 6 12 34 56 78"
-              />
-            </Field>
-            <Field label="Date de naissance" htmlFor="birth_date">
-              <input
-                id="birth_date"
-                type="date"
-                className={birthDate ? undefined : "date-empty"}
-                value={birthDate}
-                onChange={(e) => setBirthDate(e.target.value)}
-              />
-            </Field>
-          </div>
-        </>
-      )}
+        )}
+      </FormSection>
 
       {!isFunctional ? (
-        <div className="field-row">
-          <Field label="Identifiant HubSpot" htmlFor="hubspot_id">
-            <input
-              id="hubspot_id"
-              value={hubspotId}
-              onChange={(e) => setHubspotId(e.target.value)}
-              placeholder="ex. 83871199"
-              autoComplete="off"
-              data-1p-ignore
-              data-lpignore="true"
-              data-bwignore
-            />
-          </Field>
-          <Field label="Identifiant Slack" htmlFor="slack_id">
-            <input
-              id="slack_id"
-              value={slackId}
-              onChange={(e) => setSlackId(e.target.value)}
-              placeholder="ex. U09BG3TKT32"
-              autoComplete="off"
-              data-1p-ignore
-              data-lpignore="true"
-              data-bwignore
-            />
-          </Field>
-        </div>
+        <>
+          <FormSection title="Contact">
+            <div className="field-row">
+              <Field label="Téléphone" htmlFor="phone">
+                <input
+                  id="phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+33 6 12 34 56 78"
+                />
+              </Field>
+              <Field label="Date de naissance" htmlFor="birth_date">
+                <input
+                  id="birth_date"
+                  type="date"
+                  className={birthDate ? undefined : "date-empty"}
+                  value={birthDate}
+                  onChange={(e) => setBirthDate(e.target.value)}
+                />
+              </Field>
+            </div>
+          </FormSection>
+
+          <FormSection title="Intégrations">
+            <div className="field-row">
+              <Field label="Identifiant HubSpot" htmlFor="hubspot_id">
+                <input
+                  id="hubspot_id"
+                  type="search"
+                  value={hubspotId}
+                  onChange={(e) => setHubspotId(e.target.value)}
+                  placeholder="ex. 83871199"
+                  autoComplete="off"
+                  data-1p-ignore
+                  data-lpignore="true"
+                  data-bwignore
+                />
+              </Field>
+              <Field label="Identifiant Slack" htmlFor="slack_id">
+                <input
+                  id="slack_id"
+                  type="search"
+                  value={slackId}
+                  onChange={(e) => setSlackId(e.target.value)}
+                  placeholder="ex. U09BG3TKT32"
+                  autoComplete="off"
+                  data-1p-ignore
+                  data-lpignore="true"
+                  data-bwignore
+                />
+              </Field>
+            </div>
+          </FormSection>
+        </>
       ) : null}
     </FormModal>
   );

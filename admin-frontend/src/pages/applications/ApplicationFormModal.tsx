@@ -47,18 +47,20 @@ export function ApplicationFormModal({
       onSubmit={handleSubmit}
       onClose={onClose}
     >
-      <Field label="Code" htmlFor="code" required>
-        <input
-          id="code"
-          value={code}
-          onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
-          disabled={mode === "edit"}
-          required
-        />
-      </Field>
-      <Field label="Nom affiché" htmlFor="name" required>
-        <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
-      </Field>
+      <div className="field-row">
+        <Field label="Code" htmlFor="code" required>
+          <input
+            id="code"
+            value={code}
+            onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
+            disabled={mode === "edit"}
+            required
+          />
+        </Field>
+        <Field label="Nom affiché" htmlFor="name" required>
+          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
+        </Field>
+      </div>
       <Field label="URL principale" htmlFor="base_url">
         <input
           id="base_url"
