@@ -33,3 +33,10 @@ class LogOut(BaseModel):
     def _ip_to_str(cls, v: Any) -> Any:
         """Coerce Postgres INET values (IPv4Address/IPv6Address) to plain strings."""
         return str(v) if v is not None else v
+
+
+class LogFacets(BaseModel):
+    """Distinct values present in the log table, for filter autocomplete."""
+
+    actions: list[str]
+    resource_types: list[str]

@@ -9,3 +9,11 @@ export function useLogs(params: LogsListParams) {
     placeholderData: (prev) => prev,
   });
 }
+
+export function useLogFacets() {
+  return useQuery({
+    queryKey: ["logs", "facets"],
+    queryFn: ({ signal }) => logsApi.facets(signal),
+    staleTime: 5 * 60 * 1000,
+  });
+}

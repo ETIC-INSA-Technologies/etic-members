@@ -1,7 +1,8 @@
 import { api } from "./client";
-import type { LogsListParams, PaginatedLogs } from "../types/api";
+import type { LogFacets, LogsListParams, PaginatedLogs } from "../types/api";
 
 export const logsApi = {
+  facets: (signal?: AbortSignal) => api.get<LogFacets>("/audit-logs/facets", undefined, signal),
   list: (params: LogsListParams = {}, signal?: AbortSignal) =>
     // Network path "/audit-logs" (not "/logs") to avoid ad-blocker / privacy filters
     // that block request paths containing "/logs". UI route/label stay "Logs".

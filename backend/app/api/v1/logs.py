@@ -19,7 +19,7 @@ from app.auth.deps import require_permission
 from app.core.db import get_db
 from app.models import Application, Group, Log, Mandate, Member, Permission, Pole
 from app.schemas.common import Paginated
-from app.schemas.logs import LogOut
+from app.schemas.logs import LogFacets, LogOut
 
 # NB: network path stays "/audit-logs" (not "/logs") to avoid ad-blocker / privacy
 # filters that block request paths containing "/logs". The UI page route and label
@@ -98,6 +98,24 @@ def _resolve_labels(db: Session, logs: list[Log]) -> tuple[dict, dict]:
                 resource_labels[(rtype, rid)] = labeler(row)
 
     return actor_labels, resource_labels
+
+
+@router.get("/facets", response_model=LogFacets)
+def log_facets(
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("logs.read")),
+) -> LogFacets:
+    """Distinct action codes and resource types actually present in the log table,
+    used to power the autocomplete suggestions on the logs filters."""
+    actions = (
+        db.execute(select(Log.action).distinct().order_by(Log.action)).scalars().all()
+    )
+    resource_types = (
+        db.execute(select(Log.resource_type).distinct().order_by(Log.resource_type))
+        .scalars()
+        .all()
+    )
+    return LogFacets(actions=list(actions), resource_types=list(resource_types))
 
 
 @router.get("", response_model=Paginated[LogOut])

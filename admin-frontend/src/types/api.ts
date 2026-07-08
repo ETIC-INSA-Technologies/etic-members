@@ -481,6 +481,11 @@ export interface PaginatedLogs {
   total: number;
 }
 
+export interface LogFacets {
+  actions: string[];
+  resource_types: string[];
+}
+
 export type ServerEventLevel = "warning" | "error" | "critical";
 
 export interface ServerEvent {
