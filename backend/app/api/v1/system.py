@@ -1,7 +1,7 @@
 """Server-management router (/system/*): error events, health metrics, backups
 inventory and internal media storage for the admin "Gestion serveur" page.
 
-All endpoints require ``logs.read`` — deliberately the same permission as the
+All endpoints require ``eticmembers.logs.read`` — deliberately the same permission as the
 audit-log page, so one right governs both observability surfaces.
 
 The network prefix is "/system" (rather than "/errors"/"/logs") to avoid
@@ -44,14 +44,14 @@ def _member_label(m: Member) -> str:
 @router.get("/metrics", response_model=SystemMetricsOut)
 def get_system_metrics(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> SystemMetricsOut:
     return SystemMetricsOut.model_validate(system_service.collect_metrics(db))
 
 
 @router.get("/backups", response_model=BackupsOverviewOut)
 def get_backups_overview(
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> BackupsOverviewOut:
     return BackupsOverviewOut.model_validate(system_service.backups_overview())
 
@@ -59,7 +59,7 @@ def get_backups_overview(
 @router.get("/storage", response_model=StorageOverviewOut)
 def get_storage_overview(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> StorageOverviewOut:
     return StorageOverviewOut.model_validate(system_service.storage_inventory(db))
 
@@ -70,7 +70,7 @@ def get_storage_file(
     kind: str = Query(..., description="photo | membership_form"),
     member_id: uuid.UUID = Query(..., description="Owner id (also the on-disk file stem)."),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> FileResponse:
     """Stream a stored media file for inline preview in the storage tab."""
     path, content_type, filename = system_service.storage_file(
@@ -94,7 +94,7 @@ def list_server_events(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> Paginated[ServerEventOut]:
     stmt = select(ServerEvent)
     if level:
@@ -139,7 +139,7 @@ def resolve_server_event(
     event_id: uuid.UUID,
     resolved: bool = Query(True, description="Set to false to re-open the incident."),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> ServerEventOut:
     event = db.get(ServerEvent, event_id)
     if event is None:

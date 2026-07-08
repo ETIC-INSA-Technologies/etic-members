@@ -14,7 +14,7 @@ import { api } from "./client";
  *   POST   /members/{id}/membership-form    multipart "file" -> { membership_form_url }
  *   GET    /members/{id}/membership-form    (served/redirected binary)
  *
- * Permission: write requires `members.update`; read requires `members.read`
+ * Permission: write requires `eticmembers.members.update`; read requires `eticmembers.members.read`
  * (or self), per ARCHITECTURE.md §9.
  */
 export const filesApi = {

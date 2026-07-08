@@ -7,8 +7,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# "ressource.action" convention (cahier §8.4, §14.2).
-CODE_PATTERN = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"
+# "{app}.ressource.action" convention (cahier §8.4, §14.2) : le premier segment est le
+# code de l'application propriétaire (ex. "eticmembers.members.read", "eticdocs.read").
+# Le préfixe est validé contre les applications déclarées dans services/permissions.py.
+CODE_PATTERN = r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$"
 
 
 class PermissionCreate(BaseModel):
@@ -22,7 +24,7 @@ class PermissionCreate(BaseModel):
 
 class PermissionUpdate(BaseModel):
     """``code`` is immutable after creation (cahier §14.3). ``is_system`` may only be
-    actually changed by an actor holding the special ``system.manage`` authorization
+    actually changed by an actor holding the special ``eticmembers.system.manage`` authorization
     (cahier §18.3) — enforced in ``services/permissions.py``."""
 
     model_config = ConfigDict(extra="forbid")
@@ -56,3 +58,10 @@ class PermissionListResponse(BaseModel):
 class PermissionDeleteResponse(BaseModel):
     id: uuid.UUID
     deleted: bool = True
+
+
+class PermissionPrefixesResponse(BaseModel):
+    """Préfixes d'application valides pour les codes de permission (eticmembers + codes
+    des applications déclarées). Alimente le filtre par application côté admin."""
+
+    items: list[str]

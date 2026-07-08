@@ -51,7 +51,7 @@ def test_list_groups_requires_permission(client, make_member):
 
 
 def test_list_groups(client, make_member, grant_permission):
-    grant_permission("membre", "groups.read")
+    grant_permission("membre", "eticmembers.groups.read")
     m = make_member(groups=["membre"])
     resp = client.get("/api/v1/groups", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
@@ -65,7 +65,7 @@ def test_list_groups(client, make_member, grant_permission):
 
 
 def test_create_group(client, make_member, grant_permission):
-    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "eticmembers.groups.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -81,7 +81,7 @@ def test_create_group(client, make_member, grant_permission):
 
 
 def test_create_group_duplicate_code_is_409(client, make_member, grant_permission):
-    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "eticmembers.groups.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -92,7 +92,7 @@ def test_create_group_duplicate_code_is_409(client, make_member, grant_permissio
 
 
 def test_create_group_invalid_code_is_422(client, make_member, grant_permission):
-    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "eticmembers.groups.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -107,7 +107,7 @@ def test_create_group_invalid_code_is_422(client, make_member, grant_permission)
 
 
 def test_update_group_name(client, make_member, grant_permission):
-    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "eticmembers.groups.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -121,8 +121,8 @@ def test_update_group_name(client, make_member, grant_permission):
 
 
 def test_update_group_code_is_rejected(client, make_member, grant_permission):
-    grant_permission("membre", "groups.manage")
-    grant_permission("membre", "groups.read")
+    grant_permission("membre", "eticmembers.groups.manage")
+    grant_permission("membre", "eticmembers.groups.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -139,16 +139,16 @@ def test_update_group_code_is_rejected(client, make_member, grant_permission):
 
 def test_update_system_group_requires_special_authorization(client, make_member, grant_permission):
     system_group = _make_system_group("core_system_a")
-    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "eticmembers.groups.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
     denied = client.patch(f"/api/v1/groups/{system_group.id}", json={"name": "Renamed"}, headers=h)
     assert denied.status_code == 403
-    assert denied.json()["error"]["details"]["required_permission"] == "system.manage"
+    assert denied.json()["error"]["details"]["required_permission"] == "eticmembers.system.manage"
 
     # Grant the special system-override permission -> now allowed.
-    grant_permission("membre", "system.manage")
+    grant_permission("membre", "eticmembers.system.manage")
     allowed = client.patch(f"/api/v1/groups/{system_group.id}", json={"name": "Renamed"}, headers=h)
     assert allowed.status_code == 200
     assert allowed.json()["name"] == "Renamed"
@@ -161,8 +161,8 @@ def test_update_system_group_requires_special_authorization(client, make_member,
 
 def test_delete_system_group_refused(client, make_member, grant_permission):
     system_group = _make_system_group("core_system_b")
-    grant_permission("membre", "groups.manage")
-    grant_permission("membre", "system.manage")
+    grant_permission("membre", "eticmembers.groups.manage")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -172,7 +172,7 @@ def test_delete_system_group_refused(client, make_member, grant_permission):
 
 
 def test_delete_group_with_members_requires_confirm(client, make_member, grant_permission):
-    grant_permission("membre", "groups.manage")
+    grant_permission("membre", "eticmembers.groups.manage")
     actor = make_member(groups=["membre"])
     h = auth_headers(actor.google_sub, actor.email)
 
@@ -209,7 +209,7 @@ def test_attach_permission_propagates_to_members_effective_permissions(
     # Actor is in a distinct "managers" group holding permissions.manage, so attaching a
     # permission to the "membre" group does not raise the actor's own permissions
     # (avoids the anti-escalation guard, cahier §18.3).
-    grant_permission("managers", "permissions.manage")
+    grant_permission("managers", "eticmembers.permissions.manage")
     _make_permission("events.manage")
     actor = make_member(groups=["managers"])
     h = auth_headers(actor.google_sub, actor.email)
@@ -264,7 +264,7 @@ def test_attach_permission_to_group_requires_permissions_manage(client, make_mem
 def test_self_escalation_denied(client, make_member, grant_permission):
     """A member of a group cannot grant that group a permission they don't already hold
     themselves — cahier §18.3 anti-escalation."""
-    grant_permission("membre", "permissions.manage")
+    grant_permission("membre", "eticmembers.permissions.manage")
     _make_permission("reports.read")
     actor = make_member(groups=["membre"])  # actor belongs to "membre"
     h = auth_headers(actor.google_sub, actor.email)
@@ -282,7 +282,7 @@ def test_self_escalation_denied(client, make_member, grant_permission):
 def test_attach_system_permission_requires_special_authorization(
     client, make_member, grant_permission
 ):
-    grant_permission("autre", "permissions.manage")
+    grant_permission("autre", "eticmembers.permissions.manage")
     make_member(groups=["membre"])  # ensure the target group exists
     _make_permission("critical.override", is_system=True)
     actor = make_member(groups=["autre"])  # not a member of target group -> no self-escalation
@@ -295,7 +295,7 @@ def test_attach_system_permission_requires_special_authorization(
         headers=h,
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["details"]["required_permission"] == "system.manage"
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.system.manage"
 
 
 # --------------------------------------------------------------------------- #
@@ -304,8 +304,8 @@ def test_attach_system_permission_requires_special_authorization(
 
 
 def test_group_members_and_permissions_views(client, make_member, grant_permission):
-    grant_permission("membre", "groups.read")
-    grant_permission("membre", "profile.read")
+    grant_permission("membre", "eticmembers.groups.read")
+    grant_permission("membre", "eticmembers.profile.read")
     actor = make_member(groups=["membre"])
     h = auth_headers(actor.google_sub, actor.email)
 
@@ -317,7 +317,7 @@ def test_group_members_and_permissions_views(client, make_member, grant_permissi
     perms_resp = client.get(f"/api/v1/groups/{group.id}/permissions", headers=h)
     assert perms_resp.status_code == 200
     codes = {item["code"] for item in perms_resp.json()["items"]}
-    assert "profile.read" in codes
+    assert "eticmembers.profile.read" in codes
 
 
 def session_get_group_by_code(code: str) -> Group:

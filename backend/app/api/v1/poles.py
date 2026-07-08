@@ -19,7 +19,7 @@ router = APIRouter(prefix="/poles", tags=["poles"])
 @router.get("", response_model=PoleListResponse)
 def list_poles(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("settings.read")),
+    current: Member = Depends(require_permission("eticmembers.settings.read")),
 ) -> PoleListResponse:
     items = poles_service.list_poles(db)
     return PoleListResponse(items=[PoleOut.model_validate(p) for p in items])
@@ -30,7 +30,7 @@ def create_pole(
     payload: PoleCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.settings.manage")),
 ) -> PoleOut:
     pole = poles_service.create_pole(
         db,
@@ -49,7 +49,7 @@ def update_pole(
     payload: PoleUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.settings.manage")),
 ) -> PoleOut:
     pole = poles_service.update_pole(
         db,
@@ -68,7 +68,7 @@ def delete_pole(
     request: Request,
     force: bool = Query(False, description="Bypass the 'pole in use by mandates' guard."),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.settings.manage")),
 ) -> OkResponse:
     poles_service.delete_pole(
         db, code=code, force=force, actor_member_id=current.id, request=request

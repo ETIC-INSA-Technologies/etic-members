@@ -17,7 +17,7 @@ type TabId = (typeof TABS)[number]["id"];
 
 export function ServerPage() {
   return (
-    <RequirePermission anyOf={["logs.read"]}>
+    <RequirePermission anyOf={["eticmembers.logs.read"]}>
       <ServerPageContent />
     </RequirePermission>
   );

@@ -54,7 +54,7 @@ def test_events_require_permission(client, make_member):
 
 
 def test_events_list_and_filter(client, make_member, grant_permission):
-    grant_permission("membre", "logs.read")
+    grant_permission("membre", "eticmembers.logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -69,7 +69,7 @@ def test_events_list_and_filter(client, make_member, grant_permission):
 
 
 def test_resolve_flow(client, make_member, grant_permission):
-    grant_permission("membre", "logs.read")
+    grant_permission("membre", "eticmembers.logs.read")
     m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
     h = auth_headers(m.google_sub, m.email)
 
@@ -139,7 +139,7 @@ def test_metrics_require_permission(client, make_member):
 
 
 def test_metrics_snapshot(client, make_member, grant_permission):
-    grant_permission("membre", "logs.read")
+    grant_permission("membre", "eticmembers.logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -173,7 +173,7 @@ def test_backups_unavailable_when_not_mounted(client, make_member, grant_permiss
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", "/nonexistent/db")
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", "/nonexistent/media")
 
-    grant_permission("membre", "logs.read")
+    grant_permission("membre", "eticmembers.logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -211,7 +211,7 @@ def test_backups_inventory(client, make_member, grant_permission, monkeypatch, t
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(media_dir))
 
-    grant_permission("membre", "logs.read")
+    grant_permission("membre", "eticmembers.logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -261,7 +261,7 @@ def test_storage_unavailable_when_missing(client, make_member, grant_permission,
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", "/nonexistent/media-root")
 
-    grant_permission("membre", "logs.read")
+    grant_permission("membre", "eticmembers.logs.read")
     m = make_member(groups=["membre"])
     resp = client.get("/api/v1/system/storage", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
@@ -278,8 +278,8 @@ def test_storage_inventory(client, make_member, grant_permission, monkeypatch, t
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
 
-    grant_permission("membre", "logs.read")
-    grant_permission("membre", "members.update")
+    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.members.update")
     m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
     h = auth_headers(m.google_sub, m.email)
 

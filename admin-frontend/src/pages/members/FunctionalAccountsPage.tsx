@@ -3,7 +3,7 @@ import { MemberListView } from "./MemberListView";
 
 export function FunctionalAccountsPage() {
   return (
-    <RequirePermission anyOf={["members.read"]}>
+    <RequirePermission anyOf={["eticmembers.members.read"]}>
       <MemberListView
         accountType="functional"
         title="Comptes fonctionnels"

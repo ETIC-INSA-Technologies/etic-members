@@ -8,21 +8,35 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.constants import ETIC_MEMBERS_APP_CODE
 from app.core.errors import AppError
-from app.models import ApplicationPermission, GroupPermission, Member, Permission
+from app.models import Application, ApplicationPermission, GroupPermission, Member, Permission
 from app.schemas.permission import PermissionCreate, PermissionUpdate
 from app.services import audit
 from app.services.groups import require_system_authority
 
 
 def list_permissions(
-    db: Session, *, limit: int = 50, offset: int = 0
+    db: Session, *, limit: int = 50, offset: int = 0, app: str | None = None
 ) -> tuple[list[Permission], int]:
-    """Return one page of permissions (ordered by code) and the total count."""
+    """Return one page of permissions (ordered by code) and the total count.
+
+    ``app`` restricts the page to the permissions owned by that application, i.e. whose
+    code starts with ``"{app}."``.
+    """
     stmt = select(Permission).order_by(Permission.code)
+    if app:
+        stmt = stmt.where(Permission.code.like(f"{app}.%"))
     total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
     items = list(db.execute(stmt.limit(limit).offset(offset)).scalars())
     return items, total
+
+
+def list_app_prefixes(db: Session) -> list[str]:
+    """Valid application prefixes for permission codes: ``eticmembers`` (the central app)
+    plus the codes of every application declared in the database."""
+    app_codes = db.execute(select(Application.code)).scalars()
+    return sorted({ETIC_MEMBERS_APP_CODE, *app_codes})
 
 
 def get_permission(db: Session, permission_id: uuid.UUID) -> Permission:
@@ -35,6 +49,19 @@ def get_permission(db: Session, permission_id: uuid.UUID) -> Permission:
 def create_permission(
     db: Session, actor: Member, request: Request | None, data: PermissionCreate
 ) -> Permission:
+    # Every permission belongs to an application: its code must start with the code of a
+    # declared application (or "eticmembers" for the central app).
+    prefix = data.code.split(".", 1)[0]
+    valid_prefixes = list_app_prefixes(db)
+    if prefix not in valid_prefixes:
+        raise AppError(
+            "validation_error",
+            "Le code doit commencer par le code d'une application déclarée "
+            f"(préfixes valides : {', '.join(valid_prefixes)}).",
+            422,
+            {"code": data.code, "valid_prefixes": valid_prefixes},
+        )
+
     existing = db.execute(
         select(Permission).where(Permission.code == data.code)
     ).scalar_one_or_none()

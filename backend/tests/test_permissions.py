@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.core.db import SessionLocal
-from app.models import Log, Permission
+from app.models import Application, Log, Permission
 from tests.conftest import auth_headers
 
 
@@ -20,9 +20,19 @@ def _make_system_permission(code: str) -> Permission:
         session.close()
 
 
+def _declare_application(code: str) -> None:
+    """Insert an application row directly so its code becomes a valid permission prefix."""
+    session = SessionLocal()
+    try:
+        session.add(Application(code=code, name=code))
+        session.commit()
+    finally:
+        session.close()
+
+
 def _manager(make_member, grant_permission, group_code="perm_admin"):
-    grant_permission(group_code, "permissions.read")
-    grant_permission(group_code, "permissions.manage")
+    grant_permission(group_code, "eticmembers.permissions.read")
+    grant_permission(group_code, "eticmembers.permissions.manage")
     return make_member(groups=[group_code])
 
 
@@ -43,7 +53,7 @@ def test_list_permissions(client, make_member, grant_permission):
     body = resp.json()
     codes = {p["code"] for p in body["items"]}
     # The manager's own permissions were seeded via grant_permission.
-    assert "permissions.manage" in codes
+    assert "eticmembers.permissions.manage" in codes
     # Paginated envelope: total reflects all permissions, not just this page.
     assert body["total"] >= len(body["items"])
 
@@ -64,6 +74,47 @@ def test_list_permissions_pagination(client, make_member, grant_permission):
     assert second["items"][0]["code"] != page["items"][0]["code"]
 
 
+def test_list_permissions_app_filter(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    _declare_application("eticdocs")
+    client.post("/api/v1/permissions", json={"code": "eticdocs.read", "name": "R"}, headers=h)
+
+    filtered = client.get("/api/v1/permissions", headers=h, params={"app": "eticdocs"}).json()
+    assert filtered["total"] == 1
+    assert [p["code"] for p in filtered["items"]] == ["eticdocs.read"]
+
+    central = client.get("/api/v1/permissions", headers=h, params={"app": "eticmembers"}).json()
+    codes = {p["code"] for p in central["items"]}
+    assert "eticmembers.permissions.manage" in codes
+    assert all(c.startswith("eticmembers.") for c in codes)
+
+
+# --- prefixes ----------------------------------------------------------------
+
+
+def test_permission_prefixes(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    _declare_application("eticdocs")
+    resp = client.get(
+        "/api/v1/permissions/prefixes", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    # eticmembers (app centrale) + les applications déclarées, triés.
+    assert "eticmembers" in items
+    assert "eticdocs" in items
+    assert items == sorted(items)
+
+
+def test_permission_prefixes_requires_permission(client, make_member):
+    m = make_member()
+    resp = client.get(
+        "/api/v1/permissions/prefixes", headers=auth_headers(m.google_sub, m.email)
+    )
+    assert resp.status_code == 403
+
+
 # --- creation ----------------------------------------------------------------
 
 
@@ -71,21 +122,21 @@ def test_create_permission(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
     resp = client.post(
         "/api/v1/permissions",
-        json={"code": "events.manage", "name": "Gérer les événements"},
+        json={"code": "eticmembers.events.manage", "name": "Gérer les événements"},
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 201
     body = resp.json()
-    assert body["code"] == "events.manage"
+    assert body["code"] == "eticmembers.events.manage"
     assert body["is_system"] is False
 
 
 def test_create_permission_requires_manage(client, make_member, grant_permission):
-    grant_permission("reader", "permissions.read")
+    grant_permission("reader", "eticmembers.permissions.read")
     reader = make_member(groups=["reader"])
     resp = client.post(
         "/api/v1/permissions",
-        json={"code": "events.manage", "name": "x"},
+        json={"code": "eticmembers.events.manage", "name": "x"},
         headers=auth_headers(reader.google_sub, reader.email),
     )
     assert resp.status_code == 403
@@ -94,9 +145,11 @@ def test_create_permission_requires_manage(client, make_member, grant_permission
 def test_create_permission_duplicate_409(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
     h = auth_headers(admin.google_sub, admin.email)
-    client.post("/api/v1/permissions", json={"code": "reports.read", "name": "R"}, headers=h)
+    client.post(
+        "/api/v1/permissions", json={"code": "eticmembers.reports.read", "name": "R"}, headers=h
+    )
     resp = client.post(
-        "/api/v1/permissions", json={"code": "reports.read", "name": "R2"}, headers=h
+        "/api/v1/permissions", json={"code": "eticmembers.reports.read", "name": "R2"}, headers=h
     )
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "conflict"
@@ -106,18 +159,43 @@ def test_create_permission_invalid_code_422(client, make_member, grant_permissio
     admin = _manager(make_member, grant_permission)
     resp = client.post(
         "/api/v1/permissions",
-        json={"code": "NotValid", "name": "x"},  # must match resource.action pattern
+        json={"code": "NotValid", "name": "x"},  # must match app.resource.action pattern
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 422
     assert resp.json()["error"]["code"] == "validation_error"
 
 
+def test_create_permission_unknown_prefix_422(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/permissions",
+        json={"code": "unknownapp.reports.read", "name": "x"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+    body = resp.json()["error"]
+    assert body["code"] == "validation_error"
+    assert "eticmembers" in body["details"]["valid_prefixes"]
+
+
+def test_create_permission_with_declared_app_prefix(client, make_member, grant_permission):
+    admin = _manager(make_member, grant_permission)
+    _declare_application("eticdocs")
+    resp = client.post(
+        "/api/v1/permissions",
+        json={"code": "eticdocs.files.read", "name": "Lire les fichiers"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    assert resp.json()["code"] == "eticdocs.files.read"
+
+
 def test_create_permission_is_audited(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
     resp = client.post(
         "/api/v1/permissions",
-        json={"code": "audit.target", "name": "A"},
+        json={"code": "eticmembers.audit.target", "name": "A"},
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 201
@@ -137,19 +215,19 @@ def test_update_permission_name(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
     h = auth_headers(admin.google_sub, admin.email)
     created = client.post(
-        "/api/v1/permissions", json={"code": "events.read", "name": "Old"}, headers=h
+        "/api/v1/permissions", json={"code": "eticmembers.events.read", "name": "Old"}, headers=h
     ).json()
     resp = client.patch(f"/api/v1/permissions/{created['id']}", json={"name": "New"}, headers=h)
     assert resp.status_code == 200
     assert resp.json()["name"] == "New"
-    assert resp.json()["code"] == "events.read"
+    assert resp.json()["code"] == "eticmembers.events.read"
 
 
 def test_update_permission_code_is_rejected(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
     h = auth_headers(admin.google_sub, admin.email)
     created = client.post(
-        "/api/v1/permissions", json={"code": "stable.read", "name": "S"}, headers=h
+        "/api/v1/permissions", json={"code": "eticmembers.stable.read", "name": "S"}, headers=h
     ).json()
     resp = client.patch(
         f"/api/v1/permissions/{created['id']}", json={"code": "renamed.read"}, headers=h
@@ -174,10 +252,10 @@ def test_delete_permission_in_use_requires_confirm(client, make_member, grant_pe
     admin = _manager(make_member, grant_permission)
     h = auth_headers(admin.google_sub, admin.email)
     created = client.post(
-        "/api/v1/permissions", json={"code": "inuse.read", "name": "InUse"}, headers=h
+        "/api/v1/permissions", json={"code": "eticmembers.inuse.read", "name": "InUse"}, headers=h
     ).json()
     # Attach it to a group so it is "in use".
-    grant_permission("some_group", "inuse.read")
+    grant_permission("some_group", "eticmembers.inuse.read")
 
     refused = client.delete(f"/api/v1/permissions/{created['id']}", headers=h)
     assert refused.status_code == 409
@@ -192,7 +270,7 @@ def test_delete_unused_permission(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
     h = auth_headers(admin.google_sub, admin.email)
     created = client.post(
-        "/api/v1/permissions", json={"code": "unused.read", "name": "U"}, headers=h
+        "/api/v1/permissions", json={"code": "eticmembers.unused.read", "name": "U"}, headers=h
     ).json()
     resp = client.delete(f"/api/v1/permissions/{created['id']}", headers=h)
     assert resp.status_code == 200

@@ -17,7 +17,7 @@ import type { Application } from "../../types/api";
 
 export function ApplicationsListPage() {
   return (
-    <RequirePermission anyOf={["apps.read"]}>
+    <RequirePermission anyOf={["eticmembers.apps.read"]}>
       <ApplicationsListPageContent />
     </RequirePermission>
   );
@@ -27,7 +27,7 @@ function ApplicationsListPageContent() {
   const applicationsQuery = useApplications();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("apps.manage");
+  const canManage = hasPermission("eticmembers.apps.manage");
   const [showCreate, setShowCreate] = useState(false);
 
   function openEdit(e: MouseEvent<HTMLTableRowElement>, a: Application) {
@@ -76,7 +76,7 @@ function ApplicationsListPageContent() {
         title="Applications satellites"
         subtitle="Applications déclarées pouvant consommer l'API centrale."
         actions={
-          <PermissionGate permission="apps.manage">
+          <PermissionGate permission="eticmembers.apps.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               + Déclarer une application
             </Button>
@@ -113,14 +113,14 @@ function ApplicationsListPageContent() {
                         <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
                       </td>
                       <td>
-                        <PermissionGate permission="apps.manage">
+                        <PermissionGate permission="eticmembers.apps.manage">
                           <Button size="sm" onClick={() => setEditing(a)}>
                             Modifier
                           </Button>
                         </PermissionGate>
                       </td>
                       <td style={{ display: "flex", gap: 6 }}>
-                        <PermissionGate permission="apps.manage">
+                        <PermissionGate permission="eticmembers.apps.manage">
                           <Button
                             size="sm"
                             disabled={toggleActiveMutation.isPending}
@@ -131,7 +131,7 @@ function ApplicationsListPageContent() {
                             {a.is_active ? "Révoquer" : "Réactiver"}
                           </Button>
                         </PermissionGate>
-                        <PermissionGate permission="apps.manage">
+                        <PermissionGate permission="eticmembers.apps.manage">
                           <Button size="sm" variant="danger" onClick={() => setToDelete(a)}>
                             Supprimer
                           </Button>

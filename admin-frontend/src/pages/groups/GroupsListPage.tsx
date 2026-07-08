@@ -19,7 +19,7 @@ import type { Group } from "../../types/api";
 
 export function GroupsListPage() {
   return (
-    <RequirePermission anyOf={["groups.read"]}>
+    <RequirePermission anyOf={["eticmembers.groups.read"]}>
       <GroupsListPageContent />
     </RequirePermission>
   );
@@ -66,7 +66,7 @@ function GroupsListPageContent() {
         title="Groupes"
         subtitle="Groupes de droits et rattachement des membres."
         actions={
-          <PermissionGate permission="groups.manage">
+          <PermissionGate permission="eticmembers.groups.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               + Créer un groupe
             </Button>
@@ -113,7 +113,7 @@ function GroupsListPageContent() {
                               {g.is_system ? "Retirer critique" : "Marquer critique"}
                             </Button>
                           ) : null}
-                          <PermissionGate permission="groups.manage">
+                          <PermissionGate permission="eticmembers.groups.manage">
                             <Button
                               size="sm"
                               variant="danger"

@@ -129,28 +129,30 @@ HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permissio
 
 ## 9. Permission → endpoint map (cahier §12–15, §18.2)
 
+Convention : chaque code de permission est préfixé par le nom de code de l'application propriétaire (`{app_code}.…`). Les permissions de l'app centrale utilisent le préfixe `eticmembers.` ; celles d'une application satellite utilisent son `applications.code` (ex. `eticdocs.read`). Le préfixe est validé à la création contre les applications déclarées.
+
 | Method & path | Permission |
 |---|---|
 | `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) |
 | `POST /authz/check` | authenticated |
-| `GET /members` `GET /members/{id}` | `members.read` |
-| `POST /members` | `members.create` |
-| `PATCH /members/{id}` | `members.update` |
-| `DELETE /members/{id}` (logical: status→disabled) | `members.delete` |
-| `POST /members/{id}/disable` | `members.disable` |
-| `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `groups.manage` |
-| member file upload/read (bulletin PDF, photo) | `members.update` to write, `members.read` (or self) to read |
-| `GET /groups` | `groups.read` |
-| `POST/PATCH/DELETE /groups...` | `groups.manage` |
-| `GET /permissions` | `permissions.read` |
-| `POST/PATCH/DELETE /permissions...`, `POST/DELETE /groups/{id}/permissions...` | `permissions.manage` |
-| `GET /applications` | `apps.read` |
-| `POST/PATCH/DELETE /applications...` | `apps.manage` |
-| `GET /mandate/current-president` | `president.read` |
-| `GET /mandate/current-board`, `GET /mandate/current-officers`, `GET /mandate/mandates`, `GET /mandate/school-years` | `board.read` |
-| `POST/PATCH/DELETE /mandate/mandates...` | `board.manage` |
-| `GET/POST/DELETE /poles...` | `settings.manage` (read: `settings.read`) |
-| `GET /audit-logs` | `logs.read` |
+| `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
+| `POST /members` | `eticmembers.members.create` |
+| `PATCH /members/{id}` | `eticmembers.members.update` |
+| `DELETE /members/{id}` (logical: status→disabled) | `eticmembers.members.delete` |
+| `POST /members/{id}/disable` | `eticmembers.members.disable` |
+| `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.groups.manage` |
+| member file upload/read (bulletin PDF, photo) | `eticmembers.members.update` to write, `eticmembers.members.read` (or self) to read |
+| `GET /groups` | `eticmembers.groups.read` |
+| `POST/PATCH/DELETE /groups...` | `eticmembers.groups.manage` |
+| `GET /permissions` | `eticmembers.permissions.read` |
+| `POST/PATCH/DELETE /permissions...`, `POST/DELETE /groups/{id}/permissions...` | `eticmembers.permissions.manage` |
+| `GET /applications` | `eticmembers.apps.read` |
+| `POST/PATCH/DELETE /applications...` | `eticmembers.apps.manage` |
+| `GET /mandate/current-president` | `eticmembers.president.read` |
+| `GET /mandate/current-board`, `GET /mandate/current-officers`, `GET /mandate/mandates`, `GET /mandate/school-years` | `eticmembers.board.read` |
+| `POST/PATCH/DELETE /mandate/mandates...` | `eticmembers.board.manage` |
+| `GET/POST/DELETE /poles...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
+| `GET /audit-logs` | `eticmembers.logs.read` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 

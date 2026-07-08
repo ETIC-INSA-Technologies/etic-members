@@ -44,7 +44,7 @@ function formatDateTime(value: string | null | undefined): string | null {
 
 export function MemberDetailPage() {
   return (
-    <RequirePermission anyOf={["members.read"]}>
+    <RequirePermission anyOf={["eticmembers.members.read"]}>
       <MemberDetailPageContent />
     </RequirePermission>
   );
@@ -170,10 +170,10 @@ function MemberDetailPageContent() {
           <BackButton fallback="/members" />
         </div>
         <div className="header-actions">
-          <PermissionGate permission="members.update">
+          <PermissionGate permission="eticmembers.members.update">
             <Button onClick={() => setShowEdit(true)}>Modifier</Button>
           </PermissionGate>
-          <PermissionGate permission="members.disable">
+          <PermissionGate permission="eticmembers.members.disable">
             <Button
               disabled={member.status === "disabled"}
               onClick={() => setConfirmAction("disable")}
@@ -181,7 +181,7 @@ function MemberDetailPageContent() {
               Désactiver
             </Button>
           </PermissionGate>
-          <PermissionGate permission="members.delete">
+          <PermissionGate permission="eticmembers.members.delete">
             <Button variant="danger" onClick={() => setConfirmAction("delete")}>
               Supprimer
             </Button>
@@ -197,7 +197,7 @@ function MemberDetailPageContent() {
       <div className="card">
         <div className="card-body">
           <div className="profile-header">
-            {hasPermission("members.update") ? (
+            {hasPermission("eticmembers.members.update") ? (
               <button
                 type="button"
                 className="avatar-edit"
@@ -295,7 +295,7 @@ function MemberDetailPageContent() {
               {member.slack_id ? <span className="mono">{member.slack_id}</span> : null}
             </DetailItem>
           </div>
-          <PermissionGate permission="members.update">
+          <PermissionGate permission="eticmembers.members.update">
             <div className="field-row" style={{ marginTop: 20 }}>
               <div className="field">
                 <label>Bulletin d'adhésion (PDF)</label>
@@ -339,7 +339,7 @@ function MemberDetailPageContent() {
           {member.groups.map((code) => (
             <span className="chip" key={code}>
               {code}
-              <PermissionGate permission="groups.manage">
+              <PermissionGate permission="eticmembers.groups.manage">
                 <button
                   type="button"
                   aria-label={`Retirer le groupe ${code}`}
@@ -352,7 +352,7 @@ function MemberDetailPageContent() {
           ))}
           {member.groups.length === 0 ? <span className="text-muted">Aucun groupe.</span> : null}
         </div>
-        <PermissionGate permission="groups.manage">
+        <PermissionGate permission="eticmembers.groups.manage">
           <div className="tag-select-row" style={{ marginTop: 12 }}>
             <select value={groupToAdd} onChange={(e) => setGroupToAdd(e.target.value)}>
               <option value="">Ajouter un groupe…</option>

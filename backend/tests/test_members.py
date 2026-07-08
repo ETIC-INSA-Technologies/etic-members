@@ -9,12 +9,12 @@ from tests.conftest import auth_headers
 
 def _admin(make_member, grant_permission, group_code="admin_group"):
     for perm in (
-        "members.read",
-        "members.create",
-        "members.update",
-        "members.delete",
-        "members.disable",
-        "groups.manage",
+        "eticmembers.members.read",
+        "eticmembers.members.create",
+        "eticmembers.members.update",
+        "eticmembers.members.delete",
+        "eticmembers.members.disable",
+        "eticmembers.groups.manage",
     ):
         grant_permission(group_code, perm)
     return make_member(groups=[group_code])
@@ -247,7 +247,7 @@ def test_convert_to_functional_rejected_when_mandate_exists(
     client, make_member, grant_permission
 ):
     admin = _admin(make_member, grant_permission)
-    grant_permission("admin_group", "board.manage")
+    grant_permission("admin_group", "eticmembers.board.manage")
     from app.models import Pole
     from tests.conftest import SessionLocal
 
@@ -673,7 +673,7 @@ def test_assign_group_unknown_code_404(client, make_member, grant_permission):
 def test_remove_group_not_assigned_404(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()
-    grant_permission("tresorier", "board.read")  # ensure the group exists
+    grant_permission("tresorier", "eticmembers.board.read")  # ensure the group exists
 
     resp = client.delete(
         f"/api/v1/members/{target.id}/groups/tresorier",
@@ -701,7 +701,7 @@ def test_anti_escalation_self_system_group_refused(client, make_member, grant_pe
     from app.core.db import SessionLocal
     from app.models import Group
 
-    grant_permission("manager", "groups.manage")
+    grant_permission("manager", "eticmembers.groups.manage")
     actor = make_member(groups=["manager"])
 
     session = SessionLocal()
@@ -723,8 +723,8 @@ def test_anti_escalation_self_system_group_refused(client, make_member, grant_pe
 def test_anti_escalation_self_permission_gain_refused(client, make_member, grant_permission):
     """Even a non-system group is refused for self-assignment if it would grant a new
     effective permission."""
-    grant_permission("manager", "groups.manage")
-    grant_permission("elevated", "members.delete")
+    grant_permission("manager", "eticmembers.groups.manage")
+    grant_permission("elevated", "eticmembers.members.delete")
     actor = make_member(groups=["manager"])
 
     resp = client.post(
@@ -737,8 +737,8 @@ def test_anti_escalation_self_permission_gain_refused(client, make_member, grant
 
 def test_non_self_group_assignment_by_manager_allowed(client, make_member, grant_permission):
     """The same elevation is fine when applied to someone else by an authorized manager."""
-    grant_permission("manager", "groups.manage")
-    grant_permission("elevated", "members.delete")
+    grant_permission("manager", "eticmembers.groups.manage")
+    grant_permission("elevated", "eticmembers.members.delete")
     actor = make_member(groups=["manager"])
     target = make_member()
 
@@ -752,10 +752,10 @@ def test_non_self_group_assignment_by_manager_allowed(client, make_member, grant
 
 def test_self_assignment_without_escalation_allowed(client, make_member, grant_permission):
     """Adding oneself to a non-system group that grants no new permission is fine."""
-    grant_permission("manager", "groups.manage")
+    grant_permission("manager", "eticmembers.groups.manage")
     actor = make_member(groups=["manager"])
     # "manager" already grants groups.manage; re-add via a synonym group with the same perm.
-    grant_permission("manager_twin", "groups.manage")
+    grant_permission("manager_twin", "eticmembers.groups.manage")
 
     resp = client.post(
         f"/api/v1/members/{actor.id}/groups",

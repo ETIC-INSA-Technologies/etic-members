@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { usePermissions } from "../../hooks/usePermissions";
+import { usePermissionPrefixes, usePermissions } from "../../hooks/usePermissions";
 import { usePagination } from "../../hooks/usePagination";
 import { permissionsApi } from "../../api/permissions";
 import { Button } from "../../components/Button";
@@ -21,7 +21,7 @@ import type { Permission } from "../../types/api";
 
 export function PermissionsListPage() {
   return (
-    <RequirePermission anyOf={["permissions.read"]}>
+    <RequirePermission anyOf={["eticmembers.permissions.read"]}>
       <PermissionsListPageContent />
     </RequirePermission>
   );
@@ -29,14 +29,26 @@ export function PermissionsListPage() {
 
 function PermissionsListPageContent() {
   const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
-  const permissionsQuery = usePermissions({ limit: pageSize, offset });
+  // "" = toutes les applications ; sinon un préfixe d'app (ex. "eticmembers").
+  const [appFilter, setAppFilter] = useState("");
+  const permissionsQuery = usePermissions({
+    limit: pageSize,
+    offset,
+    app: appFilter || undefined,
+  });
+  const prefixesQuery = usePermissionPrefixes();
   const queryClient = useQueryClient();
   const { isSuperadmin, hasPermission } = useAuth();
+
+  function changeAppFilter(value: string) {
+    setAppFilter(value);
+    setOffset(0);
+  }
 
   // A row opens the edit modal, mirroring the "Modifier" button's own guard:
   // needs manage rights, and a critique permission stays locked to super admins.
   const canEdit = (p: Permission) =>
-    hasPermission("permissions.manage") && !(p.is_system && !isSuperadmin);
+    hasPermission("eticmembers.permissions.manage") && !(p.is_system && !isSuperadmin);
 
   function openEdit(e: MouseEvent<HTMLTableRowElement>, p: Permission) {
     if (!isRowActivation(e) || !canEdit(p)) return;
@@ -85,7 +97,7 @@ function PermissionsListPageContent() {
         title="Permissions"
         subtitle="Permissions disponibles dans le système RBAC."
         actions={
-          <PermissionGate permission="permissions.manage">
+          <PermissionGate permission="eticmembers.permissions.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               + Créer une permission
             </Button>
@@ -102,7 +114,19 @@ function PermissionsListPageContent() {
           count={permissionsQuery.data.items.length}
           pageSize={pageSize}
           onPageSizeChange={setPageSize}
-        />
+        >
+          <label className="page-size">
+            <span className="text-muted">Application</span>
+            <select value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
+              <option value="">Toutes</option>
+              {(prefixesQuery.data?.items ?? []).map((prefix) => (
+                <option key={prefix} value={prefix}>
+                  {prefix}
+                </option>
+              ))}
+            </select>
+          </label>
+        </ListControls>
       ) : null}
 
       <div className="card">
@@ -146,7 +170,7 @@ function PermissionsListPageContent() {
                               {p.is_system ? "Retirer critique" : "Marquer critique"}
                             </Button>
                           ) : null}
-                          <PermissionGate permission="permissions.manage">
+                          <PermissionGate permission="eticmembers.permissions.manage">
                             <Button
                               size="sm"
                               variant="danger"

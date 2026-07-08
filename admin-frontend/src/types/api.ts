@@ -269,6 +269,14 @@ export interface PermissionsListResponse {
 export interface PermissionsListParams {
   limit?: number;
   offset?: number;
+  /** Restreint aux permissions d'une application (codes commençant par "{app}."). */
+  app?: string;
+}
+
+/** Préfixes d'application valides pour les codes de permission
+ * (eticmembers + codes des applications déclarées). */
+export interface PermissionPrefixesResponse {
+  items: string[];
 }
 
 export interface PermissionCreateRequest {

@@ -20,7 +20,7 @@ import type { MouseEvent } from "react";
 
 export function GroupDetailPage() {
   return (
-    <RequirePermission anyOf={["groups.read"]}>
+    <RequirePermission anyOf={["eticmembers.groups.read"]}>
       <GroupDetailPageContent />
     </RequirePermission>
   );
@@ -116,7 +116,7 @@ function GroupDetailPageContent() {
           <p className="mono">{group.code}</p>
         </div>
         <div className="header-actions">
-          <PermissionGate permission="groups.manage">
+          <PermissionGate permission="eticmembers.groups.manage">
             <Button
               disabled={group.is_system && !isSuperadmin}
               title={
@@ -129,7 +129,7 @@ function GroupDetailPageContent() {
               Modifier
             </Button>
           </PermissionGate>
-          <PermissionGate permission="groups.manage">
+          <PermissionGate permission="eticmembers.groups.manage">
             <Button
               variant="danger"
               disabled={group.is_system}
@@ -164,7 +164,7 @@ function GroupDetailPageContent() {
                 {groupPermissionsQuery.data?.items.map((p) => (
                   <span className="chip" key={p.code}>
                     {p.code}
-                    <PermissionGate permission="permissions.manage">
+                    <PermissionGate permission="eticmembers.permissions.manage">
                       <button
                         type="button"
                         aria-label={`Retirer ${p.code}`}
@@ -179,7 +179,7 @@ function GroupDetailPageContent() {
                   <span className="text-muted">Aucune permission associée.</span>
                 ) : null}
               </div>
-              <PermissionGate permission="permissions.manage">
+              <PermissionGate permission="eticmembers.permissions.manage">
                 <div className="tag-select-row" style={{ marginTop: 12 }}>
                   <select value={permissionToAdd} onChange={(e) => setPermissionToAdd(e.target.value)}>
                     <option value="">Associer une permission…</option>

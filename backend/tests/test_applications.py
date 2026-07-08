@@ -11,8 +11,8 @@ from tests.conftest import auth_headers
 
 
 def _apps_admin(make_member, grant_permission, group_code="apps_admin"):
-    grant_permission(group_code, "apps.read")
-    grant_permission(group_code, "apps.manage")
+    grant_permission(group_code, "eticmembers.apps.read")
+    grant_permission(group_code, "eticmembers.apps.manage")
     return make_member(groups=[group_code])
 
 
@@ -34,7 +34,7 @@ def test_list_applications_requires_permission(client, make_member):
 
 
 def test_create_application_requires_manage(client, make_member, grant_permission):
-    grant_permission("reader", "apps.read")
+    grant_permission("reader", "eticmembers.apps.read")
     reader = make_member(groups=["reader"])
     resp = _create_app(client, reader)
     assert resp.status_code == 403
@@ -151,7 +151,7 @@ def test_rotate_secret_invalidates_old(client, make_member, grant_permission):
 
 def test_attach_and_detach_application_permission(client, make_member, grant_permission):
     admin = _apps_admin(make_member, grant_permission)
-    grant_permission("apps_admin", "permissions.manage")
+    grant_permission("apps_admin", "eticmembers.permissions.manage")
     h = auth_headers(admin.google_sub, admin.email)
     created = _create_app(client, admin).json()
 

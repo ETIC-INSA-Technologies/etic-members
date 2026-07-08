@@ -49,7 +49,7 @@ export function PermissionFormModal({
         label="Code"
         htmlFor="code"
         required
-        help="Convention : ressource.action (ex. members.read)."
+        help="Convention : app.ressource.action — le préfixe est le nom de code de l'application (ex. eticmembers.members.read)."
       >
         <input
           id="code"
@@ -57,8 +57,8 @@ export function PermissionFormModal({
           onChange={(e) => setCode(e.target.value.trim().toLowerCase())}
           disabled={mode === "edit"}
           required
-          placeholder="ressource.action"
-          pattern="[a-z0-9_]+\.[a-z0-9_]+"
+          placeholder="app.ressource.action"
+          pattern="[a-z0-9_]+(\.[a-z0-9_]+)+"
         />
       </Field>
       <Field label="Nom affiché" htmlFor="name" required>

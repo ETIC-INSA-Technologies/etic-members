@@ -75,7 +75,7 @@ def list_members(
     sort_dir: str = Query("desc", description="Sens du tri (asc | desc)"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    current: Member = Depends(require_permission("members.read")),
+    current: Member = Depends(require_permission("eticmembers.members.read")),
     db: Session = Depends(get_db),
 ) -> dict:
     if account_type is not None and account_type not in MEMBER_ACCOUNT_TYPES:
@@ -139,7 +139,7 @@ def list_members(
 @router.get("/{member_id}", response_model=MemberDetail)
 def get_member(
     member_id: uuid.UUID,
-    current: Member = Depends(require_permission("members.read")),
+    current: Member = Depends(require_permission("eticmembers.members.read")),
     db: Session = Depends(get_db),
 ) -> MemberDetail:
     member = members_service.get_member_detail(db, member_id)
@@ -150,7 +150,7 @@ def get_member(
 def create_member(
     body: MemberCreate,
     request: Request,
-    current: Member = Depends(require_permission("members.create")),
+    current: Member = Depends(require_permission("eticmembers.members.create")),
     db: Session = Depends(get_db),
 ) -> MemberDetail:
     member = members_service.create_member(db, data=body, actor=current, request=request)
@@ -162,7 +162,7 @@ def update_member(
     member_id: uuid.UUID,
     body: MemberUpdate,
     request: Request,
-    current: Member = Depends(require_permission("members.update")),
+    current: Member = Depends(require_permission("eticmembers.members.update")),
     db: Session = Depends(get_db),
 ) -> MemberDetail:
     member = members_service.get_member_or_404(db, member_id)
@@ -176,7 +176,7 @@ def update_member(
 def delete_member(
     member_id: uuid.UUID,
     request: Request,
-    current: Member = Depends(require_permission("members.delete")),
+    current: Member = Depends(require_permission("eticmembers.members.delete")),
     db: Session = Depends(get_db),
 ) -> MemberDisableResponse:
     member = members_service.get_member_or_404(db, member_id)
@@ -188,7 +188,7 @@ def delete_member(
 def disable_member(
     member_id: uuid.UUID,
     request: Request,
-    current: Member = Depends(require_permission("members.disable")),
+    current: Member = Depends(require_permission("eticmembers.members.disable")),
     db: Session = Depends(get_db),
 ) -> MemberDisableResponse:
     member = members_service.get_member_or_404(db, member_id)
@@ -201,7 +201,7 @@ def assign_group(
     member_id: uuid.UUID,
     body: GroupAssignRequest,
     request: Request,
-    current: Member = Depends(require_permission("groups.manage")),
+    current: Member = Depends(require_permission("eticmembers.groups.manage")),
     db: Session = Depends(get_db),
 ) -> GroupAssignResponse:
     member = members_service.get_member_or_404(db, member_id)
@@ -216,7 +216,7 @@ def remove_group(
     member_id: uuid.UUID,
     group_code: str,
     request: Request,
-    current: Member = Depends(require_permission("groups.manage")),
+    current: Member = Depends(require_permission("eticmembers.groups.manage")),
     db: Session = Depends(get_db),
 ) -> GroupRemoveResponse:
     member = members_service.get_member_or_404(db, member_id)

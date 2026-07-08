@@ -116,23 +116,23 @@ def _looks_dangerous(content: bytes) -> bool:
 
 
 def assert_write_access(db: Session, current: Member, member: Member) -> None:
-    """Write permission (cahier / ARCHITECTURE.md §9 permission map): ``members.update``
+    """Write permission (cahier / ARCHITECTURE.md §9 permission map): ``eticmembers.members.update``
     or acting on one's own file."""
     if current.id == member.id:
         return
-    if not rbac.has_permission(db, current.id, "members.update"):
+    if not rbac.has_permission(db, current.id, "eticmembers.members.update"):
         raise AppError(
-            "forbidden", "Permission insuffisante.", 403, {"required_permission": "members.update"}
+            "forbidden", "Permission insuffisante.", 403, {"required_permission": "eticmembers.members.update"}
         )
 
 
 def assert_read_access(db: Session, current: Member, member: Member) -> None:
-    """Read permission: ``members.read`` or self."""
+    """Read permission: ``eticmembers.members.read`` or self."""
     if current.id == member.id:
         return
-    if not rbac.has_permission(db, current.id, "members.read"):
+    if not rbac.has_permission(db, current.id, "eticmembers.members.read"):
         raise AppError(
-            "forbidden", "Permission insuffisante.", 403, {"required_permission": "members.read"}
+            "forbidden", "Permission insuffisante.", 403, {"required_permission": "eticmembers.members.read"}
         )
 
 

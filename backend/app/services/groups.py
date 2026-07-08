@@ -2,7 +2,7 @@
 
 Anti-escalation (ARCHITECTURE.md §10, cahier §18.3):
   * system groups can only be created/modified/deleted by an actor holding the special
-    ``system.manage`` authorization (not a hardcoded group-name check — cahier §10.3);
+    ``eticmembers.system.manage`` authorization (not a hardcoded group-name check — cahier §10.3);
   * an actor who is a member of a group cannot attach to that group a permission they do
     not already hold themselves, since that would raise their own effective permissions.
 """
@@ -25,7 +25,7 @@ from app.services import audit, rbac
 # ("modifiables uniquement par des administrateurs explicitement autorisés") without
 # hardcoding a group name. Must be granted (e.g. to `administrateur_application`) in
 # Agent A's seed script — see integration note in the task report.
-SYSTEM_OVERRIDE_PERMISSION = "system.manage"
+SYSTEM_OVERRIDE_PERMISSION = "eticmembers.system.manage"
 
 
 def require_system_authority(db: Session, actor: Member) -> None:

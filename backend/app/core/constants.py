@@ -14,6 +14,12 @@ BOOTSTRAP_SUB_PREFIX = "bootstrap:"
 # ``superadministrateur`` group (see seeds/seed_rbac.py).
 WILDCARD_PERMISSION = "*"
 
+# Code name of the central ETIC Members application itself. Every permission code is
+# prefixed by the code of the application it belongs to ("{app_code}.…"): satellite apps
+# use their ``applications.code``, and ETIC Members' own permissions use this prefix
+# (e.g. ``eticmembers.members.read``).
+ETIC_MEMBERS_APP_CODE = "eticmembers"
+
 # Code of the group that carries the wildcard permission.
 SUPERADMIN_GROUP_CODE = "superadministrateur"
 

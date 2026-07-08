@@ -21,7 +21,7 @@ def _media_tmp(monkeypatch, tmp_path):
 
 
 def _admin(make_member, grant_permission, group_code="file_admin"):
-    for perm in ("members.read", "members.update"):
+    for perm in ("eticmembers.members.read", "eticmembers.members.update"):
         grant_permission(group_code, perm)
     return make_member(groups=[group_code])
 

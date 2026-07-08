@@ -3,7 +3,7 @@ import { MemberListView } from "./MemberListView";
 
 export function MembersListPage() {
   return (
-    <RequirePermission anyOf={["members.read"]}>
+    <RequirePermission anyOf={["eticmembers.members.read"]}>
       <MemberListView
         accountType="person"
         title="Comptes membres"

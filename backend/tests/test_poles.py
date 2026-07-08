@@ -8,7 +8,7 @@ from tests.conftest import auth_headers
 
 
 def test_list_poles(client, make_member, grant_permission):
-    grant_permission("membre", "settings.read")
+    grant_permission("membre", "eticmembers.settings.read")
     m = make_member(groups=["membre"])
     session = SessionLocal()
     try:
@@ -30,7 +30,7 @@ def test_list_poles_requires_permission(client, make_member):
 
 
 def test_create_pole_success_and_audit(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
 
     resp = client.post(
@@ -55,7 +55,7 @@ def test_create_pole_success_and_audit(client, make_member, grant_permission):
 
 
 def test_create_pole_duplicate_code_rejected(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -69,7 +69,7 @@ def test_create_pole_duplicate_code_rejected(client, make_member, grant_permissi
 
 
 def test_create_pole_invalid_code_rejected(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     resp = client.post(
         "/api/v1/poles",
@@ -80,7 +80,7 @@ def test_create_pole_invalid_code_rejected(client, make_member, grant_permission
 
 
 def test_update_pole_label(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     session = SessionLocal()
     try:
@@ -111,7 +111,7 @@ def test_update_pole_label(client, make_member, grant_permission):
 
 
 def test_update_pole_requires_manage(client, make_member, grant_permission):
-    grant_permission("membre", "settings.read")
+    grant_permission("membre", "eticmembers.settings.read")
     m = make_member(groups=["membre"])
     session = SessionLocal()
     try:
@@ -129,7 +129,7 @@ def test_update_pole_requires_manage(client, make_member, grant_permission):
 
 
 def test_update_pole_not_found(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     resp = client.patch(
         "/api/v1/poles/does-not-exist",
@@ -140,7 +140,7 @@ def test_update_pole_not_found(client, make_member, grant_permission):
 
 
 def test_delete_pole_in_use_refused_without_force(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     session = SessionLocal()
     try:
@@ -164,7 +164,7 @@ def test_delete_pole_in_use_refused_without_force(client, make_member, grant_per
 
 
 def test_delete_pole_in_use_allowed_with_force(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     session = SessionLocal()
     try:
@@ -195,7 +195,7 @@ def test_delete_pole_in_use_allowed_with_force(client, make_member, grant_permis
 
 
 def test_delete_system_pole_refused(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     session = SessionLocal()
     try:
@@ -211,7 +211,7 @@ def test_delete_system_pole_refused(client, make_member, grant_permission):
 
 
 def test_delete_unknown_pole_404(client, make_member, grant_permission):
-    grant_permission("membre", "settings.manage")
+    grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     resp = client.delete(
         "/api/v1/poles/does-not-exist", headers=auth_headers(m.google_sub, m.email)

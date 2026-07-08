@@ -366,7 +366,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
         title={title}
         subtitle={subtitle}
         actions={
-          <PermissionGate permission="members.create">
+          <PermissionGate permission="eticmembers.members.create">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               {createLabel}
             </Button>

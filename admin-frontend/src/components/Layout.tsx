@@ -12,15 +12,15 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: "/members", label: "Comptes membres", anyOf: ["members.read"] },
-  { to: "/functional-accounts", label: "Comptes fonctionnels", anyOf: ["members.read"] },
-  { to: "/groups", label: "Groupes", anyOf: ["groups.read"] },
-  { to: "/permissions", label: "Permissions", anyOf: ["permissions.read"] },
-  { to: "/applications", label: "Applications", anyOf: ["apps.read"] },
-  { to: "/mandate", label: "Mandat", anyOf: ["board.read", "president.read"] },
-  { to: "/poles", label: "Pôles", anyOf: ["settings.read", "settings.manage"] },
-  { to: "/logs", label: "Logs", anyOf: ["logs.read"] },
-  { to: "/server", label: "Gestion serveur", anyOf: ["logs.read"] },
+  { to: "/members", label: "Comptes membres", anyOf: ["eticmembers.members.read"] },
+  { to: "/functional-accounts", label: "Comptes fonctionnels", anyOf: ["eticmembers.members.read"] },
+  { to: "/groups", label: "Groupes", anyOf: ["eticmembers.groups.read"] },
+  { to: "/permissions", label: "Permissions", anyOf: ["eticmembers.permissions.read"] },
+  { to: "/applications", label: "Applications", anyOf: ["eticmembers.apps.read"] },
+  { to: "/mandate", label: "Mandat", anyOf: ["eticmembers.board.read", "eticmembers.president.read"] },
+  { to: "/poles", label: "Pôles", anyOf: ["eticmembers.settings.read", "eticmembers.settings.manage"] },
+  { to: "/logs", label: "Logs", anyOf: ["eticmembers.logs.read"] },
+  { to: "/server", label: "Gestion serveur", anyOf: ["eticmembers.logs.read"] },
 ];
 
 export function Layout() {

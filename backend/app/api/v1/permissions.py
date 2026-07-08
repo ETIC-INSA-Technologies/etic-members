@@ -14,6 +14,7 @@ from app.schemas.permission import (
     PermissionCreate,
     PermissionDeleteResponse,
     PermissionListResponse,
+    PermissionPrefixesResponse,
     PermissionResponse,
     PermissionUpdate,
 )
@@ -25,14 +26,19 @@ router = APIRouter(prefix="/permissions", tags=["permissions"])
 @router.get(
     "",
     response_model=PermissionListResponse,
-    dependencies=[Depends(require_permission("permissions.read"))],
+    dependencies=[Depends(require_permission("eticmembers.permissions.read"))],
 )
 def list_permissions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    app: str | None = Query(
+        None,
+        max_length=100,
+        description="Restreint aux permissions de cette application (codes '{app}.…').",
+    ),
     db: Session = Depends(get_db),
 ) -> PermissionListResponse:
-    items, total = permissions_service.list_permissions(db, limit=limit, offset=offset)
+    items, total = permissions_service.list_permissions(db, limit=limit, offset=offset, app=app)
     return PermissionListResponse(
         items=[PermissionResponse.model_validate(p) for p in items],
         total=total,
@@ -41,12 +47,22 @@ def list_permissions(
     )
 
 
+# Déclaré avant "/{permission_id}" pour que le chemin littéral soit routé en priorité.
+@router.get(
+    "/prefixes",
+    response_model=PermissionPrefixesResponse,
+    dependencies=[Depends(require_permission("eticmembers.permissions.read"))],
+)
+def list_permission_prefixes(db: Session = Depends(get_db)) -> PermissionPrefixesResponse:
+    return PermissionPrefixesResponse(items=permissions_service.list_app_prefixes(db))
+
+
 @router.post("", response_model=PermissionResponse, status_code=201)
 def create_permission(
     payload: PermissionCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("permissions.manage")),
+    current: Member = Depends(require_permission("eticmembers.permissions.manage")),
 ) -> PermissionResponse:
     permission = permissions_service.create_permission(db, current, request, payload)
     return PermissionResponse.model_validate(permission)
@@ -55,7 +71,7 @@ def create_permission(
 @router.get(
     "/{permission_id}",
     response_model=PermissionResponse,
-    dependencies=[Depends(require_permission("permissions.read"))],
+    dependencies=[Depends(require_permission("eticmembers.permissions.read"))],
 )
 def get_permission(permission_id: uuid.UUID, db: Session = Depends(get_db)) -> PermissionResponse:
     permission = permissions_service.get_permission(db, permission_id)
@@ -68,7 +84,7 @@ def update_permission(
     payload: PermissionUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("permissions.manage")),
+    current: Member = Depends(require_permission("eticmembers.permissions.manage")),
 ) -> PermissionResponse:
     permission = permissions_service.get_permission(db, permission_id)
     permission = permissions_service.update_permission(db, current, request, permission, payload)
@@ -83,7 +99,7 @@ def delete_permission(
         False, description="Confirme la suppression malgré une permission encore utilisée."
     ),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("permissions.manage")),
+    current: Member = Depends(require_permission("eticmembers.permissions.manage")),
 ) -> PermissionDeleteResponse:
     permission = permissions_service.get_permission(db, permission_id)
     permissions_service.delete_permission(db, current, request, permission, confirm=confirm)

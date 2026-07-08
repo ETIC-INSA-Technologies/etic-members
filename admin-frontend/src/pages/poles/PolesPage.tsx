@@ -15,7 +15,7 @@ import type { Pole } from "../../types/api";
 
 export function PolesPage() {
   return (
-    <RequirePermission anyOf={["settings.read", "settings.manage"]}>
+    <RequirePermission anyOf={["eticmembers.settings.read", "eticmembers.settings.manage"]}>
       <PolesPageContent />
     </RequirePermission>
   );
@@ -25,7 +25,7 @@ function PolesPageContent() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("settings.manage");
+  const canManage = hasPermission("eticmembers.settings.manage");
   const [name, setName] = useState("");
   const [toDelete, setToDelete] = useState<Pole | null>(null);
   const [editing, setEditing] = useState<Pole | null>(null);
@@ -83,7 +83,7 @@ function PolesPageContent() {
         subtitle="Liste contrôlée des pôles d'organisation (sans impact sur les permissions)."
       />
 
-      <PermissionGate permission="settings.manage">
+      <PermissionGate permission="eticmembers.settings.manage">
         <div className="card">
           <div className="card-body">
             <form onSubmit={handleSubmit} className="tag-select-row">
@@ -150,7 +150,7 @@ function PolesPageContent() {
                       </td>
                       <td className="mono">{p.code}</td>
                       <td>
-                        <PermissionGate permission="settings.manage">
+                        <PermissionGate permission="eticmembers.settings.manage">
                           {editing?.id === p.id ? (
                             <div className="tag-select-row">
                               <Button

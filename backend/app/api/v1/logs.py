@@ -103,7 +103,7 @@ def _resolve_labels(db: Session, logs: list[Log]) -> tuple[dict, dict]:
 @router.get("/facets", response_model=LogFacets)
 def log_facets(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> LogFacets:
     """Distinct action codes and resource types actually present in the log table,
     used to power the autocomplete suggestions on the logs filters."""
@@ -128,7 +128,7 @@ def list_logs(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("logs.read")),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> Paginated[LogOut]:
     stmt = select(Log)
     if action:

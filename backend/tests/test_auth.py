@@ -63,7 +63,7 @@ def test_token_in_url_is_refused(client, make_member):
 
 
 def test_me_shape(client, make_member, grant_permission):
-    grant_permission("membre", "profile.read")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"])
     resp = client.get("/api/v1/me", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
@@ -73,7 +73,7 @@ def test_me_shape(client, make_member, grant_permission):
     assert body["email"] == m.email
     assert body["status"] == "active"
     assert body["groups"] == ["membre"]
-    assert body["permissions"] == ["profile.read"]
+    assert body["permissions"] == ["eticmembers.profile.read"]
     assert body["is_superadmin"] is False
     # exact key set per cahier §11.3
     assert set(body) == {
@@ -90,7 +90,7 @@ def test_me_shape(client, make_member, grant_permission):
 
 
 def test_me_groups_and_permissions_endpoints(client, make_member, grant_permission):
-    grant_permission("membre", "profile.read")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -99,7 +99,7 @@ def test_me_groups_and_permissions_endpoints(client, make_member, grant_permissi
     assert g["groups"][0]["code"] == "membre"
 
     p = client.get("/api/v1/me/permissions", headers=h).json()
-    assert p["permissions"] == ["profile.read"]
+    assert p["permissions"] == ["eticmembers.profile.read"]
 
 
 # --------------------------------------------------------------------------- #

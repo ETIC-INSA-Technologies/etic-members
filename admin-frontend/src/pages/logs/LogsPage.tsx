@@ -12,7 +12,7 @@ import { isRowActivation } from "../../utils/rowActivation";
 
 export function LogsPage() {
   return (
-    <RequirePermission anyOf={["logs.read"]}>
+    <RequirePermission anyOf={["eticmembers.logs.read"]}>
       <LogsPageContent />
     </RequirePermission>
   );

@@ -9,3 +9,11 @@ export function usePermissions(params: PermissionsListParams = {}) {
     placeholderData: (prev) => prev,
   });
 }
+
+/** Préfixes d'application valides pour les codes de permission (eticmembers + apps déclarées). */
+export function usePermissionPrefixes() {
+  return useQuery({
+    queryKey: ["permissions", "prefixes"],
+    queryFn: ({ signal }) => permissionsApi.prefixes(signal),
+  });
+}
