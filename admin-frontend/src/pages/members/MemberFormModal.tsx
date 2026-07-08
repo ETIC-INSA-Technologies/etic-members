@@ -139,6 +139,10 @@ export function MemberFormModal({
           value={email}
           onChange={(e) => handleEmailChange(e.target.value)}
           required
+          autoComplete="off"
+          data-1p-ignore
+          data-lpignore="true"
+          data-bwignore
         />
       </Field>
       <div className="field-row">
@@ -236,6 +240,10 @@ export function MemberFormModal({
               value={hubspotId}
               onChange={(e) => setHubspotId(e.target.value)}
               placeholder="ex. 83871199"
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
             />
           </Field>
           <Field label="Identifiant Slack" htmlFor="slack_id">
@@ -244,6 +252,10 @@ export function MemberFormModal({
               value={slackId}
               onChange={(e) => setSlackId(e.target.value)}
               placeholder="ex. U09BG3TKT32"
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
             />
           </Field>
         </div>

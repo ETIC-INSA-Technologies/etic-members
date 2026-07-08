@@ -159,6 +159,8 @@ def list_members(
                 "role": m.role,
                 "status": m.status,
                 "account_type": m.account_type,
+                "hubspot_id": m.hubspot_id,
+                "slack_id": m.slack_id,
                 "created_at": m.created_at,
                 "last_login_at": m.last_login_at,
                 "is_superadmin": m.id in superadmin_ids,

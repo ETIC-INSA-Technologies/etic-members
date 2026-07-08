@@ -428,6 +428,8 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
         "role",
         "status",
         "account_type",
+        "hubspot_id",
+        "slack_id",
         "created_at",
         "last_login_at",
         "is_superadmin",
