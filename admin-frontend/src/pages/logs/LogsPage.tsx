@@ -5,7 +5,7 @@ import { Badge } from "../../components/Badge";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
-import { ListControls } from "../../components/ListControls";
+import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { RequirePermission } from "../../components/RequirePermission";
 import { isRowActivation } from "../../utils/rowActivation";
@@ -41,48 +41,44 @@ function LogsPageContent() {
     <div className="page">
       <PageHeader title="Logs" subtitle="Actions sensibles journalisées (lecture seule)." />
 
-      <div className="toolbar">
-        <input
-          list="log-actions"
-          placeholder="Filtrer par action (ex. member.created)"
-          value={action}
-          onChange={(e) => {
-            setAction(e.target.value);
-            setOffset(0);
-          }}
-          style={{ minWidth: 220 }}
-        />
-        <datalist id="log-actions">
-          {(facetsQuery.data?.actions ?? []).map((a) => (
-            <option key={a} value={a} />
-          ))}
-        </datalist>
-        <input
-          list="log-resource-types"
-          placeholder="Filtrer par type de ressource (ex. member)"
-          value={resourceType}
-          onChange={(e) => {
-            setResourceType(e.target.value);
-            setOffset(0);
-          }}
-          style={{ minWidth: 220 }}
-        />
-        <datalist id="log-resource-types">
-          {(facetsQuery.data?.resource_types ?? []).map((t) => (
-            <option key={t} value={t} />
-          ))}
-        </datalist>
-      </div>
-
-      {logsQuery.data ? (
-        <ListControls
-          total={logsQuery.data.total}
-          offset={offset}
-          count={logsQuery.data.items.length}
-          pageSize={pageSize}
-          onPageSizeChange={setPageSize}
-        />
-      ) : null}
+      <PaginatedListControls
+        data={logsQuery.data}
+        offset={offset}
+        pageSize={pageSize}
+        onPageSizeChange={setPageSize}
+        filters={
+          <>
+            <input
+              list="log-actions"
+              placeholder="Filtrer par action (ex. member.created)"
+              value={action}
+              onChange={(e) => {
+                setAction(e.target.value);
+                setOffset(0);
+              }}
+            />
+            <datalist id="log-actions">
+              {(facetsQuery.data?.actions ?? []).map((a) => (
+                <option key={a} value={a} />
+              ))}
+            </datalist>
+            <input
+              list="log-resource-types"
+              placeholder="Filtrer par type de ressource (ex. member)"
+              value={resourceType}
+              onChange={(e) => {
+                setResourceType(e.target.value);
+                setOffset(0);
+              }}
+            />
+            <datalist id="log-resource-types">
+              {(facetsQuery.data?.resource_types ?? []).map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+          </>
+        }
+      />
 
       <div className="card">
         <QueryBoundary query={logsQuery} empty="Aucun événement pour ces critères.">

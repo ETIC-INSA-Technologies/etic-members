@@ -9,7 +9,8 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { CritiqueBadge } from "../../components/StatusBadge";
-import { ListControls } from "../../components/ListControls";
+import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
+import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { Pagination } from "../../components/Pagination";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
@@ -107,29 +108,25 @@ function PermissionsListPageContent() {
 
       {critiqueMutation.isError ? <ErrorBanner error={critiqueMutation.error} /> : null}
 
-      {permissionsQuery.data ? (
-        <ListControls
-          total={permissionsQuery.data.total}
-          offset={offset}
-          count={permissionsQuery.data.items.length}
-          pageSize={pageSize}
-          onPageSizeChange={setPageSize}
-          filters={
-            <label className="page-size">
-              <span className="text-muted">Application</span>
-              <select value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
-                <option value="">Toutes</option>
-                {(prefixesQuery.data?.items ?? []).map((prefix) => (
-                  <option key={prefix} value={prefix}>
-                    {prefix}
-                  </option>
-                ))}
-              </select>
-            </label>
-          }
-        />
-
-      ) : null}
+      <PaginatedListControls
+        data={permissionsQuery.data}
+        offset={offset}
+        pageSize={pageSize}
+        onPageSizeChange={setPageSize}
+        filters={
+          <label className="page-size">
+            <span className="text-muted">Application</span>
+            <select value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
+              <option value="">Toutes</option>
+              {(prefixesQuery.data?.items ?? []).map((prefix) => (
+                <option key={prefix} value={prefix}>
+                  {prefix}
+                </option>
+              ))}
+            </select>
+          </label>
+        }
+      />
 
       <div className="card">
         <QueryBoundary query={permissionsQuery} empty="Aucune permission.">
@@ -159,18 +156,12 @@ function PermissionsListPageContent() {
                       <td>
                         <div className="row-actions">
                           {isSuperadmin ? (
-                            <Button
-                              size="sm"
-                              disabled={critiqueMutation.isPending}
-                              onClick={() => critiqueMutation.mutate(p)}
-                              title={
-                                p.is_system
-                                  ? "Retirer le tag critique"
-                                  : "Marquer cette permission comme critique"
-                              }
-                            >
-                              {p.is_system ? "Retirer critique" : "Marquer critique"}
-                            </Button>
+                            <CritiqueToggleButton
+                              isCritique={!!p.is_system}
+                              busy={critiqueMutation.isPending}
+                              entityLabel="cette permission"
+                              onToggle={() => critiqueMutation.mutate(p)}
+                            />
                           ) : null}
                           <PermissionGate permission="eticmembers.permissions.manage">
                             <Button

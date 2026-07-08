@@ -37,7 +37,7 @@ export function ListControls({
   return (
     <div className="list-controls">
       <div className="list-controls-left">
-      {filters}
+      {filters ? <div className="list-filters">{filters}</div> : null}
       <span className="list-count">
         <strong>{total.toLocaleString("fr-FR")}</strong> élément{total > 1 ? "s" : ""}
         {count > 0 ? (

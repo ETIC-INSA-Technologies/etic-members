@@ -74,7 +74,7 @@ export function PositionsSection() {
 
   return (
     <>
-      <div className="card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <div className="card-header">
         <h2>Postes</h2>
         <PermissionGate permission="eticmembers.settings.manage">
           <Button variant="primary" onClick={() => setShowCreate(true)}>

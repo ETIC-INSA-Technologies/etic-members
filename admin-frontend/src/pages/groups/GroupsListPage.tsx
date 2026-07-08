@@ -9,6 +9,7 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { CritiqueBadge } from "../../components/StatusBadge";
+import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -100,18 +101,12 @@ function GroupsListPageContent() {
                       <td>
                         <div className="row-actions">
                           {isSuperadmin ? (
-                            <Button
-                              size="sm"
-                              disabled={critiqueMutation.isPending}
-                              onClick={() => critiqueMutation.mutate(g)}
-                              title={
-                                g.is_system
-                                  ? "Retirer le tag critique"
-                                  : "Marquer ce groupe comme critique"
-                              }
-                            >
-                              {g.is_system ? "Retirer critique" : "Marquer critique"}
-                            </Button>
+                            <CritiqueToggleButton
+                              isCritique={!!g.is_system}
+                              busy={critiqueMutation.isPending}
+                              entityLabel="ce groupe"
+                              onToggle={() => critiqueMutation.mutate(g)}
+                            />
                           ) : null}
                           <PermissionGate permission="eticmembers.groups.manage">
                             <Button

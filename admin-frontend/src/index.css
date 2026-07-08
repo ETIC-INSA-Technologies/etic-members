@@ -325,6 +325,15 @@ a {
   flex-wrap: wrap;
 }
 
+/* Inline-level "value + trailing badge" cluster (e.g. a poste name followed by a
+   "CA" badge). Unlike .inline-badges it stays inline so it can sit inside a table
+   cell or a space-between row without becoming a full-width flex block. */
+.inline-flex {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Detail-page title (used outside .page-header, e.g. under a back button). */
 .detail-title {
   display: inline-flex;
@@ -691,6 +700,21 @@ tbody tr:hover {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Filter controls passed to ListControls via `filters`. Standardises spacing and
+   the search-field width, and lets the controls wrap on narrow screens instead of
+   overflowing the row. */
+.list-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.list-filters input {
+  min-width: 200px;
 }
 
 .list-count strong {
@@ -1021,6 +1045,13 @@ tr.is-clickable:hover {
 
 .google-btn:hover {
   background: var(--color-neutral-bg);
+}
+
+/* Year picker sitting in the "Mandats" card header: no field margin so it stays
+   vertically centred, with a stable width regardless of the selected year. */
+.mandate-year-select {
+  margin: 0;
+  min-width: 180px;
 }
 
 .mandate-timeline {

@@ -111,23 +111,23 @@ function ApplicationsListPageContent() {
                       <td>
                         <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
                       </td>
-                      <td style={{ display: "flex", gap: 6 }}>
-                        <PermissionGate permission="eticmembers.apps.manage">
-                          <Button
-                            size="sm"
-                            disabled={toggleActiveMutation.isPending}
-                            onClick={() =>
-                              toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
-                            }
-                          >
-                            {a.is_active ? "Révoquer" : "Réactiver"}
-                          </Button>
-                        </PermissionGate>
-                        <PermissionGate permission="eticmembers.apps.manage">
-                          <Button size="sm" variant="danger" onClick={() => setToDelete(a)}>
-                            Supprimer
-                          </Button>
-                        </PermissionGate>
+                      <td>
+                        <div className="row-actions">
+                          <PermissionGate permission="eticmembers.apps.manage">
+                            <Button
+                              size="sm"
+                              disabled={toggleActiveMutation.isPending}
+                              onClick={() =>
+                                toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
+                              }
+                            >
+                              {a.is_active ? "Révoquer" : "Réactiver"}
+                            </Button>
+                            <Button size="sm" variant="danger" onClick={() => setToDelete(a)}>
+                              Supprimer
+                            </Button>
+                          </PermissionGate>
+                        </div>
                       </td>
                     </tr>
                   ))}

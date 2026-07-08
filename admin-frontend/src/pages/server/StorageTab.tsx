@@ -249,42 +249,44 @@ export function StorageTab() {
         </div>
       </div>
 
-      <div className="toolbar">
-        <select
-          value={kind}
-          onChange={(e) => {
-            setKind(e.target.value as "" | StoredFileKind);
-            resetOffset();
-          }}
-        >
-          <option value="">Tous les types</option>
-          <option value="photo">Photos de profil</option>
-          <option value="membership_form">Bulletins d'adhésion</option>
-        </select>
-        <select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as "" | StoredFileStatus);
-            resetOffset();
-          }}
-        >
-          <option value="">Tous les statuts</option>
-          <option value="referenced">Référencés</option>
-          <option value="orphan">Orphelins</option>
-          <option value="temp">Temporaires</option>
-        </select>
-        <span className="help-text">
-          répertoire : <span className="mono">{data.directory}</span>
-        </span>
-      </div>
-
       <ListControls
         total={files.length}
         offset={offset}
         count={pageFiles.length}
         pageSize={pageSize}
         onPageSizeChange={setPageSize}
-      />
+        filters={
+          <>
+            <select
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as "" | StoredFileKind);
+                resetOffset();
+              }}
+            >
+              <option value="">Tous les types</option>
+              <option value="photo">Photos de profil</option>
+              <option value="membership_form">Bulletins d'adhésion</option>
+            </select>
+            <select
+              value={status}
+              onChange={(e) => {
+                setStatus(e.target.value as "" | StoredFileStatus);
+                resetOffset();
+              }}
+            >
+              <option value="">Tous les statuts</option>
+              <option value="referenced">Référencés</option>
+              <option value="orphan">Orphelins</option>
+              <option value="temp">Temporaires</option>
+            </select>
+          </>
+        }
+      >
+        <span className="help-text">
+          répertoire : <span className="mono">{data.directory}</span>
+        </span>
+      </ListControls>
 
       <div className="card">
         {files.length === 0 ? (

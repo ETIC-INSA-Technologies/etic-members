@@ -13,7 +13,7 @@ import { Button } from "../../components/Button";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
-import { ListControls } from "../../components/ListControls";
+import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { PermissionGate } from "../../components/PermissionGate";
 import { MemberFormModal } from "./MemberFormModal";
@@ -374,54 +374,54 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
         }
       />
 
-      <div className="toolbar">
-        <input
-          type="search"
-          autoComplete="off"
-          data-lpignore="true"
-          placeholder={isFunctional ? "Rechercher rôle, e-mail…" : "Rechercher nom, prénom, e-mail…"}
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setOffset(0);
-          }}
-          style={{ minWidth: 240 }}
-        />
-        <select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as MemberStatus | "");
-            setOffset(0);
-          }}
-        >
-          <option value="">Tous les statuts</option>
-          <option value="active">Actif</option>
-          <option value="alumni">Alumni</option>
-          <option value="disabled">Désactivé</option>
-        </select>
-        <select
-          value={group}
-          onChange={(e) => {
-            setGroup(e.target.value);
-            setOffset(0);
-          }}
-        >
-          <option value="">Tous les groupes</option>
-          {groupsQuery.data?.items.map((g) => (
-            <option key={g.id} value={g.code}>
-              {g.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {membersQuery.data ? (
-        <ListControls
-          total={membersQuery.data.total}
+      <PaginatedListControls
+          data={membersQuery.data}
           offset={offset}
-          count={membersQuery.data.items.length}
           pageSize={pageSize}
           onPageSizeChange={setPageSize}
+          filters={
+            <>
+              <input
+                type="search"
+                autoComplete="off"
+                data-lpignore="true"
+                placeholder={
+                  isFunctional ? "Rechercher rôle, e-mail…" : "Rechercher nom, prénom, e-mail…"
+                }
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setOffset(0);
+                }}
+              />
+              <select
+                value={status}
+                onChange={(e) => {
+                  setStatus(e.target.value as MemberStatus | "");
+                  setOffset(0);
+                }}
+              >
+                <option value="">Tous les statuts</option>
+                <option value="active">Actif</option>
+                <option value="alumni">Alumni</option>
+                <option value="disabled">Désactivé</option>
+              </select>
+              <select
+                value={group}
+                onChange={(e) => {
+                  setGroup(e.target.value);
+                  setOffset(0);
+                }}
+              >
+                <option value="">Tous les groupes</option>
+                {groupsQuery.data?.items.map((g) => (
+                  <option key={g.id} value={g.code}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          }
         >
           <ColumnPicker
             order={pickerOrder}
@@ -429,8 +429,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
             onToggle={toggle}
             onReorder={reorder}
           />
-        </ListControls>
-      ) : null}
+        </PaginatedListControls>
 
       <div className="card">
         <QueryBoundary query={membersQuery} empty="Aucun compte ne correspond à ces critères.">

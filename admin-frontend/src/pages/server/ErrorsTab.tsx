@@ -10,7 +10,7 @@ import { CopyButton } from "../../components/CopyButton";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
-import { ListControls } from "../../components/ListControls";
+import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { ServerEvent, ServerEventLevel } from "../../types/api";
@@ -80,54 +80,53 @@ export function ErrorsTab() {
     },
   });
 
+  const filters = (
+    <>
+      <select
+        value={level}
+        onChange={(e) => {
+          setLevel(e.target.value as "" | ServerEventLevel);
+          setOffset(0);
+        }}
+      >
+        <option value="">Tous les niveaux</option>
+        <option value="warning">Avertissement</option>
+        <option value="error">Erreur</option>
+        <option value="critical">Critique</option>
+      </select>
+      <input
+        placeholder="Filtrer par source (ex. backup, exception)"
+        value={source}
+        onChange={(e) => {
+          setSource(e.target.value);
+          setOffset(0);
+        }}
+      />
+      <select
+        value={status}
+        onChange={(e) => {
+          setStatus(e.target.value as "all" | "open" | "resolved");
+          setOffset(0);
+        }}
+      >
+        <option value="open">Non résolues</option>
+        <option value="resolved">Résolues</option>
+        <option value="all">Toutes</option>
+      </select>
+    </>
+  );
+
   return (
     <>
-      <div className="toolbar">
-        <select
-          value={level}
-          onChange={(e) => {
-            setLevel(e.target.value as "" | ServerEventLevel);
-            setOffset(0);
-          }}
-        >
-          <option value="">Tous les niveaux</option>
-          <option value="warning">Avertissement</option>
-          <option value="error">Erreur</option>
-          <option value="critical">Critique</option>
-        </select>
-        <input
-          placeholder="Filtrer par source (ex. backup, exception)"
-          value={source}
-          onChange={(e) => {
-            setSource(e.target.value);
-            setOffset(0);
-          }}
-          style={{ minWidth: 220 }}
-        />
-        <select
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as "all" | "open" | "resolved");
-            setOffset(0);
-          }}
-        >
-          <option value="open">Non résolues</option>
-          <option value="resolved">Résolues</option>
-          <option value="all">Toutes</option>
-        </select>
-      </div>
-
       {resolveMutation.isError ? <ErrorBanner error={resolveMutation.error} /> : null}
 
-      {eventsQuery.data ? (
-        <ListControls
-          total={eventsQuery.data.total}
-          offset={offset}
-          count={eventsQuery.data.items.length}
-          pageSize={pageSize}
-          onPageSizeChange={setPageSize}
-        />
-      ) : null}
+      <PaginatedListControls
+        data={eventsQuery.data}
+        offset={offset}
+        pageSize={pageSize}
+        onPageSizeChange={setPageSize}
+        filters={filters}
+      />
 
       <div className="card">
         <QueryBoundary query={eventsQuery} empty="Aucune erreur pour ces critères.">

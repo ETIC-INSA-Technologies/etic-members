@@ -155,9 +155,9 @@ function MandatePageContent() {
       </div>
 
       <div className="card">
-        <div className="card-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div className="card-header">
           <h2>Mandats</h2>
-          <div className="field" style={{ margin: 0, minWidth: 180 }}>
+          <div className="field mandate-year-select">
             <select
               aria-label="Année de mandat"
               value={selectedYear ?? ""}
@@ -200,7 +200,7 @@ function MandatePageContent() {
                         </Link>
                       </td>
                       <td>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                        <span className="inline-flex">
                           {m.position}
                           {m.is_board ? (
                             <Badge variant="primary" title="Conseil d'administration">
