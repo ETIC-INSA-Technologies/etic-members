@@ -434,6 +434,11 @@ export interface MandateYearsResponse {
   items: string[];
   /** Current mandate year, computed server-side from the mandate changeover date. */
   current: string;
+  /**
+   * Mandate years offered in the create/edit dropdown: from the configured start year
+   * up to the current one (plus the next year revealed a month early). Most recent first.
+   */
+  selectable: string[];
 }
 
 export interface MandateCreateRequest {
@@ -723,6 +728,8 @@ export interface AppSettingsValues {
   media_backup_cron: string;
   /** Mandate changeover day (MM-DD): the date the new mandate year starts, e.g. "04-01". */
   mandate_changeover: string;
+  /** First mandate year offered in the dropdown, as its starting year (e.g. 2010). */
+  mandate_start_year: number;
 }
 
 export interface AppSettings extends AppSettingsValues {

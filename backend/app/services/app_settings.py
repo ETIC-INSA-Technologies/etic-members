@@ -56,6 +56,27 @@ def _coerce_positive_int(key: str, raw: Any) -> int:
     return value
 
 
+def _coerce_year(key: str, raw: Any) -> int:
+    """Validate a 4-digit calendar year (the mandate dropdown's starting year)."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        raise AppError(
+            "validation_error",
+            "L'année doit être un entier à quatre chiffres.",
+            422,
+            {"field": key},
+        ) from None
+    if not (1900 <= value <= 2999):
+        raise AppError(
+            "validation_error",
+            "L'année doit être comprise entre 1900 et 2999.",
+            422,
+            {"field": key},
+        )
+    return value
+
+
 def _coerce_cron(key: str, raw: Any) -> str:
     """Validate a standard 5-field CRON expression (minute hour dom month dow).
 
@@ -110,6 +131,7 @@ REGISTRY: tuple[_Setting, ...] = (
     _Setting("db_backup_cron", "BACKUP_DB_CRON", _coerce_cron),
     _Setting("media_backup_cron", "BACKUP_MEDIA_CRON", _coerce_cron),
     _Setting("mandate_changeover", "MANDATE_CHANGEOVER", _coerce_mmdd),
+    _Setting("mandate_start_year", "MANDATE_START_YEAR", _coerce_year),
 )
 
 _BY_KEY: dict[str, _Setting] = {s.key: s for s in REGISTRY}

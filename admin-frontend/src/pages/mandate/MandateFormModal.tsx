@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
@@ -54,6 +54,17 @@ export function MandateFormModal({
   const mandateYearValid = isValidMandateYear(mandateYear);
   const memberFixed = !!lockedMemberId;
 
+  // Options come from the server (start year → current year, next year a month early).
+  // Always keep the selected value present, even when editing a historical mandate whose
+  // year falls outside the generated range.
+  const mandateYearOptions = useMemo(() => {
+    const options = mandateYearsQuery.data?.selectable ?? [];
+    if (mandateYear && !options.includes(mandateYear)) {
+      return [mandateYear, ...options];
+    }
+    return options;
+  }, [mandateYearsQuery.data?.selectable, mandateYear]);
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     onSubmit({ member_id: memberId, position_id: positionId, pole, mandate_year: mandateYear });
@@ -106,19 +117,22 @@ export function MandateFormModal({
             ))}
           </select>
         </Field>
-        <Field
-          label="Année de mandat"
-          htmlFor="mandate_year"
-          required
-          help={!mandateYearValid ? "Format attendu : YYYY-YYYY." : undefined}
-        >
-          <input
+        <Field label="Année de mandat" htmlFor="mandate_year" required>
+          <select
             id="mandate_year"
             value={mandateYear}
             onChange={(e) => setMandateYear(e.target.value)}
-            placeholder="2026-2027"
             required
-          />
+          >
+            {mandateYearOptions.length === 0 ? (
+              <option value="">Sélectionner…</option>
+            ) : null}
+            {mandateYearOptions.map((year) => (
+              <option key={year} value={year}>
+                {year}
+              </option>
+            ))}
+          </select>
         </Field>
       </div>
       <Field label="Pôle" htmlFor="pole" required>

@@ -17,6 +17,7 @@ Key design notes:
 
 from __future__ import annotations
 
+import calendar
 import re
 import uuid
 from datetime import date
@@ -105,6 +106,48 @@ def list_mandate_years(db: Session) -> list[str]:
     """Every distinct mandate year with at least one mandate, most recent first."""
     rows = db.execute(select(Mandate.mandate_year).distinct()).scalars().all()
     return sorted(rows, reverse=True)
+
+
+def _clamp_date(year: int, month: int, day: int) -> date:
+    """Build a date, clamping ``day`` to the last valid day of the month.
+
+    The changeover setting may be ``02-29``; a non-leap target year would raise, so we
+    clamp instead of failing.
+    """
+    return date(year, month, min(day, calendar.monthrange(year, month)[1]))
+
+
+def _one_month_before(d: date) -> date:
+    """The date one calendar month before ``d`` (day clamped to the shorter month)."""
+    month = d.month - 1 or 12
+    year = d.year - 1 if d.month == 1 else d.year
+    return _clamp_date(year, month, d.day)
+
+
+def selectable_mandate_years(db: Session, today: date | None = None) -> list[str]:
+    """Mandate years offered in the "année de mandat" dropdown, most recent first.
+
+    Computed on demand (never a background job): the list runs from the configured
+    ``mandate_start_year`` (e.g. 2010 → first option ``2010-2011``) up to the current
+    mandate year. One month before the next changeover date, the next mandate year is
+    revealed as well, so a new bureau can be recorded slightly ahead of the switch.
+    """
+    today = today or date.today()
+    start_year = int(app_settings.get_value(db, "mandate_start_year"))
+
+    current_start = int(current_mandate_year(db, today).split("-")[0])
+    last_start = current_start
+
+    # Reveal the upcoming mandate a month early (cahier: "apparition anticipée").
+    changeover = app_settings.get_value(db, "mandate_changeover")  # "MM-DD"
+    month, day = (int(part) for part in changeover.split("-"))
+    next_changeover = _clamp_date(current_start + 1, month, day)
+    if today >= _one_month_before(next_changeover):
+        last_start = current_start + 1
+
+    # A start year set in the future (misconfiguration) still yields the current option.
+    first_start = min(start_year, last_start)
+    return [f"{y}-{y + 1}" for y in range(last_start, first_start - 1, -1)]
 
 
 def list_mandates(db: Session, mandate_year: str | None = None) -> list[tuple[Member, Mandate]]:

@@ -64,6 +64,9 @@ class MandateYearsResponse(BaseModel):
     # The current mandate year, computed from the changeover date (mandate_changeover
     # setting) — not necessarily present in ``items`` if it has no mandate yet.
     current: str
+    # Mandate years offered in the create/edit dropdown: from ``mandate_start_year`` up to
+    # the current year (plus the next year revealed a month early). Most recent first.
+    selectable: list[str]
 
 
 class OfficerItem(BaseModel):

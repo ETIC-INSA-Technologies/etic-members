@@ -99,7 +99,7 @@ export function PositionsSection() {
                   <th>CA</th>
                   <th>Groupes obligatoires</th>
                   <PermissionGate permission="eticmembers.settings.manage">
-                    <th className="col-actions">Actions</th>
+                    <th className="col-actions" aria-label="Actions" />
                   </PermissionGate>
                 </tr>
               </thead>

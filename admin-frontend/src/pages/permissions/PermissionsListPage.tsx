@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePermissionPrefixes, usePermissions } from "../../hooks/usePermissions";
+import { useApplications } from "../../hooks/useApplications";
 import { usePagination } from "../../hooks/usePagination";
 import { permissionsApi } from "../../api/permissions";
 import { Button } from "../../components/Button";
@@ -39,8 +40,16 @@ function PermissionsListPageContent() {
     app: appFilter || undefined,
   });
   const prefixesQuery = usePermissionPrefixes();
+  const applicationsQuery = useApplications();
   const queryClient = useQueryClient();
   const { isSuperadmin, hasPermission } = useAuth();
+
+  // Show the application's display name (ex. "ETIC Members") for a prefix rather than
+  // its raw code (ex. "eticmembers"); fall back to the code if no app matches.
+  const appNameByCode = new Map(
+    (applicationsQuery.data?.items ?? []).map((app) => [app.code, app.name]),
+  );
+  const appLabel = (prefix: string) => appNameByCode.get(prefix) ?? prefix;
 
   function changeAppFilter(value: string) {
     setAppFilter(value);
@@ -121,7 +130,7 @@ function PermissionsListPageContent() {
               <option value="">Toutes</option>
               {(prefixesQuery.data?.items ?? []).map((prefix) => (
                 <option key={prefix} value={prefix}>
-                  {prefix}
+                  {appLabel(prefix)}
                 </option>
               ))}
             </select>

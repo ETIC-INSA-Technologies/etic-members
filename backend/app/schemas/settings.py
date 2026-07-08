@@ -17,6 +17,8 @@ class SettingsValues(BaseModel):
     media_backup_cron: str
     # Mandate changeover day (MM-DD): the date a new mandate year starts.
     mandate_changeover: str
+    # First mandate year offered in the dropdown, as its starting year (e.g. 2010).
+    mandate_start_year: int = Field(..., ge=1900, le=2999)
 
 
 class SettingsOut(SettingsValues):
@@ -30,3 +32,4 @@ class SettingsUpdate(BaseModel):
     db_backup_cron: str | None = None
     media_backup_cron: str | None = None
     mandate_changeover: str | None = None
+    mandate_start_year: int | None = Field(None, ge=1900, le=2999)

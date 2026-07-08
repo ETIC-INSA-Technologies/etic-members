@@ -542,3 +542,38 @@ def test_changeover_setting_drives_current_board(
     set_changeover(passed if (passed.month, passed.day) <= (today.month, today.day) else ahead)
     years_body = client.get("/api/v1/mandate/mandate-years", headers=h).json()
     assert "current" in years_body
+
+
+def test_selectable_mandate_years_range_and_anticipation():
+    """The dropdown list runs from the start year to the current one, revealing the
+    next year exactly one month before the changeover date."""
+    import uuid
+    from datetime import date
+
+    from app.services import app_settings
+    from app.services.mandates import selectable_mandate_years
+
+    session = SessionLocal()
+    try:
+        app_settings.update(
+            session,
+            changes={"mandate_changeover": "04-01", "mandate_start_year": 2010},
+            actor_member_id=uuid.uuid4(),
+        )
+
+        # Mid mandate 2026-2027: full list, most recent first, no next year yet.
+        years = selectable_mandate_years(session, today=date(2026, 6, 1))
+        assert years[0] == "2026-2027"
+        assert years[-1] == "2010-2011"
+        assert "2027-2028" not in years
+        assert len(years) == 17  # 2010-2011 … 2026-2027 inclusive
+
+        # Just before the one-month window opens: still no next year.
+        assert "2027-2028" not in selectable_mandate_years(session, today=date(2027, 2, 28))
+
+        # Exactly one month before the 2027-04-01 changeover: next year appears.
+        early = selectable_mandate_years(session, today=date(2027, 3, 1))
+        assert early[0] == "2027-2028"
+        assert early[1] == "2026-2027"
+    finally:
+        session.close()

@@ -115,6 +115,9 @@ a {
   font-size: 15px;
   padding: 0 10px 20px;
   color: var(--color-text);
+  /* App name/subtitle are branding, not selectable text. */
+  user-select: none;
+  cursor: default;
 }
 
 .sidebar-brand span {
@@ -553,6 +556,9 @@ table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
+  /* Arrow, not a text caret, as the baseline — cells stay selectable (drag still copies),
+     and clickable rows override this with a pointer via .clickable-row. */
+  cursor: default;
 }
 
 th,
@@ -569,6 +575,9 @@ th {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+  /* Column labels are chrome, not data to copy: no text caret over them. */
+  user-select: none;
+  cursor: default;
 }
 
 tbody tr:hover {

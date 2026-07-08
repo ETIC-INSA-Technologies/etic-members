@@ -217,6 +217,27 @@ function SettingsPageContent() {
             </select>
           </div>
         </Field>
+        <Field
+          label="Première année de mandat"
+          htmlFor="mandate-start-year"
+          help={
+            <>
+              Première année proposée dans le menu « année de mandat » (ex. 2010 →{" "}
+              <span className="mono">2010-2011</span>).{" "}
+              <DefaultHint>{defaults.mandate_start_year}</DefaultHint>
+            </>
+          }
+        >
+          <input
+            id="mandate-start-year"
+            className="input-count"
+            type="number"
+            min={1900}
+            max={2999}
+            value={form.mandate_start_year}
+            onChange={(e) => set("mandate_start_year", Number(e.target.value))}
+          />
+        </Field>
       </SectionCard>
     </form>
   );

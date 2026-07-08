@@ -61,7 +61,7 @@ export function BoardBadge({ isBoard }: { isBoard: boolean }) {
     </Badge>
   ) : (
     <Badge variant="neutral" title="Hors conseil d'administration">
-      Hors CA
+      CA
     </Badge>
   );
 }

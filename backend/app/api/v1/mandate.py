@@ -71,6 +71,7 @@ def list_mandate_years(
     return MandateYearsResponse(
         items=mandates_service.list_mandate_years(db),
         current=mandates_service.current_mandate_year(db),
+        selectable=mandates_service.selectable_mandate_years(db),
     )
 
 

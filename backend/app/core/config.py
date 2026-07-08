@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     # default 1st April, mandate 2026-2027 starts on 2026-04-01 (preceded by mandate
     # 2025-2026). Drives the computation of the current mandate year (services/mandates).
     MANDATE_CHANGEOVER: str = "04-01"
+    # First mandate year offered in the "année de mandat" dropdown, as its starting
+    # year: 2010 yields a first option of "2010-2011". The list runs from here up to
+    # the current mandate year (see services/mandates.selectable_mandate_years).
+    MANDATE_START_YEAR: int = 2010
 
     # --- Server management page (backups visibility) ---------------------------
     # Where the backup volumes are mounted (read-only) inside the api container so
