@@ -113,6 +113,12 @@ function SettingsPageContent() {
 
       <SectionCard title="Sauvegardes — Base de données">
         <div className="field-row">
+          <CronField
+            idPrefix="db-cron"
+            value={form.db_backup_cron}
+            defaultValue={defaults.db_backup_cron}
+            onChange={(v) => set("db_backup_cron", v)}
+          />
           <Field
             label="Sauvegardes conservées"
             htmlFor="db-max"
@@ -132,17 +138,17 @@ function SettingsPageContent() {
               onChange={(e) => set("db_backup_max_count", Number(e.target.value))}
             />
           </Field>
-          <CronField
-            idPrefix="db-cron"
-            value={form.db_backup_cron}
-            defaultValue={defaults.db_backup_cron}
-            onChange={(v) => set("db_backup_cron", v)}
-          />
         </div>
       </SectionCard>
 
       <SectionCard title="Sauvegardes — Médias (photos & PDF d'adhésion)">
         <div className="field-row">
+          <CronField
+            idPrefix="media-cron"
+            value={form.media_backup_cron}
+            defaultValue={defaults.media_backup_cron}
+            onChange={(v) => set("media_backup_cron", v)}
+          />
           <Field
             label="Sauvegardes conservées"
             htmlFor="media-max"
@@ -162,12 +168,6 @@ function SettingsPageContent() {
               onChange={(e) => set("media_backup_max_count", Number(e.target.value))}
             />
           </Field>
-          <CronField
-            idPrefix="media-cron"
-            value={form.media_backup_cron}
-            defaultValue={defaults.media_backup_cron}
-            onChange={(v) => set("media_backup_cron", v)}
-          />
         </div>
       </SectionCard>
 

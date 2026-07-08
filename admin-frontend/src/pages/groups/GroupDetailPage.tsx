@@ -110,7 +110,7 @@ function GroupDetailPageContent() {
       <div className="page-header">
         <div>
           <BackButton fallback="/groups" />
-          <h1>
+          <h1 style={{ marginTop: 12 }}>
             {group.name} {group.is_system ? <CritiqueBadge /> : null}
           </h1>
           <p className="mono">{group.code}</p>
