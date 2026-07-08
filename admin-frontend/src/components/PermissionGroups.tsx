@@ -8,17 +8,17 @@ interface PermissionGroup {
 }
 
 /**
- * Regroupe une liste de permissions (`app.resource.action`) par tout ce qui précède le
- * dernier point, le dernier segment étant l'action.
- * Ex : ["eticmembers.members.read", "eticmembers.members.create", "eticdocs.manage"]
- *   -> [{ prefix: "eticmembers.members", actions: ["read", "create"] },
+ * Regroupe une liste de permissions (`app.resource.action`) par application, c.-à-d. le
+ * premier segment (avant le premier point). Le reste de la permission est affiché tel quel.
+ * Ex : ["eticmembers.members.read", "eticmembers.logs.read", "eticdocs.manage"]
+ *   -> [{ prefix: "eticmembers", actions: ["logs.read", "members.read"] },
  *       { prefix: "eticdocs", actions: ["manage"] }]
  * Les permissions sans point sont regroupées sous leur propre nom.
  */
 function groupPermissions(permissions: string[]): PermissionGroup[] {
   const groups = new Map<string, string[]>();
   for (const permission of permissions) {
-    const dot = permission.lastIndexOf(".");
+    const dot = permission.indexOf(".");
     const prefix = dot === -1 ? permission : permission.slice(0, dot);
     const action = dot === -1 ? "" : permission.slice(dot + 1);
     const actions = groups.get(prefix) ?? [];

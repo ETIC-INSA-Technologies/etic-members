@@ -660,3 +660,20 @@ export interface StorageOverview {
   disk: DiskMetrics;
   files: StoredFile[];
 }
+
+// --- Application settings (Paramètres page) --------------------------------------
+export interface AppSettingsValues {
+  db_backup_max_count: number;
+  media_backup_max_count: number;
+  db_backup_cron: string;
+  media_backup_cron: string;
+  /** Day (MM-DD) delimiting two mandate years, e.g. "04-01". */
+  mandate_year_boundary: string;
+}
+
+export interface AppSettings extends AppSettingsValues {
+  /** The .env defaults for the same fields, shown as hints in the UI. */
+  defaults: AppSettingsValues;
+}
+
+export type AppSettingsUpdate = Partial<AppSettingsValues>;

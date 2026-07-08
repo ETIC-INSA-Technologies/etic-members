@@ -10,6 +10,8 @@ interface ListControlsProps {
   count: number;
   pageSize: number;
   onPageSizeChange: (size: number) => void;
+  /** Filters rendered at the far left, before the item count (e.g. an app filter). */
+  filters?: ReactNode;
   /** Extra controls rendered on the right, just after the page-size selector
    * (e.g. the member list's column picker). */
   children?: ReactNode;
@@ -26,6 +28,7 @@ export function ListControls({
   count,
   pageSize,
   onPageSizeChange,
+  filters,
   children,
 }: ListControlsProps) {
   const from = count === 0 ? 0 : offset + 1;
@@ -33,6 +36,8 @@ export function ListControls({
 
   return (
     <div className="list-controls">
+      <div className="list-controls-left">
+      {filters}
       <span className="list-count">
         <strong>{total.toLocaleString("fr-FR")}</strong> élément{total > 1 ? "s" : ""}
         {count > 0 ? (
@@ -43,6 +48,7 @@ export function ListControls({
           </span>
         ) : null}
       </span>
+      </div>
       <div className="list-controls-actions">
         <label className="page-size">
           <span className="text-muted">Par page</span>

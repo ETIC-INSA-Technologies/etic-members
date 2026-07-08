@@ -1,6 +1,7 @@
 """SQLAlchemy models. Import every model here so ``Base.metadata`` is complete
 (used by Alembic autogenerate and by the test ``create_all``)."""
 
+from app.models.app_setting import AppSetting
 from app.models.application import Application
 from app.models.associations import (
     ApplicationPermission,
@@ -18,6 +19,7 @@ from app.models.server_event import ServerEvent
 
 __all__ = [
     "Base",
+    "AppSetting",
     "Member",
     "Group",
     "Permission",

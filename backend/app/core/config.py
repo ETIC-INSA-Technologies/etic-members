@@ -59,6 +59,20 @@ class Settings(BaseSettings):
     # Number of db dumps to keep (see scripts/backup.sh). Older ones are pruned.
     BACKUP_MAX_COUNT: int = 8
 
+    # --- Application settings DEFAULTS (admin-overridable) ---------------------
+    # These are only the DEFAULTS. The live values are stored in the ``app_settings``
+    # table so an admin can change them from the "Paramètres" page without a redeploy
+    # (see services/app_settings.py + api/v1/settings.py). A key absent from the table
+    # falls back to the value here; that is why every setting has a matching env var.
+    #
+    # Backup cadences as standard 5-field CRON expressions. Defaults: weekly db dump
+    # (Sunday 03:00) and daily media cycle (03:00). Consumed by the backup services
+    # once they read the effective value from app_settings.
+    BACKUP_DB_CRON: str = "0 3 * * 0"
+    BACKUP_MEDIA_CRON: str = "0 3 * * *"
+    # Day (MM-DD) delimiting two mandate ("school") years. Default: 1st April.
+    MANDATE_YEAR_BOUNDARY: str = "04-01"
+
     # --- Server management page (backups visibility) ---------------------------
     # Where the backup volumes are mounted (read-only) inside the api container so
     # the "Gestion serveur" page can inventory them. See docker-compose.yml: the

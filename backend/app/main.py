@@ -42,6 +42,17 @@ async def _lifespan(app: FastAPI):
         settings.APP_ENV,
         settings.AUTH_MODE,
     )
+    # Materialise the default application settings so the app_settings table is
+    # self-describing and external readers (backup scripts) always find a row.
+    # Idempotent and never overwrites an admin override.
+    try:
+        from app.core.db import SessionLocal
+        from app.services import app_settings
+
+        with SessionLocal() as db:
+            app_settings.ensure_defaults(db)
+    except Exception:  # startup must not crash if the DB is briefly unavailable
+        logger.exception("Failed to ensure default application settings")
     yield
     logger.info("ETIC Members API shutting down")
 

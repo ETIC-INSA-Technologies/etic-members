@@ -114,19 +114,21 @@ function PermissionsListPageContent() {
           count={permissionsQuery.data.items.length}
           pageSize={pageSize}
           onPageSizeChange={setPageSize}
-        >
-          <label className="page-size">
-            <span className="text-muted">Application</span>
-            <select value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
-              <option value="">Toutes</option>
-              {(prefixesQuery.data?.items ?? []).map((prefix) => (
-                <option key={prefix} value={prefix}>
-                  {prefix}
-                </option>
-              ))}
-            </select>
-          </label>
-        </ListControls>
+          filters={
+            <label className="page-size">
+              <span className="text-muted">Application</span>
+              <select value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
+                <option value="">Toutes</option>
+                {(prefixesQuery.data?.items ?? []).map((prefix) => (
+                  <option key={prefix} value={prefix}>
+                    {prefix}
+                  </option>
+                ))}
+              </select>
+            </label>
+          }
+        />
+
       ) : null}
 
       <div className="card">

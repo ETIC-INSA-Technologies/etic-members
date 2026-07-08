@@ -162,6 +162,52 @@ a {
   margin-top: 12px;
 }
 
+.sidebar-user {
+  padding: 0 10px 10px;
+}
+
+.sidebar-user-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.sidebar-user-role {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.sidebar-footer-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.sidebar-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  flex-shrink: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+.sidebar-gear:hover {
+  background: var(--color-neutral-bg);
+  color: var(--color-text);
+}
+
+.sidebar-gear.active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-contrast);
+}
+
 .main-area {
   flex: 1;
   min-width: 0;
@@ -639,6 +685,13 @@ tbody tr:hover {
   flex-wrap: wrap;
   margin-bottom: 10px;
   font-size: 13px;
+}
+
+/* Left cluster: page-specific filters (e.g. an app filter) then the item count. */
+.list-controls-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .list-count strong {

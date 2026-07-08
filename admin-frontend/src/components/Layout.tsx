@@ -72,20 +72,52 @@ export function Layout() {
           ))}
         </nav>
         <div className="sidebar-footer">
-          <div className="text-muted" style={{ fontSize: 12, padding: "0 10px 8px" }}>
-            {me?.first_name} {me?.last_name}{" "}
-            {me?.is_superadmin ? <SuperadminBadge /> : null}
-            <br />
-            {me?.email}
+          <div className="sidebar-user">
+            <div className="sidebar-user-name">
+              {me?.first_name} {me?.last_name}{" "}
+              {me?.is_superadmin ? <SuperadminBadge /> : null}
+            </div>
+            {me?.email ? <div className="sidebar-user-role">{me.email}</div> : null}
           </div>
-          <Button size="sm" style={{ width: "100%" }} onClick={logout}>
-            Se déconnecter
-          </Button>
+          <div className="sidebar-footer-actions">
+            <Button size="sm" style={{ flex: 1 }} onClick={logout}>
+              Se déconnecter
+            </Button>
+            {hasPermission("eticmembers.settings.manage") ? (
+              <NavLink
+                to="/settings"
+                title="Réglages"
+                aria-label="Réglages"
+                className={() => `sidebar-gear${isItemActive("/settings") ? " active" : ""}`}
+              >
+                <GearIcon />
+              </NavLink>
+            ) : null}
+          </div>
         </div>
       </aside>
       <div className="main-area">
         <Outlet />
       </div>
     </div>
+  );
+}
+
+function GearIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
   );
 }
