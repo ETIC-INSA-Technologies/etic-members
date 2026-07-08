@@ -13,7 +13,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -61,6 +62,26 @@ def get_storage_overview(
     current: Member = Depends(require_permission("logs.read")),
 ) -> StorageOverviewOut:
     return StorageOverviewOut.model_validate(system_service.storage_inventory(db))
+
+
+@router.get("/storage/file")
+def get_storage_file(
+    request: Request,
+    kind: str = Query(..., description="photo | membership_form"),
+    member_id: uuid.UUID = Query(..., description="Owner id (also the on-disk file stem)."),
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("logs.read")),
+) -> FileResponse:
+    """Stream a stored media file for inline preview in the storage tab."""
+    path, content_type, filename = system_service.storage_file(
+        db, kind=kind, member_id=member_id, actor=current, request=request
+    )
+    return FileResponse(
+        path,
+        media_type=content_type,
+        filename=filename,
+        content_disposition_type="inline",
+    )
 
 
 @router.get("/events", response_model=Paginated[ServerEventOut])

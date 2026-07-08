@@ -21,7 +21,7 @@ backend/            FastAPI app, models, auth, services, migrations, seeds, test
   seeds/            seed_rbac.py
   tests/            pytest suite
 admin-frontend/     React admin UI (separate component)
-docker-compose.yml  api + postgres + admin-frontend + media-reaper (proxied by Dokploy's Traefik; backups via Dokploy → S3)
+docker-compose.yml  api + postgres + admin-frontend + backup + media-backup (proxied by Dokploy's Traefik)
 .env.example        all environment variables
 ```
 
@@ -99,7 +99,7 @@ expose their app port.
 1. **Create a Compose service** in Dokploy pointing at this repo (`docker-compose.yml`).
 2. **Environment**: paste `.env.example` into the app's Environment settings and fill in
    real secrets. Dokploy materialises them into a `.env` file at the compose root, used
-   both for `${VAR}` interpolation and as the `env_file` for `api`/`media-reaper`.
+   both for `${VAR}` interpolation and as the `env_file` for `api`/`backup`.
 3. **Domains** (add two, via the UI Domains tab):
    - service `api` → host `auth.etic-insa.com`, path `/`, container port `8000`, HTTPS + `letsencrypt`.
    - service `admin-frontend` → host `admin.etic-insa.com`, path `/`, container port `80`, HTTPS + `letsencrypt`.
@@ -118,22 +118,13 @@ The stack brings up:
   on both `backend` (to reach postgres) and `dokploy-network` (to be routed by Traefik).
 - **admin-frontend** — React admin UI (nginx); its browser-facing config
   (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
+- **backup** — daily `pg_dump` keeping the `BACKUP_MAX_COUNT` most recent dumps on the `db_backups` volume.
 - **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on the
   persistent `media_data` volume so they survive redeploys.
-- **media-reaper** — every `MEDIA_REAP_INTERVAL_SECONDS` (daily) deletes media no longer
-  referenced by the DB (replaced photos, purged members) so nothing unused accumulates on the
-  volume or in its backup. Runs `python -m app.maintenance.media`.
-
-**Backups (off-site, via Dokploy → S3):** there is no in-stack backup service. Configure them in
-the Dokploy UI (Settings → Destinations for the S3 bucket, then the stack's Backup tabs):
-- **Database Backup** (Compose type) — `pg_dump` of the `postgres` service to S3 (prefix
-  `BACKUP_S3_DB_PREFIX`), on a cron schedule with a retention count.
-- **Volume Backup** of `media_data` — archives the photos/PDFs volume to S3 (prefix
-  `BACKUP_S3_MEDIA_PREFIX`).
-
-The "Gestion serveur" page reports their freshness by listing the bucket read-only via the
-`BACKUP_S3_*` env vars (use a **read-only** S3 key). To restore, use Dokploy's Restore (DB from S3;
-for the volume, the target must not exist and its containers must be stopped).
+- **media-backup** — every `MEDIA_BACKUP_INTERVAL_SECONDS` (daily): (1) reaps media no longer
+  referenced by the DB so nothing unused accumulates, (2) refreshes a full redundant `mirror`, and
+  (3) takes a hardlinked dated snapshot (keeps `MEDIA_BACKUP_SNAPSHOTS`) — cheap point-in-time
+  history — into the `media_backups` volume.
 
 > Local run: `docker compose up -d --build` still works if you `docker network create dokploy-network`
 > first (or run Dokploy locally). Without Dokploy's Traefik nothing is published on 80/443.

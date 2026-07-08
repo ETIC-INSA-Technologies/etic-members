@@ -563,38 +563,57 @@ export interface SystemMetrics {
     last_db_backup_at: string | null;
     // null = no backup found yet (unknown), true = older than 1.5x the cadence.
     db_backup_overdue: boolean | null;
-    last_media_backup_at: string | null;
+    last_media_snapshot_at: string | null;
     media_backup_overdue: boolean | null;
   };
 }
 
 // --- Server management: backups inventory ---------------------------------------
-// Backups are produced off-site by Dokploy (DB Backup + media Volume Backup) and
-// stored on S3; the page reports their state by listing that bucket.
 
-export interface BackupArchive {
-  name: string;
+export interface BackupFile {
+  filename: string;
   size_bytes: number;
   created_at: string;
 }
 
-export interface BackupBucketInfo {
-  /** False when S3 is not configured or unreachable; true (with empty backups) when
-   *  the bucket is reachable but holds no archive yet. */
+export interface DbBackupsInfo {
   available: boolean;
-  location: string; // s3://bucket/prefix
+  directory: string;
+  max_count: number;
   interval_seconds: number;
   count: number;
   total_size_bytes: number;
   last_backup_at: string | null;
   overdue: boolean | null;
-  backups: BackupArchive[];
+  backups: BackupFile[];
+}
+
+export interface MediaSnapshot {
+  name: string;
+  created_at: string;
+  file_count: number;
+  size_bytes: number;
+}
+
+export interface MediaBackupsInfo {
+  available: boolean;
+  directory: string;
+  interval_seconds: number;
+  max_snapshots: number;
+  mirror_file_count: number;
+  mirror_size_bytes: number;
+  mirror_updated_at: string | null;
+  snapshots: MediaSnapshot[];
+  last_snapshot_at: string | null;
+  overdue: boolean | null;
+  /** True bytes consumed (hardlinked snapshot files counted once). */
+  real_disk_usage_bytes: number;
 }
 
 export interface BackupsOverview {
   generated_at: string;
-  database: BackupBucketInfo;
-  media: BackupBucketInfo;
+  database: DbBackupsInfo;
+  media: MediaBackupsInfo;
   disk: DiskMetrics;
 }
 

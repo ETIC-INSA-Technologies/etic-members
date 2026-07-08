@@ -12,15 +12,8 @@
 #   Domain 2 -> service: admin-frontend host: ${ADMIN_HOST}  container port: 80
 #
 # Services: api (FastAPI), postgres (16, NOT exposed publicly), admin-frontend (React,
-# served by nginx), media-reaper (deletes media no longer referenced by the DB). Set the
-# domains and secrets through Dokploy's Environment settings (materialised into a .env
-# file here).
-#
-# Backups are handled by Dokploy (off-site, S3), NOT by an in-stack service:
-#   - Database Backup (Compose type) -> pg_dump of the `postgres` service to S3.
-#   - Volume Backup -> archives the `media_data` volume (photos/PDFs) to S3.
-# The "Gestion serveur" admin page reports their state by listing the S3 bucket
-# (BACKUP_S3_* env, see backend/app/services/system.py).
+# served by nginx), backup (daily pg_dump keeping the N most recent dumps). Set the domains and secrets
+# through Dokploy's Environment settings (which are materialised into a .env file here).
 
 services:
   postgres:
@@ -57,11 +50,14 @@ services:
              python -m seeds.seed_rbac &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
     # Member photos + membership-form PDFs (MEDIA_ROOT=/app/var/media) MUST live on a
-    # persistent volume, otherwise they are wiped on every redeploy. Shared read-write
-    # with the media-reaper service (which prunes orphans) and backed up off-site by
-    # Dokploy's Volume Backup of `media_data`.
+    # persistent volume, otherwise they are wiped on every redeploy. Shared with the
+    # media-backup service, which reaps + backs them up.
+    # The backup volumes are mounted READ-ONLY so the "Gestion serveur" admin page
+    # can inventory them (paths match DB_BACKUPS_DIR / MEDIA_BACKUPS_DIR defaults).
     volumes:
       - media_data:/app/var/media
+      - db_backups:/app/var/backups/db:ro
+      - media_backups:/app/var/backups/media:ro
     # Routing/TLS handled by Dokploy — add a Domain in the UI (service: api, port: 8000).
     # On `backend` to reach postgres, on `dokploy-network` to be reachable by Traefik.
     networks:
@@ -89,11 +85,25 @@ services:
     networks:
       - dokploy-network
 
-  # Media reaper: permanently deletes media files (photos/PDFs) no longer referenced
-  # by the DB — replaced photos, purged members, cleared references. Built from the api
-  # image so it has the app ORM + DATABASE_URL. Shares the media_data volume read-write
-  # with api. Off-site backup of the media itself is handled by Dokploy's Volume Backup.
-  media-reaper:
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
+      - db_backups:/backups
+    entrypoint: ["/bin/sh", "/usr/local/bin/backup.sh"]
+    networks:
+      - backend
+
+  # Media backup: reaps orphaned files then keeps a redundant mirror + cheap
+  # hardlinked snapshots of MEDIA_ROOT (photos/PDFs). Built from the api image so it
+  # has the app (ORM reaper), DATABASE_URL and rsync. Shares the media_data volume
+  # read-write with api (it deletes orphans) and writes backups to media_backups.
+  media-backup:
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -103,15 +113,18 @@ services:
       postgres:
         condition: service_healthy
     volumes:
-      - ./scripts/media_reaper.sh:/usr/local/bin/media_reaper.sh:ro
+      - ./scripts/media_backup.sh:/usr/local/bin/media_backup.sh:ro
       - media_data:/app/var/media
-    entrypoint: ["/bin/sh", "/usr/local/bin/media_reaper.sh"]
+      - media_backups:/backups
+    entrypoint: ["/bin/sh", "/usr/local/bin/media_backup.sh"]
     networks:
       - backend
 
 volumes:
   postgres_data:
+  db_backups:
   media_data:
+  media_backups:
 
 networks:
   # Private network for the DB tier — not reachable from Dokploy's Traefik.

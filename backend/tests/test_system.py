@@ -3,40 +3,12 @@ internal media storage."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import gzip
+import os
+import time
 
 from app.services import server_events
 from tests.conftest import auth_headers
-
-# --- S3 backup listing test helpers ---------------------------------------------
-
-
-def _s3_obj(key: str, size: int, dt: datetime) -> dict:
-    """Shape of one object as returned by boto3's list_objects_v2."""
-    return {"Key": key, "Size": size, "LastModified": dt}
-
-
-def _install_fake_s3(monkeypatch, objects_by_prefix: dict[str, list[dict]]) -> None:
-    """Configure S3 settings and stub boto3.client so system._list_s3_backups runs
-    against in-memory objects (keyed by the Prefix passed to paginate)."""
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "BACKUP_S3_BUCKET", "test-bucket")
-    monkeypatch.setattr(settings, "BACKUP_S3_ACCESS_KEY_ID", "key")
-    monkeypatch.setattr(settings, "BACKUP_S3_SECRET_ACCESS_KEY", "secret")
-
-    class _Paginator:
-        def paginate(self, Bucket, Prefix):  # noqa: N803 - boto3 kwarg names
-            return [{"Contents": objects_by_prefix.get(Prefix, [])}]
-
-    class _Client:
-        def get_paginator(self, name):
-            return _Paginator()
-
-    import boto3
-
-    monkeypatch.setattr(boto3, "client", lambda *a, **k: _Client())
-
 
 # --- Error events (server_events service + /system/events) ---------------------
 
@@ -195,8 +167,12 @@ def test_backups_require_permission(client, make_member):
     assert resp.status_code == 403
 
 
-def test_backups_unavailable_when_s3_not_configured(client, make_member, grant_permission):
-    # No BACKUP_S3_* configured (default) -> the page degrades to "non configuré".
+def test_backups_unavailable_when_not_mounted(client, make_member, grant_permission, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", "/nonexistent/db")
+    monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", "/nonexistent/media")
+
     grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
@@ -208,23 +184,32 @@ def test_backups_unavailable_when_s3_not_configured(client, make_member, grant_p
     assert body["media"]["available"] is False
 
 
-def test_backups_inventory(client, make_member, grant_permission, monkeypatch):
+def test_backups_inventory(client, make_member, grant_permission, monkeypatch, tmp_path):
     from app.core.config import settings
 
-    now = datetime.now(timezone.utc)
-    old = now - timedelta(days=10)
-    db_prefix = settings.BACKUP_S3_DB_PREFIX
-    media_prefix = settings.BACKUP_S3_MEDIA_PREFIX
-    objects = {
-        db_prefix: [
-            _s3_obj(f"{db_prefix}etic-20260601-030000.sql.gz", 100, old),
-            _s3_obj(f"{db_prefix}etic-20260707-030000.sql.gz", 900, now),
-        ],
-        media_prefix: [
-            _s3_obj(f"{media_prefix}media_data-20260707-040000.tar.gz", 1000, now),
-        ],
-    }
-    _install_fake_s3(monkeypatch, objects)
+    # Fake DB dumps (like scripts/backup.sh writes them).
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    old = db_dir / "etic-20260601-030000.sql.gz"
+    new = db_dir / "etic-20260707-030000.sql.gz"
+    old.write_bytes(gzip.compress(b"old dump"))
+    new.write_bytes(gzip.compress(b"new dump" * 10))
+    # Make "old" actually older than "new".
+    past = time.time() - 3 * 86400
+    os.utime(old, (past, past))
+
+    # Fake media layout: mirror + one snapshot hardlinked against it.
+    media_dir = tmp_path / "media"
+    mirror = media_dir / "mirror"
+    snap = media_dir / "snapshots" / "20260707-040000"
+    mirror.mkdir(parents=True)
+    snap.mkdir(parents=True)
+    photo = mirror / "photo.jpg"
+    photo.write_bytes(b"x" * 1000)
+    os.link(photo, snap / "photo.jpg")  # hardlink, like rsync --link-dest
+
+    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
+    monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(media_dir))
 
     grant_permission("membre", "logs.read")
     m = make_member(groups=["membre"])
@@ -237,27 +222,29 @@ def test_backups_inventory(client, make_member, grant_permission, monkeypatch):
     db_info = body["database"]
     assert db_info["available"] is True
     assert db_info["count"] == 2
-    # Sorted newest first; the common prefix is stripped from the displayed name.
-    assert db_info["backups"][0]["name"] == "etic-20260707-030000.sql.gz"
-    assert db_info["total_size_bytes"] == 1000
-    assert db_info["location"] == "s3://test-bucket/etic/db/"
-    # Latest archive is fresh (now) -> not overdue.
+    # Sorted newest first.
+    assert db_info["backups"][0]["filename"] == "etic-20260707-030000.sql.gz"
+    assert db_info["total_size_bytes"] == old.stat().st_size + new.stat().st_size
+    # Backup fresh (written just now) -> not overdue.
     assert db_info["overdue"] is False
 
     media_info = body["media"]
     assert media_info["available"] is True
-    assert media_info["count"] == 1
-    assert media_info["backups"][0]["name"] == "media_data-20260707-040000.tar.gz"
-    assert media_info["total_size_bytes"] == 1000
-    assert media_info["overdue"] is False
+    assert media_info["mirror_file_count"] == 1
+    assert media_info["mirror_size_bytes"] == 1000
+    assert len(media_info["snapshots"]) == 1
+    assert media_info["snapshots"][0]["file_count"] == 1
+    # Logical snapshot size counts the file, but the hardlinked real usage doesn't
+    # double-count: 1000 bytes total, not 2000.
+    assert media_info["snapshots"][0]["size_bytes"] == 1000
+    assert media_info["real_disk_usage_bytes"] == 1000
 
     assert body["disk"]["total_bytes"] > 0
 
-    # The metrics freshness block sees the same backups.
+    # The metrics freshness block now sees the same backups.
     metrics = client.get("/api/v1/system/metrics", headers=h).json()
     assert metrics["backups"]["last_db_backup_at"] is not None
     assert metrics["backups"]["db_backup_overdue"] is False
-    assert metrics["backups"]["last_media_backup_at"] is not None
 
 
 # --- Internal media storage (/system/storage) ------------------------------------

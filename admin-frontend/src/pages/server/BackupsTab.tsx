@@ -1,4 +1,3 @@
-import type { BackupBucketInfo } from "../../types/api";
 import { useBackups } from "../../hooks/useSystem";
 import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -9,58 +8,6 @@ function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;
   if (overdue) return <Badge variant="danger">⚠ En retard</Badge>;
   return <Badge variant="success">✓ À jour</Badge>;
-}
-
-/** One backup set (DB or media), listed from the S3 bucket Dokploy backs up to. */
-function BackupBucketCard({ title, info }: { title: string; info: BackupBucketInfo }) {
-  return (
-    <div className="card">
-      <div className="card-body">
-        <h3 className="section-title">{title}</h3>
-        {!info.available ? (
-          <div className="empty-state">
-            Stockage S3 non configuré ou injoignable ({info.location}) — les sauvegardes sont
-            gérées par Dokploy. Renseignez les variables <span className="mono">BACKUP_S3_*</span>{" "}
-            pour afficher leur état ici.
-          </div>
-        ) : info.count === 0 ? (
-          <div className="empty-state">
-            Aucune archive trouvée dans <span className="mono">{info.location}</span>. La première
-            apparaîtra après la prochaine exécution de la tâche de sauvegarde Dokploy.
-          </div>
-        ) : (
-          <>
-            <p className="help-text" style={{ marginBottom: 10 }}>
-              Cadence attendue : toutes les {formatDuration(info.interval_seconds)} · emplacement :{" "}
-              <span className="mono">{info.location}</span>
-            </p>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Archive</th>
-                    <th>Date</th>
-                    <th>Ancienneté</th>
-                    <th>Taille</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {info.backups.map((b) => (
-                    <tr key={b.name}>
-                      <td className="mono">{b.name}</td>
-                      <td>{formatDateTime(b.created_at)}</td>
-                      <td className="text-muted">{formatAge(b.created_at)}</td>
-                      <td className="num">{formatBytes(b.size_bytes)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
 }
 
 export function BackupsTab() {
@@ -85,19 +32,15 @@ export function BackupsTab() {
           <div className="stat-hint">{formatAge(db.last_backup_at)}</div>
         </div>
         <div className="stat-tile">
-          <div className="stat-label">Sauvegarde media</div>
-          <div className="stat-value">
-            <FreshnessBadge overdue={media.available ? media.overdue : null} />
-          </div>
-          <div className="stat-hint">{formatAge(media.last_backup_at)}</div>
+          <div className="stat-label">Dumps conservés</div>
+          <div className="stat-value">{db.available ? db.count : "—"}</div>
+          <div className="stat-hint">{formatBytes(db.total_size_bytes)} au total</div>
         </div>
         <div className="stat-tile">
-          <div className="stat-label">Archives conservées</div>
-          <div className="stat-value">
-            {db.available || media.available ? db.count + media.count : "—"}
-          </div>
+          <div className="stat-label">Snapshots media</div>
+          <div className="stat-value">{media.available ? media.snapshots.length : "—"}</div>
           <div className="stat-hint">
-            {formatBytes(db.total_size_bytes + media.total_size_bytes)} au total (S3)
+            {formatBytes(media.real_disk_usage_bytes)} réellement occupés
           </div>
         </div>
         <div className="stat-tile">
@@ -107,8 +50,112 @@ export function BackupsTab() {
         </div>
       </div>
 
-      <BackupBucketCard title="Base de données (pg_dump → S3)" info={db} />
-      <BackupBucketCard title="Media — photos & PDF d'adhésion (volume → S3)" info={media} />
+      <div className="card">
+        <div className="card-body">
+          <h3 className="section-title">Base de données (pg_dump)</h3>
+          {!db.available ? (
+            <div className="empty-state">
+              Volume de sauvegardes non monté ({db.directory}) — normal en environnement de
+              développement local.
+            </div>
+          ) : db.count === 0 ? (
+            <div className="empty-state">
+              Aucun dump trouvé. La première sauvegarde apparaîtra après le prochain cycle du
+              service backup.
+            </div>
+          ) : (
+            <>
+              <p className="help-text" style={{ marginBottom: 10 }}>
+                Cadence : toutes les {formatDuration(db.interval_seconds)} · conservation :{" "}
+                {db.max_count} sauvegardes · répertoire : <span className="mono">{db.directory}</span>
+              </p>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Fichier</th>
+                      <th>Date</th>
+                      <th>Ancienneté</th>
+                      <th>Taille</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {db.backups.map((b) => (
+                      <tr key={b.filename}>
+                        <td className="mono">{b.filename}</td>
+                        <td>{formatDateTime(b.created_at)}</td>
+                        <td className="text-muted">{formatAge(b.created_at)}</td>
+                        <td className="num">{formatBytes(b.size_bytes)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-body">
+          <h3 className="section-title">Media (photos & PDF d'adhésion)</h3>
+          {!media.available ? (
+            <div className="empty-state">
+              Volume de sauvegardes media non monté ({media.directory}) — normal en environnement
+              de développement local.
+            </div>
+          ) : (
+            <>
+              <dl className="kv-list" style={{ marginBottom: 12 }}>
+                <dt>Miroir (copie de référence)</dt>
+                <dd>
+                  {media.mirror_file_count} fichier{media.mirror_file_count > 1 ? "s" : ""} ·{" "}
+                  {formatBytes(media.mirror_size_bytes)} · mis à jour{" "}
+                  {formatAge(media.mirror_updated_at)}
+                </dd>
+                <dt>Cadence / rétention</dt>
+                <dd>
+                  cycle toutes les {formatDuration(media.interval_seconds)} ·{" "}
+                  {media.max_snapshots} snapshots conservés
+                </dd>
+                <dt>Espace réellement occupé</dt>
+                <dd>
+                  {formatBytes(media.real_disk_usage_bytes)}{" "}
+                  <span className="text-muted">
+                    (les snapshots partagent les fichiers inchangés avec le miroir)
+                  </span>
+                </dd>
+              </dl>
+              {media.snapshots.length === 0 ? (
+                <div className="empty-state">Aucun snapshot pour le moment.</div>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Snapshot</th>
+                        <th>Date</th>
+                        <th>Fichiers</th>
+                        <th>Taille (logique)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {media.snapshots.map((s) => (
+                        <tr key={s.name}>
+                          <td className="mono">{s.name}</td>
+                          <td>{formatDateTime(s.created_at)}</td>
+                          <td className="num">{s.file_count}</td>
+                          <td className="num">{formatBytes(s.size_bytes)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

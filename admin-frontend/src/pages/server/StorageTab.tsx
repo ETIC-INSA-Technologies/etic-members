@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useStorage } from "../../hooks/useSystem";
+import { api } from "../../api/client";
 import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
+import { Modal } from "../../components/Modal";
 import { ListControls } from "../../components/ListControls";
 import { Pagination } from "../../components/Pagination";
 import { usePagination } from "../../hooks/usePagination";
@@ -72,6 +74,66 @@ function StatusBadge({ status }: { status: StoredFileStatus }) {
   return <Badge>Temporaire</Badge>;
 }
 
+/** A file can be previewed when we can locate it on disk (member id) and it is an
+ * image or a PDF. In-progress temp writes have no stable id and are skipped. */
+function isPreviewable(f: StoredFile): boolean {
+  if (!f.member_id || f.status === "temp") return false;
+  const ct = f.content_type ?? "";
+  return ct.startsWith("image/") || ct === "application/pdf";
+}
+
+function StoragePreviewModal({ file, onClose }: { file: StoredFile; onClose: () => void }) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    const controller = new AbortController();
+    const path = `/system/storage/file?kind=${file.kind}&member_id=${file.member_id}`;
+    api
+      .getBlob(path, controller.signal)
+      .then((blob) => {
+        if (!active) return;
+        created = URL.createObjectURL(blob);
+        setObjectUrl(created);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [file]);
+
+  const isPdf = file.content_type === "application/pdf";
+  const title = `${KIND_LABELS[file.kind]} — ${file.member_label ?? file.filename}`;
+
+  const footer = objectUrl ? (
+    <a className="btn" href={objectUrl} download={file.filename}>
+      Télécharger
+    </a>
+  ) : null;
+
+  return (
+    <Modal title={title} onClose={onClose} className="modal-wide" footer={footer}>
+      <div className="media-preview">
+        {failed ? (
+          <div className="empty-state">Aperçu indisponible pour ce fichier.</div>
+        ) : !objectUrl ? (
+          <Loading />
+        ) : isPdf ? (
+          <iframe title={title} src={objectUrl} />
+        ) : (
+          <img src={objectUrl} alt={title} />
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 export function StorageTab() {
   const storageQuery = useStorage();
   const [kind, setKind] = useState<"" | StoredFileKind>("");
@@ -81,6 +143,16 @@ export function StorageTab() {
     dir: "desc",
   });
   const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
+  const [preview, setPreview] = useState<StoredFile | null>(null);
+
+  function openPreview(file: StoredFile, target: EventTarget) {
+    // Preserve copy/paste: if the user just selected text in the row, a click that
+    // ends a selection must NOT open the modal. Also let clicks on the member link
+    // (or any other link/button) do their own thing.
+    if (window.getSelection()?.toString()) return;
+    if (target instanceof Element && target.closest("a, button")) return;
+    if (isPreviewable(file)) setPreview(file);
+  }
 
   function sortBy(key: SortKey) {
     setSort((prev) =>
@@ -212,8 +284,23 @@ export function StorageTab() {
                 </tr>
               </thead>
               <tbody>
-                {pageFiles.map((f) => (
-                  <tr key={`${f.kind}/${f.member_id ?? f.filename}`}>
+                {pageFiles.map((f) => {
+                  const previewable = isPreviewable(f);
+                  return (
+                  <tr
+                    key={`${f.kind}/${f.member_id ?? f.filename}`}
+                    className={previewable ? "is-clickable" : undefined}
+                    onClick={previewable ? (e) => openPreview(f, e.target) : undefined}
+                    onKeyDown={
+                      previewable
+                        ? (e) => {
+                            if (e.key === "Enter") setPreview(f);
+                          }
+                        : undefined
+                    }
+                    tabIndex={previewable ? 0 : undefined}
+                    title={previewable ? "Cliquer pour prévisualiser" : undefined}
+                  >
                     <td>
                       <Badge variant={f.kind === "photo" ? "neutral" : "primary"}>
                         {KIND_LABELS[f.kind]}
@@ -240,7 +327,8 @@ export function StorageTab() {
                       <StatusBadge status={f.status} />
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -253,6 +341,10 @@ export function StorageTab() {
         offset={offset}
         onOffsetChange={setOffset}
       />
+
+      {preview ? (
+        <StoragePreviewModal file={preview} onClose={() => setPreview(null)} />
+      ) : null}
     </div>
   );
 }

@@ -2488,29 +2488,16 @@ Variables optionnelles :
 SESSION_SECRET=...
 INTERNAL_JWT_SECRET=...
 ADMIN_BOOTSTRAP_EMAIL=...
+BACKUP_MAX_COUNT=8                     # nombre de dumps de la base conservés
 ```
 
-Variables de stockage et nettoyage des médias :
+Variables de stockage et sauvegarde des médias :
 
 ```text
 MEDIA_ROOT=/app/var/media              # racine des fichiers, sur volume persistant
-MEDIA_REAP_INTERVAL_SECONDS=86400      # cadence du nettoyage des orphelins (défaut : quotidien)
+MEDIA_BACKUP_INTERVAL_SECONDS=86400    # cadence du cycle médias (défaut : quotidien)
+MEDIA_BACKUP_SNAPSHOTS=14              # nombre d'instantanés datés conservés
 MEDIA_REAP_MIN_AGE_SECONDS=3600        # délai de grâce du nettoyage (défaut : 1 h)
-```
-
-Variables de supervision des sauvegardes (produites hors-site par Dokploy → S3 ;
-clé S3 en **lecture seule**, la page « Gestion serveur » liste le bucket) :
-
-```text
-BACKUP_S3_ENDPOINT_URL=...             # endpoint S3-compatible (R2 / B2 / S3 / MinIO)
-BACKUP_S3_REGION=auto
-BACKUP_S3_BUCKET=...                   # vide = fonctionnalité désactivée
-BACKUP_S3_ACCESS_KEY_ID=...
-BACKUP_S3_SECRET_ACCESS_KEY=...
-BACKUP_S3_DB_PREFIX=etic/db/
-BACKUP_S3_MEDIA_PREFIX=etic/media/
-BACKUP_INTERVAL_SECONDS=604800         # cadence attendue du backup base (pour l'alerte « en retard »)
-MEDIA_BACKUP_INTERVAL_SECONDS=86400    # cadence attendue du backup médias
 ```
 
 ---
@@ -2557,42 +2544,50 @@ Deux jeux de données distincts doivent être sauvegardés : la **base PostgreSQ
 les **fichiers médias** (photos et bulletins d’adhésion), qui vivent sur le disque et
 ne sont **pas** capturés par les dumps PostgreSQL.
 
-Les sauvegardes sont produites **hors-site par Dokploy**, sur un stockage
-**S3-compatible** (R2 / B2 / S3 / MinIO), et non par un service du stack. Cela répond
-directement à l’exigence de stockage hors du conteneur et de réplication hors site.
-
 ### Base de données
 
-*Dokploy → Database Backup (type Compose)* : `pg_dump` du service `postgres`, planifié
-par cron, poussé vers S3 sous `BACKUP_S3_DB_PREFIX`. Minimum recommandé : 1 sauvegarde
-quotidienne à hebdomadaire, avec une rétention (nombre d’archives) suffisante.
+Minimum recommandé :
+
+```text
+1 sauvegarde quotidienne
+30 jours de rétention
+```
 
 Les sauvegardes doivent être :
 
-* automatisées (cron Dokploy) ;
-* testées périodiquement (restauration depuis S3) ;
-* stockées hors du conteneur PostgreSQL (S3) ;
+* automatisées ;
+* testées périodiquement ;
+* stockées hors du conteneur PostgreSQL ;
 * protégées contre les accès non autorisés ;
 * chiffrées si elles sont stockées hors de l’infrastructure principale ;
 * restaurées périodiquement en environnement de test.
 
 ### Fichiers médias
 
-Les médias vivent sur le volume persistant `media_data`, partagé avec un service
-`media-reaper` qui exécute périodiquement le nettoyage (voir §18.8) : suppression des
-fichiers non référencés par la base, pour ne jamais conserver ni sauvegarder de
-données inutiles.
+Les médias doivent disposer d’au moins une copie de secours **en tout temps**, tout
+en évitant l’accumulation inutile de stockage. Le cycle de sauvegarde s’exécute
+périodiquement (quotidien par défaut) et enchaîne :
 
-*Dokploy → Volume Backup* : archive le volume `media_data` vers S3 sous
-`BACKUP_S3_MEDIA_PREFIX`, planifié par cron. Cela fournit la copie de secours hors-site
-des photos et bulletins d’adhésion.
+1. **Nettoyage** — exécution du reaper (voir §18.8) : suppression des fichiers non
+   référencés, pour ne jamais sauvegarder de données inutiles ;
+2. **Miroir** — une copie complète et à jour des médias, présente en permanence
+   (redondance) et qui répercute les suppressions : elle ne grossit jamais au-delà
+   de ce qui est réellement utilisé ;
+3. **Instantanés datés** — des instantanés en liens physiques (*hardlinks*) vers le
+   miroir : les fichiers inchangés ne consomment quasiment aucun espace
+   supplémentaire, ce qui offre une restauration à un instant donné (protection
+   contre une suppression accidentelle) à moindre coût. Seuls les
+   `MEDIA_BACKUP_SNAPSHOTS` instantanés les plus récents sont conservés.
 
-### Supervision
+Garde-fou : la synchronisation refuse d’écraser un miroir non vide lorsque la source
+est vide (par exemple si le volume des médias n’est pas monté), afin de transformer
+une panne de montage en erreur visible et récupérable plutôt qu’en perte de données
+silencieuse.
 
-La page « Gestion serveur » liste le bucket S3 en **lecture seule** (variables
-`BACKUP_S3_*`) pour afficher l’état des sauvegardes (dernière archive, ancienneté,
-alerte « en retard » au-delà de 1,5× la cadence attendue). Elle dégrade proprement en
-« S3 non configuré » si les variables sont absentes ou le bucket injoignable.
+Comme pour la base, ces sauvegardes doivent être stockées hors du conteneur
+applicatif, protégées contre les accès non autorisés, et — pour une redondance
+réelle face à une perte de disque ou d’hôte — idéalement répliquées hors site
+(stockage objet distant).
 
 ---
 

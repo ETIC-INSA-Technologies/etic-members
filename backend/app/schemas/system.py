@@ -77,7 +77,7 @@ class BackupFreshness(BaseModel):
     last_db_backup_at: datetime | None = None
     # None = no backup found yet (unknown), True = older than 1.5x the cadence.
     db_backup_overdue: bool | None = None
-    last_media_backup_at: datetime | None = None
+    last_media_snapshot_at: datetime | None = None
     media_backup_overdue: bool | None = None
 
 
@@ -93,35 +93,50 @@ class SystemMetricsOut(BaseModel):
 # --- Backups inventory ----------------------------------------------------------
 
 
-class BackupArchiveOut(BaseModel):
-    """One backup archive object stored in the S3 bucket."""
-
-    name: str
+class BackupFileOut(BaseModel):
+    filename: str
     size_bytes: int
     created_at: datetime
 
 
-class BackupBucketOut(BaseModel):
-    """State of one backup set (DB or media) listed from S3.
-
-    ``available`` is False when S3 is not configured or unreachable; True with an
-    empty ``backups`` list means the bucket is reachable but holds no archive yet.
-    """
-
+class DbBackupsOut(BaseModel):
     available: bool
-    location: str  # s3://bucket/prefix
+    directory: str
+    max_count: int
     interval_seconds: int
     count: int
     total_size_bytes: int
     last_backup_at: datetime | None = None
     overdue: bool | None = None
-    backups: list[BackupArchiveOut]
+    backups: list[BackupFileOut]
+
+
+class MediaSnapshotOut(BaseModel):
+    name: str
+    created_at: datetime
+    file_count: int
+    size_bytes: int
+
+
+class MediaBackupsOut(BaseModel):
+    available: bool
+    directory: str
+    interval_seconds: int
+    max_snapshots: int
+    mirror_file_count: int
+    mirror_size_bytes: int
+    mirror_updated_at: datetime | None = None
+    snapshots: list[MediaSnapshotOut]
+    last_snapshot_at: datetime | None = None
+    overdue: bool | None = None
+    # True bytes consumed (hardlinked snapshot files counted once).
+    real_disk_usage_bytes: int
 
 
 class BackupsOverviewOut(BaseModel):
     generated_at: datetime
-    database: BackupBucketOut
-    media: BackupBucketOut
+    database: DbBackupsOut
+    media: MediaBackupsOut
     disk: DiskMetrics
 
 
