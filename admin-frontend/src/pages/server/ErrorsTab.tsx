@@ -8,11 +8,14 @@ import type { BadgeVariant } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { CopyButton } from "../../components/CopyButton";
 import { RowActions } from "../../components/RowActions";
+import { BulkActionBar } from "../../components/BulkActionBar";
+import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
+import { useRowSelection } from "../../hooks/useRowSelection";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { ServerEvent, ServerEventLevel } from "../../types/api";
 
@@ -56,7 +59,8 @@ export function ErrorsTab() {
   const [status, setStatus] = useState<"all" | "open" | "resolved">("open");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const { count, selectedKeys, isSelected, toggle, setPageSelection, clear, selectionState } =
+    useRowSelection<ServerEvent>((evt) => evt.id);
   const queryClient = useQueryClient();
 
   function toggleRow(e: MouseEvent<HTMLTableRowElement>, id: string) {
@@ -75,28 +79,8 @@ export function ErrorsTab() {
   // Selection is scoped to the rows currently on screen (server-side paging), so a
   // filter/page change makes a stale selection meaningless — drop it.
   useEffect(() => {
-    setSelectedIds(new Set());
-  }, [level, source, status, offset, pageSize]);
-
-  function toggleSelected(id: string) {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  function setPageSelection(events: ServerEvent[], checked: boolean) {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      for (const evt of events) {
-        if (checked) next.add(evt.id);
-        else next.delete(evt.id);
-      }
-      return next;
-    });
-  }
+    clear();
+  }, [clear, level, source, status, offset, pageSize]);
 
   const resolveMutation = useMutation({
     mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>
@@ -113,7 +97,7 @@ export function ErrorsTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["server-events"] });
       queryClient.invalidateQueries({ queryKey: ["system-metrics"] });
-      setSelectedIds(new Set());
+      clear();
     },
   });
 
@@ -166,46 +150,40 @@ export function ErrorsTab() {
         filters={filters}
       />
 
-      {selectedIds.size > 0 ? (
-        <div className="bulk-bar">
-          <span>
-            <strong>{selectedIds.size}</strong> ligne{selectedIds.size > 1 ? "s" : ""} sélectionnée
-            {selectedIds.size > 1 ? "s" : ""}
-          </span>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={bulkResolveMutation.isPending}
-            onClick={() => bulkResolveMutation.mutate([...selectedIds])}
-          >
-            Résoudre la sélection
-          </Button>
-          <Button size="sm" onClick={() => setSelectedIds(new Set())}>
-            Annuler
-          </Button>
-        </div>
-      ) : null}
+      <BulkActionBar
+        count={count}
+        onClear={clear}
+        label={
+          <>
+            <strong>{count}</strong> ligne{count > 1 ? "s" : ""} sélectionnée
+            {count > 1 ? "s" : ""}
+          </>
+        }
+      >
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={bulkResolveMutation.isPending}
+          onClick={() => bulkResolveMutation.mutate([...selectedKeys])}
+        >
+          Résoudre la sélection
+        </Button>
+      </BulkActionBar>
 
       <div className="card">
         <QueryBoundary query={eventsQuery} empty="Aucune erreur pour ces critères.">
           {(data) => {
-            const allSelected =
-              data.items.length > 0 && data.items.every((evt) => selectedIds.has(evt.id));
-            const someSelected = data.items.some((evt) => selectedIds.has(evt.id));
+            const { allSelected, someSelected } = selectionState(data.items);
             return (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th className="col-checkbox">
-                      <input
-                        type="checkbox"
-                        aria-label="Tout sélectionner"
+                      <SelectAllCheckbox
                         checked={allSelected}
-                        ref={(el) => {
-                          if (el) el.indeterminate = someSelected && !allSelected;
-                        }}
-                        onChange={(e) => setPageSelection(data.items, e.target.checked)}
+                        indeterminate={someSelected && !allSelected}
+                        onChange={(checked) => setPageSelection(data.items, checked)}
                       />
                     </th>
                     <th>Date</th>
@@ -220,15 +198,15 @@ export function ErrorsTab() {
                   {data.items.map((evt) => (
                   <Fragment key={evt.id}>
                     <tr
-                      className={`clickable-row${selectedIds.has(evt.id) ? " is-selected" : ""}`}
+                      className={`clickable-row${isSelected(evt) ? " is-selected" : ""}`}
                       onClick={(e) => toggleRow(e, evt.id)}
                     >
                       <td className="col-checkbox">
                         <input
                           type="checkbox"
                           aria-label="Sélectionner cette ligne"
-                          checked={selectedIds.has(evt.id)}
-                          onChange={() => toggleSelected(evt.id)}
+                          checked={isSelected(evt)}
+                          onChange={() => toggle(evt)}
                         />
                       </td>
                       <td>{new Date(evt.created_at).toLocaleString("fr-FR")}</td>

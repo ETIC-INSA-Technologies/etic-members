@@ -13,8 +13,11 @@ import { Loading } from "../../components/Loading";
 import { Modal } from "../../components/Modal";
 import { ListControls } from "../../components/ListControls";
 import { RowActions } from "../../components/RowActions";
+import { BulkActionBar } from "../../components/BulkActionBar";
+import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
 import { Pagination } from "../../components/Pagination";
 import { usePagination } from "../../hooks/usePagination";
+import { useRowSelection } from "../../hooks/useRowSelection";
 import { formatAge, formatBytes, formatDateTime } from "./format";
 import type { StoredFile, StoredFileKind, StoredFileStatus } from "../../types/api";
 
@@ -94,6 +97,12 @@ function isDeletable(f: StoredFile): boolean {
   return !!f.member_id && f.status !== "temp";
 }
 
+/** Stable selection key for a file. Deletable files always have a member id, and
+ * neither the kind nor a uuid contains ":", so this is unambiguous. */
+function fileKey(f: StoredFile): string {
+  return `${f.kind}:${f.member_id}`;
+}
+
 function StoragePreviewModal({ file, onClose }: { file: StoredFile; onClose: () => void }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -157,6 +166,9 @@ export function StorageTab() {
   const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
   const [preview, setPreview] = useState<StoredFile | null>(null);
   const [toDelete, setToDelete] = useState<StoredFile | null>(null);
+  const { count, isSelected, toggle, setPageSelection, clear, selectionState, filterSelected } =
+    useRowSelection<StoredFile>(fileKey);
+  const [confirmBulk, setConfirmBulk] = useState(false);
 
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
@@ -167,6 +179,24 @@ export function StorageTab() {
       setToDelete(null);
     },
   });
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: (selected: StoredFile[]) =>
+      systemApi.bulkDeleteStorageFiles(
+        selected.map((f) => ({ kind: f.kind, member_id: f.member_id as string })),
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["system-storage"] });
+      clear();
+      setConfirmBulk(false);
+    },
+  });
+
+  // Selection is scoped to the rows on screen; a filter/sort/page change makes it
+  // meaningless, so drop it.
+  useEffect(() => {
+    clear();
+  }, [clear, kind, status, sort, offset, pageSize]);
 
   // Deleting a file a member still references also edits that member, so it needs the
   // stronger members.update right (the server enforces this too). Orphans only need the
@@ -181,7 +211,7 @@ export function StorageTab() {
     // ends a selection must NOT open the modal. Also let clicks on the member link
     // (or any other link/button) do their own thing.
     if (window.getSelection()?.toString()) return;
-    if (target instanceof Element && target.closest("a, button")) return;
+    if (target instanceof Element && target.closest("a, button, input, label")) return;
     if (isPreviewable(file)) setPreview(file);
   }
 
@@ -209,6 +239,9 @@ export function StorageTab() {
   }, [data, kind, status, sort]);
 
   const pageFiles = files.slice(offset, offset + pageSize);
+  const pageDeletable = pageFiles.filter(canDelete);
+  const { allSelected, someSelected } = selectionState(pageDeletable);
+  const selectedFiles = filterSelected(files);
 
   if (storageQuery.isLoading) return <Loading />;
   if (storageQuery.isError) return <ErrorBanner error={storageQuery.error} />;
@@ -285,6 +318,26 @@ export function StorageTab() {
         }
       />
 
+      <BulkActionBar
+        count={count}
+        onClear={clear}
+        label={
+          <>
+            <strong>{count}</strong> fichier{count > 1 ? "s" : ""} sélectionné
+            {count > 1 ? "s" : ""}
+          </>
+        }
+      >
+        <Button
+          variant="danger"
+          size="sm"
+          disabled={bulkDeleteMutation.isPending}
+          onClick={() => setConfirmBulk(true)}
+        >
+          Supprimer la sélection
+        </Button>
+      </BulkActionBar>
+
       <div className="card">
         {files.length === 0 ? (
           <div className="empty-state">Aucun fichier pour ces critères.</div>
@@ -293,6 +346,14 @@ export function StorageTab() {
             <table>
               <thead>
                 <tr>
+                  <th className="col-checkbox">
+                    <SelectAllCheckbox
+                      checked={allSelected}
+                      indeterminate={someSelected && !allSelected}
+                      disabled={pageDeletable.length === 0}
+                      onChange={(checked) => setPageSelection(pageDeletable, checked)}
+                    />
+                  </th>
                   <SortableHeader label="Type" sortKey="kind" sort={sort} onSort={sortBy} />
                   <SortableHeader label="Membre" sortKey="member" sort={sort} onSort={sortBy} />
                   <SortableHeader
@@ -316,10 +377,12 @@ export function StorageTab() {
               <tbody>
                 {pageFiles.map((f) => {
                   const previewable = isPreviewable(f);
+                  const selectable = canDelete(f);
+                  const selected = isSelected(f);
                   return (
                   <tr
                     key={`${f.kind}/${f.member_id ?? f.filename}`}
-                    className={previewable ? "is-clickable" : undefined}
+                    className={`${previewable ? "is-clickable" : ""}${selected ? " is-selected" : ""}`.trim() || undefined}
                     onClick={previewable ? (e) => openPreview(f, e.target) : undefined}
                     onKeyDown={
                       previewable
@@ -331,6 +394,16 @@ export function StorageTab() {
                     tabIndex={previewable ? 0 : undefined}
                     title={previewable ? "Cliquer pour prévisualiser" : undefined}
                   >
+                    <td className="col-checkbox">
+                      {selectable ? (
+                        <input
+                          type="checkbox"
+                          aria-label="Sélectionner ce fichier"
+                          checked={selected}
+                          onChange={() => toggle(f)}
+                        />
+                      ) : null}
+                    </td>
                     <td>
                       <Badge variant={f.kind === "photo" ? "neutral" : "primary"}>
                         {KIND_LABELS[f.kind]}
@@ -407,8 +480,33 @@ export function StorageTab() {
         />
       ) : null}
 
+      {confirmBulk ? (
+        <ConfirmDialog
+          title="Supprimer les fichiers sélectionnés"
+          message={
+            `Supprimer définitivement ${selectedFiles.length} fichier${
+              selectedFiles.length > 1 ? "s" : ""
+            } ? Cette action est irréversible.` +
+            (selectedFiles.some((f) => f.status === "referenced")
+              ? " Les références des membres concernés seront également retirées."
+              : "")
+          }
+          confirmLabel="Supprimer"
+          busy={bulkDeleteMutation.isPending}
+          onConfirm={() => bulkDeleteMutation.mutate(selectedFiles)}
+          onCancel={() => {
+            bulkDeleteMutation.reset();
+            setConfirmBulk(false);
+          }}
+        />
+      ) : null}
+
       {deleteMutation.isError ? (
         <ErrorBanner error={deleteMutation.error} />
+      ) : null}
+
+      {bulkDeleteMutation.isError ? (
+        <ErrorBanner error={bulkDeleteMutation.error} />
       ) : null}
     </div>
   );

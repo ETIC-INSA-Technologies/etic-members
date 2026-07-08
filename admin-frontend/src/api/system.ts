@@ -42,4 +42,7 @@ export const systemApi = {
     api.delete<{ deleted: boolean; was_referenced: boolean }>(
       `/system/storage/file?kind=${kind}&member_id=${memberId}`,
     ),
+
+  bulkDeleteStorageFiles: (files: { kind: string; member_id: string }[]) =>
+    api.post<{ deleted: number }>("/system/storage/delete", { files }),
 };

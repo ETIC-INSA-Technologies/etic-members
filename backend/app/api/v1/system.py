@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import require_permission
 from app.core.db import get_db
-from app.core.errors import not_found
+from app.core.errors import AppError, not_found
 from app.models import Member, ServerEvent
 from app.schemas.common import Paginated
 from app.schemas.system import (
@@ -28,6 +28,8 @@ from app.schemas.system import (
     ServerEventBulkResolveIn,
     ServerEventBulkResolveOut,
     ServerEventOut,
+    StorageBulkDeleteIn,
+    StorageBulkDeleteOut,
     StorageOverviewOut,
     SystemMetricsOut,
 )
@@ -99,6 +101,30 @@ def delete_storage_file(
     return system_service.delete_storage_file(
         db, kind=kind, member_id=member_id, actor=current, request=request
     )
+
+
+@router.post("/storage/delete", response_model=StorageBulkDeleteOut)
+def bulk_delete_storage_files(
+    payload: StorageBulkDeleteIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
+) -> StorageBulkDeleteOut:
+    """Delete several stored files in one request, reusing the single-file logic (same
+    per-file permission checks and journalising). Files that are already gone (a stale
+    selection) are skipped rather than failing the whole batch."""
+    deleted = 0
+    for ref in payload.files:
+        try:
+            system_service.delete_storage_file(
+                db, kind=ref.kind, member_id=ref.member_id, actor=current, request=request
+            )
+            deleted += 1
+        except AppError as exc:
+            if exc.code == "not_found":
+                continue
+            raise
+    return StorageBulkDeleteOut(deleted=deleted)
 
 
 @router.get("/events", response_model=Paginated[ServerEventOut])

@@ -185,3 +185,22 @@ class StorageOverviewOut(BaseModel):
     membership_forms: StorageKindStats
     disk: DiskMetrics
     files: list[StoredFileOut]
+
+
+class StorageFileRef(BaseModel):
+    """Identifies one stored file: its kind plus the owning member id (the on-disk stem)."""
+
+    kind: str
+    member_id: uuid.UUID
+
+
+class StorageBulkDeleteIn(BaseModel):
+    """Delete several stored files at once."""
+
+    files: list[StorageFileRef]
+
+
+class StorageBulkDeleteOut(BaseModel):
+    """How many of the requested files were actually deleted (missing ones are skipped)."""
+
+    deleted: int

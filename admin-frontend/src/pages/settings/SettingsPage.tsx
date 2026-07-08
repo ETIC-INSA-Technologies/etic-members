@@ -126,7 +126,7 @@ function SettingsPageContent() {
             htmlFor="db-max"
             help={
               <>
-                Les dumps les plus anciens sont supprimés au-delà.{" "}
+                Nombre de dumps à conserver.{" "}
                 <DefaultHint>{defaults.db_backup_max_count}</DefaultHint>
               </>
             }
@@ -156,7 +156,7 @@ function SettingsPageContent() {
             htmlFor="media-max"
             help={
               <>
-                Nombre de snapshots datés à conserver.{" "}
+                Nombre de snapshots à conserver.{" "}
                 <DefaultHint>{defaults.media_backup_max_count}</DefaultHint>
               </>
             }
@@ -184,8 +184,7 @@ function SettingsPageContent() {
           label="Date de changement de mandat"
           help={
             <>
-              Jour où le nouveau mandat commence : avec le 1er avril, le mandat 2026-2027 débute le
-              1er avril 2026 (précédé du mandat 2025-2026).{" "}
+              Jour marquant la séparation entre deux mandats.{" "}
               <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
             </>
           }
@@ -237,7 +236,7 @@ function CronField({ idPrefix, value, defaultValue, onChange }: CronFieldProps) 
       htmlFor={`${idPrefix}-input`}
       help={
         <>
-          Expression CRON (min. heure jour mois jour-sem.).{" "}
+          Expression CRON.{" "}
           <DefaultHint>{defaultValue}</DefaultHint>
         </>
       }

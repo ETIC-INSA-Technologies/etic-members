@@ -449,6 +449,53 @@ def test_storage_delete_referenced_needs_members_update(
     assert all(f["member_id"] != str(m.id) for f in inventory["files"] if f["kind"] == "photo")
 
 
+def test_storage_bulk_delete(client, make_member, grant_permission, monkeypatch, tmp_path):
+    import uuid as uuid_mod
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    grant_permission("membre", "eticmembers.logs.read")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    (tmp_path / "photos").mkdir(parents=True, exist_ok=True)
+    ids = [uuid_mod.uuid4() for _ in range(3)]
+    paths = [tmp_path / "photos" / f"{i}.bin" for i in ids]
+    for p in paths:
+        p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 50)
+
+    # Two real orphans + one already-missing id: only the two present ones are deleted.
+    resp = client.post(
+        "/api/v1/system/storage/delete",
+        headers=h,
+        json={
+            "files": [
+                {"kind": "photo", "member_id": str(ids[0])},
+                {"kind": "photo", "member_id": str(ids[1])},
+                {"kind": "photo", "member_id": str(uuid_mod.uuid4())},
+            ]
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["deleted"] == 2
+    assert not paths[0].exists() and not paths[1].exists()
+    assert paths[2].exists()  # not in the request, untouched
+
+
+def test_storage_bulk_delete_requires_permission(client, make_member):
+    import uuid as uuid_mod
+
+    m = make_member()
+    h = auth_headers(m.google_sub, m.email)
+    resp = client.post(
+        "/api/v1/system/storage/delete",
+        headers=h,
+        json={"files": [{"kind": "photo", "member_id": str(uuid_mod.uuid4())}]},
+    )
+    assert resp.status_code == 403
+
+
 def test_storage_delete_unknown_and_missing(
     client, make_member, grant_permission, monkeypatch, tmp_path
 ):
