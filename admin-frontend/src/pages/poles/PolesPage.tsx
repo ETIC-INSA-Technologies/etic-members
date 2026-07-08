@@ -11,6 +11,7 @@ import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useAuth } from "../../auth/AuthContext";
+import { PositionsSection } from "./PositionsSection";
 import type { Pole } from "../../types/api";
 
 export function PolesPage() {
@@ -79,8 +80,8 @@ function PolesPageContent() {
   return (
     <div className="page">
       <PageHeader
-        title="Pôles"
-        subtitle="Liste contrôlée des pôles d'organisation (sans impact sur les permissions)."
+        title="Pôles et postes"
+        subtitle="Pôles d'organisation et postes officiels de l'association (fonctions et droits associés)."
       />
 
       <PermissionGate permission="eticmembers.settings.manage">
@@ -110,6 +111,9 @@ function PolesPageContent() {
       ) : null}
 
       <div className="card">
+        <div className="card-header">
+          <h2>Pôles</h2>
+        </div>
         <QueryBoundary query={polesQuery} empty="Aucun pôle défini.">
           {(data) => (
             <div className="table-wrap">
@@ -179,6 +183,10 @@ function PolesPageContent() {
             </div>
           )}
         </QueryBoundary>
+      </div>
+
+      <div className="card">
+        <PositionsSection />
       </div>
 
       {toDelete ? (

@@ -24,12 +24,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from fastapi import Request
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.errors import not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
+from app.services import audit
 from app.services.files import (
     _FORM_SUBDIR,
     _PHOTO_SUBDIR,
@@ -463,3 +466,53 @@ def storage_inventory(db: Session) -> dict[str, Any]:
             "size_bytes": sum(e["size_bytes"] for e in kind_entries),
         }
     return info
+
+
+def storage_file(
+    db: Session,
+    *,
+    kind: str,
+    member_id: uuid.UUID,
+    actor: Member,
+    request: Request | None = None,
+) -> tuple[Path, str, str]:
+    """Resolve a stored media file (keyed on disk by the member UUID stem) for inline
+    preview in the storage tab.
+
+    Returns ``(path, content_type, download_filename)``. Works for orphan files too —
+    those whose owning member row is gone — in which case the raw on-disk name is used.
+    Every access is journalised, like the member-facing document endpoints (files.py).
+    """
+    subdirs = dict(_STORAGE_KINDS)
+    subdir = subdirs.get(kind)
+    if subdir is None:
+        raise not_found("Type de fichier inconnu.")
+
+    root = Path(settings.MEDIA_ROOT)
+    if kind == "photo":
+        path = root / subdir / f"{member_id}.bin"
+        content_type = _photo_content_type(path) or "application/octet-stream"
+    else:
+        path = root / subdir / f"{member_id}.pdf"
+        content_type = "application/pdf"
+
+    if not path.is_file():
+        raise not_found("Fichier introuvable.")
+
+    member = db.get(Member, member_id)
+    filename = (
+        _download_filename(member, kind=kind, content_type=content_type)
+        if member is not None
+        else path.name
+    )
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member.storage_file.accessed",
+        resource_type="member",
+        resource_id=member_id,
+        new_value={"kind": kind},
+        request=request,
+    )
+    return path, content_type, filename

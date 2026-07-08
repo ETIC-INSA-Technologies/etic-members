@@ -1,12 +1,14 @@
 """Mandate business logic (cahier §8.7, §15, §19.1, §22.6).
 
-Key design notes (see ARCHITECTURE.md contract deviations for Agent D):
+Key design notes:
 
-* ``mandates`` carries a controlled ``type`` column (see
-  ``app.core.constants.MANDATE_TYPE_LABELS``) plus a free-text ``role`` label. The president,
-  treasurer and secretary general are identified purely from ``type`` — no text matching.
-* At most one holder per school year is allowed for each *officer* type (president, treasurer,
-  secretary general — ``MANDATE_OFFICER_TYPES``).
+* A mandate links a member to a :class:`~app.models.position.Position` (the official
+  function) for a pole and a school year. The controlled category and the human label used
+  to live on the mandate (``type``/``role``); they now belong to the position, reached via
+  ``mandate.position``. The president, treasurer and secretary general are identified from
+  the position's ``category`` — no text matching.
+* At most one holder per school year is allowed for each *officer* category (president,
+  treasurer, secretary general — ``MANDATE_OFFICER_TYPES``).
 * The "current" mandate year is computed from today's date and the **mandate changeover
   date** (``mandate_changeover`` application setting, MM-DD, default 1st April): the mandate
   year ``YYYY-(YYYY+1)`` starts on the changeover day of year ``YYYY``. Example with the
@@ -27,27 +29,15 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import MANDATE_OFFICER_TYPES, MANDATE_TYPE_LABELS
 from app.core.errors import AppError
-from app.models import Mandate, Member, Pole
+from app.models import Mandate, Member, Pole, Position
 from app.services import app_settings, audit
 
 _SCHOOL_YEAR_RE = re.compile(r"^(\d{4})-(\d{4})$")
 
 
-def validate_type(value: str) -> str:
-    """Enforce the controlled mandate-type list (cahier §8.7)."""
-    if value not in MANDATE_TYPE_LABELS:
-        raise AppError(
-            "validation_error",
-            "Type de mandat inconnu.",
-            422,
-            {"field": "type", "type": value, "allowed": list(MANDATE_TYPE_LABELS)},
-        )
-    return value
-
-
-def is_officer_type(type_: str) -> bool:
-    """True if ``type_`` is a single-holder-per-year officer role."""
-    return type_ in MANDATE_OFFICER_TYPES
+def is_officer_category(category: str) -> bool:
+    """True if ``category`` is a single-holder-per-year officer role."""
+    return category in MANDATE_OFFICER_TYPES
 
 
 def validate_school_year(value: str) -> str:
@@ -84,6 +74,18 @@ def _resolve_pole(db: Session, pole_code: str) -> Pole:
     return pole
 
 
+def _resolve_position(db: Session, position_id: uuid.UUID) -> Position:
+    position = db.get(Position, position_id)
+    if position is None:
+        raise AppError(
+            "validation_error",
+            "Poste inconnu.",
+            422,
+            {"field": "position_id", "position_id": str(position_id)},
+        )
+    return position
+
+
 def current_school_year(db: Session, today: date | None = None) -> str:
     """The mandate year we are currently in, delimited by the changeover date.
 
@@ -112,41 +114,43 @@ def list_mandates(db: Session, school_year: str | None = None) -> list[tuple[Mem
     """
     year = school_year or current_school_year(db)
     mandates = (
-        db.execute(
-            select(Mandate).where(Mandate.school_year == year).order_by(Mandate.type, Mandate.role)
-        )
-        .scalars()
-        .all()
+        db.execute(select(Mandate).where(Mandate.school_year == year)).scalars().all()
     )
     result: list[tuple[Member, Mandate]] = []
     for mandate in mandates:
         member = db.get(Member, mandate.member_id)
         if member is not None:
             result.append((member, mandate))
+    # Order by position name, then holder — the position holds the human label now.
+    result.sort(key=lambda pair: (pair[1].position.name.lower(), pair[0].email))
     return result
 
 
 def get_current_officers(db: Session) -> tuple[str, dict[str, tuple[Member, Mandate]]]:
-    """Return ``(school_year, {type: (member, mandate)})`` for the current officers.
+    """Return ``(school_year, {category: (member, mandate)})`` for the current officers.
 
-    ``school_year`` is the current mandate year (changeover-based); ``type`` is one of
+    ``school_year`` is the current mandate year (changeover-based); ``category`` is one of
     the ``MANDATE_OFFICER_TYPES`` — only present keys are returned.
     """
     year = current_school_year(db)
     officers: dict[str, tuple[Member, Mandate]] = {}
     mandates = (
         db.execute(
-            select(Mandate).where(
-                Mandate.school_year == year, Mandate.type.in_(MANDATE_OFFICER_TYPES)
+            select(Mandate)
+            .join(Position, Position.id == Mandate.position_id)
+            .where(
+                Mandate.school_year == year,
+                Position.category.in_(MANDATE_OFFICER_TYPES),
             )
         )
         .scalars()
         .all()
     )
     for mandate in mandates:
+        category = mandate.position.category
         member = db.get(Member, mandate.member_id)
-        if member is not None and mandate.type not in officers:
-            officers[mandate.type] = (member, mandate)
+        if member is not None and category not in officers:
+            officers[category] = (member, mandate)
     return year, officers
 
 
@@ -175,15 +179,17 @@ def get_current_board(db: Session) -> list[tuple[Member, Mandate]]:
 def _officer_conflict(
     db: Session,
     *,
-    type_: str,
+    category: str,
     school_year: str,
     exclude_id: uuid.UUID | None = None,
 ) -> bool:
-    """True if another mandate already holds this officer ``type`` for ``school_year``."""
-    if not is_officer_type(type_):
+    """True if another mandate already holds this officer ``category`` for ``school_year``."""
+    if not is_officer_category(category):
         return False
-    stmt = select(Mandate).where(
-        Mandate.school_year == school_year, Mandate.type == type_
+    stmt = (
+        select(Mandate)
+        .join(Position, Position.id == Mandate.position_id)
+        .where(Mandate.school_year == school_year, Position.category == category)
     )
     for existing in db.execute(stmt).scalars().all():
         if exclude_id is None or existing.id != exclude_id:
@@ -191,8 +197,8 @@ def _officer_conflict(
     return False
 
 
-def _officer_label(type_: str) -> str:
-    return MANDATE_TYPE_LABELS.get(type_, type_)
+def _officer_label(category: str) -> str:
+    return MANDATE_TYPE_LABELS.get(category, category)
 
 
 def create_mandate(
@@ -200,16 +206,15 @@ def create_mandate(
     *,
     actor_member_id: uuid.UUID,
     member_id: uuid.UUID,
-    type_: str,
-    title: str | None,
+    position_id: uuid.UUID,
     pole_code: str,
     school_year: str,
     request: Request | None = None,
 ) -> Mandate:
     """Create a mandate (cahier §15.3, §19.1, §22.6)."""
-    type_ = validate_type(type_)
     school_year = validate_school_year(school_year)
     _resolve_pole(db, pole_code)
+    position = _resolve_position(db, position_id)
 
     member = db.get(Member, member_id)
     if member is None:
@@ -224,13 +229,11 @@ def create_mandate(
             {"member_id": str(member_id), "reason": "functional_account"},
         )
 
-    role = (title or "").strip() or _officer_label(type_)
-
-    # Reject an exact duplicate (member_id / role / pole / school_year) — cahier §15.3.
+    # Reject an exact duplicate (member / position / pole / school_year) — cahier §15.3.
     duplicate = db.execute(
         select(Mandate).where(
             Mandate.member_id == member_id,
-            Mandate.role == role,
+            Mandate.position_id == position_id,
             Mandate.pole == pole_code,
             Mandate.school_year == school_year,
         )
@@ -238,21 +241,25 @@ def create_mandate(
     if duplicate is not None:
         raise AppError(
             "conflict",
-            "Ce mandat existe déjà (même membre, rôle, pôle et année scolaire).",
+            "Ce mandat existe déjà (même membre, poste, pôle et année scolaire).",
             409,
         )
 
     # Enforce a single holder per school year for officer roles (cahier §8.7, §22.6).
-    if _officer_conflict(db, type_=type_, school_year=school_year):
+    if _officer_conflict(db, category=position.category, school_year=school_year):
         raise AppError(
             "conflict",
-            f"Un {_officer_label(type_).lower()} est déjà défini pour cette année scolaire.",
+            f"Un {_officer_label(position.category).lower()} est déjà défini pour cette "
+            "année scolaire.",
             409,
-            {"school_year": school_year, "type": type_},
+            {"school_year": school_year, "category": position.category},
         )
 
     mandate = Mandate(
-        member_id=member_id, type=type_, role=role, pole=pole_code, school_year=school_year
+        member_id=member_id,
+        position_id=position_id,
+        pole=pole_code,
+        school_year=school_year,
     )
     db.add(mandate)
     try:
@@ -262,8 +269,9 @@ def create_mandate(
 
     new_value: dict[str, Any] = {
         "member_id": str(member_id),
-        "type": type_,
-        "role": role,
+        "position_id": str(position_id),
+        "position": position.name,
+        "category": position.category,
         "pole": pole_code,
         "school_year": school_year,
     }
@@ -284,16 +292,15 @@ def update_mandate(
     *,
     actor_member_id: uuid.UUID,
     mandate_id: uuid.UUID,
-    type_: str,
-    title: str | None,
+    position_id: uuid.UUID,
     pole_code: str,
     school_year: str,
     request: Request | None = None,
 ) -> Mandate:
     """Update every field of an existing mandate (cahier §15.3)."""
-    type_ = validate_type(type_)
     school_year = validate_school_year(school_year)
     _resolve_pole(db, pole_code)
+    position = _resolve_position(db, position_id)
 
     mandate = db.get(Mandate, mandate_id)
     if mandate is None:
@@ -301,18 +308,17 @@ def update_mandate(
 
     old_value: dict[str, Any] = {
         "member_id": str(mandate.member_id),
-        "type": mandate.type,
-        "role": mandate.role,
+        "position_id": str(mandate.position_id),
+        "position": mandate.position.name,
+        "category": mandate.position.category,
         "pole": mandate.pole,
         "school_year": mandate.school_year,
     }
 
-    role = (title or "").strip() or _officer_label(type_)
-
     duplicate = db.execute(
         select(Mandate).where(
             Mandate.member_id == mandate.member_id,
-            Mandate.role == role,
+            Mandate.position_id == position_id,
             Mandate.pole == pole_code,
             Mandate.school_year == school_year,
             Mandate.id != mandate_id,
@@ -321,20 +327,22 @@ def update_mandate(
     if duplicate is not None:
         raise AppError(
             "conflict",
-            "Ce mandat existe déjà (même membre, rôle, pôle et année scolaire).",
+            "Ce mandat existe déjà (même membre, poste, pôle et année scolaire).",
             409,
         )
 
-    if _officer_conflict(db, type_=type_, school_year=school_year, exclude_id=mandate_id):
+    if _officer_conflict(
+        db, category=position.category, school_year=school_year, exclude_id=mandate_id
+    ):
         raise AppError(
             "conflict",
-            f"Un {_officer_label(type_).lower()} est déjà défini pour cette année scolaire.",
+            f"Un {_officer_label(position.category).lower()} est déjà défini pour cette "
+            "année scolaire.",
             409,
-            {"school_year": school_year, "type": type_},
+            {"school_year": school_year, "category": position.category},
         )
 
-    mandate.type = type_
-    mandate.role = role
+    mandate.position_id = position_id
     mandate.pole = pole_code
     mandate.school_year = school_year
     try:
@@ -351,8 +359,9 @@ def update_mandate(
         old_value=old_value,
         new_value={
             "member_id": str(mandate.member_id),
-            "type": type_,
-            "role": role,
+            "position_id": str(position_id),
+            "position": position.name,
+            "category": position.category,
             "pole": pole_code,
             "school_year": school_year,
         },
@@ -375,8 +384,9 @@ def delete_mandate(
 
     old_value: dict[str, Any] = {
         "member_id": str(mandate.member_id),
-        "type": mandate.type,
-        "role": mandate.role,
+        "position_id": str(mandate.position_id),
+        "position": mandate.position.name,
+        "category": mandate.position.category,
         "pole": mandate.pole,
         "school_year": mandate.school_year,
     }

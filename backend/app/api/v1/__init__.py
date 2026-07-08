@@ -17,6 +17,7 @@ from app.api.v1.me import router as me_router
 from app.api.v1.members import router as members_router
 from app.api.v1.permissions import router as permissions_router
 from app.api.v1.poles import router as poles_router
+from app.api.v1.positions import router as positions_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.system import router as system_router
 
@@ -39,6 +40,7 @@ api_v1.include_router(applications_router)
 # Agent D
 api_v1.include_router(mandate_router)
 api_v1.include_router(poles_router)
+api_v1.include_router(positions_router)
 api_v1.include_router(logs_router)
 api_v1.include_router(system_router)
 api_v1.include_router(settings_router)

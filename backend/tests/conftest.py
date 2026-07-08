@@ -30,7 +30,10 @@ from app.models import (  # noqa: E402
     Member,
     MemberGroup,
     Permission,
+    Position,
+    PositionGroup,
 )
+from app.models.position import compute_is_board  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -127,6 +130,47 @@ def make_member():
             session.refresh(member)
             session.expunge(member)
             return member
+        finally:
+            session.close()
+
+    return _make
+
+
+@pytest.fixture()
+def make_position():
+    """Factory to create a position ("poste") with optional mandatory group codes."""
+
+    def _make(
+        *,
+        code: str | None = None,
+        name: str | None = None,
+        category: str = "other",
+        groups: list[str] | None = None,
+    ) -> Position:
+        session = SessionLocal()
+        try:
+            code = code or f"pos_{uuid.uuid4().hex[:8]}"
+            name = name or code.replace("_", " ").title()
+            position = Position(
+                code=code,
+                name=name,
+                category=category,
+                is_board=compute_is_board(category),
+                is_system=False,
+            )
+            session.add(position)
+            session.flush()
+            for gc in groups or []:
+                group = session.query(Group).filter_by(code=gc).one_or_none()
+                if group is None:
+                    group = Group(code=gc, name=gc.title(), is_system=False)
+                    session.add(group)
+                    session.flush()
+                session.add(PositionGroup(position_id=position.id, group_id=group.id))
+            session.commit()
+            session.refresh(position)
+            session.expunge(position)
+            return position
         finally:
             session.close()
 

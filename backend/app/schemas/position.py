@@ -1,0 +1,77 @@
+"""Schemas for the positions ("postes") admin endpoints (cahier §17)."""
+
+from __future__ import annotations
+
+import re
+import uuid
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.constants import MANDATE_TYPE_LABELS
+
+_CODE_RE = re.compile(r"^[a-z0-9_]+$")
+
+
+def _validate_category(v: str) -> str:
+    if v not in MANDATE_TYPE_LABELS:
+        raise ValueError(
+            f"Catégorie inconnue. Valeurs autorisées : {', '.join(MANDATE_TYPE_LABELS)}."
+        )
+    return v
+
+
+class PositionOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    description: str | None = None
+    category: str
+    # Derived from ``category`` (hidden field, exposed read-only for the UI badge).
+    is_board: bool
+    is_system: bool
+    # Codes of the groups this position mandatorily grants to its holder.
+    groups: list[str] = Field(default_factory=list)
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PositionListResponse(BaseModel):
+    items: list[PositionOut]
+
+
+class PositionCreate(BaseModel):
+    code: str = Field(..., min_length=1, max_length=100)
+    name: str = Field(..., min_length=1, max_length=255)
+    description: str | None = None
+    category: str = Field(..., min_length=1, max_length=50)
+    groups: list[str] = Field(default_factory=list)
+
+    @field_validator("code")
+    @classmethod
+    def validate_code(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not _CODE_RE.match(v):
+            raise ValueError(
+                "Le code du poste doit être en snake_case (minuscules, chiffres, underscores)."
+            )
+        return v
+
+    @field_validator("category")
+    @classmethod
+    def validate_category(cls, v: str) -> str:
+        return _validate_category(v)
+
+
+class PositionUpdate(BaseModel):
+    """The ``code`` is immutable; every other field replaces the position's value. ``groups``
+    replaces the full set of mandatory groups."""
+
+    name: str = Field(..., min_length=1, max_length=255)
+    description: str | None = None
+    category: str = Field(..., min_length=1, max_length=50)
+    groups: list[str] = Field(default_factory=list)
+
+    @field_validator("category")
+    @classmethod
+    def validate_category(cls, v: str) -> str:
+        return _validate_category(v)

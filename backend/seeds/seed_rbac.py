@@ -27,7 +27,10 @@ from app.models import (
     MemberGroup,
     Permission,
     Pole,
+    Position,
+    PositionGroup,
 )
+from app.models.position import compute_is_board
 
 logger = get_logger("seeds.rbac")
 
@@ -165,6 +168,27 @@ POLES: list[tuple[str, str]] = [
     ("performance", "Performance"),
 ]
 
+# --- Positions ("postes", cahier §17). Official association functions. -------
+# (code, name, category, [mandatory group codes]). ``is_board`` is derived from the
+# category (Président/Secrétaire général/Trésorier/Conseil d'administration -> board).
+POSITIONS: list[tuple[str, str, str, list[str]]] = [
+    ("president", "Président", "president", ["president"]),
+    ("tresorier", "Trésorier", "treasurer", ["tresorier"]),
+    ("secretaire_general", "Secrétaire général", "secretary_general", ["secretaire"]),
+    (
+        "conseil_administration",
+        "Conseil d'administration",
+        "board",
+        ["conseil_administration"],
+    ),
+    ("membre", "Membre", "member", ["membre"]),
+    # Example operational positions (not on the board). "Responsable DSI" mandatorily grants
+    # the application administration group, illustrating position-driven rights inheritance.
+    ("responsable_dsi", "Responsable DSI", "other", ["administrateur_application"]),
+    ("responsable_commercial", "Responsable Commercial", "other", []),
+    ("charge_si", "Chargé SI", "other", []),
+]
+
 # Groups granted to the bootstrap admin. Includes the superadministrateur group so the
 # first account has full access and can promote/demote other super administrators.
 BOOTSTRAP_GROUPS = [
@@ -241,6 +265,40 @@ def _upsert_poles(db: Session) -> None:
     db.flush()
 
 
+def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
+    for code, name, category, group_codes in POSITIONS:
+        position = db.execute(
+            select(Position).where(Position.code == code)
+        ).scalar_one_or_none()
+        if position is None:
+            position = Position(
+                code=code,
+                name=name,
+                category=category,
+                is_board=compute_is_board(category),
+                is_system=True,
+            )
+            db.add(position)
+        else:
+            position.name = name
+            position.category = category
+            position.is_board = compute_is_board(category)
+            position.is_system = True
+        db.flush()
+        # Reconcile the mandatory group links to the seed's set (idempotent).
+        wanted = {groups[gc].id for gc in group_codes}
+        existing = db.execute(
+            select(PositionGroup).where(PositionGroup.position_id == position.id)
+        ).scalars().all()
+        for link in existing:
+            if link.group_id not in wanted:
+                db.delete(link)
+        have = {link.group_id for link in existing}
+        for gid in wanted - have:
+            db.add(PositionGroup(position_id=position.id, group_id=gid))
+    db.flush()
+
+
 def _bootstrap_admin(db: Session, groups: dict[str, Group]) -> None:
     email = settings.ADMIN_BOOTSTRAP_EMAIL
     if not email:
@@ -278,6 +336,7 @@ def seed(db: Session) -> None:
     perms = _upsert_permissions(db)
     _link_group_permissions(db, groups, perms)
     _upsert_poles(db)
+    _upsert_positions(db, groups)
     _bootstrap_admin(db, groups)
 
 
@@ -287,10 +346,11 @@ def main() -> None:
         seed(db)
         db.commit()
         logger.info(
-            "Seed complete: %d groups, %d permissions, %d poles.",
+            "Seed complete: %d groups, %d permissions, %d poles, %d positions.",
             len(GROUPS),
             len(PERMISSIONS),
             len(POLES),
+            len(POSITIONS),
         )
         print("RBAC seed complete.")
     except Exception:

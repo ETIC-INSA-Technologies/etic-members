@@ -23,9 +23,11 @@ ETIC_MEMBERS_APP_CODE = "eticmembers"
 # Code of the group that carries the wildcard permission.
 SUPERADMIN_GROUP_CODE = "superadministrateur"
 
-# Controlled list of mandate types (cahier §8.7). ``type`` is the stable, machine-readable
-# category; the mapped value is the default human label stored in ``mandates.role`` when the
-# caller does not provide a custom title.
+# Controlled list of position categories (cahier §8.7). The category is the stable,
+# machine-readable class of an official function ("poste"); it lives on the ``positions``
+# table (``positions.category``) and the mapped value is its default human label. Kept under
+# the historical name ``MANDATE_TYPE_LABELS`` because it is still the mandate's controlled
+# category, now reached through the position.
 MANDATE_TYPE_LABELS: dict[str, str] = {
     "president": "Président",
     "secretary_general": "Secrétaire général",
@@ -38,4 +40,11 @@ MANDATE_TYPE_LABELS: dict[str, str] = {
 # Officer roles that may have at most one holder per school year.
 MANDATE_OFFICER_TYPES: frozenset[str] = frozenset(
     {"president", "secretary_general", "treasurer"}
+)
+
+# Categories whose holder sits on the board (Conseil d'administration). Used to derive the
+# hidden ``positions.is_board`` flag: Président, Secrétaire général, Trésorier or Conseil
+# d'administration are board members; every other category is not.
+BOARD_CATEGORIES: frozenset[str] = frozenset(
+    {"president", "secretary_general", "treasurer", "board"}
 )

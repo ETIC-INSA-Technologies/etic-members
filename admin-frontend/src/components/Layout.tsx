@@ -18,7 +18,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/permissions", label: "Permissions", anyOf: ["eticmembers.permissions.read"] },
   { to: "/applications", label: "Applications", anyOf: ["eticmembers.apps.read"] },
   { to: "/mandate", label: "Mandat", anyOf: ["eticmembers.board.read", "eticmembers.president.read"] },
-  { to: "/poles", label: "Pôles", anyOf: ["eticmembers.settings.read", "eticmembers.settings.manage"] },
+  { to: "/poles", label: "Pôles et postes", anyOf: ["eticmembers.settings.read", "eticmembers.settings.manage"] },
   { to: "/logs", label: "Logs", anyOf: ["eticmembers.logs.read"] },
   { to: "/server", label: "Gestion serveur", anyOf: ["eticmembers.logs.read"] },
 ];

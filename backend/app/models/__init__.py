@@ -7,14 +7,16 @@ from app.models.associations import (
     ApplicationPermission,
     GroupPermission,
     MemberGroup,
+    PositionGroup,
 )
-from app.models.log import Log
 from app.models.base import Base
 from app.models.group import Group
+from app.models.log import Log
 from app.models.mandate import Mandate
 from app.models.member import Member
 from app.models.permission import Permission
 from app.models.pole import Pole
+from app.models.position import Position
 from app.models.server_event import ServerEvent
 
 __all__ = [
@@ -26,9 +28,11 @@ __all__ = [
     "MemberGroup",
     "GroupPermission",
     "ApplicationPermission",
+    "PositionGroup",
     "Mandate",
     "Application",
     "Log",
     "Pole",
+    "Position",
     "ServerEvent",
 ]

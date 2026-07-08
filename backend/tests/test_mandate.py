@@ -1,4 +1,9 @@
-"""Mandate endpoint tests (cahier §15, §22.6)."""
+"""Mandate endpoint tests (cahier §15, §22.6).
+
+A mandate now references a *position* (the official function). The controlled category and
+the human label live on the position, so the payloads carry ``position_id`` and the
+responses expose ``position`` (name) and ``category``.
+"""
 
 from __future__ import annotations
 
@@ -18,16 +23,13 @@ def _ensure_pole(code: str, name: str | None = None) -> None:
         session.close()
 
 
-def _create_mandate_row(
-    member_id, role: str, pole: str, school_year: str, type_: str = "other"
-) -> None:
+def _create_mandate_row(member_id, position_id, pole: str, school_year: str) -> None:
     session = SessionLocal()
     try:
         session.add(
             Mandate(
                 member_id=member_id,
-                type=type_,
-                role=role,
+                position_id=position_id,
                 pole=pole,
                 school_year=school_year,
             )
@@ -52,13 +54,14 @@ def test_current_president_none_returns_clear_error(client, make_member, grant_p
     assert resp.json()["error"]["code"] == "not_found"
 
 
-def test_current_president_single(client, make_member, grant_permission):
+def test_current_president_single(client, make_member, grant_permission, make_position):
     _ensure_pole("presidence", "Présidence")
     grant_permission("membre", "eticmembers.president.read")
     caller = make_member(groups=["membre"])
     president = make_member(email="president@etic-insa.com")
+    pos = make_position(code="president", name="Président", category="president")
 
-    _create_mandate_row(president.id, "Président", "presidence", "2026-2027", "president")
+    _create_mandate_row(president.id, pos.id, "presidence", "2026-2027")
 
     resp = client.get(
         "/api/v1/mandate/current-president",
@@ -68,10 +71,10 @@ def test_current_president_single(client, make_member, grant_permission):
     body = resp.json()
     assert body["id"] == str(president.id)
     assert body["email"] == president.email
-    assert body["mandate"]["role"] == "Président"
+    assert body["mandate"]["position"] == "Président"
     assert body["mandate"]["pole"] == "presidence"
     assert body["mandate"]["school_year"] == "2026-2027"
-    assert body["mandate"]["type"] == "president"
+    assert body["mandate"]["category"] == "president"
 
 
 def test_current_president_requires_permission(client, make_member):
@@ -98,16 +101,20 @@ def test_current_board_empty_when_no_mandates(client, make_member, grant_permiss
     assert resp.json() == {"items": []}
 
 
-def test_current_board_lists_current_school_year_only(client, make_member, grant_permission):
+def test_current_board_lists_current_school_year_only(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("presidence", "Présidence")
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.read")
     caller = make_member(groups=["membre"])
     president = make_member(email="president2@etic-insa.com")
     old_member = make_member(email="old@etic-insa.com")
+    pres_pos = make_position(code="president", name="Président", category="president")
+    old_pos = make_position(code="ancien_tresorier", name="Ancien trésorier")
 
-    _create_mandate_row(president.id, "Président", "presidence", "2026-2027", "president")
-    _create_mandate_row(old_member.id, "Ancien trésorier", "commercial", "2024-2025")
+    _create_mandate_row(president.id, pres_pos.id, "presidence", "2026-2027")
+    _create_mandate_row(old_member.id, old_pos.id, "commercial", "2024-2025")
 
     resp = client.get(
         "/api/v1/mandate/current-board", headers=auth_headers(caller.google_sub, caller.email)
@@ -124,18 +131,20 @@ def test_current_board_lists_current_school_year_only(client, make_member, grant
 # --------------------------------------------------------------------------- #
 
 
-def test_create_mandate_success_and_audit(client, make_member, grant_permission):
+def test_create_mandate_success_and_audit(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target@etic-insa.com")
+    pos = make_position(name="Responsable commercial", category="member")
 
     resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "member",
-            "title": "Responsable commercial",
+            "position_id": str(pos.id),
             "pole": "commercial",
             "school_year": "2026-2027",
         },
@@ -143,7 +152,7 @@ def test_create_mandate_success_and_audit(client, make_member, grant_permission)
     )
     assert resp.status_code == 201
     body = resp.json()
-    assert body["role"] == "Responsable commercial"
+    assert body["position_id"] == str(pos.id)
     assert body["pole"] == "commercial"
     assert body["school_year"] == "2026-2027"
 
@@ -153,23 +162,25 @@ def test_create_mandate_success_and_audit(client, make_member, grant_permission)
     try:
         entries = session.query(Log).filter_by(action="mandate.created").all()
         assert len(entries) == 1
-        assert entries[0].new_value["role"] == "Responsable commercial"
+        assert entries[0].new_value["position"] == "Responsable commercial"
     finally:
         session.close()
 
 
-def test_create_mandate_rejected_for_functional_account(client, make_member, grant_permission):
+def test_create_mandate_rejected_for_functional_account(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="dsi@etic-insa.com", account_type="functional")
+    pos = make_position(name="Responsable commercial", category="member")
 
     resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "member",
-            "title": "Responsable commercial",
+            "position_id": str(pos.id),
             "pole": "commercial",
             "school_year": "2026-2027",
         },
@@ -178,18 +189,20 @@ def test_create_mandate_rejected_for_functional_account(client, make_member, gra
     assert resp.status_code == 409
 
 
-def test_create_mandate_invalid_school_year_format(client, make_member, grant_permission):
+def test_create_mandate_invalid_school_year_format(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target2@etic-insa.com")
+    pos = make_position(category="member")
 
     resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "member",
-            "title": "Responsable commercial",
+            "position_id": str(pos.id),
             "pole": "commercial",
             "school_year": "2026/2027",
         },
@@ -198,18 +211,20 @@ def test_create_mandate_invalid_school_year_format(client, make_member, grant_pe
     assert resp.status_code == 422
 
 
-def test_create_mandate_inconsistent_school_year(client, make_member, grant_permission):
+def test_create_mandate_inconsistent_school_year(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target3@etic-insa.com")
+    pos = make_position(category="member")
 
     resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "member",
-            "title": "Responsable commercial",
+            "position_id": str(pos.id),
             "pole": "commercial",
             "school_year": "2026-2028",
         },
@@ -218,16 +233,18 @@ def test_create_mandate_inconsistent_school_year(client, make_member, grant_perm
     assert resp.status_code == 422
 
 
-def test_create_mandate_rejects_exact_duplicate(client, make_member, grant_permission):
+def test_create_mandate_rejects_exact_duplicate(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target4@etic-insa.com")
+    pos = make_position(category="member")
 
     payload = {
         "member_id": str(target.id),
-        "type": "member",
-            "title": "Responsable commercial",
+        "position_id": str(pos.id),
         "pole": "commercial",
         "school_year": "2026-2027",
     }
@@ -240,20 +257,22 @@ def test_create_mandate_rejects_exact_duplicate(client, make_member, grant_permi
     assert second.json()["error"]["code"] == "conflict"
 
 
-def test_create_mandate_enforces_single_current_president(client, make_member, grant_permission):
+def test_create_mandate_enforces_single_current_president(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("presidence", "Présidence")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     p1 = make_member(email="p1@etic-insa.com")
     p2 = make_member(email="p2@etic-insa.com")
+    pos = make_position(code="president", name="Président", category="president")
     h = auth_headers(actor.google_sub, actor.email)
 
     first = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(p1.id),
-            "type": "president",
-            "title": "Président",
+            "position_id": str(pos.id),
             "pole": "presidence",
             "school_year": "2026-2027",
         },
@@ -265,8 +284,7 @@ def test_create_mandate_enforces_single_current_president(client, make_member, g
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(p2.id),
-            "type": "president",
-            "title": "Président",
+            "position_id": str(pos.id),
             "pole": "presidence",
             "school_year": "2026-2027",
         },
@@ -276,17 +294,19 @@ def test_create_mandate_enforces_single_current_president(client, make_member, g
     assert second.json()["error"]["code"] == "conflict"
 
 
-def test_create_mandate_unknown_pole_rejected(client, make_member, grant_permission):
+def test_create_mandate_unknown_pole_rejected(
+    client, make_member, grant_permission, make_position
+):
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target5@etic-insa.com")
+    pos = make_position(category="other")
 
     resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "other",
-            "title": "Responsable inconnu",
+            "position_id": str(pos.id),
             "pole": "does_not_exist",
             "school_year": "2026-2027",
         },
@@ -295,14 +315,14 @@ def test_create_mandate_unknown_pole_rejected(client, make_member, grant_permiss
     assert resp.status_code == 422
 
 
-def test_create_mandate_requires_board_manage(client, make_member):
+def test_create_mandate_requires_board_manage(client, make_member, make_position):
     m = make_member()
+    pos = make_position(category="other")
     resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(m.id),
-            "type": "other",
-            "title": "Test",
+            "position_id": str(pos.id),
             "pole": "commercial",
             "school_year": "2026-2027",
         },
@@ -311,17 +331,19 @@ def test_create_mandate_requires_board_manage(client, make_member):
     assert resp.status_code == 403
 
 
-def test_create_mandate_rejects_unknown_type(client, make_member, grant_permission):
+def test_create_mandate_rejects_unknown_position(client, make_member, grant_permission):
+    import uuid as _uuid
+
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
-    target = make_member(email="badtype@etic-insa.com")
+    target = make_member(email="badpos@etic-insa.com")
 
     resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "supreme_leader",
+            "position_id": str(_uuid.uuid4()),
             "pole": "commercial",
             "school_year": "2026-2027",
         },
@@ -330,38 +352,21 @@ def test_create_mandate_rejects_unknown_type(client, make_member, grant_permissi
     assert resp.status_code == 422
 
 
-def test_create_mandate_defaults_role_from_type(client, make_member, grant_permission):
-    _ensure_pole("commercial", "Commercial")
-    grant_permission("membre", "eticmembers.board.manage")
-    actor = make_member(groups=["membre"])
-    target = make_member(email="deftype@etic-insa.com")
-
-    resp = client.post(
-        "/api/v1/mandate/mandates",
-        json={
-            "member_id": str(target.id),
-            "type": "treasurer",
-            "pole": "commercial",
-            "school_year": "2026-2027",
-        },
-        headers=auth_headers(actor.google_sub, actor.email),
-    )
-    assert resp.status_code == 201
-    body = resp.json()
-    assert body["type"] == "treasurer"
-    assert body["role"] == "Trésorier"
-
-
-def test_single_treasurer_per_school_year(client, make_member, grant_permission):
+def test_single_treasurer_per_school_year(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("commercial", "Commercial")
     grant_permission("membre", "eticmembers.board.manage")
     actor = make_member(groups=["membre"])
     t1 = make_member(email="t1@etic-insa.com")
     t2 = make_member(email="t2@etic-insa.com")
+    pos = make_position(code="tresorier", name="Trésorier", category="treasurer")
     h = auth_headers(actor.google_sub, actor.email)
 
-    base = {"type": "treasurer", "pole": "commercial", "school_year": "2026-2027"}
-    first = client.post("/api/v1/mandate/mandates", json={**base, "member_id": str(t1.id)}, headers=h)
+    base = {"position_id": str(pos.id), "pole": "commercial", "school_year": "2026-2027"}
+    first = client.post(
+        "/api/v1/mandate/mandates", json={**base, "member_id": str(t1.id)}, headers=h
+    )
     assert first.status_code == 201
     second = client.post(
         "/api/v1/mandate/mandates", json={**base, "member_id": str(t2.id)}, headers=h
@@ -369,13 +374,17 @@ def test_single_treasurer_per_school_year(client, make_member, grant_permission)
     assert second.status_code == 409
 
 
-def test_list_mandates_and_school_years(client, make_member, grant_permission):
+def test_list_mandates_and_school_years(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("presidence", "Présidence")
     grant_permission("membre", "eticmembers.board.read")
     caller = make_member(groups=["membre"])
     p = make_member(email="listp@etic-insa.com")
-    _create_mandate_row(p.id, "Président", "presidence", "2026-2027", "president")
-    _create_mandate_row(p.id, "Membre", "presidence", "2024-2025", "member")
+    pres = make_position(code="president", name="Président", category="president")
+    memb = make_position(code="membre_ca", name="Membre", category="member")
+    _create_mandate_row(p.id, pres.id, "presidence", "2026-2027")
+    _create_mandate_row(p.id, memb.id, "presidence", "2024-2025")
     h = auth_headers(caller.google_sub, caller.email)
 
     years = client.get("/api/v1/mandate/school-years", headers=h)
@@ -387,22 +396,27 @@ def test_list_mandates_and_school_years(client, make_member, grant_permission):
     items = rows.json()["items"]
     assert len(items) == 1
     assert items[0]["school_year"] == "2024-2025"
-    assert items[0]["type"] == "member"
+    assert items[0]["category"] == "member"
+    assert items[0]["position"] == "Membre"
 
 
-def test_update_and_delete_mandate(client, make_member, grant_permission):
+def test_update_and_delete_mandate(
+    client, make_member, grant_permission, make_position
+):
     _ensure_pole("presidence", "Présidence")
     grant_permission("membre", "eticmembers.board.manage")
     grant_permission("membre", "eticmembers.board.read")
     actor = make_member(groups=["membre"])
     target = make_member(email="upd@etic-insa.com")
+    memb = make_position(code="membre_ca", name="Membre", category="member")
+    treas = make_position(code="tresorier", name="Trésorier adjoint", category="treasurer")
     h = auth_headers(actor.google_sub, actor.email)
 
     created = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "member",
+            "position_id": str(memb.id),
             "pole": "presidence",
             "school_year": "2026-2027",
         },
@@ -414,16 +428,17 @@ def test_update_and_delete_mandate(client, make_member, grant_permission):
     updated = client.patch(
         f"/api/v1/mandate/mandates/{mandate_id}",
         json={
-            "type": "treasurer",
-            "title": "Trésorier adjoint",
+            "position_id": str(treas.id),
             "pole": "presidence",
             "school_year": "2026-2027",
         },
         headers=h,
     )
     assert updated.status_code == 200
-    assert updated.json()["type"] == "treasurer"
-    assert updated.json()["role"] == "Trésorier adjoint"
+    assert updated.json()["position_id"] == str(treas.id)
+
+    rows = client.get("/api/v1/mandate/mandates?school_year=2026-2027", headers=h)
+    assert rows.json()["items"][0]["category"] == "treasurer"
 
     deleted = client.delete(f"/api/v1/mandate/mandates/{mandate_id}", headers=h)
     assert deleted.status_code == 204
@@ -432,14 +447,16 @@ def test_update_and_delete_mandate(client, make_member, grant_permission):
     assert rows.json()["items"] == []
 
 
-def test_current_officers(client, make_member, grant_permission):
+def test_current_officers(client, make_member, grant_permission, make_position):
     _ensure_pole("presidence", "Présidence")
     grant_permission("membre", "eticmembers.board.read")
     caller = make_member(groups=["membre"])
     pres = make_member(email="offp@etic-insa.com")
     treas = make_member(email="offt@etic-insa.com")
-    _create_mandate_row(pres.id, "Président", "presidence", "2026-2027", "president")
-    _create_mandate_row(treas.id, "Trésorier", "presidence", "2026-2027", "treasurer")
+    pres_pos = make_position(code="president", name="Président", category="president")
+    treas_pos = make_position(code="tresorier", name="Trésorier", category="treasurer")
+    _create_mandate_row(pres.id, pres_pos.id, "presidence", "2026-2027")
+    _create_mandate_row(treas.id, treas_pos.id, "presidence", "2026-2027")
 
     resp = client.get(
         "/api/v1/mandate/current-officers", headers=auth_headers(caller.google_sub, caller.email)
@@ -475,7 +492,9 @@ def test_current_school_year_changeover_boundaries():
         session.close()
 
 
-def test_changeover_setting_drives_current_board(client, make_member, grant_permission):
+def test_changeover_setting_drives_current_board(
+    client, make_member, grant_permission, make_position
+):
     """Changing the mandate_changeover setting flips which year is 'current'."""
     from datetime import date, timedelta
 
@@ -485,19 +504,17 @@ def test_changeover_setting_drives_current_board(client, make_member, grant_perm
     caller = make_member(groups=["membre"])
     h = auth_headers(caller.google_sub, caller.email)
     holder = make_member(email="holder@etic-insa.com")
+    pos = make_position(code="membre_ca", name="Membre CA", category="board")
 
     today = date.today()
-    # A changeover already passed this year vs. one still ahead (skewed by ±1 day;
-    # both stay within the same calendar year thanks to the mid-year test dates used
-    # in CI... but compute defensively from today either way).
     passed = today - timedelta(days=1)
     ahead = today + timedelta(days=1)
 
     year_if_passed = f"{today.year}-{today.year + 1}"
     year_if_ahead = f"{today.year - 1}-{today.year}"
 
-    _create_mandate_row(holder.id, "Membre CA", "si", year_if_passed, type_="board")
-    _create_mandate_row(holder.id, "Membre CA", "si", year_if_ahead, type_="board")
+    _create_mandate_row(holder.id, pos.id, "si", year_if_passed)
+    _create_mandate_row(holder.id, pos.id, "si", year_if_ahead)
 
     def set_changeover(d: date) -> None:
         resp = client.patch(

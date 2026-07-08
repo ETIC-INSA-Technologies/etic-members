@@ -76,10 +76,25 @@ class MandateBrief(BaseModel):
     """Mandate summary embedded in the member detail (cahier §12.2)."""
 
     id: uuid.UUID
-    type: str
-    role: str
+    position_id: uuid.UUID
+    position: str
+    category: str
+    is_board: bool
     pole: str
     school_year: str
+
+
+class InheritedGroupBrief(BaseModel):
+    """A group granted to the member because they hold a position on the current mandate.
+
+    Such a group cannot be removed manually: it disappears on its own once the member no
+    longer holds the position on the current mandate (see ``app.services.rbac``)."""
+
+    code: str
+    name: str
+    # The position that imposes the group, for the "imposé par le poste …" tooltip.
+    position_code: str
+    position_name: str
 
 
 class MemberDetail(BaseModel):
@@ -102,7 +117,10 @@ class MemberDetail(BaseModel):
     # and the "voir le bulletin" link on these — they must be serialized here.
     profile_picture_url: str | None = None
     membership_form_url: str | None = None
+    # Groups assigned directly (removable). Inherited-from-position groups are listed
+    # separately in ``inherited_groups`` so the UI can grey them out and block removal.
     groups: list[str]
+    inherited_groups: list[InheritedGroupBrief]
     mandates: list[MandateBrief]
     permissions: list[str]
     created_at: datetime

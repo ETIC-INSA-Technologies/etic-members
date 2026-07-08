@@ -107,12 +107,25 @@ export function mandateTypeLabel(type: string): string {
   return MANDATE_TYPE_LABELS[type as MandateType] ?? type;
 }
 
+/** Human label of a position category (alias of the mandate-type label). */
+export const positionCategoryLabel = mandateTypeLabel;
+
 export interface Mandate {
   id: string;
-  type: MandateType;
-  role: string;
+  position_id: string;
+  position: string; // human label of the position (poste)
+  category: MandateType;
+  is_board: boolean;
   pole: string;
   school_year: string; // YYYY-YYYY
+}
+
+/** A group a member holds because they occupy a position on the current mandate. */
+export interface InheritedGroup {
+  code: string;
+  name: string;
+  position_code: string;
+  position_name: string;
 }
 
 export interface MemberDetail {
@@ -129,7 +142,8 @@ export interface MemberDetail {
   account_type: AccountType;
   hubspot_id: string | null; // external CRM (HubSpot) identifier
   slack_id: string | null; // Slack member identifier
-  groups: string[];
+  groups: string[]; // directly-assigned groups (removable)
+  inherited_groups: InheritedGroup[]; // imposed by the current mandate's position (locked)
   mandates: Mandate[];
   permissions: string[];
   created_at: string; // ISO timestamp, account creation
@@ -353,8 +367,8 @@ export interface CurrentPresidentResponse {
   last_name: string;
   email: string;
   mandate: {
-    type: string;
-    role: string;
+    position: string;
+    category: string;
     pole: string;
     school_year: string;
   };
@@ -365,8 +379,10 @@ export interface BoardMember {
   first_name: string;
   last_name: string;
   email: string;
-  type: MandateType;
-  role: string;
+  position_id: string;
+  position: string;
+  category: MandateType;
+  is_board: boolean;
   pole: string;
   school_year: string;
 }
@@ -381,8 +397,10 @@ export interface Officer {
   first_name: string | null;
   last_name: string | null;
   email: string;
-  type: MandateType;
-  role: string;
+  position_id: string;
+  position: string;
+  category: MandateType;
+  is_board: boolean;
   pole: string;
   school_year: string;
 }
@@ -400,8 +418,10 @@ export interface MandateListItem {
   first_name: string | null;
   last_name: string | null;
   email: string;
-  type: MandateType;
-  role: string;
+  position_id: string;
+  position: string;
+  category: MandateType;
+  is_board: boolean;
   pole: string;
   school_year: string;
 }
@@ -418,15 +438,13 @@ export interface SchoolYearsResponse {
 
 export interface MandateCreateRequest {
   member_id: string;
-  type: MandateType;
-  title?: string;
+  position_id: string;
   pole: string;
   school_year: string;
 }
 
 export interface MandateUpdateRequest {
-  type: MandateType;
-  title?: string;
+  position_id: string;
   pole: string;
   school_year: string;
 }
@@ -454,6 +472,40 @@ export interface PoleCreateRequest {
 export interface PoleUpdateRequest {
   name: string;
   description?: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Positions ("postes") — official association functions with mandatory groups.
+// ---------------------------------------------------------------------------
+
+export interface Position {
+  id: string;
+  code: string;
+  name: string;
+  description?: string | null;
+  category: MandateType;
+  is_board: boolean;
+  is_system: boolean;
+  groups: string[]; // group codes granted to whoever holds this position
+}
+
+export interface PositionsListResponse {
+  items: Position[];
+}
+
+export interface PositionCreateRequest {
+  code: string;
+  name: string;
+  description?: string | null;
+  category: MandateType;
+  groups: string[];
+}
+
+export interface PositionUpdateRequest {
+  name: string;
+  description?: string | null;
+  category: MandateType;
+  groups: string[];
 }
 
 // ---------------------------------------------------------------------------

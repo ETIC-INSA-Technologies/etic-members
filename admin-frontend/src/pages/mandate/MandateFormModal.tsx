@@ -4,15 +4,13 @@ import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
 import { useMembers } from "../../hooks/useMembers";
 import { usePoles } from "../../hooks/usePoles";
+import { usePositions } from "../../hooks/usePositions";
 import { useSchoolYears } from "../../hooks/useMandate";
 import { getCurrentMandateYear, isValidSchoolYear } from "../../utils/schoolYear";
-import { MANDATE_TYPE_OPTIONS } from "../../types/api";
-import type { MandateType } from "../../types/api";
 
 export interface MandateFormValues {
   member_id: string;
-  type: MandateType;
-  title: string;
+  position_id: string;
   pole: string;
   school_year: string;
 }
@@ -41,13 +39,13 @@ export function MandateFormModal({
 }: MandateFormModalProps) {
   const membersQuery = useMembers({ status: "active", limit: 200, offset: 0 });
   const polesQuery = usePoles();
+  const positionsQuery = usePositions();
   // Current mandate year computed server-side from the mandate changeover date
   // (usually already cached by the mandate page); local computation as fallback.
   const schoolYearsQuery = useSchoolYears();
 
   const [memberId, setMemberId] = useState(lockedMemberId ?? initial?.member_id ?? "");
-  const [type, setType] = useState<MandateType>(initial?.type ?? "member");
-  const [title, setTitle] = useState(initial?.title ?? "");
+  const [positionId, setPositionId] = useState(initial?.position_id ?? "");
   const [pole, setPole] = useState(initial?.pole ?? "");
   const [schoolYear, setSchoolYear] = useState(
     initial?.school_year ?? schoolYearsQuery.data?.current ?? getCurrentMandateYear(),
@@ -58,7 +56,7 @@ export function MandateFormModal({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ member_id: memberId, type, title, pole, school_year: schoolYear });
+    onSubmit({ member_id: memberId, position_id: positionId, pole, school_year: schoolYear });
   }
 
   return (
@@ -68,7 +66,7 @@ export function MandateFormModal({
       busy={busy}
       error={error}
       submitLabel={mode === "edit" ? "Enregistrer" : "Créer"}
-      submitDisabled={!memberId || !pole || !schoolYearValid}
+      submitDisabled={!memberId || !positionId || !pole || !schoolYearValid}
       onSubmit={handleSubmit}
       onClose={onClose}
     >
@@ -92,16 +90,18 @@ export function MandateFormModal({
         )}
       </Field>
       <div className="field-row">
-        <Field label="Type de mandat" htmlFor="type" required>
+        <Field label="Poste" htmlFor="position" required>
           <select
-            id="type"
-            value={type}
-            onChange={(e) => setType(e.target.value as MandateType)}
+            id="position"
+            value={positionId}
+            onChange={(e) => setPositionId(e.target.value)}
             required
           >
-            {MANDATE_TYPE_OPTIONS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
+            <option value="">Sélectionner…</option>
+            {positionsQuery.data?.items.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {p.is_board ? " — CA" : ""}
               </option>
             ))}
           </select>
@@ -121,26 +121,16 @@ export function MandateFormModal({
           />
         </Field>
       </div>
-      <div className="field-row">
-        <Field label="Libellé (optionnel)" htmlFor="title">
-          <input
-            id="title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Laisser vide pour utiliser le type"
-          />
-        </Field>
-        <Field label="Pôle" htmlFor="pole" required>
-          <select id="pole" value={pole} onChange={(e) => setPole(e.target.value)} required>
-            <option value="">Sélectionner…</option>
-            {polesQuery.data?.items.map((p) => (
-              <option key={p.id} value={p.code}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
+      <Field label="Pôle" htmlFor="pole" required>
+        <select id="pole" value={pole} onChange={(e) => setPole(e.target.value)} required>
+          <option value="">Sélectionner…</option>
+          {polesQuery.data?.items.map((p) => (
+            <option key={p.id} value={p.code}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Field>
     </FormModal>
   );
 }

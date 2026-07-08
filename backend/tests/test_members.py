@@ -244,7 +244,7 @@ def test_list_members_filter_by_account_type(client, make_member, grant_permissi
 
 
 def test_convert_to_functional_rejected_when_mandate_exists(
-    client, make_member, grant_permission
+    client, make_member, grant_permission, make_position
 ):
     admin = _admin(make_member, grant_permission)
     grant_permission("admin_group", "eticmembers.board.manage")
@@ -259,14 +259,14 @@ def test_convert_to_functional_rejected_when_mandate_exists(
     finally:
         session.close()
 
+    pos = make_position(name="Responsable commercial", category="member")
     target = make_member(email="hasmandate@etic-insa.com")
     h = auth_headers(admin.google_sub, admin.email)
     mandate_resp = client.post(
         "/api/v1/mandate/mandates",
         json={
             "member_id": str(target.id),
-            "type": "member",
-            "title": "Responsable commercial",
+            "position_id": str(pos.id),
             "pole": "commercial",
             "school_year": "2026-2027",
         },
@@ -491,6 +491,7 @@ def test_get_member_detail(client, make_member, grant_permission):
     body = resp.json()
     assert body["id"] == str(target.id)
     assert body["groups"] == ["membre"]
+    assert body["inherited_groups"] == []
     assert body["mandates"] == []
     assert set(body) == {
         "id",
@@ -509,6 +510,7 @@ def test_get_member_detail(client, make_member, grant_permission):
         "profile_picture_url",
         "membership_form_url",
         "groups",
+        "inherited_groups",
         "mandates",
         "permissions",
         "created_at",

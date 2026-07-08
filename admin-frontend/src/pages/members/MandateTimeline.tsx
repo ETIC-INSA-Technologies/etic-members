@@ -10,7 +10,6 @@ import { MandateFormModal } from "../mandate/MandateFormModal";
 import type { MandateFormValues } from "../mandate/MandateFormModal";
 import { useSchoolYears } from "../../hooks/useMandate";
 import { compareSchoolYearsDesc, getCurrentMandateYear } from "../../utils/schoolYear";
-import { mandateTypeLabel } from "../../types/api";
 import type { Mandate } from "../../types/api";
 
 interface MandateTimelineProps {
@@ -41,8 +40,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     mutationFn: (values: MandateFormValues) =>
       mandateApi.createMandate({
         member_id: memberId,
-        type: values.type,
-        title: values.title || undefined,
+        position_id: values.position_id,
         pole: values.pole,
         school_year: values.school_year,
       }),
@@ -55,8 +53,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
   const updateMutation = useMutation({
     mutationFn: (values: MandateFormValues) =>
       mandateApi.updateMandate(editing!.id, {
-        type: values.type,
-        title: values.title || undefined,
+        position_id: values.position_id,
         pole: values.pole,
         school_year: values.school_year,
       }),
@@ -112,10 +109,10 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                 {bySchoolYear.get(year)!.map((mandate) => (
                   <div className="mandate-role" key={mandate.id}>
                     <span>
-                      <strong>{mandateTypeLabel(mandate.type)}</strong>
-                      {mandate.role && mandate.role !== mandateTypeLabel(mandate.type)
-                        ? ` — ${mandate.role}`
-                        : ""}
+                      <strong>{mandate.position}</strong>
+                      {mandate.is_board ? (
+                        <span className="chip" style={{ marginLeft: 8 }}>CA</span>
+                      ) : null}
                     </span>
                     <span>{mandate.pole}</span>
                     <PermissionGate permission="eticmembers.board.manage">
@@ -160,8 +157,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
           lockedMemberLabel={memberLabel}
           initial={{
             member_id: memberId,
-            type: editing.type,
-            title: editing.role,
+            position_id: editing.position_id,
             pole: editing.pole,
             school_year: editing.school_year,
           }}
@@ -176,7 +172,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
       {deleting ? (
         <ConfirmDialog
           title="Supprimer le mandat"
-          message={`Supprimer le mandat « ${mandateTypeLabel(deleting.type)} » pour ${deleting.school_year} ?`}
+          message={`Supprimer le mandat « ${deleting.position} » pour ${deleting.school_year} ?`}
           confirmLabel="Supprimer"
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate()}

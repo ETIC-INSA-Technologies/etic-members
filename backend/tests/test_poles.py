@@ -139,17 +139,19 @@ def test_update_pole_not_found(client, make_member, grant_permission):
     assert resp.status_code == 404
 
 
-def test_delete_pole_in_use_refused_without_force(client, make_member, grant_permission):
+def test_delete_pole_in_use_refused_without_force(
+    client, make_member, grant_permission, make_position
+):
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
+    pos = make_position(name="Responsable événements")
     session = SessionLocal()
     try:
         session.add(Pole(code="events", name="Événements", is_system=False))
         session.add(
             Mandate(
                 member_id=m.id,
-                type="other",
-                role="Responsable événements",
+                position_id=pos.id,
                 pole="events",
                 school_year="2026-2027",
             )
@@ -163,17 +165,19 @@ def test_delete_pole_in_use_refused_without_force(client, make_member, grant_per
     assert resp.json()["error"]["code"] == "conflict"
 
 
-def test_delete_pole_in_use_allowed_with_force(client, make_member, grant_permission):
+def test_delete_pole_in_use_allowed_with_force(
+    client, make_member, grant_permission, make_position
+):
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
+    pos = make_position(name="Responsable événements 2")
     session = SessionLocal()
     try:
         session.add(Pole(code="events2", name="Événements 2", is_system=False))
         session.add(
             Mandate(
                 member_id=m.id,
-                type="other",
-                role="Responsable événements",
+                position_id=pos.id,
                 pole="events2",
                 school_year="2026-2027",
             )

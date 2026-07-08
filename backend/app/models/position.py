@@ -1,0 +1,46 @@
+"""``positions`` table — official association functions ("postes").
+
+A position is a controlled organisational function (Président, Responsable DSI, Chargé SI…).
+It carries the mandate *category* (formerly ``mandates.type``) used to decide whether the
+holder sits on the board, and a set of permission groups that are automatically granted to
+whoever holds the position on the current mandate (see ``app.services.rbac``).
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import Boolean, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.constants import BOARD_CATEGORIES
+from app.models.base import Base, TimestampMixin, uuid_pk
+
+
+class Position(Base, TimestampMixin):
+    __tablename__ = "positions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    # Stable snake_case code (also referenced by ``mandates.position_id`` via the FK below).
+    code: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    # Controlled category, moved here from ``mandates.type`` (see
+    # ``app.core.constants.MANDATE_TYPE_LABELS``). Drives ``is_board``.
+    category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    # Whether the holder sits on the board (Conseil d'administration). Persisted but derived
+    # from ``category`` and never set directly by callers (see ``compute_is_board``).
+    is_board: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    group_links: Mapped[list[PositionGroup]] = relationship(  # noqa: F821
+        back_populates="position", cascade="all, delete-orphan"
+    )
+    groups: Mapped[list[Group]] = relationship(  # noqa: F821
+        secondary="position_groups", viewonly=True
+    )
+
+
+def compute_is_board(category: str) -> bool:
+    """A position belongs to the board when its category is an officer or board role."""
+    return category in BOARD_CATEGORIES

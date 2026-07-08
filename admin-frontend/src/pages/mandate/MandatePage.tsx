@@ -17,7 +17,6 @@ import type { MandateFormValues } from "./MandateFormModal";
 import { getCurrentMandateYear } from "../../utils/schoolYear";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
-import { mandateTypeLabel } from "../../types/api";
 import type { MandateListItem, Officer } from "../../types/api";
 
 export function MandatePage() {
@@ -81,8 +80,7 @@ function MandatePageContent() {
     mutationFn: (values: MandateFormValues) =>
       mandateApi.createMandate({
         member_id: values.member_id,
-        type: values.type,
-        title: values.title || undefined,
+        position_id: values.position_id,
         pole: values.pole,
         school_year: values.school_year,
       }),
@@ -96,8 +94,7 @@ function MandatePageContent() {
   const updateMutation = useMutation({
     mutationFn: (values: MandateFormValues) =>
       mandateApi.updateMandate(editing!.id, {
-        type: values.type,
-        title: values.title || undefined,
+        position_id: values.position_id,
         pole: values.pole,
         school_year: values.school_year,
       }),
@@ -182,8 +179,7 @@ function MandatePageContent() {
                 <thead>
                   <tr>
                     <th>Nom</th>
-                    <th>Type</th>
-                    <th>Libellé</th>
+                    <th>Poste</th>
                     <th>Pôle</th>
                     <PermissionGate permission="eticmembers.board.manage">
                       <th style={{ width: 1 }}>Actions</th>
@@ -202,8 +198,10 @@ function MandatePageContent() {
                           {m.first_name} {m.last_name}
                         </Link>
                       </td>
-                      <td>{mandateTypeLabel(m.type)}</td>
-                      <td>{m.role}</td>
+                      <td>
+                        {m.position}
+                        {m.is_board ? <span className="chip" style={{ marginLeft: 8 }}>CA</span> : null}
+                      </td>
                       <td>{poleLabel(m.pole)}</td>
                       <PermissionGate permission="eticmembers.board.manage">
                         <td>
@@ -218,7 +216,7 @@ function MandatePageContent() {
                   ))}
                   {data.items.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="text-muted">
+                      <td colSpan={4} className="text-muted">
                         Aucun mandat pour cette année scolaire.
                       </td>
                     </tr>
@@ -253,8 +251,7 @@ function MandatePageContent() {
           lockedMemberLabel={`${editing.first_name ?? ""} ${editing.last_name ?? ""} (${editing.email})`}
           initial={{
             member_id: editing.member_id,
-            type: editing.type,
-            title: editing.role,
+            position_id: editing.position_id,
             pole: editing.pole,
             school_year: editing.school_year,
           }}
@@ -269,7 +266,7 @@ function MandatePageContent() {
       {deleting ? (
         <ConfirmDialog
           title="Supprimer le mandat"
-          message={`Supprimer le mandat « ${mandateTypeLabel(deleting.type)} » de ${deleting.first_name} ${deleting.last_name} pour ${deleting.school_year} ?`}
+          message={`Supprimer le mandat « ${deleting.position} » de ${deleting.first_name} ${deleting.last_name} pour ${deleting.school_year} ?`}
           confirmLabel="Supprimer"
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate()}

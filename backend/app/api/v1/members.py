@@ -17,6 +17,7 @@ from app.schemas.member import (
     GroupAssignRequest,
     GroupAssignResponse,
     GroupRemoveResponse,
+    InheritedGroupBrief,
     MandateBrief,
     MemberCreate,
     MemberDetail,
@@ -25,15 +26,48 @@ from app.schemas.member import (
 )
 from app.services import members as members_service
 from app.services import rbac
+from app.services.mandates import current_school_year
 from app.services.members import SORTABLE_FIELDS
 
 router = APIRouter(prefix="/members", tags=["members"])
 
 
+def _inherited_groups(db: Session, member: Member) -> list[InheritedGroupBrief]:
+    """Groups the member inherits from the position(s) held on the *current* mandate.
+
+    De-duplicated by group code (a group imposed by several current positions appears once,
+    attributed to the first). Empty for functional accounts and members without a current
+    mandate."""
+    current = current_school_year(db)
+    seen: dict[str, InheritedGroupBrief] = {}
+    for mandate in member.mandates:
+        if mandate.school_year != current:
+            continue
+        position = mandate.position
+        for group in position.groups:
+            if group.code not in seen:
+                seen[group.code] = InheritedGroupBrief(
+                    code=group.code,
+                    name=group.name,
+                    position_code=position.code,
+                    position_name=position.name,
+                )
+    return sorted(seen.values(), key=lambda g: g.code)
+
+
 def _to_detail(db: Session, member: Member) -> MemberDetail:
     groups = sorted(g.code for g in member.groups)
+    inherited_groups = _inherited_groups(db, member)
     mandates = [
-        MandateBrief(id=m.id, type=m.type, role=m.role, pole=m.pole, school_year=m.school_year)
+        MandateBrief(
+            id=m.id,
+            position_id=m.position_id,
+            position=m.position.name,
+            category=m.position.category,
+            is_board=m.position.is_board,
+            pole=m.pole,
+            school_year=m.school_year,
+        )
         for m in sorted(member.mandates, key=lambda m: m.school_year)
     ]
     effective = rbac.effective_permissions(db, member.id)
@@ -55,6 +89,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         profile_picture_url=member.profile_picture_url,
         membership_form_url=member.membership_form_url,
         groups=groups,
+        inherited_groups=inherited_groups,
         mandates=mandates,
         permissions=permissions,
         created_at=member.created_at,

@@ -936,6 +936,13 @@ tr.is-clickable:hover {
   font-size: 12px;
 }
 
+/* Groups inherited from a position: shown greyed out and non-removable (tooltip explains). */
+.chip-inherited {
+  opacity: 0.6;
+  border: 1px dashed var(--color-border);
+  cursor: help;
+}
+
 .chip button {
   border: none;
   background: transparent;

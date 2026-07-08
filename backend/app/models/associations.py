@@ -50,6 +50,27 @@ class GroupPermission(Base, TimestampMixin):
     permission: Mapped[Permission] = relationship(back_populates="group_links")  # noqa: F821
 
 
+class PositionGroup(Base, TimestampMixin):
+    """Groups a position mandatorily grants to its holder (cahier §17). The link is
+    dynamic: the groups are granted only while the member holds the position on the
+    *current* mandate (see ``app.services.rbac.effective_group_ids``)."""
+
+    __tablename__ = "position_groups"
+
+    position_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("positions.id", ondelete="CASCADE"), primary_key=True
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("members.id", ondelete="SET NULL")
+    )
+
+    position: Mapped[Position] = relationship(back_populates="group_links")  # noqa: F821
+    group: Mapped[Group] = relationship()  # noqa: F821
+
+
 class ApplicationPermission(Base, TimestampMixin):
     __tablename__ = "application_permissions"
 
@@ -67,4 +88,10 @@ class ApplicationPermission(Base, TimestampMixin):
 
 
 # id column is unused for association objects; keep a helper import for parity.
-__all__ = ["MemberGroup", "GroupPermission", "ApplicationPermission", "uuid_pk"]
+__all__ = [
+    "MemberGroup",
+    "GroupPermission",
+    "ApplicationPermission",
+    "PositionGroup",
+    "uuid_pk",
+]

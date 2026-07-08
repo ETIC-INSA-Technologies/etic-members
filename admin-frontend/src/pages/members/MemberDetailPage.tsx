@@ -159,8 +159,11 @@ function MemberDetailPageContent() {
 
   const member = memberQuery.data;
   const isFunctional = member.account_type === "functional";
+  const inheritedGroups = member.inherited_groups ?? [];
+  const inheritedCodes = new Set(inheritedGroups.map((g) => g.code));
+  // A group already held (directly or inherited from the current position) can't be added.
   const assignableGroups = (groupsQuery.data?.items ?? []).filter(
-    (g) => !member.groups.includes(g.code),
+    (g) => !member.groups.includes(g.code) && !inheritedCodes.has(g.code),
   );
 
   return (
@@ -350,7 +353,19 @@ function MemberDetailPageContent() {
               </PermissionGate>
             </span>
           ))}
-          {member.groups.length === 0 ? <span className="text-muted">Aucun groupe.</span> : null}
+          {inheritedGroups.map((g) => (
+            <span
+              className="chip chip-inherited"
+              key={`inherited-${g.code}`}
+              title={`Groupe imposé par le poste « ${g.position_name} » : il ne peut pas être retiré manuellement.`}
+            >
+              {g.code}
+              <span aria-hidden="true" style={{ marginLeft: 6 }}>🔒</span>
+            </span>
+          ))}
+          {member.groups.length === 0 && inheritedGroups.length === 0 ? (
+            <span className="text-muted">Aucun groupe.</span>
+          ) : null}
         </div>
         <PermissionGate permission="eticmembers.groups.manage">
           <div className="tag-select-row" style={{ marginTop: 12 }}>

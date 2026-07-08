@@ -1,4 +1,9 @@
-"""Schemas for the mandate endpoints — mandates, current officers/board (cahier §15)."""
+"""Schemas for the mandate endpoints — mandates, current officers/board (cahier §15).
+
+A mandate references a *position* (the official function). The controlled category and the
+human label are read from that position, so the item schemas below expose ``position``
+(name), ``category`` and ``is_board`` derived from ``mandate.position``.
+"""
 
 from __future__ import annotations
 
@@ -8,16 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class MandateCreate(BaseModel):
-    """Request body for ``POST /mandate/mandates`` (cahier §15.3).
-
-    ``type`` is the required controlled category (see
-    ``app.core.constants.MANDATE_TYPE_LABELS``). ``title`` is an optional custom label; when
-    omitted the type's French label is stored in ``mandates.role``.
-    """
+    """Request body for ``POST /mandate/mandates`` (cahier §15.3)."""
 
     member_id: uuid.UUID
-    type: str = Field(..., min_length=1, max_length=50)
-    title: str | None = Field(None, max_length=255)
+    position_id: uuid.UUID
     pole: str = Field(..., min_length=1, max_length=100)
     school_year: str = Field(..., min_length=9, max_length=9)
 
@@ -25,8 +24,7 @@ class MandateCreate(BaseModel):
 class MandateUpdate(BaseModel):
     """Request body for ``PATCH /mandate/mandates/{id}`` — every field replaces the mandate."""
 
-    type: str = Field(..., min_length=1, max_length=50)
-    title: str | None = Field(None, max_length=255)
+    position_id: uuid.UUID
     pole: str = Field(..., min_length=1, max_length=100)
     school_year: str = Field(..., min_length=9, max_length=9)
 
@@ -34,8 +32,7 @@ class MandateUpdate(BaseModel):
 class MandateOut(BaseModel):
     id: uuid.UUID
     member_id: uuid.UUID
-    type: str
-    role: str
+    position_id: uuid.UUID
     pole: str
     school_year: str
 
@@ -43,15 +40,17 @@ class MandateOut(BaseModel):
 
 
 class MandateListItem(BaseModel):
-    """A mandate row enriched with its holder's identity (mandate page rows)."""
+    """A mandate row enriched with its holder's identity and its position (mandate rows)."""
 
     id: uuid.UUID
     member_id: uuid.UUID
     first_name: str | None = None
     last_name: str | None = None
     email: str
-    type: str
-    role: str
+    position_id: uuid.UUID
+    position: str
+    category: str
+    is_board: bool
     pole: str
     school_year: str
 
@@ -73,8 +72,10 @@ class OfficerItem(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     email: str
-    type: str
-    role: str
+    position_id: uuid.UUID
+    position: str
+    category: str
+    is_board: bool
     pole: str
     school_year: str
 
@@ -89,8 +90,8 @@ class CurrentOfficersResponse(BaseModel):
 
 
 class CurrentPresidentMandate(BaseModel):
-    type: str
-    role: str
+    position: str
+    category: str
     pole: str
     school_year: str
 
@@ -108,8 +109,10 @@ class BoardMemberItem(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     email: str
-    type: str
-    role: str
+    position_id: uuid.UUID
+    position: str
+    category: str
+    is_board: bool
     pole: str
     school_year: str
 
