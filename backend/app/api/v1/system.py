@@ -25,6 +25,8 @@ from app.models import Member, ServerEvent
 from app.schemas.common import Paginated
 from app.schemas.system import (
     BackupsOverviewOut,
+    ServerEventBulkResolveIn,
+    ServerEventBulkResolveOut,
     ServerEventOut,
     StorageOverviewOut,
     SystemMetricsOut,
@@ -173,3 +175,35 @@ def resolve_server_event(
     if resolved:
         out.resolved_by_label = _member_label(current)
     return out
+
+
+@router.post("/events/resolve", response_model=ServerEventBulkResolveOut)
+def bulk_resolve_server_events(
+    payload: ServerEventBulkResolveIn,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.logs.read")),
+) -> ServerEventBulkResolveOut:
+    """Resolve (or re-open) several incidents in one request. Only rows whose
+    ``resolved`` state actually changes are counted in ``updated``; unknown ids are
+    ignored so a partially stale selection still succeeds."""
+    if not payload.ids:
+        return ServerEventBulkResolveOut(updated=0)
+
+    events = (
+        db.execute(select(ServerEvent).where(ServerEvent.id.in_(payload.ids))).scalars().all()
+    )
+    now = datetime.now(timezone.utc)
+    updated = 0
+    for event in events:
+        if event.resolved == payload.resolved:
+            continue
+        event.resolved = payload.resolved
+        if payload.resolved:
+            event.resolved_at = now
+            event.resolved_by_member_id = current.id
+        else:
+            event.resolved_at = None
+            event.resolved_by_member_id = None
+        updated += 1
+    db.flush()
+    return ServerEventBulkResolveOut(updated=updated)

@@ -10,6 +10,51 @@ function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   return <Badge variant="success">✓ À jour</Badge>;
 }
 
+interface BackupRow {
+  key: string;
+  name: string;
+  created_at: string;
+  size_bytes: number;
+}
+
+/** Shared table for both backup lists (DB dumps and media snapshots) so they render
+ * with the same columns and styling. `nameLabel`/`sizeLabel` cover the wording that
+ * legitimately differs between the two. */
+function BackupTable({
+  nameLabel,
+  sizeLabel = "Taille",
+  rows,
+}: {
+  nameLabel: string;
+  sizeLabel?: string;
+  rows: BackupRow[];
+}) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>{nameLabel}</th>
+            <th>Date</th>
+            <th>Ancienneté</th>
+            <th>{sizeLabel}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className="mono">{r.name}</td>
+              <td>{formatDateTime(r.created_at)}</td>
+              <td className="text-muted">{formatAge(r.created_at)}</td>
+              <td className="num">{formatBytes(r.size_bytes)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function BackupsTab() {
   const backupsQuery = useBackups();
 
@@ -65,32 +110,26 @@ export function BackupsTab() {
             </div>
           ) : (
             <>
-              <p className="help-text" style={{ marginBottom: 10 }}>
-                Cadence : toutes les {formatDuration(db.interval_seconds)} · conservation :{" "}
-                {db.max_count} sauvegardes · répertoire : <span className="mono">{db.directory}</span>
-              </p>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Fichier</th>
-                      <th>Date</th>
-                      <th>Ancienneté</th>
-                      <th>Taille</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {db.backups.map((b) => (
-                      <tr key={b.filename}>
-                        <td className="mono">{b.filename}</td>
-                        <td>{formatDateTime(b.created_at)}</td>
-                        <td className="text-muted">{formatAge(b.created_at)}</td>
-                        <td className="num">{formatBytes(b.size_bytes)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <dl className="kv-list" style={{ marginBottom: 12 }}>
+                <dt>Cadence / rétention</dt>
+                <dd>
+                  cycle toutes les {formatDuration(db.interval_seconds)} · {db.max_count} sauvegardes
+                  conservées
+                </dd>
+                <dt>Répertoire</dt>
+                <dd>
+                  <span className="mono">{db.directory}</span>
+                </dd>
+              </dl>
+              <BackupTable
+                nameLabel="Fichier"
+                rows={db.backups.map((b) => ({
+                  key: b.filename,
+                  name: b.filename,
+                  created_at: b.created_at,
+                  size_bytes: b.size_bytes,
+                }))}
+              />
             </>
           )}
         </div>
@@ -113,6 +152,17 @@ export function BackupsTab() {
                   {formatBytes(media.mirror_size_bytes)} · mis à jour{" "}
                   {formatAge(media.mirror_updated_at)}
                 </dd>
+                {media.snapshots.length > 0 ? (
+                  <>
+                    <dt>Dernier snapshot</dt>
+                    <dd>
+                      {media.snapshots[0].file_count} fichier
+                      {media.snapshots[0].file_count > 1 ? "s" : ""} ·{" "}
+                      {formatBytes(media.snapshots[0].size_bytes)} ·{" "}
+                      {formatAge(media.snapshots[0].created_at)}
+                    </dd>
+                  </>
+                ) : null}
                 <dt>Cadence / rétention</dt>
                 <dd>
                   cycle toutes les {formatDuration(media.interval_seconds)} ·{" "}
@@ -129,28 +179,16 @@ export function BackupsTab() {
               {media.snapshots.length === 0 ? (
                 <div className="empty-state">Aucun snapshot pour le moment.</div>
               ) : (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Snapshot</th>
-                        <th>Date</th>
-                        <th>Fichiers</th>
-                        <th>Taille (logique)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {media.snapshots.map((s) => (
-                        <tr key={s.name}>
-                          <td className="mono">{s.name}</td>
-                          <td>{formatDateTime(s.created_at)}</td>
-                          <td className="num">{s.file_count}</td>
-                          <td className="num">{formatBytes(s.size_bytes)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <BackupTable
+                  nameLabel="Snapshot"
+                  sizeLabel="Taille (logique)"
+                  rows={media.snapshots.map((s) => ({
+                    key: s.name,
+                    name: s.name,
+                    created_at: s.created_at,
+                    size_bytes: s.size_bytes,
+                  }))}
+                />
               )}
             </>
           )}

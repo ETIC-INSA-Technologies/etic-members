@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerEvents } from "../../hooks/useSystem";
@@ -56,6 +56,7 @@ export function ErrorsTab() {
   const [status, setStatus] = useState<"all" | "open" | "resolved">("open");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const queryClient = useQueryClient();
 
   function toggleRow(e: MouseEvent<HTMLTableRowElement>, id: string) {
@@ -71,6 +72,32 @@ export function ErrorsTab() {
     offset,
   });
 
+  // Selection is scoped to the rows currently on screen (server-side paging), so a
+  // filter/page change makes a stale selection meaningless — drop it.
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [level, source, status, offset, pageSize]);
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function setPageSelection(events: ServerEvent[], checked: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const evt of events) {
+        if (checked) next.add(evt.id);
+        else next.delete(evt.id);
+      }
+      return next;
+    });
+  }
+
   const resolveMutation = useMutation({
     mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>
       systemApi.resolveEvent(id, resolved),
@@ -78,6 +105,15 @@ export function ErrorsTab() {
       queryClient.invalidateQueries({ queryKey: ["server-events"] });
       // The metrics tab shows open-incident counts — keep them in sync.
       queryClient.invalidateQueries({ queryKey: ["system-metrics"] });
+    },
+  });
+
+  const bulkResolveMutation = useMutation({
+    mutationFn: (ids: string[]) => systemApi.bulkResolveEvents(ids, true),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["server-events"] });
+      queryClient.invalidateQueries({ queryKey: ["system-metrics"] });
+      setSelectedIds(new Set());
     },
   });
 
@@ -120,6 +156,7 @@ export function ErrorsTab() {
   return (
     <>
       {resolveMutation.isError ? <ErrorBanner error={resolveMutation.error} /> : null}
+      {bulkResolveMutation.isError ? <ErrorBanner error={bulkResolveMutation.error} /> : null}
 
       <PaginatedListControls
         data={eventsQuery.data}
@@ -129,13 +166,48 @@ export function ErrorsTab() {
         filters={filters}
       />
 
+      {selectedIds.size > 0 ? (
+        <div className="bulk-bar">
+          <span>
+            <strong>{selectedIds.size}</strong> ligne{selectedIds.size > 1 ? "s" : ""} sélectionnée
+            {selectedIds.size > 1 ? "s" : ""}
+          </span>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={bulkResolveMutation.isPending}
+            onClick={() => bulkResolveMutation.mutate([...selectedIds])}
+          >
+            Résoudre la sélection
+          </Button>
+          <Button size="sm" onClick={() => setSelectedIds(new Set())}>
+            Annuler
+          </Button>
+        </div>
+      ) : null}
+
       <div className="card">
         <QueryBoundary query={eventsQuery} empty="Aucune erreur pour ces critères.">
-          {(data) => (
+          {(data) => {
+            const allSelected =
+              data.items.length > 0 && data.items.every((evt) => selectedIds.has(evt.id));
+            const someSelected = data.items.some((evt) => selectedIds.has(evt.id));
+            return (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
+                    <th className="col-checkbox">
+                      <input
+                        type="checkbox"
+                        aria-label="Tout sélectionner"
+                        checked={allSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someSelected && !allSelected;
+                        }}
+                        onChange={(e) => setPageSelection(data.items, e.target.checked)}
+                      />
+                    </th>
                     <th>Date</th>
                     <th>Niveau</th>
                     <th>Source</th>
@@ -147,7 +219,18 @@ export function ErrorsTab() {
                 <tbody>
                   {data.items.map((evt) => (
                   <Fragment key={evt.id}>
-                    <tr className="clickable-row" onClick={(e) => toggleRow(e, evt.id)}>
+                    <tr
+                      className={`clickable-row${selectedIds.has(evt.id) ? " is-selected" : ""}`}
+                      onClick={(e) => toggleRow(e, evt.id)}
+                    >
+                      <td className="col-checkbox">
+                        <input
+                          type="checkbox"
+                          aria-label="Sélectionner cette ligne"
+                          checked={selectedIds.has(evt.id)}
+                          onChange={() => toggleSelected(evt.id)}
+                        />
+                      </td>
                       <td>{new Date(evt.created_at).toLocaleString("fr-FR")}</td>
                       <td>
                         <Badge variant={LEVEL_VARIANT[evt.level] ?? "neutral"}>
@@ -187,7 +270,7 @@ export function ErrorsTab() {
                     </tr>
                     {expanded === evt.id ? (
                       <tr>
-                        <td colSpan={6}>
+                        <td colSpan={7}>
                           <div className="row-actions" style={{ marginBottom: 8 }}>
                             <CopyButton value={formatEventForCopy(evt)} label="Copier l'erreur" />
                           </div>
@@ -231,7 +314,8 @@ export function ErrorsTab() {
                 </tbody>
               </table>
             </div>
-          )}
+            );
+          }}
         </QueryBoundary>
       </div>
 

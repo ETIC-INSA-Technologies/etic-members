@@ -29,6 +29,19 @@ class ServerEventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ServerEventBulkResolveIn(BaseModel):
+    """Resolve (or re-open) several incidents at once."""
+
+    ids: list[uuid.UUID]
+    resolved: bool = True
+
+
+class ServerEventBulkResolveOut(BaseModel):
+    """How many of the requested incidents were actually updated."""
+
+    updated: int
+
+
 # --- Metrics ------------------------------------------------------------------
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import gzip
 import os
 import time
+import uuid
 
 from app.services import server_events
 from tests.conftest import auth_headers
@@ -98,6 +99,40 @@ def test_resolve_requires_permission(client, make_member):
     h = auth_headers(m.google_sub, m.email)
     eid = server_events.record(source="exception", message="x")
     resp = client.patch(f"/api/v1/system/events/{eid}/resolve", headers=h)
+    assert resp.status_code == 403
+
+
+def test_bulk_resolve(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.logs.read")
+    m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
+    h = auth_headers(m.google_sub, m.email)
+
+    e1 = server_events.record(source="exception", message="one")
+    e2 = server_events.record(source="exception", message="two")
+    already = server_events.record(source="exception", message="done")
+    client.patch(f"/api/v1/system/events/{already}/resolve", headers=h)
+
+    # Resolve two open + one already-resolved + one unknown id: only the two changes count.
+    resp = client.post(
+        "/api/v1/system/events/resolve",
+        headers=h,
+        json={"ids": [str(e1), str(e2), str(already), str(uuid.uuid4())], "resolved": True},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["updated"] == 2
+
+    open_only = client.get("/api/v1/system/events", headers=h, params={"resolved": "false"})
+    open_ids = {i["id"] for i in open_only.json()["items"]}
+    assert str(e1) not in open_ids and str(e2) not in open_ids
+
+
+def test_bulk_resolve_requires_permission(client, make_member):
+    m = make_member()
+    h = auth_headers(m.google_sub, m.email)
+    eid = server_events.record(source="exception", message="x")
+    resp = client.post(
+        "/api/v1/system/events/resolve", headers=h, json={"ids": [str(eid)], "resolved": True}
+    )
     assert resp.status_code == 403
 
 

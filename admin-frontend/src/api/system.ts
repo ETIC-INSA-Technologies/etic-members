@@ -35,6 +35,9 @@ export const systemApi = {
   resolveEvent: (id: string, resolved: boolean) =>
     api.patch<ServerEvent>(`/system/events/${id}/resolve?resolved=${resolved}`),
 
+  bulkResolveEvents: (ids: string[], resolved: boolean) =>
+    api.post<{ updated: number }>("/system/events/resolve", { ids, resolved }),
+
   deleteStorageFile: (kind: string, memberId: string) =>
     api.delete<{ deleted: boolean; was_referenced: boolean }>(
       `/system/storage/file?kind=${kind}&member_id=${memberId}`,

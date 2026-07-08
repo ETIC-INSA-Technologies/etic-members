@@ -133,9 +133,6 @@ export function PositionsSection() {
                     </td>
                     <PermissionGate permission="eticmembers.settings.manage">
                       <RowActions>
-                        <Button size="sm" onClick={() => setEditing(p)}>
-                          Modifier
-                        </Button>
                         <Button
                           size="sm"
                           variant="danger"

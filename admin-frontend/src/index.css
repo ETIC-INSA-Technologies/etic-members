@@ -580,6 +580,36 @@ tbody tr:hover {
   cursor: pointer;
 }
 
+.clickable-row.is-selected {
+  background: var(--color-primary-bg, var(--color-neutral-bg));
+}
+
+/* Compact leading column holding a row-selection checkbox. */
+.col-checkbox {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.col-checkbox input {
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+/* Contextual bar shown above a table when rows are selected, offering bulk actions. */
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  background: var(--color-neutral-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
 /* Poles list: three evenly-sized columns so the row is balanced across its width. */
 .poles-table {
   table-layout: fixed;
