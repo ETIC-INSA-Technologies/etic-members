@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.core.db import SessionLocal
-from app.models import Mandate, Pole
+from app.models import Pole
 from tests.conftest import auth_headers
 
 
@@ -139,56 +139,37 @@ def test_update_pole_not_found(client, make_member, grant_permission):
     assert resp.status_code == 404
 
 
-def test_delete_pole_in_use_refused_without_force(
+def test_delete_pole_holding_a_position_refused(
     client, make_member, grant_permission, make_position
 ):
+    """``positions.pole_id`` is ON DELETE RESTRICT: a pole that still holds a position cannot
+    be deleted, with or without confirmation — the old ``force=true`` bypass is gone."""
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
-    pos = make_position(name="Responsable événements")
-    session = SessionLocal()
-    try:
-        session.add(Pole(code="events", name="Événements", is_system=False))
-        session.add(
-            Mandate(
-                member_id=m.id,
-                position_id=pos.id,
-                pole="events",
-                mandate_year="2026-2027",
-            )
-        )
-        session.commit()
-    finally:
-        session.close()
+    make_position(name="Responsable événements", pole="events")
 
     resp = client.delete("/api/v1/poles/events", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "conflict"
+    assert resp.json()["error"]["details"]["positions_count"] == 1
+
+    resp = client.delete(
+        "/api/v1/poles/events?force=true", headers=auth_headers(m.google_sub, m.email)
+    )
+    assert resp.status_code == 409
 
 
-def test_delete_pole_in_use_allowed_with_force(
-    client, make_member, grant_permission, make_position
-):
+def test_delete_empty_pole_succeeds(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
-    pos = make_position(name="Responsable événements 2")
     session = SessionLocal()
     try:
         session.add(Pole(code="events2", name="Événements 2", is_system=False))
-        session.add(
-            Mandate(
-                member_id=m.id,
-                position_id=pos.id,
-                pole="events2",
-                mandate_year="2026-2027",
-            )
-        )
         session.commit()
     finally:
         session.close()
 
-    resp = client.delete(
-        "/api/v1/poles/events2?force=true", headers=auth_headers(m.google_sub, m.email)
-    )
+    resp = client.delete("/api/v1/poles/events2", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
 
     session = SessionLocal()
@@ -209,7 +190,7 @@ def test_delete_system_pole_refused(client, make_member, grant_permission):
         session.close()
 
     resp = client.delete(
-        "/api/v1/poles/marketing2?force=true", headers=auth_headers(m.google_sub, m.email)
+        "/api/v1/poles/marketing2", headers=auth_headers(m.google_sub, m.email)
     )
     assert resp.status_code == 409
 

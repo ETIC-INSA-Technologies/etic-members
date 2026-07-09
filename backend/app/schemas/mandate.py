@@ -1,8 +1,9 @@
 """Schemas for the mandate endpoints — mandates, current officers/board (cahier §15).
 
-A mandate references a *position* (the official function). The controlled category and the
-human label are read from that position, so the item schemas below expose ``position``
-(name), ``category`` and ``is_board`` derived from ``mandate.position``.
+A mandate references a *position* (the official function). The controlled category, the human
+label and the pole are read from that position, so the item schemas below expose ``position``
+(name), ``category``, ``is_board`` and ``pole`` derived from ``mandate.position``. Only the
+position is written: creating or updating a mandate never takes a pole.
 """
 
 from __future__ import annotations
@@ -17,7 +18,6 @@ class MandateCreate(BaseModel):
 
     member_id: uuid.UUID
     position_id: uuid.UUID
-    pole: str = Field(..., min_length=1, max_length=100)
     mandate_year: str = Field(..., min_length=9, max_length=9)
 
 
@@ -25,7 +25,6 @@ class MandateUpdate(BaseModel):
     """Request body for ``PATCH /mandate/mandates/{id}`` — every field replaces the mandate."""
 
     position_id: uuid.UUID
-    pole: str = Field(..., min_length=1, max_length=100)
     mandate_year: str = Field(..., min_length=9, max_length=9)
 
 
@@ -33,6 +32,7 @@ class MandateOut(BaseModel):
     id: uuid.UUID
     member_id: uuid.UUID
     position_id: uuid.UUID
+    # Read-only: the ``Mandate.pole`` property, i.e. the code of the held position's pole.
     pole: str
     mandate_year: str
 

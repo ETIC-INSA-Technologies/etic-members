@@ -3,7 +3,7 @@ from permission groups, without direct impact on permission computation."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
 from app.auth.deps import require_permission
@@ -66,11 +66,10 @@ def update_pole(
 def delete_pole(
     code: str,
     request: Request,
-    force: bool = Query(False, description="Bypass the 'pole in use by mandates' guard."),
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.settings.manage")),
 ) -> OkResponse:
-    poles_service.delete_pole(
-        db, code=code, force=force, actor_member_id=current.id, request=request
-    )
+    """Refused with 409 while any position still belongs to the pole (``positions.pole_id``
+    is ON DELETE RESTRICT): move or delete those positions first."""
+    poles_service.delete_pole(db, code=code, actor_member_id=current.id, request=request)
     return OkResponse()

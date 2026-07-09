@@ -36,33 +36,22 @@ Copy `.env.example` to `.env` and adjust:
 | Variable | Purpose | Default |
 |---|---|---|
 | `VITE_API_BASE_URL` | Base URL of the central API, including `/api/v1` | `http://localhost:8000/api/v1` |
-| `VITE_GOOGLE_CLIENT_ID` | Google OAuth 2.0 **Web** client ID for the login button | *(empty — hides/disables the Google button, mock login still works)* |
-| `VITE_AUTH_MODE` | `mock` or `google` — purely a UI convenience: which login method is expanded by default. Does **not** affect what the backend accepts (that's the backend's own `AUTH_MODE`). | `mock` |
+| `VITE_GOOGLE_CLIENT_ID` | Google OAuth 2.0 **Web** client ID for the login button | *(empty — the Google button then fails at click time)* |
 
 These are read at build time by Vite (`import.meta.env.*`). The same built
 Docker image can also be reconfigured at **container start** without
 rebuilding — see "Docker" below.
 
-## Mock login (dev without real Google credentials)
+## Mock auth (backend only)
 
-The backend documents (`ARCHITECTURE.md` §6) a dev mode, `AUTH_MODE=mock`,
-where it accepts a bearer token that is just a JSON/JWT-like payload
-carrying `sub` and `email` — no real Google network calls happen.
+The backend documents (`ARCHITECTURE.md` §6) a dev/test mode, `AUTH_MODE=mock`,
+where it accepts a bearer token that is just a JSON/JWT-like payload carrying
+`sub` and `email` — no real Google network calls happen. It is refused in
+production regardless of the setting.
 
-The login page (`src/pages/LoginPage.tsx`) exposes a small form (Google
-`sub`, e-mail, first/last name). Submitting it builds a 3-part
-`header.payload.signature`-shaped string (see `src/auth/mockToken.ts`) with
-the payload `{ sub, email, given_name, family_name, name, email_verified: true, iat, exp }`
-and sends it as `Authorization: Bearer <token>` to every API call.
-
-This **only works if**:
-1. the backend is started with `AUTH_MODE=mock`, and
-2. a member with that exact `google_sub` already exists in the database
-   (auto-enrollment is off by default per `ARCHITECTURE.md` §6 / cahier §9.5).
-
-Use `ADMIN_BOOTSTRAP_EMAIL`/seed data on the backend side to pre-create an
-admin member, then use its `google_sub` (or a seeded dev member's) in the
-mock login form.
+The admin frontend has **no mock login form**: the only way in is the Google
+button. Mock tokens remain useful for exercising the API directly (curl,
+`backend/tests/conftest.py`), not for driving this UI.
 
 The token is never written to `localStorage`; it's kept in memory and
 mirrored to `sessionStorage` only (cleared when the tab/window closes) — see
@@ -119,7 +108,6 @@ serves the static `dist/` with SPA routing (`try_files ... /index.html`).
 docker build -t etic-admin-frontend .
 docker run -p 8080:80 \
   -e VITE_API_BASE_URL=https://api.etic-insa.example/api/v1 \
-  -e VITE_AUTH_MODE=google \
   etic-admin-frontend
 ```
 
@@ -142,7 +130,6 @@ admin-frontend:
   environment:
     VITE_API_BASE_URL: http://api:8000/api/v1   # or the public URL, see note below
     VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
-    VITE_AUTH_MODE: google
 ```
 
 **Note:** `VITE_API_BASE_URL` is used from the *browser*, not
@@ -152,7 +139,7 @@ internal Docker service name — adjust per your Traefik/Nginx routing setup.
 
 ## Pages / features implemented
 
-- `/login` — Google login button + dev mock login form.
+- `/login` — Google login button.
 - `/auth/callback` — completes the PKCE code exchange.
 - `/members` — search, status/group filters, pagination, create.
 - `/members/:id` — profile, groups (assign/remove), effective permissions,
@@ -214,7 +201,7 @@ used (search for "ASSUMED"/"assumed" in `src/api/*.ts` and `src/types/api.ts`):
 ```
 src/
   api/        typed fetch wrapper + one module per resource (members, groups, ...)
-  auth/       token storage, PKCE helpers, mock token builder, AuthContext
+  auth/       token storage, PKCE helpers, AuthContext
   components/ shared UI (Modal, ConfirmDialog, Pagination, PermissionGate, ...)
   hooks/      TanStack Query hooks per resource
   pages/      one folder per feature area, route-level components

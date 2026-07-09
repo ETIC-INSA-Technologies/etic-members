@@ -10,6 +10,7 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useAuth } from "../../auth/AuthContext";
+import { usePoles } from "../../hooks/usePoles";
 import { toSnakeCode } from "../../utils/slug";
 import { positionCategoryLabel } from "../../types/api";
 import type { Position } from "../../types/api";
@@ -18,9 +19,14 @@ import type { PositionFormValues } from "./PositionFormModal";
 
 export function PositionsSection() {
   const positionsQuery = usePositions();
+  const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("eticmembers.settings.manage");
+
+  // Positions carry the pole *code*; show its human label (fall back to the code).
+  const poleLabel = (code: string) =>
+    polesQuery.data?.items.find((p) => p.code === code)?.name ?? code;
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Position | null>(null);
@@ -35,6 +41,7 @@ export function PositionsSection() {
         name: values.name,
         description: values.description || null,
         category: values.category,
+        pole: values.pole,
         groups: values.groups,
       }),
     onSuccess: () => {
@@ -49,6 +56,7 @@ export function PositionsSection() {
         name: values.name,
         description: values.description || null,
         category: values.category,
+        pole: values.pole,
         groups: values.groups,
       }),
     onSuccess: () => {
@@ -86,6 +94,7 @@ export function PositionsSection() {
               <thead>
                 <tr>
                   <th>Nom</th>
+                  <th>Pôle</th>
                   <th>Catégorie</th>
                   <th aria-label="Conseil d'administration" />
                   <th>Groupes obligatoires</th>
@@ -105,6 +114,7 @@ export function PositionsSection() {
                       {p.name}
                       {p.is_system ? <span className="text-muted"> (système)</span> : null}
                     </td>
+                    <td>{poleLabel(p.pole)}</td>
                     <td>{positionCategoryLabel(p.category)}</td>
                     <td>
                       <BoardBadge isBoard={p.is_board} />
@@ -163,6 +173,7 @@ export function PositionsSection() {
           initial={{
             name: editing.name,
             category: editing.category,
+            pole: editing.pole,
             description: editing.description ?? "",
             groups: editing.groups,
           }}

@@ -1,6 +1,6 @@
 """Positions ("postes") router (cahier §17). Official association functions, managed on the
-"Pôles et postes" page. A position carries a controlled category, a derived board flag and a
-set of mandatory permission groups granted to its current holder."""
+"Pôles et postes" page. A position belongs to a pole and carries a controlled category, a
+derived board flag and a set of mandatory permission groups granted to its current holder."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ def _to_out(position: Position) -> PositionOut:
         name=position.name,
         description=position.description,
         category=position.category,
+        pole=position.pole.code,
         is_board=position.is_board,
         is_system=position.is_system,
         groups=sorted(g.code for g in position.groups),
@@ -57,6 +58,7 @@ def create_position(
         name=payload.name,
         description=payload.description,
         category=payload.category,
+        pole_code=payload.pole,
         group_codes=payload.groups,
         actor=current,
         request=request,
@@ -78,6 +80,7 @@ def update_position(
         name=payload.name,
         description=payload.description,
         category=payload.category,
+        pole_code=payload.pole,
         group_codes=payload.groups,
         actor=current,
         request=request,

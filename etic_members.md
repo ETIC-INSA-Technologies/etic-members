@@ -233,10 +233,18 @@ Tables principales :
 * `permissions`
 * `member_groups`
 * `group_permissions`
+* `poles`
+* `positions`
+* `position_groups`
 * `mandates`
 * `applications`
 * `application_permissions`
-* `audit_logs`
+* `logs`
+* `server_events`
+* `app_settings`
+
+> Le schéma détaillé (colonnes, types, index, clés étrangères) et son diagramme entité-association
+> sont maintenus dans **`DATABASE.md`**, aligné sur les modèles SQLAlchemy et les migrations Alembic.
 
 ---
 
@@ -253,22 +261,37 @@ Stocker les membres connus de l’association.
 | `id`                  |            UUID |         Oui | Identifiant interne du membre      |
 | `google_sub`          |         VARCHAR |         Oui | Identifiant stable Google          |
 | `email`               |         VARCHAR |         Oui | Adresse e-mail Google              |
-| `email_verified`      |         BOOLEAN |         Non | Statut de l'email                  |
-| `first_name`          |         VARCHAR |         Non | Prénom                             |
-| `last_name`           |         VARCHAR |         Non | Nom                                |
+| `email_verified`      |         BOOLEAN |         Oui | Statut de l'email (défaut `false`) |
+| `account_type`        |         VARCHAR |         Oui | `person` ou `functional`           |
+| `first_name`          |         VARCHAR |         Non | Prénom (compte `person`)           |
+| `last_name`           |         VARCHAR |         Non | Nom (compte `person`)              |
+| `phone`               |         VARCHAR |         Non | Téléphone (compte `person`)        |
+| `birth_date`          |            DATE |         Non | Date de naissance (compte `person`) |
+| `role`                |         VARCHAR |         Non | Libellé du poste (compte `functional`) |
 | `profile_picture_url` |            TEXT |         Non | Photo Google éventuelle            |
 | `membership_form_url` |            TEXT |         Non | URL du bulletin d’adhésion PDF     |
+| `hubspot_id`          |         VARCHAR |         Non | Identifiant HubSpot (compte `person`) |
+| `slack_id`            |         VARCHAR |         Non | Identifiant Slack (compte `person`) |
 | `status`              |         VARCHAR |         Oui | Statut métier du membre            |
 | `created_at`          |       TIMESTAMP |         Oui | Date de création                   |
 | `updated_at`          |       TIMESTAMP |         Oui | Date de dernière modification      |
 | `disabled_at`         |       TIMESTAMP |         Non | Date de désactivation              |
+| `last_login_at`       |       TIMESTAMP |         Non | Dernière authentification          |
+
+### Types de compte (liste contrôlée)
+
+| `account_type` | Description |
+| -------------- | ----------- |
+| `person`       | Une personne physique. Porte les champs d’identité ; `role` reste `NULL`. |
+| `functional`   | Un compte de fonction (ex. `responsable.dsi@…`). Porte `role` ; les champs d’identité restent `NULL`. Conserve ses groupes et permissions, mais n’a ni mandat ni bulletin d’adhésion. |
 
 ### Contraintes
 
 * clé primaire : `id`
 * unicité : `google_sub`
 * unicité : `email`
-* `status` doit appartenir à une liste contrôlée.
+* `status` doit appartenir à une liste contrôlée (`CHECK`).
+* `account_type` doit appartenir à une liste contrôlée (`CHECK`).
 
 ### Statuts recommandés
 
@@ -282,6 +305,7 @@ disabled
 
 * Un membre `disabled` ne doit pas pouvoir accéder aux applications satellites.
 * Un compte Google non associé à un membre actif doit être refusé.
+* Les champs propres à un type de compte doivent rester `NULL` sur l’autre type.
 
 ---
 
@@ -306,6 +330,7 @@ Stocker les groupes métier ou rôles associatifs.
 ### Exemples de groupes
 
 ```text
+superadministrateur
 membre
 conseil_administration
 president
@@ -349,24 +374,27 @@ Stocker les permissions disponibles dans le système.
 ### Exemples de permissions
 
 ```text
-profile.read
-members.read
-members.create
-members.update
-members.delete
-groups.read
-groups.manage
-permissions.read
-permissions.manage
-apps.read
-apps.manage
-board.read
-board.manage
-president.read
-president.manage
-settings.read
-settings.manage
-audit.read
+*
+eticmembers.profile.read
+eticmembers.profile.update
+eticmembers.members.read
+eticmembers.members.create
+eticmembers.members.update
+eticmembers.members.delete
+eticmembers.members.disable
+eticmembers.groups.read
+eticmembers.groups.manage
+eticmembers.permissions.read
+eticmembers.permissions.manage
+eticmembers.apps.read
+eticmembers.apps.manage
+eticmembers.board.read
+eticmembers.board.manage
+eticmembers.president.read
+eticmembers.president.manage
+eticmembers.settings.read
+eticmembers.settings.manage
+eticmembers.logs.read
 eticdocs.read
 eticdocs.manage
 ```
@@ -379,20 +407,14 @@ eticdocs.manage
 * le code doit suivre une convention claire :
 
 ```text
-ressource.action
+{app_code}.ressource.action
 ```
 
-Pour les permissions spécifiques à une application satellite, `ressource` peut être le code de cette application, par exemple `eticdocs.read` ou `eticdocs.manage`.
+Chaque code est préfixé par le code de l’application propriétaire. Les permissions de l’application centrale utilisent le préfixe `eticmembers.` (ex. `eticmembers.members.read`) ; celles d’une application satellite utilisent son `applications.code` (ex. `eticdocs.read`). Le préfixe est validé à la création contre les applications déclarées.
 
-Exemples :
+### Permission joker
 
-```text
-members.read
-members.update
-groups.manage
-eticdocs.read
-eticdocs.manage
-```
+Le code spécial `*` est un joker : le membre qui le détient, via le groupe `superadministrateur`, passe tous les contrôles de permission — y compris la garde qui protège les groupes et permissions marqués `is_system`.
 
 ---
 
@@ -460,7 +482,7 @@ Stocker les permissions accordées à chaque groupe.
 
 Stocker les mandats, rôles historiques ou responsabilités temporelles.
 
-Chaque entrée de cette table correspond à la prise de poste d’une personne sur une année scolaire donnée.
+Chaque entrée de cette table correspond à la prise de poste d’une personne sur une année de mandat donnée.
 
 Cette table est utile pour représenter :
 
@@ -468,65 +490,47 @@ Cette table est utile pour représenter :
 * les anciens présidents ;
 * les membres actuels du conseil d’administration ;
 * les anciens membres du conseil d’administration ;
-* les rôles rattachés à une année scolaire.
+* les postes rattachés à une année de mandat.
 
 ### Champs principaux
 
-| Champ        | Type recommandé | Obligatoire | Description               |
-| ------------ | --------------: | ----------: | ------------------------- |
-| `id`         |            UUID |         Oui | Identifiant du mandat     |
-| `member_id`  |            UUID |         Oui | Membre concerné           |
-| `type`       |         VARCHAR |         Oui | Catégorie contrôlée du mandat (voir ci-dessous) |
-| `role`       |         VARCHAR |         Oui | Rôle lisible ; par défaut le libellé français du `type` |
-| `pole`       |         VARCHAR |         Oui | Pôle durant mandat        |
-| `school_year` |         VARCHAR |         Oui | Année scolaire du mandat  |
-| `created_at` |       TIMESTAMP |         Oui | Date de création          |
-| `updated_at` |       TIMESTAMP |         Oui | Date de modification      |
+| Champ          | Type recommandé | Obligatoire | Description                          |
+| -------------- | --------------: | ----------: | ------------------------------------ |
+| `id`           |            UUID |         Oui | Identifiant du mandat                |
+| `member_id`    |            UUID |         Oui | Membre concerné                      |
+| `position_id`  |            UUID |         Oui | Poste officiel tenu (voir §8.12)     |
+| `mandate_year` |         VARCHAR |         Oui | Année de mandat                      |
+| `created_at`   |       TIMESTAMP |         Oui | Date de création                     |
+| `updated_at`   |       TIMESTAMP |         Oui | Date de modification                 |
 
-### Types de mandat (liste contrôlée)
+Un mandat relie un **membre** à un **poste** pour une année de mandat. Tout ce qui décrit la fonction elle-même — la catégorie contrôlée, le libellé lisible, le pôle et les groupes obligatoires — appartient au poste référencé (table `positions`, §8.12). Le mandat ne duplique donc aucune métadonnée de fonction : il ne porte que la clé étrangère.
 
-`type` est la catégorie stable et exploitable par la machine ; `role` reste le libellé lisible affiché (personnalisable). Valeurs autorisées et libellé par défaut :
+En lecture, l’API et la table d’administration exposent malgré tout un champ `pole` plat : il est résolu à travers le poste (`positions.pole_id` → `poles.code`) et non stocké sur le mandat.
 
-| `type`             | Libellé par défaut (`role`) |
-| ------------------ | --------------------------- |
-| `president`        | Président                   |
-| `secretary_general` | Secrétaire général         |
-| `treasurer`        | Trésorier                   |
-| `board`            | Conseil d'administration    |
-| `member`           | Membre                      |
-| `other`            | Autre                       |
+### Catégories de poste (liste contrôlée)
 
-Les types `president`, `secretary_general` et `treasurer` sont des postes de bureau : au plus un titulaire par année scolaire (voir contraintes).
+La catégorie est la classe stable et exploitable par la machine ; elle vit sur `positions.category`. Valeurs autorisées et libellé par défaut :
 
-### Exemples de rôles
+| `category`          | Libellé par défaut |
+| ------------------- | ------------------ |
+| `president`         | Président                |
+| `secretary_general` | Secrétaire général       |
+| `treasurer`         | Trésorier                |
+| `board`             | Conseil d'administration |
+| `member`            | Membre                   |
+| `other`             | Autre                    |
 
-`role` contient soit le libellé par défaut du `type`, soit un titre personnalisé fourni à la création, par exemple :
-
-```text
-responsable commercial
-chargé trésorerie
-vice-président
-```
-
-### Exemples de pôles
-
-```text
-marketing
-SI
-commercial
-trésorerie
-présidence
-performance
-```
+Les catégories `president`, `secretary_general` et `treasurer` sont des postes de bureau : au plus un titulaire par année de mandat (voir contraintes).
 
 ### Contraintes
 
 * clé primaire : `id`
-* clé étrangère : `member_id` vers `members.id`
-* `school_year` doit suivre le format `YYYY-YYYY`, par exemple `2026-2027`.
-* une même année scolaire peut contenir plusieurs entrées, et l’ensemble de ces entrées permet de reconstituer le mandat de l’année concernée.
-* les postes de bureau (`type` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année scolaire.
-* `pole` doit appartenir à une liste contrôlée de pôles administrable depuis l’interface, avec comme valeurs initiales : marketing, SI, commercial, trésorerie, présidence, performance.
+* clé étrangère : `member_id` vers `members.id` (`ON DELETE CASCADE`)
+* clé étrangère : `position_id` vers `positions.id` (`ON DELETE RESTRICT` : un poste encore porteur de mandats n’est pas supprimable)
+* `mandate_year` doit suivre le format `YYYY-YYYY`, par exemple `2026-2027`.
+* unicité : `(member_id, position_id, mandate_year)` — une personne tient un poste donné au plus une fois par année. Le pôle ne discrimine plus un mandat : il est déduit du poste.
+* une même année de mandat peut contenir plusieurs entrées, et l’ensemble de ces entrées permet de reconstituer le mandat de l’année concernée.
+* les postes de bureau (`category` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année de mandat.
 
 ### Règle importante
 
@@ -603,26 +607,37 @@ Cette table permet :
 
 ---
 
-## 8.10 Table `audit_logs`
+## 8.10 Table `logs`
 
 ### Rôle
 
-Journaliser les actions sensibles.
+Journaliser les actions sensibles des utilisateurs.
+
+> La table est nommée `logs` (renommée depuis `audit_logs`). Le chemin réseau reste
+> `/api/v1/audit-logs`, afin que les filtres anti-pub bloquant `/logs` ne cassent pas la
+> fonctionnalité.
 
 ### Champs principaux
 
-| Champ             | Type recommandé | Obligatoire | Description                   |
-| ----------------- | --------------: | ----------: | ----------------------------- |
-| `id`              |            UUID |         Oui | Identifiant du log            |
-| `actor_member_id` |            UUID |         Non | Membre ayant réalisé l’action |
-| `action`          |         VARCHAR |         Oui | Action réalisée               |
-| `resource_type`   |         VARCHAR |         Oui | Type de ressource             |
-| `resource_id`     |            UUID |         Non | Identifiant de la ressource   |
-| `old_value`       |           JSONB |         Non | Ancienne valeur               |
-| `new_value`       |           JSONB |         Non | Nouvelle valeur               |
-| `ip_address`      |            INET |         Non | Adresse IP                    |
-| `user_agent`      |            TEXT |         Non | User-Agent                    |
-| `created_at`      |       TIMESTAMP |         Oui | Date de l’événement           |
+| Champ             | Type recommandé | Obligatoire | Description                     |
+| ----------------- | --------------: | ----------: | ------------------------------- |
+| `id`              |            UUID |         Oui | Identifiant du log              |
+| `actor_member_id` |            UUID |         Non | Membre ayant réalisé l’action   |
+| `application_id`  |            UUID |         Non | Application satellite à l’origine |
+| `action`          |         VARCHAR |         Oui | Action réalisée                 |
+| `resource_type`   |         VARCHAR |         Oui | Type de ressource               |
+| `resource_id`     |            UUID |         Non | Identifiant de la ressource     |
+| `old_value`       |           JSONB |         Non | Ancienne valeur                 |
+| `new_value`       |           JSONB |         Non | Nouvelle valeur                 |
+| `ip_address`      |            INET |         Non | Adresse IP                      |
+| `user_agent`      |            TEXT |         Non | User-Agent                      |
+| `created_at`      |       TIMESTAMP |         Oui | Date de l’événement             |
+
+### Contraintes
+
+* clé primaire : `id`
+* table en **ajout seul** : aucune mise à jour ni suppression via l’API.
+* `resource_id` est un UUID nu, **sans clé étrangère** : il désigne une table différente selon `resource_type` et doit survivre à la suppression de la ressource.
 
 ### Exemples d’actions
 
@@ -644,8 +659,177 @@ group_permission.removed
 mandate.created
 mandate.updated
 mandate.deleted
+position.created
+position.deleted
+pole.created
+pole.deleted
 authz.denied
 ```
+
+---
+
+## 8.11 Table `poles`
+
+### Rôle
+
+Stocker la liste contrôlée et administrable des pôles de l’association.
+
+Un pôle organise les membres ; il ne porte **aucun droit**. Il est distinct d’un groupe de permissions (voir §17.1).
+
+### Champs principaux
+
+| Champ         | Type recommandé | Obligatoire | Description                    |
+| ------------- | --------------: | ----------: | ------------------------------ |
+| `id`          |            UUID |         Oui | Identifiant du pôle            |
+| `code`        |         VARCHAR |         Oui | Code stable du pôle            |
+| `name`        |         VARCHAR |         Oui | Nom lisible                    |
+| `description` |            TEXT |         Non | Description                    |
+| `is_system`   |         BOOLEAN |         Oui | Pôle critique, non supprimable |
+| `created_at`  |       TIMESTAMP |         Oui | Date de création               |
+| `updated_at`  |       TIMESTAMP |         Oui | Date de modification           |
+
+### Valeurs initiales
+
+```text
+marketing
+si
+commercial
+tresorerie
+presidence
+performance
+```
+
+### Contraintes
+
+* clé primaire : `id`
+* unicité : `code`
+* un pôle est référencé par les **postes** qu’il contient (`positions.pole_id`), jamais directement par un mandat ;
+* un pôle encore porteur de postes n’est pas supprimable (`ON DELETE RESTRICT`).
+
+---
+
+## 8.12 Table `positions`
+
+### Rôle
+
+Stocker les **postes** officiels de l’association : les fonctions organisationnelles contrôlées (Président, Responsable DSI, Chargé SI…).
+
+Le poste porte tout ce qui décrit la fonction — sa catégorie, son pôle, son appartenance au bureau et les groupes qu’il octroie — de sorte qu’un mandat (§8.7) n’ait qu’à le référencer.
+
+### Champs principaux
+
+| Champ         | Type recommandé | Obligatoire | Description                              |
+| ------------- | --------------: | ----------: | ---------------------------------------- |
+| `id`          |            UUID |         Oui | Identifiant du poste                     |
+| `code`        |         VARCHAR |         Oui | Code stable du poste                     |
+| `name`        |         VARCHAR |         Oui | Nom lisible                              |
+| `description` |            TEXT |         Non | Description                              |
+| `category`    |         VARCHAR |         Oui | Catégorie contrôlée (voir §8.7)          |
+| `pole_id`     |            UUID |         Oui | Pôle auquel la fonction appartient       |
+| `is_board`    |         BOOLEAN |         Oui | Le titulaire siège au conseil d’administration |
+| `is_system`   |         BOOLEAN |         Oui | Poste critique, non supprimable          |
+| `created_at`  |       TIMESTAMP |         Oui | Date de création                         |
+| `updated_at`  |       TIMESTAMP |         Oui | Date de modification                     |
+
+### Contraintes
+
+* clé primaire : `id`
+* unicité : `code`
+* clé étrangère : `pole_id` vers `poles.id` (`ON DELETE RESTRICT`)
+* `category` doit appartenir à la liste contrôlée des catégories de poste (§8.7).
+
+### Règles de cohérence
+
+* Un poste appartient à **exactement un** pôle : le pôle qualifie la *fonction*, pas la personne-année qui l’occupe. Une fonction exercée dans plusieurs pôles (« Membre ») est donc modélisée comme un poste par pôle : `membre_marketing`, `membre_si`, etc.
+* `is_board` est **dérivé** de `category` (vrai pour `president`, `secretary_general`, `treasurer`, `board`) : il est persisté mais jamais fourni directement par un appelant.
+* Un poste encore porteur de mandats n’est pas supprimable.
+
+---
+
+## 8.13 Table `position_groups`
+
+### Rôle
+
+Stocker les groupes qu’un poste octroie obligatoirement à son titulaire (voir §17).
+
+### Champs principaux
+
+| Champ         | Type recommandé | Obligatoire | Description                     |
+| ------------- | --------------: | ----------: | ------------------------------- |
+| `position_id` |            UUID |         Oui | Référence vers `positions.id`   |
+| `group_id`    |            UUID |         Oui | Référence vers `groups.id`      |
+| `created_at`  |       TIMESTAMP |         Oui | Date d’association              |
+| `created_by`  |            UUID |         Non | Membre ayant associé le groupe  |
+
+### Contraintes
+
+* clé primaire composée : `(position_id, group_id)`
+* clé étrangère : `position_id` vers `positions.id`
+* clé étrangère : `group_id` vers `groups.id`
+
+### Règles de cohérence
+
+* L’octroi est **dynamique** : les groupes ne sont accordés que tant que le membre détient le poste sur le mandat **courant**. Ils ne sont jamais écrits dans `member_groups`.
+
+---
+
+## 8.14 Table `server_events`
+
+### Rôle
+
+Journaliser les **incidents techniques** : exceptions non gérées, sauvegardes échouées, tâches de fond en erreur. Distincte de `logs`, qui trace les actions des utilisateurs.
+
+Elle permet aux administrateurs de suivre la santé de la plateforme depuis l’interface.
+
+### Champs principaux
+
+| Champ                   | Type recommandé | Obligatoire | Description                              |
+| ----------------------- | --------------: | ----------: | ---------------------------------------- |
+| `id`                    |            UUID |         Oui | Identifiant de l’événement               |
+| `level`                 |         VARCHAR |         Oui | `warning`, `error` ou `critical`         |
+| `source`                |         VARCHAR |         Oui | Origine : `exception`, `backup`, `task`… |
+| `message`               |         VARCHAR |         Oui | Résumé lisible                           |
+| `detail`                |            TEXT |         Non | Trace complète, déjà expurgée            |
+| `context`               |           JSONB |         Non | Contexte structuré                       |
+| `http_method`           |         VARCHAR |         Non | Méthode HTTP si issue d’une requête      |
+| `path`                  |         VARCHAR |         Non | Chemin HTTP si issue d’une requête       |
+| `status_code`           |         INTEGER |         Non | Code de statut HTTP                      |
+| `resolved`              |         BOOLEAN |         Oui | Incident marqué résolu                   |
+| `resolved_at`           |       TIMESTAMP |         Non | Date de résolution                       |
+| `resolved_by_member_id` |            UUID |         Non | Membre ayant résolu l’incident           |
+| `created_at`            |       TIMESTAMP |         Oui | Date de l’événement                      |
+
+### Règles de cohérence
+
+* L’écriture se fait sur **sa propre transaction**, afin qu’une entrée survive au rollback de la transaction de requête qui l’a déclenchée.
+* Une ligne peut être marquée résolue, mais n’est jamais modifiée ni supprimée autrement.
+* Le détail est expurgé de tout secret ou token à l’écriture.
+
+---
+
+## 8.15 Table `app_settings`
+
+### Rôle
+
+Stocker la valeur **vivante** des réglages qu’un administrateur peut modifier depuis la page « Paramètres » (permission `eticmembers.settings.manage`) sans redéploiement : rétention des sauvegardes, cadence CRON des sauvegardes, date de bascule de l’année de mandat.
+
+### Champs principaux
+
+| Champ        | Type recommandé | Obligatoire | Description                  |
+| ------------ | --------------: | ----------: | ---------------------------- |
+| `key`        |         VARCHAR |         Oui | Clé du réglage (clé primaire) |
+| `value`      |            TEXT |         Oui | Valeur, stockée en texte     |
+| `created_at` |       TIMESTAMP |         Oui | Date de création             |
+| `updated_at` |       TIMESTAMP |         Oui | Date de modification         |
+
+### Contraintes
+
+* clé primaire : `key` (cette table n’a pas d’`id` UUID).
+
+### Règles de cohérence
+
+* **Seules les clés surchargées sont stockées** : une clé absente signifie « utiliser la valeur par défaut du `.env` ».
+* Les valeurs sont converties vers leur type réel par le registre de réglages.
 
 ---
 
@@ -855,7 +1039,7 @@ membre
 Permissions :
 
 ```text
-profile.read
+eticmembers.profile.read
 ```
 
 ### Membre du conseil d’administration
@@ -870,10 +1054,10 @@ conseil_administration
 Permissions :
 
 ```text
-profile.read
-members.read
-board.read
-president.read
+eticmembers.profile.read
+eticmembers.members.read
+eticmembers.board.read
+eticmembers.president.read
 ```
 
 ### Président
@@ -889,19 +1073,19 @@ president
 Permissions :
 
 ```text
-profile.read
-members.read
-members.create
-members.update
-members.delete
-groups.manage
-permissions.manage
-apps.manage
-board.read
-board.manage
-president.read
-president.manage
-settings.manage
+eticmembers.profile.read
+eticmembers.members.read
+eticmembers.members.create
+eticmembers.members.update
+eticmembers.members.delete
+eticmembers.groups.manage
+eticmembers.permissions.manage
+eticmembers.apps.manage
+eticmembers.board.read
+eticmembers.board.manage
+eticmembers.president.read
+eticmembers.president.manage
+eticmembers.settings.manage
 ```
 
 ---
@@ -933,39 +1117,39 @@ Elle permet de modifier les droits du groupe `president` sans modifier le code d
 ### Profil
 
 ```text
-profile.read
-profile.update
+eticmembers.profile.read
+eticmembers.profile.update
 ```
 
 ### Membres
 
 ```text
-members.read
-members.create
-members.update
-members.delete
-members.disable
+eticmembers.members.read
+eticmembers.members.create
+eticmembers.members.update
+eticmembers.members.delete
+eticmembers.members.disable
 ```
 
 ### Groupes
 
 ```text
-groups.read
-groups.manage
+eticmembers.groups.read
+eticmembers.groups.manage
 ```
 
 ### Permissions
 
 ```text
-permissions.read
-permissions.manage
+eticmembers.permissions.read
+eticmembers.permissions.manage
 ```
 
 ### Applications
 
 ```text
-apps.read
-apps.manage
+eticmembers.apps.read
+eticmembers.apps.manage
 ```
 
 ### Applications satellites
@@ -978,23 +1162,23 @@ eticdocs.manage
 ### Association
 
 ```text
-board.read
-board.manage
-president.read
-president.manage
+eticmembers.board.read
+eticmembers.board.manage
+eticmembers.president.read
+eticmembers.president.manage
 ```
 
 ### Paramètres
 
 ```text
-settings.read
-settings.manage
+eticmembers.settings.read
+eticmembers.settings.manage
 ```
 
 ### Audit
 
 ```text
-audit.read
+eticmembers.logs.read
 ```
 
 ---
@@ -1014,7 +1198,7 @@ Flux :
 
 1. L’utilisateur demande l’action.
 2. L’application récupère l’identité du membre via `/me`.
-3. L’application vérifie que `members.delete` est présente dans les permissions.
+3. L’application vérifie que `eticmembers.members.delete` est présente dans les permissions.
 4. Si oui, l’action est autorisée.
 5. Sinon, l’action est refusée.
 
@@ -1216,7 +1400,7 @@ Rôle : lister les membres.
 Permission nécessaire :
 
 ```text
-members.read
+eticmembers.members.read
 ```
 
 Paramètres possibles :
@@ -1257,7 +1441,7 @@ Rôle : récupérer le détail d’un membre.
 Permission nécessaire :
 
 ```text
-members.read
+eticmembers.members.read
 ```
 
 Réponse :
@@ -1275,24 +1459,26 @@ Réponse :
   "mandates": [
     {
       "id": "uuid",
-      "type": "member",
-      "role": "chargé commercial",
+      "position_id": "uuid",
+      "position": "Chargé Commercial",
+      "category": "member",
       "pole": "commercial",
-      "school_year": "2025-2026"
+      "mandate_year": "2025-2026"
     },
     {
       "id": "uuid",
-      "type": "president",
-      "role": "président",
-      "pole": "présidence",
-      "school_year": "2026-2027"
+      "position_id": "uuid",
+      "position": "Président",
+      "category": "president",
+      "pole": "presidence",
+      "mandate_year": "2026-2027"
     }
   ],
-  "permissions": ["profile.read", "members.read"]
+  "permissions": ["eticmembers.profile.read", "eticmembers.members.read"]
 }
 ```
 
-La réponse doit permettre à l’interface d’administration d’afficher, pour chaque membre, l’historique des rôles associés à ses mandats et de distinguer clairement les années scolaires des mandats précédents et courants.
+La réponse doit permettre à l’interface d’administration d’afficher, pour chaque membre, l’historique des postes associés à ses mandats et de distinguer clairement les années de mandat précédentes et courante.
 
 ---
 
@@ -1303,7 +1489,7 @@ Rôle : créer un membre.
 Permission nécessaire :
 
 ```text
-members.create
+eticmembers.members.create
 ```
 
 Corps de requête :
@@ -1341,7 +1527,7 @@ Rôle : modifier un membre.
 Permission nécessaire :
 
 ```text
-members.update
+eticmembers.members.update
 ```
 
 Corps de requête possible :
@@ -1370,7 +1556,7 @@ Rôle : supprimer un membre.
 Permission nécessaire :
 
 ```text
-members.delete
+eticmembers.members.delete
 ```
 
 Recommandation :
@@ -1399,7 +1585,7 @@ Rôle : désactiver un membre sans le supprimer.
 Permission nécessaire :
 
 ```text
-members.disable
+eticmembers.members.disable
 ```
 
 Réponse :
@@ -1423,7 +1609,7 @@ Rôle : lister les groupes.
 Permission nécessaire :
 
 ```text
-groups.read
+eticmembers.groups.read
 ```
 
 Réponse :
@@ -1450,7 +1636,7 @@ Rôle : créer un groupe.
 Permission nécessaire :
 
 ```text
-groups.manage
+eticmembers.groups.manage
 ```
 
 Corps de requête :
@@ -1479,7 +1665,7 @@ Rôle : modifier un groupe.
 Permission nécessaire :
 
 ```text
-groups.manage
+eticmembers.groups.manage
 ```
 
 Corps de requête :
@@ -1505,7 +1691,7 @@ Rôle : supprimer un groupe.
 Permission nécessaire :
 
 ```text
-groups.manage
+eticmembers.groups.manage
 ```
 
 Règles :
@@ -1523,7 +1709,7 @@ Rôle : attribuer un groupe à un membre.
 Permission nécessaire :
 
 ```text
-groups.manage
+eticmembers.groups.manage
 ```
 
 Corps de requête :
@@ -1553,7 +1739,7 @@ Rôle : retirer un groupe à un membre.
 Permission nécessaire :
 
 ```text
-groups.manage
+eticmembers.groups.manage
 ```
 
 Réponse :
@@ -1577,7 +1763,7 @@ Rôle : lister les permissions.
 Permission nécessaire :
 
 ```text
-permissions.read
+eticmembers.permissions.read
 ```
 
 Réponse :
@@ -1604,7 +1790,7 @@ Rôle : créer une permission.
 Permission nécessaire :
 
 ```text
-permissions.manage
+eticmembers.permissions.manage
 ```
 
 Corps de requête :
@@ -1643,7 +1829,7 @@ Rôle : modifier une permission.
 Permission nécessaire :
 
 ```text
-permissions.manage
+eticmembers.permissions.manage
 ```
 
 Règles :
@@ -1661,7 +1847,7 @@ Rôle : supprimer une permission.
 Permission nécessaire :
 
 ```text
-permissions.manage
+eticmembers.permissions.manage
 ```
 
 Règles :
@@ -1679,7 +1865,7 @@ Rôle : associer une permission à un groupe.
 Permission nécessaire :
 
 ```text
-permissions.manage
+eticmembers.permissions.manage
 ```
 
 Corps de requête :
@@ -1709,7 +1895,7 @@ Rôle : retirer une permission d’un groupe.
 Permission nécessaire :
 
 ```text
-permissions.manage
+eticmembers.permissions.manage
 ```
 
 Réponse :
@@ -1733,7 +1919,7 @@ Rôle : récupérer le président actuel de l’association.
 Permission nécessaire :
 
 ```text
-president.read
+eticmembers.president.read
 ```
 
 Réponse :
@@ -1745,10 +1931,10 @@ Réponse :
   "last_name": "Dupont",
   "email": "president@association.fr",
   "mandate": {
-    "type": "president",
-    "role": "président",
-    "pole": "présidence",
-    "school_year": "2026-2027"
+    "position": "Président",
+    "category": "president",
+    "pole": "presidence",
+    "mandate_year": "2026-2027"
   }
 }
 ```
@@ -1768,7 +1954,7 @@ Rôle : récupérer les membres actuels du conseil d’administration.
 Permission nécessaire :
 
 ```text
-board.read
+eticmembers.board.read
 ```
 
 Réponse :
@@ -1781,10 +1967,12 @@ Réponse :
       "first_name": "Jean",
       "last_name": "Dupont",
       "email": "jean.dupont@association.fr",
-      "type": "president",
-      "role": "président",
-      "pole": "présidence",
-      "school_year": "2026-2027"
+      "position_id": "uuid",
+      "position": "Président",
+      "category": "president",
+      "is_board": true,
+      "pole": "presidence",
+      "mandate_year": "2026-2027"
     }
   ]
 }
@@ -1799,7 +1987,7 @@ Rôle : créer un mandat.
 Permission nécessaire :
 
 ```text
-board.manage
+eticmembers.board.manage
 ```
 
 Corps de requête :
@@ -1807,22 +1995,19 @@ Corps de requête :
 ```json
 {
   "member_id": "uuid",
-  "type": "president",
-  "title": "Président",
-  "pole": "présidence",
-  "school_year": "2026-2027"
+  "position_id": "uuid",
+  "mandate_year": "2026-2027"
 }
 ```
 
 Règles :
 
 * la création d’un mandat doit être journalisée ;
-* une entrée de mandat correspond à une prise de poste sur une année scolaire donnée ;
-* `type` est obligatoire et doit appartenir à la liste contrôlée des types de mandat (voir §8.7) ;
-* `title` est un libellé personnalisé optionnel ; lorsqu’il est absent, le libellé français par défaut du `type` est enregistré dans `role` ;
-* deux entrées avec la même combinaison `member_id` / `role` / `pole` / `school_year` doivent être refusées ;
-* les postes de bureau (`type` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année scolaire ;
-* les incohérences d’année scolaire doivent être refusées.
+* une entrée de mandat correspond à une prise de poste sur une année de mandat donnée ;
+* `position_id` est obligatoire et doit référencer un poste existant (voir §8.12) ; la catégorie, le libellé et le pôle sont lus depuis ce poste et ne sont jamais fournis à la création ;
+* deux entrées avec la même combinaison `member_id` / `position_id` / `mandate_year` doivent être refusées ;
+* les postes de bureau (`category` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année de mandat ;
+* les incohérences d’année de mandat doivent être refusées.
 
 ---
 
@@ -1897,7 +2082,7 @@ Une application satellite veut afficher une page d’administration des membres.
 Permission nécessaire :
 
 ```text
-members.read
+eticmembers.members.read
 ```
 
 Flux :
@@ -2039,19 +2224,19 @@ Chaque endpoint sensible doit vérifier les permissions nécessaires.
 
 Exemples :
 
-| Endpoint                         | Permission           |
-| -------------------------------- | -------------------- |
-| `GET /members`                   | `members.read`       |
-| `POST /members`                  | `members.create`     |
-| `PATCH /members/{id}`            | `members.update`     |
-| `DELETE /members/{id}`           | `members.delete`     |
-| `GET /groups`                    | `groups.read`        |
-| `POST /groups`                   | `groups.manage`      |
-| `GET /permissions`               | `permissions.read`   |
-| `POST /permissions`              | `permissions.manage` |
-| `GET /association/current-board` | `board.read`         |
-| `POST /association/mandates`     | `board.manage`       |
-| `GET /audit-logs`                | `audit.read`         |
+| Endpoint                     | Permission                        |
+| ---------------------------- | --------------------------------- |
+| `GET /members`               | `eticmembers.members.read`        |
+| `POST /members`              | `eticmembers.members.create`      |
+| `PATCH /members/{id}`        | `eticmembers.members.update`      |
+| `DELETE /members/{id}`       | `eticmembers.members.delete`      |
+| `GET /groups`                | `eticmembers.groups.read`         |
+| `POST /groups`               | `eticmembers.groups.manage`       |
+| `GET /permissions`           | `eticmembers.permissions.read`    |
+| `POST /permissions`          | `eticmembers.permissions.manage`  |
+| `GET /mandate/current-board` | `eticmembers.board.read`          |
+| `POST /mandate/mandates`     | `eticmembers.board.manage`        |
+| `GET /audit-logs`            | `eticmembers.logs.read`           |
 
 ---
 
@@ -2064,10 +2249,10 @@ Un membre classique ne doit pas recevoir de permission administrative.
 Les permissions critiques doivent être limitées :
 
 ```text
-members.delete
-groups.manage
-permissions.manage
-settings.manage
+eticmembers.members.delete
+eticmembers.groups.manage
+eticmembers.permissions.manage
+eticmembers.settings.manage
 ```
 
 Les actions qui modifient les droits doivent être protégées contre l’auto-élévation.
@@ -2830,7 +3015,7 @@ Livrables :
 
 Objectifs :
 
-* créer la table `audit_logs` ;
+* créer la table `logs` ;
 * journaliser les actions sensibles ;
 * ajouter les logs applicatifs structurés ;
 * améliorer la gestion des erreurs ;

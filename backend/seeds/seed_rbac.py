@@ -169,24 +169,39 @@ POLES: list[tuple[str, str]] = [
 ]
 
 # --- Positions ("postes", cahier §17). Official association functions. -------
-# (code, name, category, [mandatory group codes]). ``is_board`` is derived from the
-# category (Président/Secrétaire général/Trésorier/Conseil d'administration -> board).
-POSITIONS: list[tuple[str, str, str, list[str]]] = [
-    ("president", "Président", "president", ["president"]),
-    ("tresorier", "Trésorier", "treasurer", ["tresorier"]),
-    ("secretaire_general", "Secrétaire général", "secretary_general", ["secretaire"]),
+# (code, name, category, pole code, [mandatory group codes]). ``is_board`` is derived from
+# the category (Président/Secrétaire général/Trésorier/Conseil d'administration -> board).
+# Every position belongs to exactly one pole: the pole qualifies the function, not the
+# person-year filling it. Governance functions sit in "présidence".
+POSITIONS: list[tuple[str, str, str, str, list[str]]] = [
+    ("president", "Président", "president", "presidence", ["president"]),
+    ("tresorier", "Trésorier", "treasurer", "tresorerie", ["tresorier"]),
+    (
+        "secretaire_general",
+        "Secrétaire général",
+        "secretary_general",
+        "presidence",
+        ["secretaire"],
+    ),
     (
         "conseil_administration",
         "Conseil d'administration",
         "board",
+        "presidence",
         ["conseil_administration"],
     ),
-    ("membre", "Membre", "member", ["membre"]),
     # Example operational positions (not on the board). "Responsable DSI" mandatorily grants
     # the application administration group, illustrating position-driven rights inheritance.
-    ("responsable_dsi", "Responsable DSI", "other", ["administrateur_application"]),
-    ("responsable_commercial", "Responsable Commercial", "other", []),
-    ("charge_si", "Chargé SI", "other", []),
+    ("responsable_dsi", "Responsable DSI", "other", "si", ["administrateur_application"]),
+    ("responsable_commercial", "Responsable Commercial", "other", "commercial", []),
+    ("charge_si", "Chargé SI", "other", "si", []),
+    # "Membre" is exercised in every pole. Since the pole now lives on the position, it is
+    # seeded once per pole ("membre_si" -> "Membre SI") rather than as one generic row —
+    # mirroring the split performed by migration 0014_position_pole.
+    *(
+        (f"membre_{pole_code}", f"Membre {pole_name}", "member", pole_code, ["membre"])
+        for pole_code, pole_name in POLES
+    ),
 ]
 
 # Groups granted to the bootstrap admin. Includes the superadministrateur group so the
@@ -266,7 +281,10 @@ def _upsert_poles(db: Session) -> None:
 
 
 def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
-    for code, name, category, group_codes in POSITIONS:
+    pole_ids = {
+        pole.code: pole.id for pole in db.execute(select(Pole)).scalars().all()
+    }
+    for code, name, category, pole_code, group_codes in POSITIONS:
         position = db.execute(
             select(Position).where(Position.code == code)
         ).scalar_one_or_none()
@@ -275,6 +293,7 @@ def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
                 code=code,
                 name=name,
                 category=category,
+                pole_id=pole_ids[pole_code],
                 is_board=compute_is_board(category),
                 is_system=True,
             )
@@ -282,6 +301,7 @@ def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
         else:
             position.name = name
             position.category = category
+            position.pole_id = pole_ids[pole_code]
             position.is_board = compute_is_board(category)
             position.is_system = True
         db.flush()

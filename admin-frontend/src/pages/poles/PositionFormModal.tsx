@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
 import { useGroups } from "../../hooks/useGroups";
+import { usePoles } from "../../hooks/usePoles";
 import { MANDATE_TYPE_OPTIONS } from "../../types/api";
 import type { MandateType } from "../../types/api";
 
@@ -18,6 +19,8 @@ const BOARD_CATEGORIES = new Set<MandateType>([
 export interface PositionFormValues {
   name: string;
   category: MandateType;
+  /** Code of the pole this position belongs to (carried by the poste, not the mandate). */
+  pole: string;
   description: string;
   groups: string[];
 }
@@ -40,8 +43,10 @@ export function PositionFormModal({
   onClose,
 }: PositionFormModalProps) {
   const groupsQuery = useGroups();
+  const polesQuery = usePoles();
   const [name, setName] = useState(initial?.name ?? "");
   const [category, setCategory] = useState<MandateType>(initial?.category ?? "other");
+  const [pole, setPole] = useState(initial?.pole ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [groups, setGroups] = useState<string[]>(initial?.groups ?? []);
 
@@ -55,7 +60,7 @@ export function PositionFormModal({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ name: name.trim(), category, description: description.trim(), groups });
+    onSubmit({ name: name.trim(), category, pole, description: description.trim(), groups });
   }
 
   return (
@@ -65,7 +70,7 @@ export function PositionFormModal({
       busy={busy}
       error={error}
       submitLabel={mode === "edit" ? "Enregistrer" : "Créer"}
-      submitDisabled={!name.trim()}
+      submitDisabled={!name.trim() || !pole}
       onSubmit={handleSubmit}
       onClose={onClose}
     >
@@ -78,6 +83,16 @@ export function PositionFormModal({
           placeholder="Ex. Responsable DSI"
           required
         />
+      </Field>
+      <Field label="Pôle" htmlFor="pos-pole" required help="Le pôle auquel ce poste appartient.">
+        <select id="pos-pole" value={pole} onChange={(e) => setPole(e.target.value)} required>
+          <option value="">Sélectionner…</option>
+          {polesQuery.data?.items.map((p) => (
+            <option key={p.id} value={p.code}>
+              {p.name}
+            </option>
+          ))}
+        </select>
       </Field>
       <Field
         label="Catégorie"

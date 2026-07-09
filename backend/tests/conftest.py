@@ -30,6 +30,7 @@ from app.models import (  # noqa: E402
     Member,
     MemberGroup,
     Permission,
+    Pole,
     Position,
     PositionGroup,
 )
@@ -136,15 +137,44 @@ def make_member():
     return _make
 
 
+def ensure_pole(session, code: str, name: str | None = None) -> Pole:
+    """Get-or-create a pole by code. Every position needs one (``positions.pole_id``)."""
+    pole = session.query(Pole).filter_by(code=code).one_or_none()
+    if pole is None:
+        pole = Pole(code=code, name=name or code.title(), is_system=False)
+        session.add(pole)
+        session.flush()
+    return pole
+
+
+@pytest.fixture()
+def make_pole():
+    """Factory to create a pole, committed and detached."""
+
+    def _make(code: str, name: str | None = None) -> Pole:
+        session = SessionLocal()
+        try:
+            pole = ensure_pole(session, code, name)
+            session.commit()
+            session.refresh(pole)
+            session.expunge(pole)
+            return pole
+        finally:
+            session.close()
+
+    return _make
+
+
 @pytest.fixture()
 def make_position():
-    """Factory to create a position ("poste") with optional mandatory group codes."""
+    """Factory to create a position ("poste") in a pole, with optional mandatory groups."""
 
     def _make(
         *,
         code: str | None = None,
         name: str | None = None,
         category: str = "other",
+        pole: str = "si",
         groups: list[str] | None = None,
     ) -> Position:
         session = SessionLocal()
@@ -155,6 +185,7 @@ def make_position():
                 code=code,
                 name=name,
                 category=category,
+                pole_id=ensure_pole(session, pole).id,
                 is_board=compute_is_board(category),
                 is_system=False,
             )

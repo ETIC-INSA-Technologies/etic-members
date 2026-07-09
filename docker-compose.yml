@@ -71,7 +71,6 @@ services:
         # Baked-in fallback used only if the runtime env-config.js is absent.
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://auth.etic-insa.com/api/v1}
         VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
-        VITE_AUTH_MODE: ${VITE_AUTH_MODE:-google}
     restart: unless-stopped
     depends_on:
       - api
@@ -80,7 +79,6 @@ services:
     environment:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://auth.etic-insa.com/api/v1}
       VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
-      VITE_AUTH_MODE: ${VITE_AUTH_MODE:-google}
     # Routing/TLS handled by Dokploy — add a Domain in the UI (service: admin-frontend, port: 80).
     networks:
       - dokploy-network

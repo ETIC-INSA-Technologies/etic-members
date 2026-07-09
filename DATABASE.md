@@ -1,0 +1,355 @@
+# ETIC Members — Schéma de base de données (ERD)
+
+> **Source de vérité : les modèles SQLAlchemy** (`backend/app/models/`) et les migrations
+> Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
+> dans le même commit que toute migration qui change le schéma.
+>
+> Révision Alembic décrite ici : **`0014_position_pole`**.
+
+SGBD : PostgreSQL 16. Les tests tournent sur SQLite via les types portables de
+`app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`, `INET` → `VARCHAR(45)`).
+
+Conventions communes :
+
+- clé primaire `id` en `UUID` (`uuid4` généré côté application) ;
+- horodatages en `TIMESTAMP WITH TIME ZONE`, `created_at`/`updated_at` fournis par
+  `TimestampMixin` (`server_default now()`, `updated_at` rafraîchi à chaque `UPDATE`) ;
+- codes fonctionnels (`code`) en snake_case, uniques, indexés et **immuables** après
+  création ;
+- `is_system = true` marque une ligne critique, non supprimable via l'API standard.
+
+## 1. Diagramme
+
+```mermaid
+erDiagram
+    members ||--o{ member_groups : "appartient à"
+    groups  ||--o{ member_groups : "contient"
+    groups  ||--o{ group_permissions : "accorde"
+    permissions ||--o{ group_permissions : "accordée par"
+
+    poles ||--o{ positions : "regroupe"
+    positions ||--o{ position_groups : "octroie"
+    groups ||--o{ position_groups : "octroyé par"
+
+    members ||--o{ mandates : "titulaire de"
+    positions ||--o{ mandates : "exercé via"
+
+    applications ||--o{ application_permissions : "déclare"
+    permissions  ||--o{ application_permissions : "déclarée par"
+
+    members      ||--o{ logs : "acteur de"
+    applications ||--o{ logs : "origine de"
+    members      ||--o{ server_events : "résolu par"
+
+    members {
+        uuid id PK
+        varchar google_sub UK "255, indexé"
+        varchar email UK "320, indexé"
+        boolean email_verified "défaut false"
+        varchar first_name "255, personne uniquement"
+        varchar last_name "255, personne uniquement"
+        varchar phone "30, personne uniquement"
+        date birth_date "personne uniquement"
+        varchar role "255, compte fonctionnel uniquement"
+        text profile_picture_url
+        text membership_form_url
+        varchar hubspot_id "64, personne uniquement"
+        varchar slack_id "64, personne uniquement"
+        varchar status "20, CHECK active|alumni|disabled"
+        varchar account_type "20, CHECK person|functional"
+        timestamptz disabled_at
+        timestamptz last_login_at "indexé"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    groups {
+        uuid id PK
+        varchar code UK "100"
+        varchar name "255"
+        text description
+        boolean is_system "défaut false"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    permissions {
+        uuid id PK
+        varchar code UK "100, préfixé {app_code}."
+        varchar name "255"
+        text description
+        varchar scope "100"
+        boolean is_system "défaut false"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    member_groups {
+        uuid member_id PK,FK "-> members.id, CASCADE"
+        uuid group_id PK,FK "-> groups.id, CASCADE"
+        uuid created_by FK "-> members.id, SET NULL"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    group_permissions {
+        uuid group_id PK,FK "-> groups.id, CASCADE"
+        uuid permission_id PK,FK "-> permissions.id, CASCADE"
+        uuid created_by FK "-> members.id, SET NULL"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    poles {
+        uuid id PK
+        varchar code UK "100"
+        varchar name "255"
+        text description
+        boolean is_system "défaut false"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    positions {
+        uuid id PK
+        varchar code UK "100"
+        varchar name "255"
+        text description
+        varchar category "50, indexé, liste contrôlée"
+        uuid pole_id FK "-> poles.id, RESTRICT"
+        boolean is_board "dérivé de category"
+        boolean is_system "défaut false"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    position_groups {
+        uuid position_id PK,FK "-> positions.id, CASCADE"
+        uuid group_id PK,FK "-> groups.id, CASCADE"
+        uuid created_by FK "-> members.id, SET NULL"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    mandates {
+        uuid id PK
+        uuid member_id FK "-> members.id, CASCADE"
+        uuid position_id FK "-> positions.id, RESTRICT"
+        varchar mandate_year "9, format YYYY-YYYY"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    applications {
+        uuid id PK
+        varchar code UK "100"
+        varchar name "255"
+        text description
+        text base_url
+        boolean is_active "défaut true"
+        varchar secret_hash "64, SHA-256 hex"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    application_permissions {
+        uuid application_id PK,FK "-> applications.id, CASCADE"
+        uuid permission_id PK,FK "-> permissions.id, CASCADE"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    logs {
+        uuid id PK
+        uuid actor_member_id FK "-> members.id, SET NULL"
+        uuid application_id FK "-> applications.id, SET NULL"
+        varchar action "100, indexé"
+        varchar resource_type "100"
+        uuid resource_id "indexé, pas de FK"
+        jsonb old_value
+        jsonb new_value
+        inet ip_address
+        text user_agent
+        timestamptz created_at "indexé"
+    }
+
+    server_events {
+        uuid id PK
+        varchar level "20, warning|error|critical"
+        varchar source "50, indexé"
+        varchar message "500"
+        text detail
+        jsonb context
+        varchar http_method "10"
+        varchar path "500"
+        integer status_code
+        boolean resolved "indexé, défaut false"
+        timestamptz resolved_at
+        uuid resolved_by_member_id FK "-> members.id, SET NULL"
+        timestamptz created_at "indexé"
+    }
+
+    app_settings {
+        varchar key PK "100"
+        text value
+        timestamptz created_at
+        timestamptz updated_at
+    }
+```
+
+## 2. Tables
+
+### 2.1 `members` — comptes connus de l'association
+
+Deux types de comptes, discriminés par `account_type` (`CHECK person|functional`) :
+
+- **`person`** : une personne physique. Porte `first_name`, `last_name`, `phone`,
+  `birth_date`, `hubspot_id`, `slack_id` ; `role` reste `NULL`.
+- **`functional`** : un compte de fonction (ex. `responsable.dsi@…`). Porte `role` (le
+  libellé affiché) ; les champs « personne » ci-dessus restent `NULL`. Un compte
+  fonctionnel n'a ni mandat ni bulletin d'adhésion.
+
+La règle « un champ appartient à exactement un type de compte » est portée par
+`Member.PERSON_ONLY_FIELDS` / `Member.FUNCTIONAL_ONLY_FIELDS` et appliquée au niveau
+service, pas par une contrainte SQL.
+
+`status` (`CHECK active|alumni|disabled`) : un membre `disabled` est refusé à
+l'authentification et sur les applications satellites. `last_login_at` enregistre la
+dernière authentification (UI d'admin ou application satellite), `NULL` si jamais connecté.
+
+### 2.2 `groups` — groupes métier (RBAC)
+
+Groupes seedés : `superadministrateur`, `membre`, `conseil_administration`, `president`,
+`tresorier`, `secretaire`, `administrateur_application`. Les groupes critiques sont
+`is_system = true`.
+
+### 2.3 `permissions` — permissions disponibles
+
+Chaque `code` est préfixé par le code de l'application propriétaire :
+`{app_code}.{ressource}.{action}`. L'application centrale utilise le préfixe
+`eticmembers.` (ex. `eticmembers.members.read`) ; une application satellite utilise son
+`applications.code` (ex. `eticdocs.read`). Le préfixe est validé à la création contre les
+applications déclarées.
+
+Le code spécial **`*`** (`WILDCARD_PERMISSION`) est un joker : le membre qui le détient
+(via le groupe `superadministrateur`) passe tous les contrôles de permission.
+
+### 2.4 `member_groups` — appartenance membre → groupe
+
+Clé primaire composée `(member_id, group_id)`. `created_by` conserve l'auteur de
+l'attribution. Toute attribution/retrait est journalisé dans `logs`.
+
+### 2.5 `group_permissions` — permissions accordées à un groupe
+
+Clé primaire composée `(group_id, permission_id)`.
+
+### 2.6 `poles` — liste contrôlée des pôles
+
+Liste administrable depuis l'interface (permission `eticmembers.settings.manage`), seedée
+avec : `marketing`, `si`, `commercial`, `tresorerie`, `presidence`, `performance`.
+
+Un pôle **n'est pas** un groupe de permissions : il organise les membres, pas leurs droits.
+Un pôle est référencé par les *postes* qu'il contient (`positions.pole_id`) ; un pôle encore
+porteur de postes ne peut pas être supprimé (`ON DELETE RESTRICT`, garde dans
+`app.services.poles`).
+
+### 2.7 `positions` — postes officiels de l'association
+
+Un poste est une fonction organisationnelle contrôlée (Président, Responsable DSI,
+Chargé SI…). Il porte :
+
+- **`category`** : la catégorie contrôlée, lisible par la machine —
+  `president | secretary_general | treasurer | board | member | other`
+  (`app.core.constants.MANDATE_TYPE_LABELS`) ;
+- **`pole_id`** : le pôle auquel la fonction appartient. Chaque poste appartient à
+  exactement **un** pôle ; une fonction exercée dans plusieurs pôles (« Membre ») est donc
+  modélisée comme un poste par pôle (`membre_marketing`, `membre_si`…) ;
+- **`is_board`** : persisté mais **dérivé** de `category` (`compute_is_board`, jamais posé
+  directement par un appelant). Vrai pour `president`, `secretary_general`, `treasurer`,
+  `board` (`app.core.constants.BOARD_CATEGORIES`).
+
+Les catégories `president`, `secretary_general` et `treasurer` sont des postes de bureau :
+**au plus un titulaire par année de mandat** (`MANDATE_OFFICER_TYPES`, vérifié au niveau
+service).
+
+### 2.8 `position_groups` — groupes octroyés par un poste
+
+Clé primaire composée `(position_id, group_id)`. Les groupes listés ici sont accordés
+**dynamiquement** à qui détient le poste sur le mandat *courant* — ils ne sont jamais écrits
+dans `member_groups`. Voir `app.services.rbac.effective_group_ids`.
+
+### 2.9 `mandates` — prise de poste d'une personne sur une année
+
+Un mandat relie un **membre** à un **poste** pour une année de mandat. Tout ce qui décrit la
+fonction (catégorie, libellé, pôle, groupes obligatoires) vit sur `positions` : le mandat ne
+duplique aucune métadonnée, il ne porte que la clé étrangère.
+
+- `mandate_year` : format `YYYY-YYYY` (ex. `2026-2027`), validé au niveau service.
+- Unicité `uq_mandate_member_position_year` sur `(member_id, position_id, mandate_year)` :
+  une personne tient un poste donné au plus une fois par année. Le pôle ne discrimine plus
+  un mandat, il est déduit du poste.
+- `position_id` est en `ON DELETE RESTRICT` : un poste encore porteur de mandats ne peut pas
+  être supprimé.
+- `Mandate.pole` est une **propriété Python en lecture seule** (`self.position.pole.code`),
+  pas une colonne — elle préserve un champ `pole` plat dans l'API et la table d'admin.
+
+La table sert l'historique et le temporel (« être officiellement président sur une
+période »), distinct des droits (« avoir les droits du président », porté par les groupes).
+
+### 2.10 `applications` — applications satellites
+
+`secret_hash` contient le digest SHA-256 hexadécimal du secret partagé de l'application,
+utilisé pour l'authentification backend-à-backend (`app/auth/satellite.py`).
+
+### 2.11 `application_permissions` — permissions déclarées par une application
+
+Clé primaire composée `(application_id, permission_id)`. Documente quelles permissions sont
+utilisées par quelle application ; facilite l'audit et la détection de permissions
+inutilisées.
+
+### 2.12 `logs` — journal d'audit des actions utilisateur
+
+**Append-only** : aucune mise à jour ni suppression via l'API. `resource_id` est un UUID nu,
+sans clé étrangère, car il pointe vers des tables différentes selon `resource_type` — et il
+doit survivre à la suppression de la ressource.
+
+Exemples d'`action` : `member.created`, `member.updated`, `member.disabled`,
+`member.deleted`, `group.created`, `member_group.added`, `permission.created`,
+`group_permission.added`, `mandate.created`, `position.created`, `pole.deleted`,
+`authz.denied`.
+
+> La table s'appelle `logs` (renommée depuis `audit_logs` par la migration
+> `0004_rename_audit_logs_to_logs`). Le chemin réseau reste `/api/v1/audit-logs` pour que les
+> filtres anti-pub qui bloquent `/logs` ne cassent pas la fonctionnalité.
+
+### 2.13 `server_events` — incidents techniques
+
+Distincte de `logs` : elle enregistre les incidents *techniques* (exceptions non gérées,
+sauvegardes échouées, tâches de fond en erreur) pour que les administrateurs suivent la santé
+de la plateforme depuis l'UI.
+
+Écrite par `app.services.server_events.record` **sur sa propre transaction**, afin qu'une
+entrée survive au rollback de la transaction de requête qui l'a déclenchée. Une ligne peut
+être marquée `resolved` mais n'est jamais modifiée ni supprimée autrement.
+
+### 2.14 `app_settings` — réglages modifiables par un administrateur
+
+Clé/valeur (`key` est la clé primaire, pas d'`id` UUID). Contient la valeur *vivante* des
+réglages qu'un administrateur peut changer depuis la page « Paramètres » (permission
+`eticmembers.settings.manage`) sans redéploiement : rétention des sauvegardes, cadence CRON
+des sauvegardes, date de bascule de l'année de mandat.
+
+**Seules les clés surchargées sont stockées** : une clé absente signifie « utiliser la valeur
+par défaut du `.env` » (voir `app.core.config.Settings` et `app.services.app_settings`). Les
+valeurs sont stockées en texte et converties vers leur type réel par le registre de réglages.
+
+## 3. Tenir ce document à jour
+
+Toute migration Alembic qui ajoute, supprime ou renomme une table ou une colonne doit, dans
+le même commit :
+
+1. mettre à jour le diagramme Mermaid (§1) et la fiche de la table concernée (§2) ;
+2. mettre à jour le diagramme etic_members_db.erd.json ;
+3. mettre à jour la révision Alembic citée en tête de ce fichier ;
+4. répercuter le changement dans `ARCHITECTURE.md` §7 s'il touche une règle structurante
+   (liste des tables, listes contrôlées, format d'un champ).

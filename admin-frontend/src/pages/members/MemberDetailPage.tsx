@@ -42,7 +42,6 @@ function MemberDetailPageContent() {
 
   const [showEdit, setShowEdit] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | "deletePhoto" | null>(null);
-  const [groupToAdd, setGroupToAdd] = useState("");
   const photoInputRef = useRef<HTMLInputElement>(null);
   // Bumped after each photo upload to force AuthImage to re-fetch (the URL is stable).
   const [photoVersion, setPhotoVersion] = useState(0);
@@ -79,10 +78,7 @@ function MemberDetailPageContent() {
 
   const assignGroupMutation = useMutation({
     mutationFn: (code: string) => membersApi.assignGroup(id as string, code),
-    onSuccess: () => {
-      setGroupToAdd("");
-      invalidate();
-    },
+    onSuccess: invalidate,
   });
 
   const removeGroupMutation = useMutation({
@@ -376,20 +372,28 @@ function MemberDetailPageContent() {
         </div>
         <PermissionGate permission="eticmembers.groups.manage">
           <div className="tag-select-row" style={{ marginTop: 12 }}>
-            <select value={groupToAdd} onChange={(e) => setGroupToAdd(e.target.value)}>
-              <option value="">Ajouter un groupe…</option>
+            {/* Acts as an action menu: picking a group assigns it right away. The value
+                stays "" so the placeholder returns and the same group can be re-picked. */}
+            <select
+              value=""
+              disabled={assignGroupMutation.isPending || assignableGroups.length === 0}
+              onChange={(e) => {
+                if (e.target.value) assignGroupMutation.mutate(e.target.value);
+              }}
+            >
+              <option value="">
+                {assignableGroups.length === 0
+                  ? "Aucun groupe à ajouter"
+                  : assignGroupMutation.isPending
+                    ? "Ajout en cours…"
+                    : "Ajouter un groupe…"}
+              </option>
               {assignableGroups.map((g) => (
                 <option key={g.id} value={g.code}>
                   {g.name} {g.is_system ? "(critique)" : ""}
                 </option>
               ))}
             </select>
-            <Button
-              disabled={!groupToAdd || assignGroupMutation.isPending}
-              onClick={() => assignGroupMutation.mutate(groupToAdd)}
-            >
-              Ajouter
-            </Button>
           </div>
         </PermissionGate>
         {assignGroupMutation.isError ? <ErrorBanner error={assignGroupMutation.error} /> : null}

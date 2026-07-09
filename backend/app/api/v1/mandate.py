@@ -159,7 +159,6 @@ def create_mandate(
         actor_member_id=current.id,
         member_id=payload.member_id,
         position_id=payload.position_id,
-        pole_code=payload.pole,
         mandate_year=payload.mandate_year,
         request=request,
     )
@@ -179,7 +178,6 @@ def update_mandate(
         actor_member_id=current.id,
         mandate_id=mandate_id,
         position_id=payload.position_id,
-        pole_code=payload.pole,
         mandate_year=payload.mandate_year,
         request=request,
     )

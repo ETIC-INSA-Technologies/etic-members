@@ -26,6 +26,8 @@ class PositionOut(BaseModel):
     name: str
     description: str | None = None
     category: str
+    # Code of the pole this position belongs to (moved here from the mandate).
+    pole: str
     # Derived from ``category`` (hidden field, exposed read-only for the UI badge).
     is_board: bool
     is_system: bool
@@ -44,6 +46,7 @@ class PositionCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     description: str | None = None
     category: str = Field(..., min_length=1, max_length=50)
+    pole: str = Field(..., min_length=1, max_length=100)
     groups: list[str] = Field(default_factory=list)
 
     @field_validator("code")
@@ -69,6 +72,7 @@ class PositionUpdate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     description: str | None = None
     category: str = Field(..., min_length=1, max_length=50)
+    pole: str = Field(..., min_length=1, max_length=100)
     groups: list[str] = Field(default_factory=list)
 
     @field_validator("category")

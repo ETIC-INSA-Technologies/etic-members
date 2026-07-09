@@ -42,7 +42,6 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
       mandateApi.createMandate({
         member_id: memberId,
         position_id: values.position_id,
-        pole: values.pole,
         mandate_year: values.mandate_year,
       }),
     onSuccess: () => {
@@ -55,7 +54,6 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     mutationFn: (values: MandateFormValues) =>
       mandateApi.updateMandate(editing!.id, {
         position_id: values.position_id,
-        pole: values.pole,
         mandate_year: values.mandate_year,
       }),
     onSuccess: () => {
@@ -157,7 +155,6 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
           initial={{
             member_id: memberId,
             position_id: editing.position_id,
-            pole: editing.pole,
             mandate_year: editing.mandate_year,
           }}
           onClose={() => {

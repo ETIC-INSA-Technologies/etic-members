@@ -12,7 +12,6 @@ CONFIG_FILE="/usr/share/nginx/html/env-config.js"
 {
   printf 'window.__ENV__ = {\n'
   printf '  VITE_API_BASE_URL: "%s",\n' "${VITE_API_BASE_URL:-}"
-  printf '  VITE_GOOGLE_CLIENT_ID: "%s",\n' "${VITE_GOOGLE_CLIENT_ID:-}"
-  printf '  VITE_AUTH_MODE: "%s"\n' "${VITE_AUTH_MODE:-mock}"
+  printf '  VITE_GOOGLE_CLIENT_ID: "%s"\n' "${VITE_GOOGLE_CLIENT_ID:-}"
   printf '};\n'
 } > "$CONFIG_FILE"

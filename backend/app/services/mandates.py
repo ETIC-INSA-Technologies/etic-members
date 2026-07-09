@@ -3,10 +3,10 @@
 Key design notes:
 
 * A mandate links a member to a :class:`~app.models.position.Position` (the official
-  function) for a pole and a mandate year. The controlled category and the human label used
-  to live on the mandate (``type``/``role``); they now belong to the position, reached via
-  ``mandate.position``. The president, treasurer and secretary general are identified from
-  the position's ``category`` — no text matching.
+  function) for a mandate year. Everything describing the function — the controlled category
+  and human label (once ``type``/``role``) and the pole (once ``pole``) — belongs to the
+  position, reached via ``mandate.position``. The president, treasurer and secretary general
+  are identified from the position's ``category`` — no text matching.
 * At most one holder per mandate year is allowed for each *officer* category (president,
   treasurer, secretary general — ``MANDATE_OFFICER_TYPES``).
 * The "current" mandate year is computed from today's date and the **mandate changeover
@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import MANDATE_OFFICER_TYPES, MANDATE_TYPE_LABELS
 from app.core.errors import AppError, conflict, not_found
-from app.models import Mandate, Member, Pole, Position
+from app.models import Mandate, Member, Position
 from app.services import app_settings, audit
 
 _MANDATE_YEAR_RE = re.compile(r"^(\d{4})-(\d{4})$")
@@ -61,18 +61,6 @@ def validate_mandate_year(value: str) -> str:
             {"field": "mandate_year", "mandate_year": value},
         )
     return value
-
-
-def _resolve_pole(db: Session, pole_code: str) -> Pole:
-    pole = db.execute(select(Pole).where(Pole.code == pole_code)).scalar_one_or_none()
-    if pole is None:
-        raise AppError(
-            "validation_error",
-            "Pôle inconnu.",
-            422,
-            {"field": "pole", "pole": pole_code},
-        )
-    return pole
 
 
 def _resolve_position(db: Session, position_id: uuid.UUID) -> Position:
@@ -243,13 +231,11 @@ def create_mandate(
     actor_member_id: uuid.UUID,
     member_id: uuid.UUID,
     position_id: uuid.UUID,
-    pole_code: str,
     mandate_year: str,
     request: Request | None = None,
 ) -> Mandate:
-    """Create a mandate (cahier §15.3, §19.1, §22.6)."""
+    """Create a mandate (cahier §15.3, §19.1, §22.6). The pole comes with the position."""
     mandate_year = validate_mandate_year(mandate_year)
-    _resolve_pole(db, pole_code)
     position = _resolve_position(db, position_id)
 
     member = db.get(Member, member_id)
@@ -264,17 +250,16 @@ def create_mandate(
             reason="functional_account",
         )
 
-    # Reject an exact duplicate (member / position / pole / mandate_year) — cahier §15.3.
+    # Reject an exact duplicate (member / position / mandate_year) — cahier §15.3.
     duplicate = db.execute(
         select(Mandate).where(
             Mandate.member_id == member_id,
             Mandate.position_id == position_id,
-            Mandate.pole == pole_code,
             Mandate.mandate_year == mandate_year,
         )
     ).scalar_one_or_none()
     if duplicate is not None:
-        raise conflict("Ce mandat existe déjà (même membre, poste, pôle et année de mandat).")
+        raise conflict("Ce mandat existe déjà (même membre, poste et année de mandat).")
 
     # Enforce a single holder per mandate year for officer roles (cahier §8.7, §22.6).
     if _officer_conflict(db, category=position.category, mandate_year=mandate_year):
@@ -288,7 +273,6 @@ def create_mandate(
     mandate = Mandate(
         member_id=member_id,
         position_id=position_id,
-        pole=pole_code,
         mandate_year=mandate_year,
     )
     db.add(mandate)
@@ -302,7 +286,7 @@ def create_mandate(
         "position_id": str(position_id),
         "position": position.name,
         "category": position.category,
-        "pole": pole_code,
+        "pole": position.pole.code,
         "mandate_year": mandate_year,
     }
     audit.record(
@@ -323,13 +307,11 @@ def update_mandate(
     actor_member_id: uuid.UUID,
     mandate_id: uuid.UUID,
     position_id: uuid.UUID,
-    pole_code: str,
     mandate_year: str,
     request: Request | None = None,
 ) -> Mandate:
     """Update every field of an existing mandate (cahier §15.3)."""
     mandate_year = validate_mandate_year(mandate_year)
-    _resolve_pole(db, pole_code)
     position = _resolve_position(db, position_id)
 
     mandate = db.get(Mandate, mandate_id)
@@ -349,13 +331,12 @@ def update_mandate(
         select(Mandate).where(
             Mandate.member_id == mandate.member_id,
             Mandate.position_id == position_id,
-            Mandate.pole == pole_code,
             Mandate.mandate_year == mandate_year,
             Mandate.id != mandate_id,
         )
     ).scalar_one_or_none()
     if duplicate is not None:
-        raise conflict("Ce mandat existe déjà (même membre, poste, pôle et année de mandat).")
+        raise conflict("Ce mandat existe déjà (même membre, poste et année de mandat).")
 
     if _officer_conflict(
         db, category=position.category, mandate_year=mandate_year, exclude_id=mandate_id
@@ -368,7 +349,6 @@ def update_mandate(
         )
 
     mandate.position_id = position_id
-    mandate.pole = pole_code
     mandate.mandate_year = mandate_year
     try:
         db.flush()
@@ -387,7 +367,7 @@ def update_mandate(
             "position_id": str(position_id),
             "position": position.name,
             "category": position.category,
-            "pole": pole_code,
+            "pole": position.pole.code,
             "mandate_year": mandate_year,
         },
         request=request,

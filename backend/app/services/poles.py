@@ -1,8 +1,12 @@
 """Pole business logic (cahier §17.1). Poles are business entities distinct from
 permission groups: they organise members and have no direct impact on permission
-computation. ``mandates.pole`` stores the pole *code* as a plain string (not a FK), so
-deleting a pole never orphans a foreign key — only the "in use" business check below
-guards against silently losing the link between historical mandates and a pole."""
+computation.
+
+A pole is referenced by the *positions* it contains (``positions.pole_id``, ON DELETE
+RESTRICT). Deleting a pole that still holds positions is therefore refused outright — the
+database would reject it anyway, and silently detaching positions from their pole would lose
+the pole of every historical mandate served through them. Move or delete the positions first.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, conflict, not_found
-from app.models import Mandate, Pole
+from app.models import Pole, Position
 from app.services import audit
 
 _CODE_RE = re.compile(r"^[a-z0-9_]+$")
@@ -22,6 +26,20 @@ _CODE_RE = re.compile(r"^[a-z0-9_]+$")
 
 def list_poles(db: Session) -> list[Pole]:
     return list(db.execute(select(Pole).order_by(Pole.name)).scalars().all())
+
+
+def resolve_pole(db: Session, code: str) -> Pole:
+    """Look up a pole by code, raising a 422 ``validation_error`` when it is unknown.
+
+    Shared by the position service (a position must name an existing pole) and by any caller
+    that accepts a pole code from a request body.
+    """
+    pole = db.execute(select(Pole).where(Pole.code == code)).scalar_one_or_none()
+    if pole is None:
+        raise AppError(
+            "validation_error", "Pôle inconnu.", 422, {"field": "pole", "pole": code}
+        )
+    return pole
 
 
 def create_pole(
@@ -97,7 +115,6 @@ def delete_pole(
     db: Session,
     *,
     code: str,
-    force: bool,
     actor_member_id: uuid.UUID,
     request: Request | None = None,
 ) -> None:
@@ -112,15 +129,16 @@ def delete_pole(
             is_system=True,
         )
 
+    # A position always references a valid pole (FK, ON DELETE RESTRICT). Refuse the deletion
+    # while any position — and therefore any mandate served through it — still points here.
     usage_count = db.execute(
-        select(func.count()).select_from(Mandate).where(Mandate.pole == code)
+        select(func.count()).select_from(Position).where(Position.pole_id == pole.id)
     ).scalar_one()
-    if usage_count and not force:
+    if usage_count:
         raise conflict(
-            "Ce pôle est utilisé par des mandats ; suppression refusée sans confirmation "
-            "(force=true).",
+            "Ce pôle est utilisé par des postes ; suppression impossible.",
             code=code,
-            mandates_count=usage_count,
+            positions_count=usage_count,
         )
 
     pole_id = pole.id

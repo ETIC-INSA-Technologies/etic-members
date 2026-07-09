@@ -1,10 +1,11 @@
 """Positions ("postes") business logic (cahier §17).
 
-A position is an official association function. Unlike a pole, a position carries RBAC
-weight: the groups attached to it are granted to whoever holds it on the current mandate
-(see :func:`app.services.rbac.effective_group_ids`). Because attaching a *system* group to a
-position is a privilege-escalation vector, doing so requires the system-override authority —
-the same guard used when attaching a system permission to a group.
+A position is an official association function. It belongs to exactly one pole
+(``positions.pole_id``) and carries RBAC weight: the groups attached to it are granted to
+whoever holds it on the current mandate (see :func:`app.services.rbac.effective_group_ids`).
+Because attaching a *system* group to a position is a privilege-escalation vector, doing so
+requires the system-override authority — the same guard used when attaching a system
+permission to a group.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from app.models import Group, Mandate, Member, Position, PositionGroup
 from app.models.position import compute_is_board
 from app.services import audit
 from app.services.groups import get_group_by_code_or_404
+from app.services.poles import resolve_pole
 from app.services.rbac import require_system_authority
 
 _CODE_RE = re.compile(r"^[a-z0-9_]+$")
@@ -74,6 +76,7 @@ def create_position(
     name: str,
     description: str | None,
     category: str,
+    pole_code: str,
     group_codes: list[str],
     actor: Member,
     request: Request | None = None,
@@ -87,6 +90,7 @@ def create_position(
             {"field": "code"},
         )
     _validate_category(category)
+    pole = resolve_pole(db, pole_code)
 
     existing = db.execute(select(Position).where(Position.code == code)).scalar_one_or_none()
     if existing is not None:
@@ -99,6 +103,7 @@ def create_position(
         name=name,
         description=description,
         category=category,
+        pole_id=pole.id,
         is_board=compute_is_board(category),
         is_system=False,
     )
@@ -116,6 +121,7 @@ def create_position(
             "code": code,
             "name": name,
             "category": category,
+            "pole": pole.code,
             "is_board": position.is_board,
             "groups": [g.code for g in groups],
         },
@@ -131,6 +137,7 @@ def update_position(
     name: str,
     description: str | None,
     category: str,
+    pole_code: str,
     group_codes: list[str],
     actor: Member,
     request: Request | None = None,
@@ -139,6 +146,7 @@ def update_position(
     if position is None:
         raise not_found("Poste introuvable.", code=code)
     _validate_category(category)
+    pole = resolve_pole(db, pole_code)
 
     groups = _resolve_groups(db, actor, group_codes)
 
@@ -146,6 +154,7 @@ def update_position(
         "name": position.name,
         "description": position.description,
         "category": position.category,
+        "pole": position.pole.code,
         "is_board": position.is_board,
         "groups": sorted(g.code for g in position.groups),
     }
@@ -153,6 +162,9 @@ def update_position(
     position.name = name
     position.description = description
     position.category = category
+    # Assign the relationship, not just the FK: ``old_value`` above loaded ``position.pole``,
+    # and a stale identity would be echoed back by the response serializer.
+    position.pole = pole
     position.is_board = compute_is_board(category)
     _set_position_groups(db, position, groups, actor.id)
 
@@ -167,6 +179,7 @@ def update_position(
             "name": name,
             "description": description,
             "category": category,
+            "pole": pole.code,
             "is_board": position.is_board,
             "groups": [g.code for g in groups],
         },
@@ -206,7 +219,12 @@ def delete_position(
         )
 
     position_id = position.id
-    old_value = {"code": position.code, "name": position.name, "category": position.category}
+    old_value = {
+        "code": position.code,
+        "name": position.name,
+        "category": position.category,
+        "pole": position.pole.code,
+    }
     db.delete(position)
     db.flush()
 

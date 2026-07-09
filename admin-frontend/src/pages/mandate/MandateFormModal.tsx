@@ -11,7 +11,6 @@ import { getCurrentMandateYear, isValidMandateYear } from "../../utils/mandateYe
 export interface MandateFormValues {
   member_id: string;
   position_id: string;
-  pole: string;
   mandate_year: string;
 }
 
@@ -46,13 +45,20 @@ export function MandateFormModal({
 
   const [memberId, setMemberId] = useState(lockedMemberId ?? initial?.member_id ?? "");
   const [positionId, setPositionId] = useState(initial?.position_id ?? "");
-  const [pole, setPole] = useState(initial?.pole ?? "");
   const [mandateYear, setMandateYear] = useState(
     initial?.mandate_year ?? mandateYearsQuery.data?.current ?? getCurrentMandateYear(),
   );
 
   const mandateYearValid = isValidMandateYear(mandateYear);
   const memberFixed = !!lockedMemberId;
+
+  // The pole is carried by the position, not chosen on the mandate: show the selected
+  // position's pole read-only so the user still sees which pole they are assigning to.
+  const selectedPosition = positionsQuery.data?.items.find((p) => p.id === positionId);
+  const poleLabel = selectedPosition
+    ? (polesQuery.data?.items.find((p) => p.code === selectedPosition.pole)?.name ??
+      selectedPosition.pole)
+    : "";
 
   // Options come from the server (start year → current year, next year a month early).
   // Always keep the selected value present, even when editing a historical mandate whose
@@ -67,7 +73,7 @@ export function MandateFormModal({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ member_id: memberId, position_id: positionId, pole, mandate_year: mandateYear });
+    onSubmit({ member_id: memberId, position_id: positionId, mandate_year: mandateYear });
   }
 
   return (
@@ -77,7 +83,7 @@ export function MandateFormModal({
       busy={busy}
       error={error}
       submitLabel={mode === "edit" ? "Enregistrer" : "Créer"}
-      submitDisabled={!memberId || !positionId || !pole || !mandateYearValid}
+      submitDisabled={!memberId || !positionId || !mandateYearValid}
       onSubmit={handleSubmit}
       onClose={onClose}
     >
@@ -135,15 +141,14 @@ export function MandateFormModal({
           </select>
         </Field>
       </div>
-      <Field label="Pôle" htmlFor="pole" required>
-        <select id="pole" value={pole} onChange={(e) => setPole(e.target.value)} required>
-          <option value="">Sélectionner…</option>
-          {polesQuery.data?.items.map((p) => (
-            <option key={p.id} value={p.code}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+      <Field label="Pôle" htmlFor="pole" help="Déterminé par le poste sélectionné.">
+        <input
+          id="pole"
+          value={poleLabel}
+          placeholder="Sélectionnez un poste…"
+          disabled
+          readOnly
+        />
       </Field>
     </FormModal>
   );

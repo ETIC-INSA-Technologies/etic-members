@@ -83,7 +83,6 @@ function MandatePageContent() {
       mandateApi.createMandate({
         member_id: values.member_id,
         position_id: values.position_id,
-        pole: values.pole,
         mandate_year: values.mandate_year,
       }),
     onSuccess: (_data, values) => {
@@ -97,7 +96,6 @@ function MandatePageContent() {
     mutationFn: (values: MandateFormValues) =>
       mandateApi.updateMandate(editing!.id, {
         position_id: values.position_id,
-        pole: values.pole,
         mandate_year: values.mandate_year,
       }),
     onSuccess: () => {
@@ -254,7 +252,6 @@ function MandatePageContent() {
           initial={{
             member_id: editing.member_id,
             position_id: editing.position_id,
-            pole: editing.pole,
             mandate_year: editing.mandate_year,
           }}
           onClose={() => {

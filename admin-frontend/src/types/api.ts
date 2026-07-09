@@ -118,7 +118,7 @@ export interface Mandate {
   position: string; // human label of the position (poste)
   category: MandateType;
   is_board: boolean;
-  pole: string;
+  pole: string; // read-only: code of the held position's pole
   mandate_year: string; // YYYY-YYYY
 }
 
@@ -446,13 +446,11 @@ export interface MandateYearsResponse {
 export interface MandateCreateRequest {
   member_id: string;
   position_id: string;
-  pole: string;
   mandate_year: string;
 }
 
 export interface MandateUpdateRequest {
   position_id: string;
-  pole: string;
   mandate_year: string;
 }
 
@@ -491,6 +489,7 @@ export interface Position {
   name: string;
   description?: string | null;
   category: MandateType;
+  pole: string; // code of the pole this position belongs to
   is_board: boolean;
   is_system: boolean;
   groups: string[]; // group codes granted to whoever holds this position
@@ -505,6 +504,7 @@ export interface PositionCreateRequest {
   name: string;
   description?: string | null;
   category: MandateType;
+  pole: string;
   groups: string[];
 }
 
@@ -512,6 +512,7 @@ export interface PositionUpdateRequest {
   name: string;
   description?: string | null;
   category: MandateType;
+  pole: string;
   groups: string[];
 }
 

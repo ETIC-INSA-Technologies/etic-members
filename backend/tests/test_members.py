@@ -248,18 +248,8 @@ def test_convert_to_functional_rejected_when_mandate_exists(
 ):
     admin = _admin(make_member, grant_permission)
     grant_permission("admin_group", "eticmembers.board.manage")
-    from app.models import Pole
-    from tests.conftest import SessionLocal
 
-    session = SessionLocal()
-    try:
-        if session.query(Pole).filter_by(code="commercial").one_or_none() is None:
-            session.add(Pole(code="commercial", name="Commercial", is_system=False))
-            session.commit()
-    finally:
-        session.close()
-
-    pos = make_position(name="Responsable commercial", category="member")
+    pos = make_position(name="Responsable commercial", category="member", pole="commercial")
     target = make_member(email="hasmandate@etic-insa.com")
     h = auth_headers(admin.google_sub, admin.email)
     mandate_resp = client.post(
@@ -267,7 +257,6 @@ def test_convert_to_functional_rejected_when_mandate_exists(
         json={
             "member_id": str(target.id),
             "position_id": str(pos.id),
-            "pole": "commercial",
             "mandate_year": "2026-2027",
         },
         headers=h,

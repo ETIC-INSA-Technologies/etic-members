@@ -20,6 +20,7 @@
 ```
 etic_members/
   ARCHITECTURE.md            # this file
+  DATABASE.md                # DB schema + ERD (kept in sync with alembic/versions/)
   etic_members.md            # cahier des charges (requirements)
   README.md                  # dev + deploy instructions (Agent A)
   docker-compose.yml         # api, postgres, admin-frontend, backup, media-backup — proxied by Dokploy's Traefik (Agent A)
@@ -41,9 +42,9 @@ etic_members/
       models/                # SQLAlchemy models (Agent A owns ALL models)
         __init__.py
         base.py              # DeclarativeBase, TimestampMixin, UUID pk helper
-        member.py group.py permission.py mandate.py application.py audit_log.py
-        associations.py      # member_groups, group_permissions, application_permissions
-        pole.py
+        member.py group.py permission.py mandate.py application.py log.py
+        associations.py      # member_groups, group_permissions, application_permissions, position_groups
+        pole.py position.py app_setting.py server_event.py
       schemas/               # Pydantic request/response models (each agent adds its own file)
         common.py            # Paginated[T], ErrorEnvelope, etc. (Agent A)
         me.py member.py group.py permission.py application.py mandate.py logs.py pole.py
@@ -117,7 +118,22 @@ Agent A must implement these with stable signatures **before** feature agents ru
 
 ## 7. Data model (cahier §8) — Agent A authoritative
 
-Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `mandates`, `applications`, `application_permissions`, `logs`, `poles`. Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value`, `INET` for `ip_address`. Controlled `status` values: `active|alumni|disabled`. `school_year` format `YYYY-YYYY`. `mandates.type` is a controlled category (`president|secretary_general|treasurer|board|member|other`) alongside the free-text `role` label; officers (`president`, `secretary_general`, `treasurer`) are identified from `type` and limited to one holder per school year. `poles` is an admin-manageable controlled list seeded with: marketing, SI, commercial, trésorerie, présidence, performance. `is_system` groups/permissions are not deletable/modifiable via the standard API.
+> Full schema, per-table reference and ERD: **`DATABASE.md`**. Keep it in sync with every migration.
+
+Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `poles`, `positions`, `position_groups`, `mandates`, `applications`, `application_permissions`, `logs`, `server_events`, `app_settings`.
+
+Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value` and `server_events.context`, `INET` for `ip_address`. (`app_settings` is the one exception: its PK is the `key` string.)
+
+- **`members`**: controlled `status` values `active|alumni|disabled`; `account_type` is `person|functional`. A functional account (ex. `responsable.dsi@…`) carries `role` and no mandate; a person carries `first_name`/`last_name`/`phone`/`birth_date`/`hubspot_id`/`slack_id`. The other type's fields stay NULL.
+- **`positions`** ("postes", cahier §17): the official functions. A position carries the controlled `category` (`president|secretary_general|treasurer|board|member|other`), its `pole_id` (exactly one pole per position — a function held in several poles is one position per pole), the derived `is_board` flag (never set directly, see `compute_is_board`), and the groups it mandatorily grants via `position_groups`. Officer categories (`president`, `secretary_general`, `treasurer`) are limited to one holder per mandate year.
+- **`mandates`**: link a member to a *position* for a `mandate_year` (format `YYYY-YYYY`). All function metadata lives on the position — the mandate holds no duplicated `type`/`role`/`pole` column. Unique on `(member_id, position_id, mandate_year)`.
+- **`position_groups`**: groups granted dynamically to whoever holds the position on the *current* mandate (never written into `member_groups`, see `services/rbac.py`).
+- **`poles`**: admin-manageable controlled list seeded with marketing, SI, commercial, trésorerie, présidence, performance. Referenced by positions (`ON DELETE RESTRICT`), never by mandates directly.
+- **`logs`**: append-only audit trail of user actions (table renamed from `audit_logs`; the network path stays `/audit-logs`, see §4).
+- **`server_events`**: technical incidents (unhandled exceptions, failed backups, task failures), written on their own transaction so they survive a rolled-back request. Distinct from `logs`.
+- **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default".
+
+`is_system` groups/permissions/poles/positions are not deletable/modifiable via the standard API.
 
 ## 8. Standard error envelope (cahier §11.2)
 
@@ -149,9 +165,10 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `GET /applications` | `eticmembers.apps.read` |
 | `POST/PATCH/DELETE /applications...` | `eticmembers.apps.manage` |
 | `GET /mandate/current-president` | `eticmembers.president.read` |
-| `GET /mandate/current-board`, `GET /mandate/current-officers`, `GET /mandate/mandates`, `GET /mandate/school-years` | `eticmembers.board.read` |
+| `GET /mandate/current-board`, `GET /mandate/current-officers`, `GET /mandate/mandates`, `GET /mandate/mandate-years` | `eticmembers.board.read` |
 | `POST/PATCH/DELETE /mandate/mandates...` | `eticmembers.board.manage` |
 | `GET/POST/DELETE /poles...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
+| `GET/POST/PATCH/DELETE /positions...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
 | `GET /audit-logs` | `eticmembers.logs.read` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)

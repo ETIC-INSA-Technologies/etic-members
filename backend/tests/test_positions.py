@@ -1,4 +1,8 @@
-"""Positions ("postes") endpoint tests + position-driven rights inheritance (cahier §17)."""
+"""Positions ("postes") endpoint tests + position-driven rights inheritance (cahier §17).
+
+A position belongs to exactly one pole (``positions.pole_id``), so every create/update payload
+carries a ``pole`` code and the responses echo it back.
+"""
 
 from __future__ import annotations
 
@@ -13,42 +17,86 @@ def _manager(make_member, grant_permission):
     return make_member(groups=["membre"])
 
 
-def test_create_position_computes_is_board(client, make_member, grant_permission):
+def test_create_position_computes_is_board(client, make_member, grant_permission, make_pole):
     m = _manager(make_member, grant_permission)
     h = auth_headers(m.google_sub, m.email)
 
+    make_pole("presidence", "Présidence")
+    make_pole("si", "SI")
+
     resp = client.post(
         "/api/v1/positions",
-        json={"code": "president", "name": "Président", "category": "president"},
+        json={
+            "code": "president",
+            "name": "Président",
+            "category": "president",
+            "pole": "presidence",
+        },
         headers=h,
     )
     assert resp.status_code == 201
     body = resp.json()
     assert body["is_board"] is True
     assert body["category"] == "president"
+    assert body["pole"] == "presidence"
 
     resp2 = client.post(
         "/api/v1/positions",
-        json={"code": "charge_si", "name": "Chargé SI", "category": "other"},
+        json={"code": "charge_si", "name": "Chargé SI", "category": "other", "pole": "si"},
         headers=h,
     )
     assert resp2.status_code == 201
     assert resp2.json()["is_board"] is False
+    assert resp2.json()["pole"] == "si"
 
 
-def test_create_position_rejects_unknown_category(client, make_member, grant_permission):
+def test_create_position_rejects_unknown_category(client, make_member, grant_permission, make_pole):
     m = _manager(make_member, grant_permission)
+    make_pole("si", "SI")
     resp = client.post(
         "/api/v1/positions",
-        json={"code": "x", "name": "X", "category": "supreme_leader"},
+        json={"code": "x", "name": "X", "category": "supreme_leader", "pole": "si"},
         headers=auth_headers(m.google_sub, m.email),
     )
     assert resp.status_code == 422
 
 
-def test_position_groups_roundtrip_and_update(client, make_member, grant_permission):
+def test_create_position_unknown_pole_rejected(client, make_member, grant_permission):
+    """The pole moved from the mandate onto the position: it is validated here now."""
+    m = _manager(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/positions",
+        json={"code": "x", "name": "X", "category": "other", "pole": "does_not_exist"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["details"]["field"] == "pole"
+
+
+def test_update_position_changes_pole(client, make_member, grant_permission, make_pole):
     m = _manager(make_member, grant_permission)
     h = auth_headers(m.google_sub, m.email)
+    make_pole("si", "SI")
+    make_pole("commercial", "Commercial")
+
+    client.post(
+        "/api/v1/positions",
+        json={"code": "charge_si", "name": "Chargé SI", "category": "other", "pole": "si"},
+        headers=h,
+    )
+    resp = client.patch(
+        "/api/v1/positions/charge_si",
+        json={"name": "Chargé SI", "category": "other", "pole": "commercial", "groups": []},
+        headers=h,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["pole"] == "commercial"
+
+
+def test_position_groups_roundtrip_and_update(client, make_member, grant_permission, make_pole):
+    m = _manager(make_member, grant_permission)
+    h = auth_headers(m.google_sub, m.email)
+    make_pole("si", "SI")
     # A non-system group can be attached without special authority.
     from app.models import Group
 
@@ -65,6 +113,7 @@ def test_position_groups_roundtrip_and_update(client, make_member, grant_permiss
             "code": "responsable_dsi",
             "name": "Responsable DSI",
             "category": "other",
+            "pole": "si",
             "groups": ["app_rights"],
         },
         headers=h,
@@ -74,16 +123,17 @@ def test_position_groups_roundtrip_and_update(client, make_member, grant_permiss
 
     updated = client.patch(
         "/api/v1/positions/responsable_dsi",
-        json={"name": "Responsable DSI", "category": "other", "groups": []},
+        json={"name": "Responsable DSI", "category": "other", "pole": "si", "groups": []},
         headers=h,
     )
     assert updated.status_code == 200
     assert updated.json()["groups"] == []
 
 
-def test_attach_system_group_requires_authority(client, make_member, grant_permission):
+def test_attach_system_group_requires_authority(client, make_member, grant_permission, make_pole):
     m = _manager(make_member, grant_permission)
     h = auth_headers(m.google_sub, m.email)
+    make_pole("si", "SI")
     from app.models import Group
 
     session = SessionLocal()
@@ -95,7 +145,7 @@ def test_attach_system_group_requires_authority(client, make_member, grant_permi
 
     resp = client.post(
         "/api/v1/positions",
-        json={"code": "p", "name": "P", "category": "other", "groups": ["critical"]},
+        json={"code": "p", "name": "P", "category": "other", "pole": "si", "groups": ["critical"]},
         headers=h,
     )
     assert resp.status_code == 403
@@ -111,12 +161,8 @@ def test_delete_position_in_use_refused(
 
     session = SessionLocal()
     try:
-        from app.models import Pole
-
-        if session.query(Pole).filter_by(code="si").one_or_none() is None:
-            session.add(Pole(code="si", name="SI", is_system=False))
         session.add(
-            Mandate(member_id=holder.id, position_id=pos.id, pole="si", mandate_year="2026-2027")
+            Mandate(member_id=holder.id, position_id=pos.id, mandate_year="2026-2027")
         )
         session.commit()
     finally:
@@ -131,18 +177,13 @@ def test_delete_position_in_use_refused(
 # --------------------------------------------------------------------------- #
 
 
-def _add_mandate(member_id, position_id, mandate_year, pole="si"):
+def _add_mandate(member_id, position_id, mandate_year):
     session = SessionLocal()
     try:
-        from app.models import Pole
-
-        if session.query(Pole).filter_by(code=pole).one_or_none() is None:
-            session.add(Pole(code=pole, name=pole.title(), is_system=False))
         session.add(
             Mandate(
                 member_id=member_id,
                 position_id=position_id,
-                pole=pole,
                 mandate_year=mandate_year,
             )
         )

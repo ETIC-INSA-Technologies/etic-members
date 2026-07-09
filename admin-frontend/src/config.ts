@@ -28,6 +28,4 @@ export const API_BASE_URL = readEnv("VITE_API_BASE_URL", "http://localhost:8000/
 
 export const GOOGLE_CLIENT_ID = readEnv("VITE_GOOGLE_CLIENT_ID", "");
 
-export const AUTH_MODE = readEnv("VITE_AUTH_MODE", "mock") as "mock" | "google";
-
 export const APP_NAME = "ETIC Members | Administration";
