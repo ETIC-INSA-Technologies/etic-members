@@ -9,11 +9,22 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import ETIC_MEMBERS_APP_CODE
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Application, ApplicationPermission, GroupPermission, Member, Permission
 from app.schemas.permission import PermissionCreate, PermissionUpdate
 from app.services import audit
-from app.services.groups import require_system_authority
+from app.services.rbac import require_system_authority
+
+
+def get_permission_by_code_or_404(db: Session, permission_code: str) -> Permission:
+    """Resolve a permission by its code. Shared by the group and application services,
+    which both attach/detach permissions by code."""
+    permission = db.execute(
+        select(Permission).where(Permission.code == permission_code)
+    ).scalar_one_or_none()
+    if permission is None:
+        raise not_found("Permission introuvable.", permission_code=permission_code)
+    return permission
 
 
 def list_permissions(
@@ -42,7 +53,7 @@ def list_app_prefixes(db: Session) -> list[str]:
 def get_permission(db: Session, permission_id: uuid.UUID) -> Permission:
     permission = db.get(Permission, permission_id)
     if permission is None:
-        raise AppError("not_found", "Permission introuvable.", 404)
+        raise not_found("Permission introuvable.")
     return permission
 
 

@@ -139,6 +139,7 @@ _BY_KEY: dict[str, _Setting] = {s.key: s for s in REGISTRY}
 
 # --- Reads ------------------------------------------------------------------------
 
+
 def get_defaults() -> dict[str, Any]:
     """The ``.env`` default (typed) for every setting."""
     return {s.key: s.default() for s in REGISTRY}
@@ -174,6 +175,7 @@ def get_value(db: Session, key: str) -> Any:
 
 
 # --- Writes -----------------------------------------------------------------------
+
 
 def ensure_defaults(db: Session) -> None:
     """Insert any missing setting with its ``.env`` default (idempotent).

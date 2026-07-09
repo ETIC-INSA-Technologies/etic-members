@@ -15,11 +15,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Group, Member, MemberGroup
 from app.models.member import MEMBER_STATUSES
 from app.schemas.member import MemberCreate, MemberUpdate
 from app.services import audit, rbac
+from app.services.groups import get_group_by_code_or_404
 
 # Sort keys the listing accepts, mapped to the ORM column(s) to order by. A key mapping to
 # several columns sorts by them in sequence. "name" mirrors the displayed "Prénom Nom", so
@@ -56,7 +57,7 @@ def _clear_foreign_type_fields(member: Member) -> dict[str, object]:
 def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
     member = db.get(Member, member_id)
     if member is None:
-        raise AppError("not_found", "Membre introuvable.", 404)
+        raise not_found("Membre introuvable.")
     return member
 
 
@@ -366,13 +367,6 @@ def delete_member(db: Session, *, member: Member, actor: Member, request=None) -
     return member
 
 
-def _get_group_or_404(db: Session, group_code: str) -> Group:
-    group = db.execute(select(Group).where(Group.code == group_code)).scalar_one_or_none()
-    if group is None:
-        raise AppError("not_found", "Groupe introuvable.", 404, {"group_code": group_code})
-    return group
-
-
 def assign_group(
     db: Session,
     *,
@@ -387,7 +381,7 @@ def assign_group(
     themselves cannot be added to a system/critical group, nor to any group that would
     raise their own effective permissions.
     """
-    group = _get_group_or_404(db, group_code)
+    group = get_group_by_code_or_404(db, group_code)
 
     existing_link = db.execute(
         select(MemberGroup).where(
@@ -442,7 +436,7 @@ def remove_group(
     request=None,
 ) -> None:
     """``DELETE /members/{id}/groups/{group_code}`` (cahier §13.6)."""
-    group = _get_group_or_404(db, group_code)
+    group = get_group_by_code_or_404(db, group_code)
 
     link = db.execute(
         select(MemberGroup).where(
@@ -450,12 +444,7 @@ def remove_group(
         )
     ).scalar_one_or_none()
     if link is None:
-        raise AppError(
-            "not_found",
-            "Le membre n'appartient pas à ce groupe.",
-            404,
-            {"group_code": group_code},
-        )
+        raise not_found("Le membre n'appartient pas à ce groupe.", group_code=group_code)
 
     groups_before = sorted(g.code for g in member.groups)
     db.delete(link)

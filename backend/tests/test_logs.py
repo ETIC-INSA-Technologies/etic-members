@@ -123,9 +123,7 @@ def test_audit_logs_resolve_human_labels(client, make_member, grant_permission):
 def test_audit_logs_functional_actor_shows_role(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.settings.manage")
     grant_permission("membre", "eticmembers.logs.read")
-    m = make_member(
-        groups=["membre"], account_type="functional", first_name=None, last_name=None
-    )
+    m = make_member(groups=["membre"], account_type="functional", first_name=None, last_name=None)
     # Give the functional account a role label.
     from app.core.db import SessionLocal
     from app.models import Member
@@ -149,3 +147,36 @@ def test_audit_logs_has_no_mutation_routes(client, make_member, grant_permission
     h = auth_headers(m.google_sub, m.email)
     resp = client.post("/api/v1/audit-logs", json={}, headers=h)
     assert resp.status_code == 405
+
+
+def test_redact_structure_covers_every_sensitive_key():
+    """One shared key list (core/logging.SENSITIVE_KEYS) drives every redaction sink, so
+    a key added there is masked in audit logs and server incidents alike."""
+    from app.core.logging import REDACTED, SENSITIVE_KEYS, redact_structure
+
+    masked = redact_structure({key: "leak-me" for key in SENSITIVE_KEYS})
+    assert all(value == REDACTED for value in masked.values())
+    # Non-sensitive keys pass through; sensitive substrings inside strings are scrubbed.
+    assert redact_structure({"name": "Alice"}) == {"name": "Alice"}
+    assert redact_structure({"note": "token=leak123"}) == {"note": f"token={REDACTED}"}
+
+
+def test_audit_record_redacts_cookie_and_secret_hash(db):
+    """Regression: the audit writer used to keep its own key list, which had drifted and
+    left `cookie` unmasked in old_value/new_value."""
+    from app.models import Log
+    from app.services import audit
+
+    entry = audit.record(
+        db,
+        actor_member_id=None,
+        action="test.redaction",
+        resource_type="member",
+        new_value={"cookie": "sess=abc", "secret_hash": "h", "first_name": "Alice"},
+    )
+    db.commit()
+
+    stored = db.get(Log, entry.id)
+    assert stored.new_value["cookie"] == "[REDACTED]"
+    assert stored.new_value["secret_hash"] == "[REDACTED]"
+    assert stored.new_value["first_name"] == "Alice"

@@ -27,18 +27,9 @@ from app.schemas.logs import LogFacets, LogOut
 router = APIRouter(prefix="/audit-logs", tags=["logs"])
 
 
-def _member_label(m: Member) -> str:
-    """Display name for a member: "Prénom Nom" for a person, the role for a
-    functional account, falling back to the email when nothing else is set."""
-    if m.account_type == "functional":
-        return m.role or m.email
-    full_name = f"{m.first_name or ''} {m.last_name or ''}".strip()
-    return full_name or m.email
-
-
 # resource_type -> (model, function building a label from a row).
 _RESOURCE_LABELERS: dict[str, tuple[type, Any]] = {
-    "member": (Member, _member_label),
+    "member": (Member, lambda m: m.display_label),
     "group": (Group, lambda g: g.name),
     "permission": (Permission, lambda p: p.name),
     "pole": (Pole, lambda p: p.name),
@@ -79,7 +70,7 @@ def _resolve_labels(db: Session, logs: list[Log]) -> tuple[dict, dict]:
 
     actor_labels: dict = {}
     for mid, m in members.items():
-        actor_labels[("member", mid)] = _member_label(m)
+        actor_labels[("member", mid)] = m.display_label
     for aid, a in apps.items():
         actor_labels[("application", aid)] = a.name
 

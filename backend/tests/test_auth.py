@@ -75,13 +75,16 @@ def test_me_shape(client, make_member, grant_permission):
     assert body["groups"] == ["membre"]
     assert body["permissions"] == ["eticmembers.profile.read"]
     assert body["is_superadmin"] is False
-    # exact key set per cahier §11.3
+    # exact key set per cahier §11.3, plus role/account_type: the sidebar shows the
+    # connected user's display label, which is the role for a functional account.
     assert set(body) == {
         "member_id",
         "google_sub",
         "email",
         "first_name",
         "last_name",
+        "role",
+        "account_type",
         "status",
         "groups",
         "permissions",

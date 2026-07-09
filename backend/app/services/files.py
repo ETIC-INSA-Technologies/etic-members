@@ -21,7 +21,7 @@ from fastapi import Request, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Member
 from app.services import audit, rbac
 
@@ -122,7 +122,10 @@ def assert_write_access(db: Session, current: Member, member: Member) -> None:
         return
     if not rbac.has_permission(db, current.id, "eticmembers.members.update"):
         raise AppError(
-            "forbidden", "Permission insuffisante.", 403, {"required_permission": "eticmembers.members.update"}
+            "forbidden",
+            "Permission insuffisante.",
+            403,
+            {"required_permission": "eticmembers.members.update"},
         )
 
 
@@ -132,7 +135,10 @@ def assert_read_access(db: Session, current: Member, member: Member) -> None:
         return
     if not rbac.has_permission(db, current.id, "eticmembers.members.read"):
         raise AppError(
-            "forbidden", "Permission insuffisante.", 403, {"required_permission": "eticmembers.members.read"}
+            "forbidden",
+            "Permission insuffisante.",
+            403,
+            {"required_permission": "eticmembers.members.read"},
         )
 
 
@@ -276,7 +282,7 @@ def delete_photo(
     """Remove a member's profile photo: on-disk file + ``profile_picture_url``."""
     path = _media_root() / _PHOTO_SUBDIR / f"{member.id}.bin"
     if member.profile_picture_url is None and not path.exists():
-        raise AppError("not_found", "Aucune photo pour ce membre.", 404)
+        raise not_found("Aucune photo pour ce membre.")
     path.unlink(missing_ok=True)
 
     old_url = member.profile_picture_url
@@ -301,7 +307,7 @@ def get_photo_file(
     """Returns ``(path, content_type, download_filename)``."""
     path = _media_root() / _PHOTO_SUBDIR / f"{member.id}.bin"
     if not path.exists():
-        raise AppError("not_found", "Aucune photo pour ce membre.", 404)
+        raise not_found("Aucune photo pour ce membre.")
     content_type = _sniff_photo_content_type(path.read_bytes()) or "application/octet-stream"
     filename = _download_filename(member, kind="photo", content_type=content_type)
 
@@ -322,7 +328,7 @@ def get_membership_form_file(
     """Returns ``(path, download_filename)``."""
     path = _media_root() / _FORM_SUBDIR / f"{member.id}.pdf"
     if not path.exists():
-        raise AppError("not_found", "Aucun bulletin d'adhésion pour ce membre.", 404)
+        raise not_found("Aucun bulletin d'adhésion pour ce membre.")
     filename = _download_filename(member, kind="membership_form")
 
     audit.record(

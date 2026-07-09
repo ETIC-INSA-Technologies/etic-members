@@ -15,10 +15,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import satellite
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Application, ApplicationPermission, Member, Permission
 from app.schemas.application import ApplicationCreate, ApplicationUpdate
 from app.services import audit
+from app.services.permissions import get_permission_by_code_or_404
 
 
 def list_applications(db: Session) -> list[Application]:
@@ -28,7 +29,7 @@ def list_applications(db: Session) -> list[Application]:
 def get_application(db: Session, application_id: uuid.UUID) -> Application:
     app = db.get(Application, application_id)
     if app is None:
-        raise AppError("not_found", "Application introuvable.", 404)
+        raise not_found("Application introuvable.")
     return app
 
 
@@ -157,13 +158,7 @@ def list_application_permissions(db: Session, app: Application) -> list[str]:
 def attach_permission(
     db: Session, actor: Member, request: Request | None, app: Application, permission_code: str
 ) -> Permission:
-    permission = db.execute(
-        select(Permission).where(Permission.code == permission_code)
-    ).scalar_one_or_none()
-    if permission is None:
-        raise AppError(
-            "not_found", "Permission introuvable.", 404, {"permission_code": permission_code}
-        )
+    permission = get_permission_by_code_or_404(db, permission_code)
 
     existing = db.execute(
         select(ApplicationPermission).where(
@@ -192,13 +187,7 @@ def attach_permission(
 def detach_permission(
     db: Session, actor: Member, request: Request | None, app: Application, permission_code: str
 ) -> None:
-    permission = db.execute(
-        select(Permission).where(Permission.code == permission_code)
-    ).scalar_one_or_none()
-    if permission is None:
-        raise AppError(
-            "not_found", "Permission introuvable.", 404, {"permission_code": permission_code}
-        )
+    permission = get_permission_by_code_or_404(db, permission_code)
 
     link = db.execute(
         select(ApplicationPermission).where(
@@ -207,7 +196,7 @@ def detach_permission(
         )
     ).scalar_one_or_none()
     if link is None:
-        raise AppError("not_found", "Cette permission n'est pas associée à cette application.", 404)
+        raise not_found("Cette permission n'est pas associée à cette application.")
 
     db.delete(link)
     db.flush()

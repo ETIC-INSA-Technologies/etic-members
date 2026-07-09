@@ -17,43 +17,11 @@ import uuid
 from typing import Any
 
 from app.core.db import SessionLocal
-from app.core.logging import get_logger, redact
+from app.core.logging import get_logger, redact, redact_structure
 from app.models import ServerEvent
 from app.models.server_event import SERVER_EVENT_LEVELS
 
 logger = get_logger("app.server_events")
-
-_SENSITIVE_KEYS = {
-    "secret",
-    "secret_hash",
-    "client_secret",
-    "password",
-    "token",
-    "id_token",
-    "access_token",
-    "refresh_token",
-    "authorization",
-    "session_secret",
-    "internal_jwt_secret",
-    "api_key",
-    "apikey",
-    "cookie",
-}
-_REDACTED = "[REDACTED]"
-
-
-def _redact_context(value: Any) -> Any:
-    """Recursively mask sensitive keys and scrub sensitive substrings in values."""
-    if isinstance(value, dict):
-        return {
-            k: (_REDACTED if k.lower() in _SENSITIVE_KEYS else _redact_context(v))
-            for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [_redact_context(v) for v in value]
-    if isinstance(value, str):
-        return redact(value)
-    return value
 
 
 def record(
@@ -89,7 +57,7 @@ def record(
             source=source,
             message=redact(message)[:500],
             detail=redact(detail) if detail is not None else None,
-            context=_redact_context(context) if context is not None else None,
+            context=redact_structure(context) if context is not None else None,
             http_method=http_method,
             path=path,
             status_code=status_code,

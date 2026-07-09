@@ -37,14 +37,6 @@ from app.services import system as system_service
 
 router = APIRouter(prefix="/system", tags=["system"])
 
-
-def _member_label(m: Member) -> str:
-    if m.account_type == "functional":
-        return m.role or m.email
-    full_name = f"{m.first_name or ''} {m.last_name or ''}".strip()
-    return full_name or m.email
-
-
 @router.get("/metrics", response_model=SystemMetricsOut)
 def get_system_metrics(
     db: Session = Depends(get_db),
@@ -171,7 +163,7 @@ def list_server_events(
     for e in items:
         event_out = ServerEventOut.model_validate(e)
         if e.resolved_by_member_id and e.resolved_by_member_id in resolvers:
-            event_out.resolved_by_label = _member_label(resolvers[e.resolved_by_member_id])
+            event_out.resolved_by_label = resolvers[e.resolved_by_member_id].display_label
         out_items.append(event_out)
 
     return Paginated[ServerEventOut](items=out_items, total=total, limit=limit, offset=offset)
@@ -199,7 +191,7 @@ def resolve_server_event(
 
     out = ServerEventOut.model_validate(event)
     if resolved:
-        out.resolved_by_label = _member_label(current)
+        out.resolved_by_label = current.display_label
     return out
 
 

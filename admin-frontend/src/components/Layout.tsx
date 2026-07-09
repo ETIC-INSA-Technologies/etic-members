@@ -2,8 +2,8 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useMember } from "../hooks/useMembers";
 import { Button } from "./Button";
-import { AuthImage } from "./AuthImage";
-import { SuperadminBadge } from "./StatusBadge";
+import { Avatar } from "./Avatar";
+import { memberDisplayName, memberInitials } from "../utils/memberName";
 
 interface NavItem {
   to: string;
@@ -63,14 +63,6 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
-/** Initials for the sidebar avatar fallback (when the member has no photo). */
-function initialsOf(firstName?: string, lastName?: string, email?: string): string {
-  const a = firstName?.trim()?.[0] ?? "";
-  const b = lastName?.trim()?.[0] ?? "";
-  const initials = `${a}${b}`.toUpperCase();
-  return initials || email?.trim()?.[0]?.toUpperCase() || "?";
-}
-
 export function Layout() {
   const { me, hasPermission, logout } = useAuth();
   const location = useLocation();
@@ -110,24 +102,16 @@ export function Layout() {
 
   const userPreview = me ? (
     <>
-      <span className="sidebar-user-avatar" aria-hidden="true">
-        <span className="sidebar-user-initials">
-          {initialsOf(me.first_name, me.last_name, me.email)}
-        </span>
-        {me.member_id ? (
-          <AuthImage className="sidebar-user-avatar-img" src={`/members/${me.member_id}/photo`} />
-        ) : null}
-      </span>
+      <Avatar
+        size={32}
+        initials={memberInitials(me)}
+        src={me.member_id ? `/members/${me.member_id}/photo` : null}
+      />
       <span className="sidebar-user-info">
-        <span className="sidebar-user-name">
-          {me.first_name} {me.last_name}
-          {me.is_superadmin ? <SuperadminBadge /> : null}
-        </span>
-        {me.email ? <span className="sidebar-user-role">{me.email}</span> : null}
+        {/* "Prénom Nom" for a person, the role for a functional account. */}
+        <span className="sidebar-user-name">{memberDisplayName(me)}</span>
       </span>
-      {canViewOwnProfile ? (
-        <ChevronIcon />
-      ) : null}
+      {canViewOwnProfile ? <ChevronIcon /> : null}
     </>
   ) : null;
 

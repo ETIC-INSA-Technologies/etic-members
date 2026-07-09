@@ -13,7 +13,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Mandate, Pole
 from app.services import audit
 
@@ -73,7 +73,7 @@ def update_pole(
 ) -> Pole:
     pole = db.execute(select(Pole).where(Pole.code == code)).scalar_one_or_none()
     if pole is None:
-        raise AppError("not_found", "Pôle introuvable.", 404, {"code": code})
+        raise not_found("Pôle introuvable.", code=code)
 
     old_value = {"name": pole.name, "description": pole.description}
     pole.name = name
@@ -103,7 +103,7 @@ def delete_pole(
 ) -> None:
     pole = db.execute(select(Pole).where(Pole.code == code)).scalar_one_or_none()
     if pole is None:
-        raise AppError("not_found", "Pôle introuvable.", 404, {"code": code})
+        raise not_found("Pôle introuvable.", code=code)
 
     if pole.is_system:
         raise AppError(

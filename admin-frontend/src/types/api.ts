@@ -34,6 +34,8 @@ export interface MeResponse {
   email: string;
   first_name: string;
   last_name: string;
+  role: string | null; // functional accounts only — their display label
+  account_type: AccountType;
   status: MemberStatus;
   groups: string[];
   permissions: string[];

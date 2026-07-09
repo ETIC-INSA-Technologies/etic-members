@@ -16,12 +16,12 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
 import { FileUploadButton } from "../../components/FileUploadButton";
 import { BackButton } from "../../components/BackButton";
-import { AuthImage } from "../../components/AuthImage";
+import { Avatar } from "../../components/Avatar";
 import { SectionCard } from "../../components/SectionCard";
 import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
 import { MandateTimeline } from "./MandateTimeline";
-import { memberDisplayName } from "../../utils/memberName";
+import { memberDisplayName, memberInitials } from "../../utils/memberName";
 
 function formatBirthDate(value: string | null): string {
   if (!value) return "—";
@@ -218,15 +218,11 @@ function MemberDetailPageContent() {
                   title="Modifier la photo de profil"
                   aria-label="Modifier la photo de profil"
                 >
-                  {member.profile_picture_url ? (
-                    <AuthImage
-                      className="avatar"
-                      src={`/members/${member.id}/photo`}
-                      refreshKey={photoVersion}
-                    />
-                  ) : (
-                    <div className="avatar" />
-                  )}
+                  <Avatar
+                    src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
+                    initials={memberInitials(member)}
+                    refreshKey={photoVersion}
+                  />
                   <span className="avatar-edit-overlay" aria-hidden="true">
                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M12 20h9" />
@@ -264,14 +260,12 @@ function MemberDetailPageContent() {
                   </button>
                 ) : null}
               </div>
-            ) : member.profile_picture_url ? (
-              <AuthImage
-                className="avatar"
-                src={`/members/${member.id}/photo`}
+            ) : (
+              <Avatar
+                src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
+                initials={memberInitials(member)}
                 refreshKey={photoVersion}
               />
-            ) : (
-              <div className="avatar" />
             )}
             <div>
               <div className="inline-badges" style={{ marginBottom: 4 }}>

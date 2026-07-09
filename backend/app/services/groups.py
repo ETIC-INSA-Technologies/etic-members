@@ -15,28 +15,12 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Group, GroupPermission, Member, MemberGroup, Permission
 from app.schemas.group import GroupCreate, GroupUpdate
 from app.services import audit, rbac
-
-# Special authorization required to touch is_system groups/permissions. Not part of the
-# cahier's minimal permission list (§10.4) but required to satisfy §13.3/§14.3/§18.3
-# ("modifiables uniquement par des administrateurs explicitement autorisés") without
-# hardcoding a group name. Must be granted (e.g. to `administrateur_application`) in
-# Agent A's seed script — see integration note in the task report.
-SYSTEM_OVERRIDE_PERMISSION = "eticmembers.system.manage"
-
-
-def require_system_authority(db: Session, actor: Member) -> None:
-    """Raise 403 unless ``actor`` holds the special system-override permission."""
-    if not rbac.has_permission(db, actor.id, SYSTEM_OVERRIDE_PERMISSION):
-        raise AppError(
-            "forbidden",
-            "Cette action nécessite une autorisation d'administration système.",
-            403,
-            {"required_permission": SYSTEM_OVERRIDE_PERMISSION},
-        )
+from app.services.permissions import get_permission_by_code_or_404
+from app.services.rbac import require_system_authority
 
 
 def list_groups(db: Session) -> list[Group]:
@@ -46,7 +30,16 @@ def list_groups(db: Session) -> list[Group]:
 def get_group(db: Session, group_id: uuid.UUID) -> Group:
     group = db.get(Group, group_id)
     if group is None:
-        raise AppError("not_found", "Groupe introuvable.", 404)
+        raise not_found("Groupe introuvable.")
+    return group
+
+
+def get_group_by_code_or_404(db: Session, group_code: str) -> Group:
+    """Resolve a group by its code. Shared by the member and position services, which
+    both assign groups by code."""
+    group = db.execute(select(Group).where(Group.code == group_code)).scalar_one_or_none()
+    if group is None:
+        raise not_found("Groupe introuvable.", group_code=group_code)
     return group
 
 
@@ -169,13 +162,7 @@ def list_group_permissions(db: Session, group: Group) -> list[Permission]:
 def attach_permission(
     db: Session, actor: Member, request: Request | None, group: Group, permission_code: str
 ) -> Permission:
-    permission = db.execute(
-        select(Permission).where(Permission.code == permission_code)
-    ).scalar_one_or_none()
-    if permission is None:
-        raise AppError(
-            "not_found", "Permission introuvable.", 404, {"permission_code": permission_code}
-        )
+    permission = get_permission_by_code_or_404(db, permission_code)
 
     if group.is_system or permission.is_system:
         require_system_authority(db, actor)
@@ -227,13 +214,7 @@ def attach_permission(
 def detach_permission(
     db: Session, actor: Member, request: Request | None, group: Group, permission_code: str
 ) -> None:
-    permission = db.execute(
-        select(Permission).where(Permission.code == permission_code)
-    ).scalar_one_or_none()
-    if permission is None:
-        raise AppError(
-            "not_found", "Permission introuvable.", 404, {"permission_code": permission_code}
-        )
+    permission = get_permission_by_code_or_404(db, permission_code)
 
     if group.is_system:
         require_system_authority(db, actor)
@@ -244,7 +225,7 @@ def detach_permission(
         )
     ).scalar_one_or_none()
     if link is None:
-        raise AppError("not_found", "Cette permission n'est pas associée à ce groupe.", 404)
+        raise not_found("Cette permission n'est pas associée à ce groupe.")
 
     db.delete(link)
     db.flush()

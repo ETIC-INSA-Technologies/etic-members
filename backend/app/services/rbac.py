@@ -16,7 +16,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import WILDCARD_PERMISSION
-from app.models import GroupPermission, Mandate, MemberGroup, Permission, PositionGroup
+from app.core.errors import AppError
+from app.models import GroupPermission, Mandate, Member, MemberGroup, Permission, PositionGroup
+
+# Special authorization required to touch is_system groups/permissions. Not part of the
+# cahier's minimal permission list (§10.4) but required to satisfy §13.3/§14.3/§18.3
+# ("modifiables uniquement par des administrateurs explicitement autorisés") without
+# hardcoding a group name. Must be granted (e.g. to `administrateur_application`) in
+# Agent A's seed script — see integration note in the task report.
+SYSTEM_OVERRIDE_PERMISSION = "eticmembers.system.manage"
 
 
 def _inherited_group_ids_subquery(db: Session, member_ids: Iterable[uuid.UUID] | None):
@@ -46,12 +54,9 @@ def effective_group_ids(db: Session, member_id: uuid.UUID) -> set[uuid.UUID]:
         .scalars()
         .all()
     )
-    inherited = (
-        db.execute(
-            _inherited_group_ids_subquery(db, None).where(Mandate.member_id == member_id)
-        )
-        .all()
-    )
+    inherited = db.execute(
+        _inherited_group_ids_subquery(db, None).where(Mandate.member_id == member_id)
+    ).all()
     return set(explicit) | {group_id for group_id, _member_id in inherited}
 
 
@@ -90,6 +95,17 @@ def has_permission(db: Session, member_id: uuid.UUID, code: str) -> bool:
     return db.execute(stmt).first() is not None
 
 
+def require_system_authority(db: Session, actor: Member) -> None:
+    """Raise 403 unless ``actor`` holds the special system-override permission."""
+    if not has_permission(db, actor.id, SYSTEM_OVERRIDE_PERMISSION):
+        raise AppError(
+            "forbidden",
+            "Cette action nécessite une autorisation d'administration système.",
+            403,
+            {"required_permission": SYSTEM_OVERRIDE_PERMISSION},
+        )
+
+
 def is_superadmin(db: Session, member_id: uuid.UUID) -> bool:
     """True when the member holds the wildcard permission (``superadministrateur``)."""
     group_ids = effective_group_ids(db, member_id)
@@ -107,9 +123,7 @@ def is_superadmin(db: Session, member_id: uuid.UUID) -> bool:
     return db.execute(stmt).first() is not None
 
 
-def superadmin_member_ids(
-    db: Session, member_ids: Iterable[uuid.UUID]
-) -> set[uuid.UUID]:
+def superadmin_member_ids(db: Session, member_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
     """Of the given member ids, return those that are super administrators (hold ``*``).
 
     Considers both directly assigned groups and groups inherited from the current mandate's

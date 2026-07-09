@@ -34,6 +34,8 @@ def get_me(
         email=current.email,
         first_name=current.first_name,
         last_name=current.last_name,
+        role=current.role,
+        account_type=current.account_type,
         status=current.status,
         groups=groups,
         permissions=permissions,

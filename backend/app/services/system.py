@@ -310,9 +310,7 @@ def media_backups_inventory() -> dict[str, Any]:
             )
     info["snapshots"] = snapshots
     info["last_snapshot_at"] = snapshots[0]["created_at"] if snapshots else None
-    info["overdue"] = _is_overdue(
-        info["last_snapshot_at"], settings.MEDIA_BACKUP_INTERVAL_SECONDS
-    )
+    info["overdue"] = _is_overdue(info["last_snapshot_at"], settings.MEDIA_BACKUP_INTERVAL_SECONDS)
     # Snapshots hardlink into the mirror: dedupe by inode for the true footprint.
     info["real_disk_usage_bytes"] = _real_disk_usage(root)
     return info
@@ -340,13 +338,6 @@ _STORAGE_KINDS: tuple[tuple[str, str], ...] = (
     ("photo", _PHOTO_SUBDIR),
     ("membership_form", _FORM_SUBDIR),
 )
-
-
-def _member_display_label(m: Member) -> str:
-    if m.account_type == "functional":
-        return m.role or m.email
-    full_name = f"{m.first_name or ''} {m.last_name or ''}".strip()
-    return full_name or m.email
 
 
 def _photo_content_type(path: Path) -> str | None:
@@ -439,7 +430,7 @@ def storage_inventory(db: Session) -> dict[str, Any]:
         member = members.get(entry["member_id"]) if entry["member_id"] else None
         if member is None:
             continue
-        entry["member_label"] = _member_display_label(member)
+        entry["member_label"] = member.display_label
         entry["member_account_type"] = member.account_type
         # Show the same human-readable name as the download (files.py), instead of the
         # opaque on-disk UUID. Orphans without a member row keep their raw disk name.
@@ -447,11 +438,7 @@ def storage_inventory(db: Session) -> dict[str, Any]:
             member, kind=entry["kind"], content_type=entry["content_type"]
         )
         # Same referenced-ness rule as the media reaper (maintenance/media.py).
-        url = (
-            member.profile_picture_url
-            if entry["kind"] == "photo"
-            else member.membership_form_url
-        )
+        url = member.profile_picture_url if entry["kind"] == "photo" else member.membership_form_url
         if entry["status"] != "temp" and url:
             entry["status"] = "referenced"
 
@@ -583,4 +570,9 @@ def delete_storage_file(
     # Unlink last: if it raises, get_db rolls back the reference change above so the
     # filesystem and database stay consistent.
     path.unlink()
-    return {"deleted": True, "kind": kind, "member_id": str(member_id), "was_referenced": referenced}
+    return {
+        "deleted": True,
+        "kind": kind,
+        "member_id": str(member_id),
+        "was_referenced": referenced,
+    }

@@ -9,10 +9,13 @@ from __future__ import annotations
 import logging
 import re
 import sys
+from typing import Any
 
 from app.core.config import settings
 
-# Keys / header names whose *values* must never be logged.
+# Keys / header names whose *values* must never be logged. Single source of truth: the
+# logging filter, the audit writer and the incident recorder all redact against this list,
+# so adding a key here protects every sink at once.
 SENSITIVE_KEYS = (
     "authorization",
     "token",
@@ -20,6 +23,7 @@ SENSITIVE_KEYS = (
     "access_token",
     "refresh_token",
     "secret",
+    "secret_hash",
     "client_secret",
     "password",
     "session_secret",
@@ -31,6 +35,7 @@ SENSITIVE_KEYS = (
     "api_key",
     "apikey",
 )
+_SENSITIVE_KEY_SET = frozenset(SENSITIVE_KEYS)
 
 REDACTED = "[REDACTED]"
 
@@ -50,6 +55,22 @@ def redact(text: str) -> str:
     text = _BEARER_PATTERN.sub("Bearer " + REDACTED, text)
     text = _KV_PATTERN.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}", text)
     return text
+
+
+def redact_structure(value: Any) -> Any:
+    """Recursively mask sensitive keys in dict/list payloads and scrub sensitive
+    substrings inside string values. Used by the audit writer (old_value/new_value) and
+    the incident recorder (context) so both redact identically."""
+    if isinstance(value, dict):
+        return {
+            k: (REDACTED if str(k).lower() in _SENSITIVE_KEY_SET else redact_structure(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_structure(v) for v in value]
+    if isinstance(value, str):
+        return redact(value)
+    return value
 
 
 class RedactionFilter(logging.Filter):

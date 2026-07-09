@@ -20,7 +20,7 @@ from app.auth.google import GoogleIdentity, TokenVerificationError, verify_token
 from app.core.config import settings
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.db import get_db
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.core.logging import get_logger
 from app.models import Application, Member
 from app.services import audit, rbac
@@ -125,7 +125,7 @@ def get_current_member(request: Request, db: Session = Depends(get_db)) -> Membe
         if settings.AUTO_ENROLL:
             member = _auto_enroll(db, identity)
         else:
-            raise AppError("not_found", "Compte Google non associé à un membre.", 404)
+            raise not_found("Compte Google non associé à un membre.")
 
     if member.status == "disabled":
         raise AppError("forbidden", "Compte désactivé.", 403)

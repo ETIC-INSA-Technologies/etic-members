@@ -1,0 +1,79 @@
+#!/bin/sh
+# Periodic media backup with reaping + space-efficient hardlinked snapshots.
+#
+# Member photos and membership-form PDFs live on the filesystem (MEDIA_ROOT), on a
+# persistent Docker volume shared with the api service. Because Postgres dumps don't
+# capture them (cahier §21.4), they need their own backup — otherwise they are lost
+# on every redeploy and have no redundant copy.
+#
+# Each cycle:
+#   1. REAP  — delete media no longer referenced by the DB (replaced photos of a
+#              purged member, cleared references...) so nothing useless accumulates
+#              on the live volume or in the backups.
+#   2. MIRROR — rsync the live media into /backups/mirror. This is the always-present
+#              redundant copy: it exists in full at all times (redundancy) and mirrors
+#              deletions (--delete), so it never grows beyond what is actually in use.
+#   3. SNAPSHOT — take a dated snapshot with --link-dest=mirror. Unchanged files are
+#              hardlinked to the mirror, so a snapshot of unchanged media costs ~0
+#              extra bytes; only changed/new files consume space. This gives
+#              point-in-time recovery (protection against accidental deletion) at a
+#              fraction of the storage of full copies.
+#   4. PRUNE — keep only the newest MEDIA_BACKUP_SNAPSHOTS snapshots.
+#
+# The mirror guarantees "at least one backup at all times"; the hardlinked snapshots
+# add cheap history. Storage stays proportional to the media actually in use.
+set -eu
+
+MEDIA_ROOT="${MEDIA_ROOT:-/app/var/media}"
+BACKUP_DIR="/backups"
+MIRROR_DIR="${BACKUP_DIR}/mirror"
+SNAP_DIR="${BACKUP_DIR}/snapshots"
+# Number of dated snapshots to retain (hardlinked, so cheap). Default: 14.
+SNAPSHOTS="${MEDIA_BACKUP_SNAPSHOTS:-14}"
+# Interval between two cycles, in seconds. Default: 86400 = daily.
+INTERVAL_SECONDS="${MEDIA_BACKUP_INTERVAL_SECONDS:-86400}"
+
+mkdir -p "$MIRROR_DIR" "$SNAP_DIR"
+
+echo "[media-backup] service started; interval=${INTERVAL_SECONDS}s snapshots=${SNAPSHOTS} media=${MEDIA_ROOT}"
+
+while true; do
+  # 1. Reap orphaned media (uses the app ORM + DATABASE_URL from .env).
+  echo "[media-backup] reaping orphaned media"
+  python -m app.maintenance.media || echo "[media-backup] reap FAILED (continuing)" >&2
+
+  mkdir -p "$MEDIA_ROOT"
+  TS="$(date +%Y%m%d-%H%M%S)"
+
+  # Safety guard: `rsync --delete` mirrors deletions, so a source that is empty
+  # because the media volume failed to mount would WIPE the whole backup. Refuse to
+  # mirror when the live media is empty but the mirror still holds files — this keeps
+  # the redundant copy intact and turns a mount failure into a loud, recoverable
+  # error instead of silent data loss. (A genuinely empty media dir on a fresh
+  # install has an empty mirror too, so normal startup is unaffected.)
+  SRC_FILES="$(find "$MEDIA_ROOT" -type f 2>/dev/null | wc -l)"
+  MIRROR_FILES="$(find "$MIRROR_DIR" -type f 2>/dev/null | wc -l)"
+  if [ "$SRC_FILES" -eq 0 ] && [ "$MIRROR_FILES" -gt 0 ]; then
+    echo "[media-backup] ABORT: live media is empty but mirror holds ${MIRROR_FILES} file(s) — refusing to wipe the backup (volume not mounted?)" >&2
+    sleep "$INTERVAL_SECONDS"
+    continue
+  fi
+
+  # 2. Refresh the always-present redundant mirror.
+  echo "[media-backup] mirroring ${MEDIA_ROOT} -> ${MIRROR_DIR}"
+  if rsync -a --delete "${MEDIA_ROOT}/" "${MIRROR_DIR}/"; then
+    # 3. Dated snapshot, hardlinked against the mirror (near-zero cost if unchanged).
+    rsync -a --delete --link-dest="$MIRROR_DIR" "${MEDIA_ROOT}/" "${SNAP_DIR}/${TS}/"
+    echo "[media-backup] snapshot ${TS} ok"
+  else
+    echo "[media-backup] mirror FAILED — skipping snapshot" >&2
+  fi
+
+  # 4. Prune old snapshots, keeping the newest ${SNAPSHOTS}.
+  ls -1d "${SNAP_DIR}"/*/ 2>/dev/null | sort | head -n "-${SNAPSHOTS}" | while read -r old; do
+    echo "[media-backup] pruning old snapshot ${old}"
+    rm -rf "$old"
+  done
+
+  sleep "$INTERVAL_SECONDS"
+done

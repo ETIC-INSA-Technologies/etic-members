@@ -15,6 +15,9 @@ class MeResponse(BaseModel):
     email: str
     first_name: str | None = None
     last_name: str | None = None
+    # A functional account has no name: its `role` is its display label.
+    role: str | None = None
+    account_type: str
     status: str
     groups: list[str]
     permissions: list[str]

@@ -9,36 +9,8 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy.orm import Session
 
+from app.core.logging import redact_structure
 from app.models import Log
-
-# Keys whose values must be masked inside old_value / new_value payloads.
-_SENSITIVE_KEYS = {
-    "secret",
-    "secret_hash",
-    "client_secret",
-    "password",
-    "token",
-    "id_token",
-    "access_token",
-    "refresh_token",
-    "authorization",
-    "session_secret",
-    "internal_jwt_secret",
-    "api_key",
-    "apikey",
-}
-_REDACTED = "[REDACTED]"
-
-
-def _redact(value: Any) -> Any:
-    """Recursively mask sensitive keys in dict/list structures."""
-    if isinstance(value, dict):
-        return {
-            k: (_REDACTED if k.lower() in _SENSITIVE_KEYS else _redact(v)) for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [_redact(v) for v in value]
-    return value
 
 
 def _client_ip(request: Request | None) -> str | None:
@@ -72,8 +44,8 @@ def record(
         action=action,
         resource_type=resource_type,
         resource_id=resource_id,
-        old_value=_redact(old_value) if old_value is not None else None,
-        new_value=_redact(new_value) if new_value is not None else None,
+        old_value=redact_structure(old_value) if old_value is not None else None,
+        new_value=redact_structure(new_value) if new_value is not None else None,
         ip_address=_client_ip(request),
         user_agent=user_agent,
     )

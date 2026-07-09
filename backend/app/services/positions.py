@@ -17,11 +17,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import MANDATE_TYPE_LABELS
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Group, Mandate, Member, Position, PositionGroup
 from app.models.position import compute_is_board
 from app.services import audit
-from app.services.groups import require_system_authority
+from app.services.groups import get_group_by_code_or_404
+from app.services.rbac import require_system_authority
 
 _CODE_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -46,9 +47,7 @@ def _resolve_groups(db: Session, actor: Member, group_codes: list[str]) -> list[
     the system-override authority (anti-escalation, cahier §18.3)."""
     groups: list[Group] = []
     for code in dict.fromkeys(group_codes):  # de-dup, keep order
-        group = db.execute(select(Group).where(Group.code == code)).scalar_one_or_none()
-        if group is None:
-            raise AppError("not_found", "Groupe introuvable.", 404, {"group_code": code})
+        group = get_group_by_code_or_404(db, code)
         if group.is_system:
             require_system_authority(db, actor)
         groups.append(group)
@@ -62,9 +61,7 @@ def _set_position_groups(
     position.group_links.clear()
     db.flush()
     for group in groups:
-        db.add(
-            PositionGroup(position_id=position.id, group_id=group.id, created_by=actor_id)
-        )
+        db.add(PositionGroup(position_id=position.id, group_id=group.id, created_by=actor_id))
     db.flush()
     # ``groups`` is a separate view-only relationship; expire it so it reflects the new links.
     db.expire(position, ["groups"])
@@ -140,7 +137,7 @@ def update_position(
 ) -> Position:
     position = db.execute(select(Position).where(Position.code == code)).scalar_one_or_none()
     if position is None:
-        raise AppError("not_found", "Poste introuvable.", 404, {"code": code})
+        raise not_found("Poste introuvable.", code=code)
     _validate_category(category)
 
     groups = _resolve_groups(db, actor, group_codes)
@@ -187,7 +184,7 @@ def delete_position(
 ) -> None:
     position = db.execute(select(Position).where(Position.code == code)).scalar_one_or_none()
     if position is None:
-        raise AppError("not_found", "Poste introuvable.", 404, {"code": code})
+        raise not_found("Poste introuvable.", code=code)
 
     if position.is_system:
         raise AppError(

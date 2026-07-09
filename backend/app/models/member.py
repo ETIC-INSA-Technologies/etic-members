@@ -79,6 +79,16 @@ class Member(Base, TimestampMixin):
     def is_functional(self) -> bool:
         return self.account_type == "functional"
 
+    @property
+    def display_label(self) -> str:
+        """Human label: "Prénom Nom" for a person, the role for a functional account
+        (which has no name), falling back to the email when nothing else is set. Mirrored
+        client-side by ``memberDisplayName`` (admin-frontend/src/utils/memberName.ts)."""
+        if self.is_functional:
+            return self.role or self.email
+        full_name = f"{self.first_name or ''} {self.last_name or ''}".strip()
+        return full_name or self.email
+
     # Fields that belong to exactly one account type; the other type keeps them NULL.
     PERSON_ONLY_FIELDS = ("first_name", "last_name", "phone", "birth_date", "hubspot_id", "slack_id")
     FUNCTIONAL_ONLY_FIELDS = ("role",)

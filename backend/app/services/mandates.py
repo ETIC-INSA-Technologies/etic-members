@@ -29,7 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import MANDATE_OFFICER_TYPES, MANDATE_TYPE_LABELS
-from app.core.errors import AppError
+from app.core.errors import AppError, not_found
 from app.models import Mandate, Member, Pole, Position
 from app.services import app_settings, audit
 
@@ -156,9 +156,7 @@ def list_mandates(db: Session, mandate_year: str | None = None) -> list[tuple[Me
     Returns an empty list when there is no mandate for the resolved mandate year.
     """
     year = mandate_year or current_mandate_year(db)
-    mandates = (
-        db.execute(select(Mandate).where(Mandate.mandate_year == year)).scalars().all()
-    )
+    mandates = db.execute(select(Mandate).where(Mandate.mandate_year == year)).scalars().all()
     result: list[tuple[Member, Mandate]] = []
     for mandate in mandates:
         member = db.get(Member, mandate.member_id)
@@ -205,12 +203,7 @@ def get_current_president(db: Session) -> tuple[Member, Mandate]:
     """
     year, officers = get_current_officers(db)
     if "president" not in officers:
-        raise AppError(
-            "not_found",
-            "Aucun président actuel défini.",
-            404,
-            {"mandate_year": year},
-        )
+        raise not_found("Aucun président actuel défini.", mandate_year=year)
     return officers["president"]
 
 
@@ -261,7 +254,7 @@ def create_mandate(
 
     member = db.get(Member, member_id)
     if member is None:
-        raise AppError("not_found", "Membre introuvable.", 404, {"member_id": str(member_id)})
+        raise not_found("Membre introuvable.", member_id=str(member_id))
 
     # A functional account represents a position, not a person: it can hold no mandate.
     if member.is_functional:
@@ -347,7 +340,7 @@ def update_mandate(
 
     mandate = db.get(Mandate, mandate_id)
     if mandate is None:
-        raise AppError("not_found", "Mandat introuvable.", 404, {"mandate_id": str(mandate_id)})
+        raise not_found("Mandat introuvable.", mandate_id=str(mandate_id))
 
     old_value: dict[str, Any] = {
         "member_id": str(mandate.member_id),
@@ -423,7 +416,7 @@ def delete_mandate(
     """Delete a mandate (cahier §15.3)."""
     mandate = db.get(Mandate, mandate_id)
     if mandate is None:
-        raise AppError("not_found", "Mandat introuvable.", 404, {"mandate_id": str(mandate_id)})
+        raise not_found("Mandat introuvable.", mandate_id=str(mandate_id))
 
     old_value: dict[str, Any] = {
         "member_id": str(mandate.member_id),
