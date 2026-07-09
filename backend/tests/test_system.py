@@ -282,6 +282,77 @@ def test_backups_inventory(client, make_member, grant_permission, monkeypatch, t
     assert metrics["backups"]["db_backup_overdue"] is False
 
 
+def test_backups_inventory_reflects_admin_settings(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """The page reports the cadence an admin stored, not the .env default — the very
+    rows scripts/backup.sh reads before each cycle."""
+    from app.core.config import settings
+
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(gzip.compress(b"dump"))
+    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
+    monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
+
+    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    saved = client.patch(
+        "/api/v1/settings",
+        json={"db_backup_cron": "30 2 * * *", "db_backup_max_count": 3},
+        headers=h,
+    )
+    assert saved.status_code == 200
+
+    db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
+    assert db_info["cron"] == "30 2 * * *"
+    assert db_info["max_count"] == 3
+    assert db_info["next_run_at"] is not None
+
+
+def test_backup_is_overdue_against_the_run_its_cadence_expected(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """A dump is late once it predates the run the stored CRON expected by now.
+
+    The boundary is derived from the schedule itself rather than from a fixed age, so
+    the assertion holds whatever day the suite runs on.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from app.core import cron
+    from app.core.config import settings
+
+    daily = "0 3 * * *"
+    # The most recent run the schedule expected, leaving the service its grace period.
+    expected = cron.previous_occurrence(daily, datetime.now(UTC) - timedelta(hours=2))
+
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    dump = db_dir / "etic-20260601-030000.sql.gz"
+    dump.write_bytes(gzip.compress(b"dump"))
+    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
+    monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
+
+    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+    saved = client.patch("/api/v1/settings", json={"db_backup_cron": daily}, headers=h)
+    assert saved.status_code == 200
+
+    def overdue_with_dump_taken_at(moment: datetime) -> bool | None:
+        stamp = moment.timestamp()
+        os.utime(dump, (stamp, stamp))
+        return client.get("/api/v1/system/backups", headers=h).json()["database"]["overdue"]
+
+    assert overdue_with_dump_taken_at(expected + timedelta(minutes=1)) is False
+    assert overdue_with_dump_taken_at(expected - timedelta(minutes=1)) is True
+
+
 # --- Internal media storage (/system/storage) ------------------------------------
 
 
@@ -398,9 +469,7 @@ def test_storage_delete_orphan(client, make_member, grant_permission, monkeypatc
     orphan_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 50)
 
     # logs.read alone can delete an orphan (no member referenced).
-    resp = client.delete(
-        f"/api/v1/system/storage/file?kind=photo&member_id={orphan_id}", headers=h
-    )
+    resp = client.delete(f"/api/v1/system/storage/file?kind=photo&member_id={orphan_id}", headers=h)
     assert resp.status_code == 200
     assert resp.json()["was_referenced"] is False
     assert not orphan_path.exists()

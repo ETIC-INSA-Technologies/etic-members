@@ -189,10 +189,10 @@ def test_delete_system_pole_refused(client, make_member, grant_permission):
     finally:
         session.close()
 
-    resp = client.delete(
-        "/api/v1/poles/marketing2", headers=auth_headers(m.google_sub, m.email)
-    )
-    assert resp.status_code == 409
+    resp = client.delete("/api/v1/poles/marketing2", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "forbidden"
+    assert resp.json()["error"]["details"]["reason"] == "is_system"
 
 
 def test_delete_unknown_pole_404(client, make_member, grant_permission):

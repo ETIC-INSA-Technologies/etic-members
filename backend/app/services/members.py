@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -107,7 +107,7 @@ def list_members(
         stmt = stmt.where(cond)
         count_stmt = count_stmt.where(cond)
 
-    total = len(db.execute(count_stmt).all())
+    total = db.execute(select(func.count()).select_from(count_stmt.subquery())).scalar_one()
 
     columns = SORTABLE_FIELDS.get(sort_by, SORTABLE_FIELDS["created_at"])
     descending = sort_dir == "desc"

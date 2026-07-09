@@ -44,6 +44,7 @@ def _record_incident(request: Request, **kwargs: Any) -> None:
     except Exception:  # pragma: no cover - defensive
         logger.exception("Failed to record server incident")
 
+
 # Map HTTP status codes to stable error codes for framework-raised errors.
 _STATUS_CODE_MAP: dict[int, str] = {
     400: "bad_request",

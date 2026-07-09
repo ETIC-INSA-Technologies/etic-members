@@ -26,7 +26,7 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import MANDATE_OFFICER_TYPES, MANDATE_TYPE_LABELS
 from app.core.errors import AppError, conflict, not_found
@@ -142,14 +142,23 @@ def list_mandates(db: Session, mandate_year: str | None = None) -> list[tuple[Me
     """Return ``[(member, mandate), ...]`` for ``mandate_year`` (or the current one if omitted).
 
     Returns an empty list when there is no mandate for the resolved mandate year.
+    Member, position and pole are eager-loaded in one pass (the caller reads
+    ``mandate.position`` and ``mandate.pole``), avoiding N+1 lazy loads.
     """
     year = mandate_year or current_mandate_year(db)
-    mandates = db.execute(select(Mandate).where(Mandate.mandate_year == year)).scalars().all()
-    result: list[tuple[Member, Mandate]] = []
-    for mandate in mandates:
-        member = db.get(Member, mandate.member_id)
-        if member is not None:
-            result.append((member, mandate))
+    mandates = (
+        db.execute(
+            select(Mandate)
+            .where(Mandate.mandate_year == year)
+            .options(
+                selectinload(Mandate.member),
+                selectinload(Mandate.position).selectinload(Position.pole),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    result = [(mandate.member, mandate) for mandate in mandates if mandate.member is not None]
     # Order by position name, then holder — the position holds the human label now.
     result.sort(key=lambda pair: (pair[1].position.name.lower(), pair[0].email))
     return result
@@ -171,13 +180,17 @@ def get_current_officers(db: Session) -> tuple[str, dict[str, tuple[Member, Mand
                 Mandate.mandate_year == year,
                 Position.category.in_(MANDATE_OFFICER_TYPES),
             )
+            .options(
+                selectinload(Mandate.member),
+                selectinload(Mandate.position).selectinload(Position.pole),
+            )
         )
         .scalars()
         .all()
     )
     for mandate in mandates:
         category = mandate.position.category
-        member = db.get(Member, mandate.member_id)
+        member = mandate.member
         if member is not None and category not in officers:
             officers[category] = (member, mandate)
     return year, officers
@@ -211,14 +224,13 @@ def _officer_conflict(
     if not is_officer_category(category):
         return False
     stmt = (
-        select(Mandate)
+        select(Mandate.id)
         .join(Position, Position.id == Mandate.position_id)
         .where(Mandate.mandate_year == mandate_year, Position.category == category)
     )
-    for existing in db.execute(stmt).scalars().all():
-        if exclude_id is None or existing.id != exclude_id:
-            return True
-    return False
+    if exclude_id is not None:
+        stmt = stmt.where(Mandate.id != exclude_id)
+    return db.execute(stmt.limit(1)).first() is not None
 
 
 def _officer_label(category: str) -> str:

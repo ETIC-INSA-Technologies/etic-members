@@ -24,6 +24,7 @@ from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import cron
 from app.core.config import settings
 from app.core.errors import AppError
 from app.models import AppSetting
@@ -32,8 +33,6 @@ from app.services import audit
 # --- Value validators / coercers --------------------------------------------------
 # Each returns the parsed Python value or raises AppError(422). They accept ``str``
 # (from the DB / API payload) as well as the already-typed default from config.
-
-_CRON_FIELD_RE = re.compile(r"^[0-9*,\-/]+$")
 
 
 def _coerce_positive_int(key: str, raw: Any) -> int:
@@ -80,20 +79,19 @@ def _coerce_year(key: str, raw: Any) -> int:
 def _coerce_cron(key: str, raw: Any) -> str:
     """Validate a standard 5-field CRON expression (minute hour dom month dow).
 
-    Lightweight structural validation (5 space-separated fields, each made of digits,
-    ``*``, ``,``, ``-`` and ``/``). Precise range checking is left to the scheduler
-    that consumes it — this only guards against obviously malformed input.
+    Parsed by the very module that schedules the backup services (``core.cron``), so a
+    value accepted here is guaranteed to be one they can act on.
     """
     value = str(raw).strip()
-    fields = value.split()
-    if len(fields) != 5 or not all(_CRON_FIELD_RE.match(f) for f in fields):
+    try:
+        return cron.validate(value)
+    except cron.CronError as exc:
         raise AppError(
             "validation_error",
-            "L'expression CRON doit comporter 5 champs valides (ex. « 0 3 * * 0 »).",
+            f"Expression CRON invalide ({exc}). Exemple attendu : « 0 3 * * 0 ».",
             422,
             {"field": key, "value": value},
-        )
-    return " ".join(fields)
+        ) from None
 
 
 def _coerce_mmdd(key: str, raw: Any) -> str:
@@ -168,10 +166,23 @@ def get_all(db: Session) -> dict[str, Any]:
 
 
 def get_value(db: Session, key: str) -> Any:
-    """Effective value of a single setting (raises if the key is unknown)."""
+    """Effective value of a single setting (raises if the key is unknown).
+
+    Reads only the requested row — this sits on the hot path of every permission
+    check (via ``current_mandate_year``), so it must not scan the whole table.
+    """
     if key not in _BY_KEY:
         raise KeyError(key)
-    return get_all(db)[key]
+    setting = _BY_KEY[key]
+    row = db.get(AppSetting, key)
+    if row is None:
+        return setting.default()
+    # Same defensive semantics as ``get_all``: a manually-edited row never crashes a
+    # reader — fall back to the .env default when coercion fails.
+    try:
+        return setting.coerce(key, row.value)
+    except AppError:
+        return setting.default()
 
 
 # --- Writes -----------------------------------------------------------------------

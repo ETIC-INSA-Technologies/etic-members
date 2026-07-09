@@ -161,9 +161,7 @@ def test_create_functional_clears_person_only_fields(client, make_member, grant_
 
 def test_convert_person_to_functional_clears_identity(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
-    target = make_member(
-        email="convertme@etic-insa.com", first_name="Jean", last_name="Valjean"
-    )
+    target = make_member(email="convertme@etic-insa.com", first_name="Jean", last_name="Valjean")
     h = auth_headers(admin.google_sub, admin.email)
 
     # No name/role provided: conversion must still succeed and null the identity fields.
@@ -182,9 +180,7 @@ def test_convert_person_to_functional_clears_identity(client, make_member, grant
 
 def test_convert_functional_to_person_clears_role(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
-    target = make_member(
-        email="wasfunc@etic-insa.com", account_type="functional"
-    )
+    target = make_member(email="wasfunc@etic-insa.com", account_type="functional")
     h = auth_headers(admin.google_sub, admin.email)
     # seed a role on the functional account
     client.patch(f"/api/v1/members/{target.id}", json={"role": "Trésorier suppléant"}, headers=h)

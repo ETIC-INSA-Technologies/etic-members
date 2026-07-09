@@ -12,7 +12,8 @@
 #   Domain 2 -> service: admin-frontend host: ${ADMIN_HOST}  container port: 80
 #
 # Services: api (FastAPI), postgres (16, NOT exposed publicly), admin-frontend (React,
-# served by nginx), backup (daily pg_dump keeping the N most recent dumps). Set the domains and secrets
+# served by nginx), backup + media-backup (scheduled by the CRON expressions stored in
+# the app_settings table, editable from the "Paramètres" page). Set the domains and secrets
 # through Dokploy's Environment settings (which are materialised into a .env file here).
 
 services:
@@ -83,8 +84,15 @@ services:
     networks:
       - dokploy-network
 
+  # Periodic pg_dump with retention. Built from the api image (`pgclient` stage: same
+  # app + pg_dump 16) because the cadence and retention count are admin-editable and
+  # live in the app_settings table — the script reads them through the app's ORM before
+  # every cycle. See scripts/backup.sh.
   backup:
-    image: postgres:16
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: pgclient
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -99,8 +107,8 @@ services:
 
   # Media backup: reaps orphaned files then keeps a redundant mirror + cheap
   # hardlinked snapshots of MEDIA_ROOT (photos/PDFs). Built from the api image so it
-  # has the app (ORM reaper), DATABASE_URL and rsync. Shares the media_data volume
-  # read-write with api (it deletes orphans) and writes backups to media_backups.
+  # has the app (ORM reaper + app_settings cadence), DATABASE_URL and rsync. Shares the
+  # media_data volume read-write with api (it deletes orphans) and writes to media_backups.
   media-backup:
     build:
       context: ./backend

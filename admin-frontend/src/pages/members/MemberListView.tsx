@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,8 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
+import { useColumnPrefs } from "../../hooks/useColumnPrefs";
+import { ColumnPicker } from "../../components/ColumnPicker";
 import { PermissionGate } from "../../components/PermissionGate";
 import { MemberFormModal } from "./MemberFormModal";
 import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
@@ -84,156 +86,6 @@ function availableKeysFor(accountType: AccountType): Set<string> {
     return new Set(ALL_KEYS.filter((k) => !FUNCTIONAL_HIDDEN_KEYS.has(k)));
   }
   return new Set(ALL_KEYS);
-}
-
-/** Persisted layout: the full column ordering plus which of them are shown. */
-interface ColumnPrefs {
-  order: string[];
-  visible: string[];
-}
-
-function onlyKnownKeys(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((k): k is string => typeof k === "string" && COLUMN_BY_KEY.has(k));
-}
-
-function loadPrefs(storageKey: string): ColumnPrefs {
-  const fallback: ColumnPrefs = { order: ALL_KEYS, visible: DEFAULT_VISIBLE };
-  try {
-    const raw = localStorage.getItem(storageKey);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as unknown;
-    // Legacy shape was a bare array of visible keys, with no custom ordering.
-    if (Array.isArray(parsed)) {
-      return { order: ALL_KEYS, visible: onlyKnownKeys(parsed) };
-    }
-    if (parsed && typeof parsed === "object") {
-      const p = parsed as { order?: unknown; visible?: unknown };
-      const cleanOrder = onlyKnownKeys(p.order);
-      // Append keys missing from the stored order (e.g. a column added in a later release).
-      const order = [...cleanOrder, ...ALL_KEYS.filter((k) => !cleanOrder.includes(k))];
-      const visible = "visible" in p ? onlyKnownKeys(p.visible) : DEFAULT_VISIBLE;
-      return { order, visible };
-    }
-    return fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-/** Remember the columns and their order per account type, so each tab keeps its own layout. */
-function useColumnPrefs(accountType: AccountType) {
-  const storageKey = `member-columns:${accountType}`;
-  const [prefs, setPrefs] = useState<ColumnPrefs>(() => loadPrefs(storageKey));
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(prefs));
-    } catch {
-      /* ignore quota / private-mode errors */
-    }
-  }, [storageKey, prefs]);
-
-  function toggle(key: string) {
-    setPrefs((p) => ({
-      ...p,
-      visible: p.visible.includes(key) ? p.visible.filter((k) => k !== key) : [...p.visible, key],
-    }));
-  }
-
-  /** Move ``fromKey`` so it sits where ``toKey`` currently is (drag-and-drop reorder). */
-  function reorder(fromKey: string, toKey: string) {
-    setPrefs((p) => {
-      if (fromKey === toKey) return p;
-      const order = [...p.order];
-      const from = order.indexOf(fromKey);
-      const to = order.indexOf(toKey);
-      if (from === -1 || to === -1) return p;
-      order.splice(from, 1);
-      order.splice(to, 0, fromKey);
-      return { ...p, order };
-    });
-  }
-
-  return { prefs, toggle, reorder };
-}
-
-interface ColumnPickerProps {
-  order: string[];
-  visible: string[];
-  onToggle: (key: string) => void;
-  onReorder: (fromKey: string, toKey: string) => void;
-}
-
-/** Dropdown listing all columns: checkbox to show/hide, drag handle to reorder. */
-function ColumnPicker({ order, visible, onToggle, onReorder }: ColumnPickerProps) {
-  const [dragKey, setDragKey] = useState<string | null>(null);
-  const [overKey, setOverKey] = useState<string | null>(null);
-
-  return (
-    <details className="column-picker">
-      <summary className="btn">Colonnes{visible.length ? ` (${visible.length})` : ""}</summary>
-      <div className="column-picker-panel">
-        <p className="column-picker-hint">Glissez pour réordonner, cochez pour afficher.</p>
-        {order.map((key) => {
-          const col = COLUMN_BY_KEY.get(key);
-          if (!col) return null;
-          const classes = [
-            "column-picker-item",
-            dragKey === key ? "is-dragging" : "",
-            overKey === key && dragKey && dragKey !== key ? "is-over" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          const isVisible = visible.includes(key);
-          return (
-            <div
-              key={key}
-              className={classes}
-              role="checkbox"
-              aria-checked={isVisible}
-              tabIndex={0}
-              onClick={() => onToggle(key)}
-              onKeyDown={(e) => {
-                if (e.key === " " || e.key === "Enter") {
-                  e.preventDefault();
-                  onToggle(key);
-                }
-              }}
-              draggable
-              onDragStart={(e) => {
-                setDragKey(key);
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
-                if (overKey !== key) setOverKey(key);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (dragKey) onReorder(dragKey, key);
-                setDragKey(null);
-                setOverKey(null);
-              }}
-              onDragEnd={() => {
-                setDragKey(null);
-                setOverKey(null);
-              }}
-            >
-              <span className="column-picker-handle" aria-hidden="true">
-                ⠿
-              </span>
-              <span className="column-picker-label">
-                <input type="checkbox" checked={isVisible} readOnly tabIndex={-1} aria-hidden="true" />
-                {col.label}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </details>
-  );
 }
 
 interface SortableHeaderProps {
@@ -305,7 +157,12 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
   const debouncedSearch = useDebouncedValue(search);
   const groupsQuery = useGroups();
   const queryClient = useQueryClient();
-  const { prefs, toggle, reorder } = useColumnPrefs(accountType);
+  // Per account type, so each tab keeps its own layout.
+  const { prefs, toggle, reorder } = useColumnPrefs(
+    `member-columns:${accountType}`,
+    ALL_KEYS,
+    DEFAULT_VISIBLE,
+  );
 
   // A functional account has no name — its primary column is the role.
   const isFunctional = accountType === "functional";
@@ -407,6 +264,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
           <ColumnPicker
             order={pickerOrder}
             visible={pickerVisible}
+            labelOf={(key) => COLUMN_BY_KEY.get(key)?.label}
             onToggle={toggle}
             onReorder={reorder}
           />

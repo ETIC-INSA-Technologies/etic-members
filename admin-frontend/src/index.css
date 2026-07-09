@@ -351,6 +351,12 @@ a {
   padding: 18px;
 }
 
+/* List controls / pagination sitting inside a full-bleed card (above or below a
+   table), which need the card's horizontal padding without its vertical one. */
+.card-controls {
+  padding: 12px 18px;
+}
+
 .toolbar {
   display: flex;
   gap: 10px;

@@ -24,10 +24,33 @@ COPY docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN pip install --upgrade pip && pip install .
 
-# Run as a non-root user.
+# Run as a non-root user. /backups is where the `backup` and `media-backup` services
+# mount their volume: creating it here makes Docker initialise a fresh named volume with
+# appuser's ownership, so those services can write to it without running as root.
 RUN chmod +x docker-entrypoint.sh \
     && useradd --create-home --uid 10001 appuser \
-    && chown -R appuser:appuser /app
+    && mkdir -p /backups \
+    && chown -R appuser:appuser /app /backups
+
+# The `backup` service runs pg_dump against the postgres:16 server. pg_dump refuses a
+# server newer than itself, and Debian's own package tracks the distro rather than our
+# server, so pin client 16 from the PostgreSQL APT repository. Its own stage: the api
+# image has no use for a pg client.
+FROM base AS pgclient
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates gnupg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client-16 \
+    && rm -rf /var/lib/apt/lists/*
+USER appuser
+
+# Default stage (api, media-backup). MUST stay last: an untargeted `docker build`
+# resolves to the final stage, and that is how Dokploy deploys the api.
+FROM base AS runtime
 USER appuser
 
 EXPOSE 8000

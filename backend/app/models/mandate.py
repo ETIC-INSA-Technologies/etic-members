@@ -22,7 +22,9 @@ class Mandate(Base, TimestampMixin):
         # A given person can hold a given position for a mandate year once. The pole is no
         # longer part of the key: it is now functionally determined by the position.
         UniqueConstraint(
-            "member_id", "position_id", "mandate_year",
+            "member_id",
+            "position_id",
+            "mandate_year",
             name="uq_mandate_member_position_year",
         ),
     )

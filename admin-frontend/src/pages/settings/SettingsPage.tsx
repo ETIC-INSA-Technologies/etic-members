@@ -258,8 +258,8 @@ function CronField({ idPrefix, value, defaultValue, onChange }: CronFieldProps) 
       htmlFor={`${idPrefix}-input`}
       help={
         <>
-          Expression CRON.{" "}
-          <DefaultHint>{defaultValue}</DefaultHint>
+          Expression CRON, interprétée en UTC. Prise en compte au prochain cycle du service de
+          sauvegarde. <DefaultHint>{defaultValue}</DefaultHint>
         </>
       }
     >

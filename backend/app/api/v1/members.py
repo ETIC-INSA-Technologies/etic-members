@@ -13,6 +13,7 @@ from app.core.db import get_db
 from app.core.errors import AppError
 from app.models import Member
 from app.models.member import MEMBER_ACCOUNT_TYPES
+from app.schemas.common import Paginated
 from app.schemas.member import (
     GroupAssignRequest,
     GroupAssignResponse,
@@ -22,6 +23,7 @@ from app.schemas.member import (
     MemberCreate,
     MemberDetail,
     MemberDisableResponse,
+    MemberListItem,
     MemberUpdate,
 )
 from app.services import members as members_service
@@ -98,7 +100,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
     )
 
 
-@router.get("")
+@router.get("", response_model=Paginated[MemberListItem])
 def list_members(
     status: str | None = Query(None, description="Filtrer par statut"),
     group: str | None = Query(None, description="Filtrer par code de groupe"),
@@ -112,7 +114,7 @@ def list_members(
     offset: int = Query(0, ge=0),
     current: Member = Depends(require_permission("eticmembers.members.read")),
     db: Session = Depends(get_db),
-) -> dict:
+) -> Paginated[MemberListItem]:
     if account_type is not None and account_type not in MEMBER_ACCOUNT_TYPES:
         raise AppError(
             "validation_error",
@@ -146,31 +148,15 @@ def list_members(
         offset=offset,
     )
     superadmin_ids = rbac.superadmin_member_ids(db, (m.id for m in items))
-    return {
-        "items": [
-            {
-                "id": m.id,
-                "email": m.email,
-                "email_verified": m.email_verified,
-                "first_name": m.first_name,
-                "last_name": m.last_name,
-                "phone": m.phone,
-                "birth_date": m.birth_date,
-                "role": m.role,
-                "status": m.status,
-                "account_type": m.account_type,
-                "hubspot_id": m.hubspot_id,
-                "slack_id": m.slack_id,
-                "created_at": m.created_at,
-                "last_login_at": m.last_login_at,
-                "is_superadmin": m.id in superadmin_ids,
-            }
-            for m in items
-        ],
-        "limit": limit,
-        "offset": offset,
-        "total": total,
-    }
+    # ``is_superadmin`` is computed (wildcard permission), not an ORM attribute: validate the
+    # ORM row first, then overlay the computed flag.
+    items_out = [
+        MemberListItem.model_validate(m).model_copy(
+            update={"is_superadmin": m.id in superadmin_ids}
+        )
+        for m in items
+    ]
+    return Paginated[MemberListItem](items=items_out, total=total, limit=limit, offset=offset)
 
 
 @router.get("/{member_id}", response_model=MemberDetail)

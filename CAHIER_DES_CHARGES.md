@@ -1,5 +1,25 @@
 # Cahier des charges — ETIC Members, application centrale de gestion des membres et des droits de l’association Etic
 
+> **Rôle de ce document.** Ce cahier fixe le **quoi** et le **pourquoi** : les besoins, les règles
+> métier et les critères d’acceptation. Il ne duplique pas ce que des documents vivants décrivent
+> mieux et plus fidèlement :
+>
+> | Question | Source de vérité |
+> |---|---|
+> | Conventions d’implémentation, couches, carte permission → endpoint | `ARCHITECTURE.md` |
+> | Schéma de la base (colonnes, types, index, ERD) | `DATABASE.md` |
+> | Contrat exact de l’API (schémas de requête/réponse) | OpenAPI — `/docs` (généré par FastAPI) |
+> | Variables d’environnement | `.env.example` (commenté) |
+> | Installation, développement, déploiement | `README.md` |
+>
+> **Règle de maintenance** : quand une règle métier change, ce document est mis à jour ; quand seul
+> un détail d’implémentation change (colonne, forme JSON, variable), seuls les documents vivants
+> bougent. La numérotation des sections est **stable** — le code la référence (`cahier §X.Y`).
+>
+> **État du projet** : le système décrit ici est implémenté et déployé (backend FastAPI, interface
+> d’administration React, sauvegardes, audit). Les choix historiques d’avant-projet sont notés
+> « **Décision** » avec l’option retenue.
+
 ## 1. Présentation générale
 
 ### 1.1 Contexte
@@ -68,6 +88,11 @@ Le projet inclut :
 * gestion des associations membre-groupe ;
 * gestion des associations groupe-permission ;
 * gestion des pôles ;
+* gestion des postes (fonctions officielles) et des groupes qu’ils octroient (voir §17.3) ;
+* gestion des mandats (qui tient quel poste sur quelle année de mandat) ;
+* comptes fonctionnels (adresses de fonction, ex. `responsable.dsi@…`) ;
+* réglages applicatifs modifiables sans redéploiement (page « Paramètres ») ;
+* suivi des incidents techniques et de la santé du serveur (page « Gestion serveur ») ;
 * stockage du bulletin d'adhésion à l'association en pdf ;
 * stockage de la photo de profil modifiable ;
 * récupération du président actuel ;
@@ -245,6 +270,8 @@ Tables principales :
 
 > Le schéma détaillé (colonnes, types, index, clés étrangères) et son diagramme entité-association
 > sont maintenus dans **`DATABASE.md`**, aligné sur les modèles SQLAlchemy et les migrations Alembic.
+> Les sous-sections ci-dessous ne décrivent donc que le **rôle** de chaque table, ses **listes
+> contrôlées** et ses **règles de cohérence** — les colonnes exactes ne sont pas dupliquées ici.
 
 ---
 
@@ -252,31 +279,9 @@ Tables principales :
 
 ### Rôle
 
-Stocker les membres connus de l’association.
-
-### Champs principaux
-
-| Champ                 | Type recommandé | Obligatoire | Description                        |
-| --------------------- | --------------: | ----------: | ---------------------------------- |
-| `id`                  |            UUID |         Oui | Identifiant interne du membre      |
-| `google_sub`          |         VARCHAR |         Oui | Identifiant stable Google          |
-| `email`               |         VARCHAR |         Oui | Adresse e-mail Google              |
-| `email_verified`      |         BOOLEAN |         Oui | Statut de l'email (défaut `false`) |
-| `account_type`        |         VARCHAR |         Oui | `person` ou `functional`           |
-| `first_name`          |         VARCHAR |         Non | Prénom (compte `person`)           |
-| `last_name`           |         VARCHAR |         Non | Nom (compte `person`)              |
-| `phone`               |         VARCHAR |         Non | Téléphone (compte `person`)        |
-| `birth_date`          |            DATE |         Non | Date de naissance (compte `person`) |
-| `role`                |         VARCHAR |         Non | Libellé du poste (compte `functional`) |
-| `profile_picture_url` |            TEXT |         Non | Photo Google éventuelle            |
-| `membership_form_url` |            TEXT |         Non | URL du bulletin d’adhésion PDF     |
-| `hubspot_id`          |         VARCHAR |         Non | Identifiant HubSpot (compte `person`) |
-| `slack_id`            |         VARCHAR |         Non | Identifiant Slack (compte `person`) |
-| `status`              |         VARCHAR |         Oui | Statut métier du membre            |
-| `created_at`          |       TIMESTAMP |         Oui | Date de création                   |
-| `updated_at`          |       TIMESTAMP |         Oui | Date de dernière modification      |
-| `disabled_at`         |       TIMESTAMP |         Non | Date de désactivation              |
-| `last_login_at`       |       TIMESTAMP |         Non | Dernière authentification          |
+Stocker les membres connus de l’association : identité Google (`google_sub`, `email`,
+`email_verified`), profil métier (nom, téléphone, date de naissance, identifiants HubSpot/Slack),
+fichiers (`profile_picture_url`, `membership_form_url`), statut et dates de vie du compte.
 
 ### Types de compte (liste contrôlée)
 
@@ -287,13 +292,10 @@ Stocker les membres connus de l’association.
 
 ### Contraintes
 
-* clé primaire : `id`
-* unicité : `google_sub`
-* unicité : `email`
-* `status` doit appartenir à une liste contrôlée (`CHECK`).
-* `account_type` doit appartenir à une liste contrôlée (`CHECK`).
+* unicité : `google_sub` ; unicité : `email` ;
+* `status` et `account_type` appartiennent à des listes contrôlées (`CHECK`).
 
-### Statuts recommandés
+### Statuts (liste contrôlée)
 
 ```text
 active
@@ -313,19 +315,8 @@ disabled
 
 ### Rôle
 
-Stocker les groupes métier ou rôles associatifs.
-
-### Champs principaux
-
-| Champ         | Type recommandé | Obligatoire | Description                       |
-| ------------- | --------------: | ----------: | --------------------------------- |
-| `id`          |            UUID |         Oui | Identifiant interne du groupe     |
-| `code`        |         VARCHAR |         Oui | Code stable du groupe             |
-| `name`        |         VARCHAR |         Oui | Nom lisible                       |
-| `description` |            TEXT |         Non | Description du groupe             |
-| `is_system`   |         BOOLEAN |         Oui | Indique si le groupe est critique |
-| `created_at`  |       TIMESTAMP |         Oui | Date de création                  |
-| `updated_at`  |       TIMESTAMP |         Oui | Date de modification              |
+Stocker les groupes métier ou rôles associatifs (`code` stable, nom lisible, indicateur
+`is_system` pour les groupes critiques).
 
 ### Exemples de groupes
 
@@ -339,16 +330,11 @@ secretaire
 administrateur_application
 ```
 
-### Contraintes
-
-* clé primaire : `id`
-* unicité : `code`
-* `code` doit être stable et ne pas dépendre du libellé affiché.
-
 ### Règles de cohérence
 
+* `code` est unique, stable, et ne dépend pas du libellé affiché : modifier le nom d’un groupe ne
+  modifie jamais son code.
 * Les groupes système critiques ne doivent pas être supprimables depuis une interface standard.
-* Modifier le nom affiché d’un groupe ne doit pas modifier son code stable.
 
 ---
 
@@ -356,20 +342,8 @@ administrateur_application
 
 ### Rôle
 
-Stocker les permissions disponibles dans le système.
-
-### Champs principaux
-
-| Champ         | Type recommandé | Obligatoire | Description                          |
-| ------------- | --------------: | ----------: | ------------------------------------ |
-| `id`          |            UUID |         Oui | Identifiant interne de la permission |
-| `code`        |         VARCHAR |         Oui | Code stable de permission            |
-| `name`        |         VARCHAR |         Oui | Nom lisible                          |
-| `description` |            TEXT |         Non | Description                          |
-| `scope`       |         VARCHAR |         Non | Domaine fonctionnel                  |
-| `is_system`   |         BOOLEAN |         Oui | Permission critique ou système       |
-| `created_at`  |       TIMESTAMP |         Oui | Date de création                     |
-| `updated_at`  |       TIMESTAMP |         Oui | Date de modification                 |
+Stocker les permissions disponibles dans le système (`code` stable, nom lisible, indicateur
+`is_system` pour les permissions critiques).
 
 ### Exemples de permissions
 
@@ -401,9 +375,7 @@ eticdocs.manage
 
 ### Contraintes
 
-* clé primaire : `id`
-* unicité : `code`
-* le code doit être stable ;
+* `code` unique et stable ;
 * le code doit suivre une convention claire :
 
 ```text
@@ -422,22 +394,8 @@ Le code spécial `*` est un joker : le membre qui le détient, via le groupe `su
 
 ### Rôle
 
-Stocker l’appartenance des membres aux groupes.
-
-### Champs principaux
-
-| Champ        | Type recommandé | Obligatoire | Description                     |
-| ------------ | --------------: | ----------: | ------------------------------- |
-| `member_id`  |            UUID |         Oui | Référence vers `members.id`     |
-| `group_id`   |            UUID |         Oui | Référence vers `groups.id`      |
-| `created_at` |       TIMESTAMP |         Oui | Date d’attribution              |
-| `created_by` |            UUID |         Non | Membre ayant attribué le groupe |
-
-### Contraintes
-
-* clé primaire composée : `(member_id, group_id)`
-* clé étrangère : `member_id` vers `members.id`
-* clé étrangère : `group_id` vers `groups.id`
+Stocker l’appartenance des membres aux groupes (association `member_id` / `group_id`, avec
+traçabilité de l’attributeur).
 
 ### Règles de cohérence
 
@@ -451,22 +409,8 @@ Stocker l’appartenance des membres aux groupes.
 
 ### Rôle
 
-Stocker les permissions accordées à chaque groupe.
-
-### Champs principaux
-
-| Champ           | Type recommandé | Obligatoire | Description                        |
-| --------------- | --------------: | ----------: | ---------------------------------- |
-| `group_id`      |            UUID |         Oui | Référence vers `groups.id`         |
-| `permission_id` |            UUID |         Oui | Référence vers `permissions.id`    |
-| `created_at`    |       TIMESTAMP |         Oui | Date d’association                 |
-| `created_by`    |            UUID |         Non | Membre ayant associé la permission |
-
-### Contraintes
-
-* clé primaire composée : `(group_id, permission_id)`
-* clé étrangère : `group_id` vers `groups.id`
-* clé étrangère : `permission_id` vers `permissions.id`
+Stocker les permissions accordées à chaque groupe (association `group_id` / `permission_id`, avec
+traçabilité de l’attributeur).
 
 ### Règles de cohérence
 
@@ -492,18 +436,7 @@ Cette table est utile pour représenter :
 * les anciens membres du conseil d’administration ;
 * les postes rattachés à une année de mandat.
 
-### Champs principaux
-
-| Champ          | Type recommandé | Obligatoire | Description                          |
-| -------------- | --------------: | ----------: | ------------------------------------ |
-| `id`           |            UUID |         Oui | Identifiant du mandat                |
-| `member_id`    |            UUID |         Oui | Membre concerné                      |
-| `position_id`  |            UUID |         Oui | Poste officiel tenu (voir §8.12)     |
-| `mandate_year` |         VARCHAR |         Oui | Année de mandat                      |
-| `created_at`   |       TIMESTAMP |         Oui | Date de création                     |
-| `updated_at`   |       TIMESTAMP |         Oui | Date de modification                 |
-
-Un mandat relie un **membre** à un **poste** pour une année de mandat. Tout ce qui décrit la fonction elle-même — la catégorie contrôlée, le libellé lisible, le pôle et les groupes obligatoires — appartient au poste référencé (table `positions`, §8.12). Le mandat ne duplique donc aucune métadonnée de fonction : il ne porte que la clé étrangère.
+Un mandat relie un **membre** à un **poste** (voir §8.12) pour une année de mandat. Tout ce qui décrit la fonction elle-même — la catégorie contrôlée, le libellé lisible, le pôle et les groupes obligatoires — appartient au poste référencé (table `positions`, §8.12). Le mandat ne duplique donc aucune métadonnée de fonction : il ne porte que la clé étrangère.
 
 En lecture, l’API et la table d’administration exposent malgré tout un champ `pole` plat : il est résolu à travers le poste (`positions.pole_id` → `poles.code`) et non stocké sur le mandat.
 
@@ -524,10 +457,10 @@ Les catégories `president`, `secretary_general` et `treasurer` sont des postes 
 
 ### Contraintes
 
-* clé primaire : `id`
-* clé étrangère : `member_id` vers `members.id` (`ON DELETE CASCADE`)
-* clé étrangère : `position_id` vers `positions.id` (`ON DELETE RESTRICT` : un poste encore porteur de mandats n’est pas supprimable)
-* `mandate_year` doit suivre le format `YYYY-YYYY`, par exemple `2026-2027`.
+* un poste encore porteur de mandats n’est pas supprimable (`ON DELETE RESTRICT`) ; la suppression
+  d’un membre emporte ses mandats (`ON DELETE CASCADE`) ;
+* `mandate_year` doit suivre le format `YYYY-YYYY`, avec la seconde année suivant la première, par
+  exemple `2026-2027`.
 * unicité : `(member_id, position_id, mandate_year)` — une personne tient un poste donné au plus une fois par année. Le pôle ne discrimine plus un mandat : il est déduit du poste.
 * une même année de mandat peut contenir plusieurs entrées, et l’ensemble de ces entrées permet de reconstituer le mandat de l’année concernée.
 * les postes de bureau (`category` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année de mandat.
@@ -554,20 +487,8 @@ et
 
 ### Rôle
 
-Référencer les applications satellites connues.
-
-### Champs principaux
-
-| Champ         | Type recommandé | Obligatoire | Description                  |
-| ------------- | --------------: | ----------: | ---------------------------- |
-| `id`          |            UUID |         Oui | Identifiant de l’application |
-| `code`        |         VARCHAR |         Oui | Code stable                  |
-| `name`        |         VARCHAR |         Oui | Nom lisible                  |
-| `description` |            TEXT |         Non | Description                  |
-| `base_url`    |            TEXT |         Non | URL principale               |
-| `is_active`   |         BOOLEAN |         Oui | Application active ou non    |
-| `created_at`  |       TIMESTAMP |         Oui | Date de création             |
-| `updated_at`  |       TIMESTAMP |         Oui | Date de modification         |
+Référencer les applications satellites connues (`code` stable, nom, URL principale, indicateur
+`is_active` — une application révoquée passe à `false` et perd tout accès, voir §16.1.1).
 
 ### Exemples
 
@@ -587,14 +508,6 @@ outil_votes
 Optionnelle.
 
 Permet d’associer explicitement certaines permissions à une application satellite.
-
-### Champs principaux
-
-| Champ            | Type recommandé | Obligatoire | Description           |
-| ---------------- | --------------: | ----------: | --------------------- |
-| `application_id` |            UUID |         Oui | Application concernée |
-| `permission_id`  |            UUID |         Oui | Permission utilisée   |
-| `created_at`     |       TIMESTAMP |         Oui | Date d’association    |
 
 ### Utilité
 
@@ -617,25 +530,11 @@ Journaliser les actions sensibles des utilisateurs.
 > `/api/v1/audit-logs`, afin que les filtres anti-pub bloquant `/logs` ne cassent pas la
 > fonctionnalité.
 
-### Champs principaux
-
-| Champ             | Type recommandé | Obligatoire | Description                     |
-| ----------------- | --------------: | ----------: | ------------------------------- |
-| `id`              |            UUID |         Oui | Identifiant du log              |
-| `actor_member_id` |            UUID |         Non | Membre ayant réalisé l’action   |
-| `application_id`  |            UUID |         Non | Application satellite à l’origine |
-| `action`          |         VARCHAR |         Oui | Action réalisée                 |
-| `resource_type`   |         VARCHAR |         Oui | Type de ressource               |
-| `resource_id`     |            UUID |         Non | Identifiant de la ressource     |
-| `old_value`       |           JSONB |         Non | Ancienne valeur                 |
-| `new_value`       |           JSONB |         Non | Nouvelle valeur                 |
-| `ip_address`      |            INET |         Non | Adresse IP                      |
-| `user_agent`      |            TEXT |         Non | User-Agent                      |
-| `created_at`      |       TIMESTAMP |         Oui | Date de l’événement             |
+Chaque entrée porte l’acteur, l’application appelante éventuelle, l’action, la ressource visée,
+les anciennes/nouvelles valeurs (JSONB), l’adresse IP et le User-Agent (détail : §19.2).
 
 ### Contraintes
 
-* clé primaire : `id`
 * table en **ajout seul** : aucune mise à jour ni suppression via l’API.
 * `resource_id` est un UUID nu, **sans clé étrangère** : il désigne une table différente selon `resource_type` et doit survivre à la suppression de la ressource.
 
@@ -676,18 +575,6 @@ Stocker la liste contrôlée et administrable des pôles de l’association.
 
 Un pôle organise les membres ; il ne porte **aucun droit**. Il est distinct d’un groupe de permissions (voir §17.1).
 
-### Champs principaux
-
-| Champ         | Type recommandé | Obligatoire | Description                    |
-| ------------- | --------------: | ----------: | ------------------------------ |
-| `id`          |            UUID |         Oui | Identifiant du pôle            |
-| `code`        |         VARCHAR |         Oui | Code stable du pôle            |
-| `name`        |         VARCHAR |         Oui | Nom lisible                    |
-| `description` |            TEXT |         Non | Description                    |
-| `is_system`   |         BOOLEAN |         Oui | Pôle critique, non supprimable |
-| `created_at`  |       TIMESTAMP |         Oui | Date de création               |
-| `updated_at`  |       TIMESTAMP |         Oui | Date de modification           |
-
 ### Valeurs initiales
 
 ```text
@@ -701,8 +588,7 @@ performance
 
 ### Contraintes
 
-* clé primaire : `id`
-* unicité : `code`
+* `code` unique ;
 * un pôle est référencé par les **postes** qu’il contient (`positions.pole_id`), jamais directement par un mandat ;
 * un pôle encore porteur de postes n’est pas supprimable (`ON DELETE RESTRICT`).
 
@@ -714,29 +600,9 @@ performance
 
 Stocker les **postes** officiels de l’association : les fonctions organisationnelles contrôlées (Président, Responsable DSI, Chargé SI…).
 
-Le poste porte tout ce qui décrit la fonction — sa catégorie, son pôle, son appartenance au bureau et les groupes qu’il octroie — de sorte qu’un mandat (§8.7) n’ait qu’à le référencer.
-
-### Champs principaux
-
-| Champ         | Type recommandé | Obligatoire | Description                              |
-| ------------- | --------------: | ----------: | ---------------------------------------- |
-| `id`          |            UUID |         Oui | Identifiant du poste                     |
-| `code`        |         VARCHAR |         Oui | Code stable du poste                     |
-| `name`        |         VARCHAR |         Oui | Nom lisible                              |
-| `description` |            TEXT |         Non | Description                              |
-| `category`    |         VARCHAR |         Oui | Catégorie contrôlée (voir §8.7)          |
-| `pole_id`     |            UUID |         Oui | Pôle auquel la fonction appartient       |
-| `is_board`    |         BOOLEAN |         Oui | Le titulaire siège au conseil d’administration |
-| `is_system`   |         BOOLEAN |         Oui | Poste critique, non supprimable          |
-| `created_at`  |       TIMESTAMP |         Oui | Date de création                         |
-| `updated_at`  |       TIMESTAMP |         Oui | Date de modification                     |
-
-### Contraintes
-
-* clé primaire : `id`
-* unicité : `code`
-* clé étrangère : `pole_id` vers `poles.id` (`ON DELETE RESTRICT`)
-* `category` doit appartenir à la liste contrôlée des catégories de poste (§8.7).
+Le poste porte tout ce qui décrit la fonction — sa catégorie contrôlée (voir §8.7), son pôle, son
+appartenance au bureau (`is_board`) et les groupes qu’il octroie — de sorte qu’un mandat (§8.7)
+n’ait qu’à le référencer.
 
 ### Règles de cohérence
 
@@ -750,22 +616,7 @@ Le poste porte tout ce qui décrit la fonction — sa catégorie, son pôle, son
 
 ### Rôle
 
-Stocker les groupes qu’un poste octroie obligatoirement à son titulaire (voir §17).
-
-### Champs principaux
-
-| Champ         | Type recommandé | Obligatoire | Description                     |
-| ------------- | --------------: | ----------: | ------------------------------- |
-| `position_id` |            UUID |         Oui | Référence vers `positions.id`   |
-| `group_id`    |            UUID |         Oui | Référence vers `groups.id`      |
-| `created_at`  |       TIMESTAMP |         Oui | Date d’association              |
-| `created_by`  |            UUID |         Non | Membre ayant associé le groupe  |
-
-### Contraintes
-
-* clé primaire composée : `(position_id, group_id)`
-* clé étrangère : `position_id` vers `positions.id`
-* clé étrangère : `group_id` vers `groups.id`
+Stocker les groupes qu’un poste octroie obligatoirement à son titulaire (voir §17.3).
 
 ### Règles de cohérence
 
@@ -779,25 +630,9 @@ Stocker les groupes qu’un poste octroie obligatoirement à son titulaire (voir
 
 Journaliser les **incidents techniques** : exceptions non gérées, sauvegardes échouées, tâches de fond en erreur. Distincte de `logs`, qui trace les actions des utilisateurs.
 
-Elle permet aux administrateurs de suivre la santé de la plateforme depuis l’interface.
-
-### Champs principaux
-
-| Champ                   | Type recommandé | Obligatoire | Description                              |
-| ----------------------- | --------------: | ----------: | ---------------------------------------- |
-| `id`                    |            UUID |         Oui | Identifiant de l’événement               |
-| `level`                 |         VARCHAR |         Oui | `warning`, `error` ou `critical`         |
-| `source`                |         VARCHAR |         Oui | Origine : `exception`, `backup`, `task`… |
-| `message`               |         VARCHAR |         Oui | Résumé lisible                           |
-| `detail`                |            TEXT |         Non | Trace complète, déjà expurgée            |
-| `context`               |           JSONB |         Non | Contexte structuré                       |
-| `http_method`           |         VARCHAR |         Non | Méthode HTTP si issue d’une requête      |
-| `path`                  |         VARCHAR |         Non | Chemin HTTP si issue d’une requête       |
-| `status_code`           |         INTEGER |         Non | Code de statut HTTP                      |
-| `resolved`              |         BOOLEAN |         Oui | Incident marqué résolu                   |
-| `resolved_at`           |       TIMESTAMP |         Non | Date de résolution                       |
-| `resolved_by_member_id` |            UUID |         Non | Membre ayant résolu l’incident           |
-| `created_at`            |       TIMESTAMP |         Oui | Date de l’événement                      |
+Elle permet aux administrateurs de suivre la santé de la plateforme depuis l’interface
+(page « Gestion serveur »). Chaque événement porte un niveau (`warning`, `error`, `critical`),
+une origine (`exception`, `backup`, `task`…), le contexte HTTP éventuel et un état de résolution.
 
 ### Règles de cohérence
 
@@ -811,25 +646,15 @@ Elle permet aux administrateurs de suivre la santé de la plateforme depuis l’
 
 ### Rôle
 
-Stocker la valeur **vivante** des réglages qu’un administrateur peut modifier depuis la page « Paramètres » (permission `eticmembers.settings.manage`) sans redéploiement : rétention des sauvegardes, cadence CRON des sauvegardes, date de bascule de l’année de mandat.
-
-### Champs principaux
-
-| Champ        | Type recommandé | Obligatoire | Description                  |
-| ------------ | --------------: | ----------: | ---------------------------- |
-| `key`        |         VARCHAR |         Oui | Clé du réglage (clé primaire) |
-| `value`      |            TEXT |         Oui | Valeur, stockée en texte     |
-| `created_at` |       TIMESTAMP |         Oui | Date de création             |
-| `updated_at` |       TIMESTAMP |         Oui | Date de modification         |
-
-### Contraintes
-
-* clé primaire : `key` (cette table n’a pas d’`id` UUID).
+Stocker la valeur **vivante** des réglages qu’un administrateur peut modifier depuis la page « Paramètres » (permission `eticmembers.settings.manage`) sans redéploiement : rétention des sauvegardes, cadence CRON des sauvegardes, date de bascule de l’année de mandat, première année du sélecteur de mandats.
 
 ### Règles de cohérence
 
-* **Seules les clés surchargées sont stockées** : une clé absente signifie « utiliser la valeur par défaut du `.env` ».
-* Les valeurs sont converties vers leur type réel par le registre de réglages.
+* clé primaire : `key` (cette table n’a pas d’`id` UUID) ; la valeur est stockée en texte.
+* une clé absente signifie « utiliser la valeur par défaut du `.env` » — rien n’est perdu à un
+  redéploiement, et une surcharge d’administrateur persiste.
+* Les valeurs sont validées à l’écriture et converties vers leur type réel par le registre de
+  réglages (`services/app_settings.py`), unique point de vérité de la liste des réglages.
 
 ---
 
@@ -935,19 +760,13 @@ Après vérification du token :
 
 ## 9.5 Auto-enrôlement
 
-Par défaut, l’auto-enrôlement doit être désactivé.
-
-### Comportement recommandé
+Par défaut, l’auto-enrôlement est **désactivé** :
 
 ```text
 Compte Google inconnu → accès refusé
 ```
 
-### Option possible
-
-L’auto-enrôlement peut être ajouté ultérieurement, mais uniquement avec validation explicite.
-
-Dans ce cas :
+Il peut être activé explicitement via `AUTO_ENROLL=true`. Dans ce cas :
 
 * le compte Google est ajouté comme membre `active` ;
 * aucun droit sensible n’est accordé automatiquement (les droits proviennent des groupes RBAC, aucun n’est attribué) ;
@@ -958,46 +777,12 @@ Dans ce cas :
 
 ## 9.6 Gestion des sessions
 
-L’application centrale peut fonctionner selon deux approches.
+**Décision** : l’ID token Google est validé côté backend **à chaque appel** (pas de session
+interne). C’est simple, sans état, et suffisant tant que le volume reste celui d’une association.
+Une couche de session interne (ou JWT inter-services) reste une évolution possible — les secrets
+`SESSION_SECRET` / `INTERNAL_JWT_SECRET` sont réservés à cet effet mais non câblés.
 
-### Option A — Token Google transmis à l’API centrale
-
-L’application satellite transmet le token Google à l’API centrale.
-
-Avantages :
-
-* simple à comprendre ;
-* peu de logique de session à maintenir ;
-* adapté à un premier MVP.
-
-Limites :
-
-* chaque backend satellite doit gérer correctement les tokens ;
-* nécessite une validation stricte à chaque appel ou un cache court.
-
-### Option B — Session applicative interne
-
-Après validation Google, l’application centrale crée sa propre session ou son propre token interne.
-
-Avantages :
-
-* meilleure maîtrise des sessions ;
-* possibilité de révocation interne ;
-* meilleure séparation entre Google et les applications satellites.
-
-Limites :
-
-* plus complexe ;
-* nécessite une gestion sécurisée des sessions, cookies ou JWT internes.
-
-### Recommandation
-
-Pour une association étudiante avec moyens limités :
-
-* utiliser une validation Google côté backend pour le MVP ;
-* prévoir une évolution vers une session interne si plusieurs applications satellites nécessitent une expérience SSO plus avancée.
-
-Si des sessions internes sont ajoutées, elles doivent respecter les règles suivantes :
+Si des sessions internes sont ajoutées un jour, elles devront respecter les règles suivantes :
 
 * expiration courte ou raisonnable ;
 * révocation possible côté serveur ;
@@ -1191,7 +976,7 @@ Exemple :
 
 ```text
 Action demandée : supprimer un membre
-Permission nécessaire : members.delete
+Permission nécessaire : eticmembers.members.delete
 ```
 
 Flux :
@@ -1234,6 +1019,10 @@ Toutes les réponses doivent être en JSON.
 
 Toutes les erreurs doivent suivre un format standard.
 
+> Les schémas de requête/réponse exacts sont générés automatiquement : **l’OpenAPI (`/docs`) fait
+> foi**. Les sections §11 à §15 décrivent le rôle, la permission requise et les règles métier de
+> chaque endpoint — pas la forme précise des payloads.
+
 ---
 
 ## 11.2 Format standard des erreurs
@@ -1246,7 +1035,7 @@ Exemple :
     "code": "forbidden",
     "message": "Permission insuffisante.",
     "details": {
-      "required_permission": "members.delete"
+      "required_permission": "eticmembers.members.delete"
     }
   }
 }
@@ -1278,7 +1067,7 @@ Permission nécessaire :
 Aucune permission spécifique, mais utilisateur authentifié et membre actif obligatoire.
 ```
 
-Réponse attendue :
+Réponse (schéma exact : OpenAPI `/docs`) :
 
 ```json
 {
@@ -1287,15 +1076,12 @@ Réponse attendue :
   "email": "membre@association.fr",
   "first_name": "Jean",
   "last_name": "Dupont",
+  "role": null,
+  "account_type": "person",
   "status": "active",
   "groups": ["president", "conseil_administration"],
-  "permissions": [
-    "members.read",
-    "members.create",
-    "members.update",
-    "members.delete",
-    "apps.manage"
-  ]
+  "permissions": ["eticmembers.members.read", "eticmembers.board.read"],
+  "is_superadmin": false
 }
 ```
 
@@ -1338,9 +1124,9 @@ Réponse :
 {
   "member_id": "uuid",
   "permissions": [
-    "members.read",
-    "members.update",
-    "members.delete"
+    "eticmembers.members.read",
+    "eticmembers.members.update",
+    "eticmembers.members.delete"
   ]
 }
 ```
@@ -1357,7 +1143,7 @@ Corps de requête :
 
 ```json
 {
-  "permission": "members.delete"
+  "permission": "eticmembers.members.delete"
 }
 ```
 
@@ -1366,7 +1152,7 @@ Réponse si autorisé :
 ```json
 {
   "allowed": true,
-  "permission": "members.delete"
+  "permission": "eticmembers.members.delete"
 }
 ```
 
@@ -1375,7 +1161,7 @@ Réponse si refusé :
 ```json
 {
   "allowed": false,
-  "permission": "members.delete"
+  "permission": "eticmembers.members.delete"
 }
 ```
 
@@ -1403,34 +1189,21 @@ Permission nécessaire :
 eticmembers.members.read
 ```
 
-Paramètres possibles :
+Paramètres :
 
-| Paramètre | Description                     |
-| --------- | ------------------------------- |
-| `status`  | Filtrer par statut              |
-| `group`   | Filtrer par groupe              |
-| `search`  | Recherche nom, prénom ou e-mail |
-| `limit`   | Nombre de résultats             |
-| `offset`  | Pagination                      |
+| Paramètre      | Description                                        |
+| -------------- | -------------------------------------------------- |
+| `status`       | Filtrer par statut                                 |
+| `group`        | Filtrer par code de groupe                         |
+| `account_type` | Filtrer par type de compte (`person`/`functional`) |
+| `search`       | Recherche nom, prénom, rôle ou e-mail              |
+| `sort_by`      | Champ de tri (liste contrôlée)                     |
+| `sort_dir`     | `asc` ou `desc`                                    |
+| `limit`        | Nombre de résultats                                |
+| `offset`       | Pagination                                         |
 
-Réponse :
-
-```json
-{
-  "items": [
-    {
-      "id": "uuid",
-      "email": "membre@association.fr",
-      "first_name": "Jean",
-      "last_name": "Dupont",
-      "status": "active"
-    }
-  ],
-  "limit": 50,
-  "offset": 0,
-  "total": 1
-}
-```
+Réponse : enveloppe paginée `{ items, total, limit, offset }`. Chaque ligne inclut notamment
+`is_superadmin` (détention du joker `*`), pour que l’interface signale les super-administrateurs.
 
 ---
 
@@ -1444,41 +1217,11 @@ Permission nécessaire :
 eticmembers.members.read
 ```
 
-Réponse :
+La réponse contient le profil complet, les groupes attribués directement, les **groupes hérités**
+des postes tenus sur le mandat courant (avec le poste qui les impose), l’historique complet des
+mandats (poste, catégorie, pôle, année) et les permissions effectives.
 
-```json
-{
-  "id": "uuid",
-  "google_sub": "google-sub-id",
-  "email": "membre@association.fr",
-  "email_verified": true,
-  "first_name": "Jean",
-  "last_name": "Dupont",
-  "status": "active",
-  "groups": ["membre", "president"],
-  "mandates": [
-    {
-      "id": "uuid",
-      "position_id": "uuid",
-      "position": "Chargé Commercial",
-      "category": "member",
-      "pole": "commercial",
-      "mandate_year": "2025-2026"
-    },
-    {
-      "id": "uuid",
-      "position_id": "uuid",
-      "position": "Président",
-      "category": "president",
-      "pole": "presidence",
-      "mandate_year": "2026-2027"
-    }
-  ],
-  "permissions": ["eticmembers.profile.read", "eticmembers.members.read"]
-}
-```
-
-La réponse doit permettre à l’interface d’administration d’afficher, pour chaque membre, l’historique des postes associés à ses mandats et de distinguer clairement les années de mandat précédentes et courante.
+Elle doit permettre à l’interface d’administration d’afficher, pour chaque membre, l’historique des postes associés à ses mandats et de distinguer clairement les années de mandat précédentes et courante.
 
 ---
 
@@ -1492,24 +1235,13 @@ Permission nécessaire :
 eticmembers.members.create
 ```
 
-Corps de requête :
-
-```json
-{
-  "google_sub": "google-sub-id",
-  "email": "membre@association.fr",
-  "first_name": "Jean",
-  "last_name": "Dupont",
-  "status": "active"
-}
-```
-
 Règles :
 
-* `google_sub` obligatoire ;
-* `email` obligatoire ;
-* `google_sub` unique ;
-* `email` unique ;
+* `email` obligatoire et unique ;
+* `google_sub` unique, mais **optionnel** : un membre ajouté par e-mail seul reçoit un
+  identifiant provisoire (`bootstrap:<email>`) et son vrai `sub` Google est rattaché
+  automatiquement à sa première connexion (sur e-mail **vérifié** uniquement) ;
+* les champs propres à l’autre type de compte sont refusés/remis à `NULL` (voir §8.2) ;
 * journalisation obligatoire.
 
 Erreurs possibles :
@@ -1530,22 +1262,16 @@ Permission nécessaire :
 eticmembers.members.update
 ```
 
-Corps de requête possible :
-
-```json
-{
-  "email": "nouvelle.adresse@association.fr",
-  "first_name": "Jean",
-  "last_name": "Dupont",
-  "status": "inactive"
-}
-```
+Mise à jour partielle : seuls les champs fournis sont modifiés.
 
 Règles :
 
-* toute modification sensible doit être journalisée ;
+* toute modification sensible doit être journalisée (seuls les champs réellement changés) ;
 * le changement de `google_sub` doit être interdit ou fortement restreint ;
-* la modification du statut doit désactiver les accès si le statut devient `disabled`.
+* la modification du statut doit désactiver les accès si le statut devient `disabled` (et
+  effacer `disabled_at` à la réactivation) ;
+* la conversion vers un compte fonctionnel est refusée tant que le membre a des mandats ou un
+  bulletin d’adhésion ; les champs de l’autre type de compte sont remis à `NULL` (voir §8.2).
 
 ---
 
@@ -1773,7 +1499,7 @@ Réponse :
   "items": [
     {
       "id": "uuid",
-      "code": "members.read",
+      "code": "eticmembers.members.read",
       "name": "Lire les membres",
       "description": "Permet de consulter les membres"
     }
@@ -1797,11 +1523,14 @@ Corps de requête :
 
 ```json
 {
-  "code": "events.manage",
+  "code": "eticmembers.events.manage",
   "name": "Gérer les événements",
   "description": "Permet de créer, modifier et supprimer des événements"
 }
 ```
+
+Le préfixe (`eticmembers.` ou le code d’une application satellite déclarée) est **validé à la
+création** (voir §8.4) : un code sans préfixe connu est refusé.
 
 Exemple de permission spécifique à une application satellite :
 
@@ -1872,7 +1601,7 @@ Corps de requête :
 
 ```json
 {
-  "permission_code": "members.delete"
+  "permission_code": "eticmembers.members.delete"
 }
 ```
 
@@ -1881,7 +1610,7 @@ Réponse :
 ```json
 {
   "group_id": "uuid",
-  "permission_code": "members.delete",
+  "permission_code": "eticmembers.members.delete",
   "assigned": true
 }
 ```
@@ -1903,7 +1632,7 @@ Réponse :
 ```json
 {
   "group_id": "uuid",
-  "permission_code": "members.delete",
+  "permission_code": "eticmembers.members.delete",
   "removed": true
 }
 ```
@@ -1912,99 +1641,65 @@ Réponse :
 
 # 15. Endpoints liés à l’association
 
-## 15.1 `GET /association/current-president`
+Les endpoints de cette section vivent sous le préfixe **`/api/v1/mandate`**.
+
+### Année de mandat courante
+
+L’année de mandat « courante » n’est pas l’année civile : elle est délimitée par la **date de
+bascule** (`mandate_changeover`, réglage `MM-JJ`, défaut 1er avril). Le mandat `YYYY-(YYYY+1)`
+court du jour de bascule de l’année `YYYY` à la veille de celui de l’année `YYYY+1`.
+
+Le sélecteur d’années (`GET /mandate/mandate-years`) va de la première année configurée
+(`mandate_start_year`) à l’année courante, et révèle l’année **suivante** un mois avant la
+bascule, pour permettre d’enregistrer le nouveau bureau en avance.
+
+## 15.1 `GET /mandate/current-president`
 
 Rôle : récupérer le président actuel de l’association.
 
-Permission nécessaire :
-
-```text
-eticmembers.president.read
-```
-
-Réponse :
-
-```json
-{
-  "id": "uuid",
-  "first_name": "Jean",
-  "last_name": "Dupont",
-  "email": "president@association.fr",
-  "mandate": {
-    "position": "Président",
-    "category": "president",
-    "pole": "presidence",
-    "mandate_year": "2026-2027"
-  }
-}
-```
+Permission nécessaire : `eticmembers.president.read`
 
 Règles :
 
-* le président actuel doit être déterminé depuis la table `mandates` ;
+* le président actuel doit être déterminé depuis la table `mandates` (poste de catégorie
+  `president` sur l’année de mandat courante) — jamais depuis un nom de groupe ;
 * il ne doit y avoir qu’un seul président actuel ;
-* si aucun président actuel n’est défini, retourner une erreur claire.
+* si aucun président actuel n’est défini, retourner une erreur claire (`404`).
+
+`GET /mandate/current-officers` (permission `eticmembers.board.read`) retourne de la même façon
+le bureau courant : président, trésorier et secrétaire général — chaque clé absente si le poste
+n’est pas pourvu.
 
 ---
 
-## 15.2 `GET /association/current-board`
+## 15.2 `GET /mandate/current-board`
 
-Rôle : récupérer les membres actuels du conseil d’administration.
+Rôle : récupérer tous les mandats de l’année de mandat courante (le « trombinoscope » du mandat).
 
-Permission nécessaire :
+Permission nécessaire : `eticmembers.board.read`
 
-```text
-eticmembers.board.read
-```
+Endpoints de consultation associés (même permission) :
 
-Réponse :
-
-```json
-{
-  "items": [
-    {
-      "id": "uuid",
-      "first_name": "Jean",
-      "last_name": "Dupont",
-      "email": "jean.dupont@association.fr",
-      "position_id": "uuid",
-      "position": "Président",
-      "category": "president",
-      "is_board": true,
-      "pole": "presidence",
-      "mandate_year": "2026-2027"
-    }
-  ]
-}
-```
+* `GET /mandate/mandates?mandate_year=YYYY-YYYY` — les mandats d’une année donnée (courante si
+  omise) ;
+* `GET /mandate/mandate-years` — années existantes, année courante et années sélectionnables.
 
 ---
 
-## 15.3 `POST /association/mandates`
+## 15.3 `POST /mandate/mandates`, `PATCH /mandate/mandates/{id}`, `DELETE /mandate/mandates/{id}`
 
-Rôle : créer un mandat.
+Rôle : créer, modifier, supprimer un mandat.
 
-Permission nécessaire :
+Permission nécessaire : `eticmembers.board.manage`
 
-```text
-eticmembers.board.manage
-```
-
-Corps de requête :
-
-```json
-{
-  "member_id": "uuid",
-  "position_id": "uuid",
-  "mandate_year": "2026-2027"
-}
-```
+Corps de création : `{ member_id, position_id, mandate_year }`.
 
 Règles :
 
-* la création d’un mandat doit être journalisée ;
+* toute mutation de mandat doit être journalisée ;
 * une entrée de mandat correspond à une prise de poste sur une année de mandat donnée ;
 * `position_id` est obligatoire et doit référencer un poste existant (voir §8.12) ; la catégorie, le libellé et le pôle sont lus depuis ce poste et ne sont jamais fournis à la création ;
+* un compte fonctionnel ne peut pas détenir de mandat ;
 * deux entrées avec la même combinaison `member_id` / `position_id` / `mandate_year` doivent être refusées ;
 * les postes de bureau (`category` = `president`, `secretary_general`, `treasurer`) sont limités à un seul titulaire par année de mandat ;
 * les incohérences d’année de mandat doivent être refusées.
@@ -2089,7 +1784,7 @@ Flux :
 
 ```text
 GET /me
-→ vérifier que "members.read" est dans permissions
+→ vérifier que "eticmembers.members.read" est dans permissions
 → afficher ou refuser la page
 ```
 
@@ -2098,7 +1793,7 @@ Pour une suppression de membre :
 ```text
 POST /authz/check
 {
-  "permission": "members.delete"
+  "permission": "eticmembers.members.delete"
 }
 ```
 
@@ -2133,70 +1828,61 @@ Les pôles sont des entités métier d’organisation des membres, distinctes de
 * modifier une permission ;
 * associer une permission à un groupe ;
 * retirer une permission d’un groupe ;
-* ajouter un pôle ;
-* supprimer un pôle ;
-* afficher les permissions effectives d’un membre ;
+* ajouter, renommer, supprimer un pôle ;
+* créer, modifier, supprimer un **poste** et paramétrer les groupes qu’il octroie (voir §17.3) ;
+* gérer les comptes fonctionnels (vue dédiée, distincte des personnes) ;
+* afficher les permissions effectives d’un membre (directes et héritées du poste) ;
 * afficher les membres d’un groupe ;
 * afficher les permissions d’un groupe ;
+* gérer les applications satellites déclarées ;
 * gérer le président actuel ;
-* gérer les membres du conseil d’administration ;
-* consulter les logs d’audit.
+* gérer les membres du conseil d’administration et les mandats de chaque année ;
+* consulter les logs d’audit ;
+* modifier les réglages applicatifs (page « Paramètres », voir §8.15) ;
+* suivre la santé du serveur : métriques, incidents techniques, état des sauvegardes, fichiers
+  stockés (page « Gestion serveur », permission `eticmembers.logs.read`).
 
 ---
 
 ## 17.2 Interface d’administration
 
-Deux options sont possibles.
-
-### Option A — Interface web dédiée
-
-Avantages :
-
-* meilleure expérience utilisateur ;
-* plus simple pour les administrateurs non techniques ;
-* adaptée à une gestion régulière.
-
-Limites :
-
-* demande plus de développement ;
-* nécessite de sécuriser aussi le frontend.
-
-### Option B — API uniquement avec Swagger au départ
-
-Avantages :
-
-* plus rapide pour un MVP ;
-* moins de développement frontend ;
-* suffisant pour une première version technique.
-
-Limites :
-
-* moins accessible aux non-techniciens ;
-* risque d’erreurs de manipulation.
-
-### Recommandation
-
-Pour le MVP :
-
-```text
-API complète + Swagger sécurisé
-```
-
-Swagger doit être considéré comme une interface d’administration technique.
+**Décision** : une interface web dédiée (React + TypeScript, `admin-frontend/`) est construite et
+couvre toutes les fonctionnalités du §17.1. Swagger reste un outil technique de développement.
 
 En production :
 
-* Swagger doit être protégé par authentification ;
-* l’accès doit nécessiter une permission administrative dédiée ;
+* Swagger (`/docs`, `/redoc`, `/openapi.json`) est **désactivé** par défaut ; s’il devait être
+  réactivé, il faudrait le protéger par authentification et une permission administrative dédiée,
+  et si possible le limiter à un réseau interne, un VPN ou une allowlist IP ;
 * les endpoints destructeurs doivent rester protégés par leurs permissions serveur ;
-* Swagger ne doit pas exposer de secrets, tokens ou exemples contenant des données réelles ;
-* si possible, l’accès doit être limité à un réseau interne, un VPN ou une allowlist IP.
+* Swagger ne doit pas exposer de secrets, tokens ou exemples contenant des données réelles.
 
-Puis, en phase suivante :
+---
 
-```text
-Interface d’administration simple
-```
+## 17.3 Postes (fonctions officielles)
+
+Les **postes** sont les fonctions officielles de l’association (Président, Responsable DSI,
+Chargé SI…). Ils forment une liste contrôlée, administrable, distincte à la fois des groupes de
+droits et des pôles. Modèle : §8.12 ; endpoints : `GET/POST/PATCH/DELETE /positions` (lecture :
+`eticmembers.settings.read`, mutation : `eticmembers.settings.manage`).
+
+Règles métier :
+
+* un poste appartient à **exactement un pôle** ; une même fonction exercée dans plusieurs pôles
+  est modélisée comme un poste par pôle ;
+* la **catégorie** contrôlée du poste (§8.7) détermine son appartenance au bureau et au conseil
+  d’administration (`is_board` est dérivé, jamais fourni par un appelant) ;
+* un poste peut imposer des **groupes de fonction** (`position_groups`) : le titulaire les reçoit
+  **dynamiquement**, uniquement tant qu’il tient le poste sur le mandat de l’année **courante**.
+  Ils ne sont jamais copiés dans `member_groups` : à la fin du mandat, les droits disparaissent
+  d’eux-mêmes, sans opération de nettoyage ;
+* attacher un groupe `is_system` à un poste exige l’autorisation d’administration système
+  (anti-escalade, voir §18.3) ;
+* un poste `is_system` n’est ni modifiable ni supprimable via l’API standard ;
+* un poste encore référencé par des mandats (courants ou historiques) n’est pas supprimable.
+
+Ce mécanisme est la réponse au changement de mandat annuel : reconduire le bureau se fait en
+créant les mandats de la nouvelle année, sans toucher aux groupes de qui que ce soit.
 
 ---
 
@@ -2220,23 +1906,20 @@ Règles obligatoires :
 
 ## 18.2 Contrôle d’accès
 
-Chaque endpoint sensible doit vérifier les permissions nécessaires.
+Chaque endpoint sensible doit vérifier les permissions nécessaires, côté serveur, via une garde
+déclarative unique (une permission par route).
 
 Exemples :
 
 | Endpoint                     | Permission                        |
 | ---------------------------- | --------------------------------- |
 | `GET /members`               | `eticmembers.members.read`        |
-| `POST /members`              | `eticmembers.members.create`      |
-| `PATCH /members/{id}`        | `eticmembers.members.update`      |
 | `DELETE /members/{id}`       | `eticmembers.members.delete`      |
-| `GET /groups`                | `eticmembers.groups.read`         |
-| `POST /groups`               | `eticmembers.groups.manage`       |
-| `GET /permissions`           | `eticmembers.permissions.read`    |
-| `POST /permissions`          | `eticmembers.permissions.manage`  |
-| `GET /mandate/current-board` | `eticmembers.board.read`          |
 | `POST /mandate/mandates`     | `eticmembers.board.manage`        |
 | `GET /audit-logs`            | `eticmembers.logs.read`           |
+
+> La carte **complète et vérifiée** permission → endpoint est maintenue dans
+> **`ARCHITECTURE.md` §9** ; elle n’est pas dupliquée ici.
 
 ---
 
@@ -2455,9 +2138,13 @@ Actions obligatoires :
 * suppression d’une permission ;
 * ajout d’une permission à un groupe ;
 * retrait d’une permission à un groupe ;
-* création ou modification d’un mandat ;
+* création, modification ou suppression d’un mandat ;
+* création, modification ou suppression d’un pôle ou d’un poste (y compris ses groupes octroyés) ;
 * modification du président actuel ;
 * modification du conseil d’administration ;
+* modification d’un réglage applicatif ;
+* création, modification ou révocation d’une application satellite ;
+* envoi ou suppression d’un fichier membre (photo, bulletin d’adhésion) ;
 * refus d’accès à une permission critique.
 
 ---
@@ -2511,81 +2198,23 @@ Exemple :
 
 ## 20.1 Backend
 
-Options possibles :
-
-### FastAPI
-
-Avantages :
-
-* rapide à développer ;
-* excellent support OpenAPI ;
-* simple à déployer ;
-* adapté aux petites équipes ;
-* très bon choix si l’équipe connaît Python.
-
-Limites :
-
-* nécessite de structurer proprement le projet pour éviter un code désorganisé ;
-* moins opinionated que Django.
-
-### NestJS
-
-Avantages :
-
-* architecture très structurée ;
-* adapté aux applications plus grandes ;
-* bon choix si l’équipe connaît TypeScript.
-
-Limites :
-
-* plus lourd ;
-* courbe d’apprentissage plus forte.
-
-### Django
-
-Avantages :
-
-* administration intégrée ;
-* ORM mature ;
-* gestion rapide d’un back-office.
-
-Limites :
-
-* plus monolithique ;
-* moins naturel pour une API pure si mal configuré.
-
-### Recommandation
-
-Pour une association étudiante avec moyens limités :
+**Décision** : la stack retenue et en place est
 
 ```text
-FastAPI + PostgreSQL + SQLAlchemy/Alembic + OpenAPI
+Python 3.12 + FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2
 ```
 
-Alternative pertinente si besoin d’un back-office très rapide :
-
-```text
-Django + Django REST Framework
-```
+Elle a été choisie (face à NestJS et Django) pour sa rapidité de développement, son excellent
+support OpenAPI et sa maintenabilité par une petite équipe. Les conventions d’implémentation
+(couches, gestion d’erreurs, style) sont fixées dans `ARCHITECTURE.md`.
 
 ---
 
 ## 20.2 Base de données
 
-Recommandation :
-
-```text
-PostgreSQL
-```
-
-Raisons :
-
-* fiable ;
-* robuste ;
-* adapté aux relations membres/groupes/permissions ;
-* support JSONB utile pour les logs ;
-* facile à déployer avec Docker ;
-* largement documenté.
+**Décision** : PostgreSQL 16 — fiable, adapté aux relations membres/groupes/permissions, JSONB
+pour l’audit, simple à déployer avec Docker. Les tests s’exécutent sur SQLite en mémoire grâce à
+des types portables (voir `backend/app/models/base.py`).
 
 ---
 
@@ -2610,35 +2239,18 @@ La documentation doit inclure :
 
 ## 20.4 Déploiement
 
-Recommandation :
+**Décision** : Docker Compose, déployé sur **Dokploy**. Services de la stack :
 
 ```text
-Docker Compose
+api            # backend FastAPI
+postgres       # base de données
+admin-frontend # interface d’administration (nginx)
+backup         # dumps PostgreSQL périodiques
+media-backup   # nettoyage + miroir + instantanés des médias
 ```
 
-Services minimaux :
-
-```text
-api
-postgres
-reverse-proxy
-```
-
-Services optionnels :
-
-```text
-admin-frontend
-backup
-monitoring
-```
-
-Reverse proxy recommandé :
-
-```text
-Traefik ou Nginx
-```
-
-Pour une petite infrastructure, Traefik est pratique si plusieurs applications satellites sont déployées sur le même VPS.
+TLS/HTTPS est terminé par le **Traefik de Dokploy** sur le réseau externe `dokploy-network` :
+la stack n’embarque pas son propre reverse proxy.
 
 Règles de durcissement minimales :
 
@@ -2654,54 +2266,49 @@ Règles de durcissement minimales :
 
 ## 21.1 Variables d’environnement
 
-Variables minimales :
+La liste complète, commentée et à jour vit dans **`.env.example`** (racine du dépôt) — c’est la
+source de vérité ; ce cahier n’en duplique pas l’inventaire.
+
+Variables structurantes :
 
 ```text
-APP_ENV=production
-APP_BASE_URL=https://auth.Etic.example
-DATABASE_URL=postgresql://user:password@postgres:5432/Etic
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
-GOOGLE_REDIRECT_URI=https://auth.Etic.example/auth/callback/google
-ALLOWED_ORIGINS=https://app1.Etic.example,https://app2.Etic.example
-LOG_LEVEL=info
+APP_ENV, LOG_LEVEL, DATABASE_URL
+GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_ALLOWED_HOSTED_DOMAIN
+AUTH_MODE (google|mock — jamais mock en production), AUTO_ENROLL
+ALLOWED_ORIGINS, ADMIN_BOOTSTRAP_EMAIL
+MEDIA_ROOT + variables de sauvegarde (voir §21.4)
 ```
 
-Variables optionnelles :
+Rappels :
 
-```text
-SESSION_SECRET=...
-INTERNAL_JWT_SECRET=...
-ADMIN_BOOTSTRAP_EMAIL=...
-BACKUP_MAX_COUNT=8                     # nombre de dumps de la base conservés
-```
-
-Variables de stockage et sauvegarde des médias :
-
-```text
-MEDIA_ROOT=/app/var/media              # racine des fichiers, sur volume persistant
-MEDIA_BACKUP_INTERVAL_SECONDS=86400    # cadence du cycle médias (défaut : quotidien)
-MEDIA_BACKUP_SNAPSHOTS=14              # nombre d'instantanés datés conservés
-MEDIA_REAP_MIN_AGE_SECONDS=3600        # délai de grâce du nettoyage (défaut : 1 h)
-```
+* certaines variables ne sont que des **défauts** surchargables depuis la page « Paramètres »
+  (voir §8.15) : cadences CRON et rétention des sauvegardes, date de bascule et première année
+  de mandat ;
+* les secrets sont propres à chaque environnement et remplaçables (voir §18.7).
 
 ---
 
-## 21.2 URL de callback Google
+## 21.2 URL de redirection OAuth
 
-L’URL de callback configurée dans Google Cloud doit correspondre exactement à l’URL exposée par l’application.
+Le flux est **Authorization Code + PKCE, initié par le frontend** : l’URL de redirection
+enregistrée dans Google Cloud est celle du **frontend d’administration** (`/auth/callback`),
+qui transmet ensuite le code au backend (`POST /api/v1/auth/google/token`) pour l’échange
+confidentiel côté serveur.
 
 Exemple :
 
 ```text
-https://auth.Etic.example/auth/callback/google
+https://admin.etic.example/auth/callback
 ```
 
 En environnement local :
 
 ```text
-http://localhost:8000/auth/callback/google
+http://localhost:5173/auth/callback
 ```
+
+L’URL configurée dans Google Cloud doit correspondre **exactement** à celle utilisée par le
+frontend, pour chaque environnement.
 
 ---
 
@@ -2894,10 +2501,11 @@ Les tokens ou identifiants sensibles présents accidentellement dans des headers
 
 ## 22.6 Association
 
-* Le président actuel peut être récupéré via `/association/current-president`.
-* Les membres actuels du conseil d’administration peuvent être récupérés via `/association/current-board`.
-* Il ne peut pas y avoir deux présidents actuels simultanément.
+* Le président actuel peut être récupéré via `/mandate/current-president`.
+* Les membres actuels du conseil d’administration peuvent être récupérés via `/mandate/current-board`.
+* Il ne peut pas y avoir deux présidents actuels simultanément (ni deux trésoriers, ni deux secrétaires généraux).
 * Les anciens mandats peuvent être conservés.
+* Les groupes octroyés par un poste disparaissent des permissions effectives dès que le mandat n’est plus celui de l’année courante.
 
 ---
 
@@ -2927,118 +2535,18 @@ Les tokens ou identifiants sensibles présents accidentellement dans des headers
 
 # 23. Roadmap
 
-## Phase 1 — MVP authentification Google + base membres
+Les phases de construction initiales (1 à 5) sont **livrées** : authentification Google,
+RBAC complet, API `/me` + `/authz/check`, interface d’administration couvrant tout le §17.1,
+audit, incidents serveur, sauvegardes automatisées (base + médias) et `/health`.
 
-Objectifs :
-
-* créer le projet backend ;
-* configurer Google OAuth / OpenID Connect ;
-* vérifier les tokens côté backend ;
-* refuser les tokens dont le type, l’audience ou le client OAuth ne sont pas attendus ;
-* créer la table `members` ;
-* associer `google_sub` à un membre ;
-* refuser les comptes inconnus ;
-* exposer `/me` avec les informations de base.
-
-Livrables :
-
-* API backend fonctionnelle ;
-* base PostgreSQL ;
-* documentation OpenAPI ;
-* connexion Google opérationnelle ;
-* tests d’authentification ;
-* tests de refus des tokens invalides, expirés, mal typés ou issus d’un client non autorisé.
-
----
-
-## Phase 2 — Gestion des groupes et permissions
-
-Objectifs :
-
-* créer les tables `groups`, `permissions`, `member_groups`, `group_permissions` ;
-* implémenter le calcul des permissions effectives ;
-* créer les endpoints de gestion des groupes ;
-* créer les endpoints de gestion des permissions ;
-* protéger les endpoints avec les permissions ;
-* empêcher l’auto-élévation de privilèges.
-
-Livrables :
-
-* RBAC fonctionnel ;
-* endpoints groupes ;
-* endpoints permissions ;
-* tests unitaires du calcul des droits ;
-* tests de non-régression sur les groupes et permissions critiques.
-
----
-
-## Phase 3 — API `/me` complète et vérification des permissions
-
-Objectifs :
-
-* enrichir `/me` avec groupes et permissions ;
-* créer `/me/groups` ;
-* créer `/me/permissions` ;
-* créer `/authz/check` ;
-* documenter le flux d’intégration pour les applications satellites ;
-* identifier et authentifier les applications satellites appelantes.
-
-Livrables :
-
-* API exploitable par les applications satellites ;
-* exemples d’intégration ;
-* documentation des permissions ;
-* mécanisme de révocation d’une application satellite.
-
----
-
-## Phase 4 — Administration
-
-Objectifs :
-
-* permettre la gestion complète des membres ;
-* permettre la gestion complète des groupes ;
-* permettre la gestion complète des permissions ;
-* afficher les permissions effectives d’un membre ;
-* gérer les membres du conseil d’administration ;
-* gérer le président actuel.
-
-Livrables :
-
-* endpoints d’administration ;
-* Swagger sécurisé ;
-* éventuellement interface web d’administration simple.
-
----
-
-## Phase 5 — Audit, logs et sécurité avancée
-
-Objectifs :
-
-* créer la table `logs` ;
-* journaliser les actions sensibles ;
-* ajouter les logs applicatifs structurés ;
-* améliorer la gestion des erreurs ;
-* ajouter les sauvegardes automatisées ;
-* ajouter un monitoring minimal.
-
-Livrables :
-
-* audit exploitable ;
-* logs propres ;
-* sauvegardes automatisées ;
-* endpoint `/health`.
-
----
-
-## Phase 6 — Intégration avec les applications satellites
+## Reste à faire — intégration des applications satellites
 
 Objectifs :
 
 * intégrer une première application satellite ;
-* valider le flux complet d’authentification ;
-* valider la récupération de `/me` ;
-* valider la vérification de permissions ;
+* valider le flux complet d’authentification et l’identification applicative (§16.1.1) ;
+* valider la récupération de `/me` et la vérification de permissions depuis une application
+  tierce ;
 * documenter les bonnes pratiques d’intégration.
 
 Livrables :
@@ -3048,21 +2556,22 @@ Livrables :
 * exemples de code ;
 * procédure d’ajout d’une nouvelle application satellite.
 
+Les évolutions envisageables au-delà (non engagées) : sessions internes / SSO avancé (§9.6),
+réplication hors site des sauvegardes (§21.4).
+
 ---
 
 # 24. Recommandation finale
 
-La solution recommandée est :
+La stack en place :
 
 ```text
-Google OAuth / OpenID Connect
-FastAPI
-PostgreSQL
-SQLAlchemy
-Alembic
+Google OAuth / OpenID Connect (Authorization Code + PKCE)
+FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2
+PostgreSQL 16
+React + TypeScript + Vite (admin)
 OpenAPI / Swagger
-Docker Compose
-Traefik ou Nginx
+Docker Compose sur Dokploy (TLS par le Traefik de Dokploy)
 ```
 
 Cette stack est adaptée à une association étudiante car elle est :

@@ -71,12 +71,22 @@ def test_update_persists_and_audits(client, make_member, grant_permission):
 def test_update_rejects_invalid_cron(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+    for bad in ("not a cron", "0 3 * *", "0 99 * * *"):  # shape, arity, out-of-range hour
+        resp = client.patch("/api/v1/settings", json={"db_backup_cron": bad}, headers=h)
+        assert resp.status_code == 422, bad
+
+
+def test_update_accepts_and_normalises_a_valid_cron(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
     resp = client.patch(
         "/api/v1/settings",
-        json={"db_backup_cron": "not a cron"},
+        json={"media_backup_cron": " 30  2 * * 1-5 "},
         headers=auth_headers(m.google_sub, m.email),
     )
-    assert resp.status_code == 422
+    assert resp.status_code == 200
+    assert resp.json()["media_backup_cron"] == "30 2 * * 1-5"
 
 
 def test_update_rejects_invalid_boundary_and_count(client, make_member, grant_permission):
@@ -84,11 +94,7 @@ def test_update_rejects_invalid_boundary_and_count(client, make_member, grant_pe
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
-    bad_boundary = client.patch(
-        "/api/v1/settings", json={"mandate_changeover": "13-40"}, headers=h
-    )
+    bad_boundary = client.patch("/api/v1/settings", json={"mandate_changeover": "13-40"}, headers=h)
     assert bad_boundary.status_code == 422
-    bad_count = client.patch(
-        "/api/v1/settings", json={"media_backup_max_count": 0}, headers=h
-    )
+    bad_count = client.patch("/api/v1/settings", json={"media_backup_max_count": 0}, headers=h)
     assert bad_count.status_code == 422

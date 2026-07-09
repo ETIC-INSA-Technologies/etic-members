@@ -1,5 +1,5 @@
 /**
- * Types mirror the JSON shapes documented in `etic_members.md` (cahier des
+ * Types mirror the JSON shapes documented in `CAHIER_DES_CHARGES.md` (cahier des
  * charges) §11-17 and the data model §8. Fields marked "assumed" are not
  * shown verbatim in an example payload but are documented as columns on the
  * corresponding table (§8) and are reasonably expected to appear in list/get
@@ -493,6 +493,8 @@ export interface Position {
   is_board: boolean;
   is_system: boolean;
   groups: string[]; // group codes granted to whoever holds this position
+  created_at: string; // ISO timestamp
+  updated_at: string; // ISO timestamp
 }
 
 export interface PositionsListResponse {
@@ -631,7 +633,8 @@ export interface SystemMetrics {
   };
   backups: {
     last_db_backup_at: string | null;
-    // null = no backup found yet (unknown), true = older than 1.5x the cadence.
+    // null = unknown (no backup yet, or an unparsable cadence); true = the schedule
+    // expected a more recent run than the newest backup on disk.
     db_backup_overdue: boolean | null;
     last_media_snapshot_at: string | null;
     media_backup_overdue: boolean | null;
@@ -650,7 +653,9 @@ export interface DbBackupsInfo {
   available: boolean;
   directory: string;
   max_count: number;
-  interval_seconds: number;
+  /** Live cadence from the settings (5-field CRON, UTC). */
+  cron: string;
+  next_run_at: string | null;
   count: number;
   total_size_bytes: number;
   last_backup_at: string | null;
@@ -668,7 +673,8 @@ export interface MediaSnapshot {
 export interface MediaBackupsInfo {
   available: boolean;
   directory: string;
-  interval_seconds: number;
+  cron: string;
+  next_run_at: string | null;
   max_snapshots: number;
   mirror_file_count: number;
   mirror_size_bytes: number;

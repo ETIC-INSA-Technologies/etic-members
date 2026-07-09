@@ -5,7 +5,7 @@ It authenticates users via **Google OpenID Connect**, links each Google account 
 business member record, and computes **effective permissions** (members → groups →
 permissions) exposed to satellite applications through a REST API.
 
-> Requirements: `etic_members.md` (cahier des charges). Implementation conventions:
+> Requirements: `CAHIER_DES_CHARGES.md` (cahier des charges). Implementation conventions:
 > `ARCHITECTURE.md`. This README is the dev + deploy quickstart.
 
 ## Stack
@@ -118,13 +118,19 @@ The stack brings up:
   on both `backend` (to reach postgres) and `dokploy-network` (to be routed by Traefik).
 - **admin-frontend** — React admin UI (nginx); its browser-facing config
   (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
-- **backup** — daily `pg_dump` keeping the `BACKUP_MAX_COUNT` most recent dumps on the `db_backups` volume.
+- **backup** — `pg_dump` on the `db_backup_cron` schedule, keeping the `db_backup_max_count` most
+  recent dumps on the `db_backups` volume.
 - **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on the
   persistent `media_data` volume so they survive redeploys.
-- **media-backup** — every `MEDIA_BACKUP_INTERVAL_SECONDS` (daily): (1) reaps media no longer
+- **media-backup** — on the `media_backup_cron` schedule: (1) reaps media no longer
   referenced by the DB so nothing unused accumulates, (2) refreshes a full redundant `mirror`, and
-  (3) takes a hardlinked dated snapshot (keeps `MEDIA_BACKUP_SNAPSHOTS`) — cheap point-in-time
+  (3) takes a hardlinked dated snapshot (keeps `media_backup_max_count`) — cheap point-in-time
   history — into the `media_backups` volume.
+
+Both backup services read their cadence and retention from the `app_settings` table before every
+cycle, so the "Paramètres" admin page changes them with no redeploy; `BACKUP_DB_CRON`,
+`BACKUP_MEDIA_CRON`, `BACKUP_MAX_COUNT` and `MEDIA_BACKUP_SNAPSHOTS` are only the defaults used on
+a fresh database. CRON expressions are interpreted in **UTC**.
 
 > Local run: `docker compose up -d --build` still works if you `docker network create dokploy-network`
 > first (or run Dokploy locally). Without Dokploy's Traefik nothing is published on 80/443.

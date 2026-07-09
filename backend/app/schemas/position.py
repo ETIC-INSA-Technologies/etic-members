@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -33,6 +34,8 @@ class PositionOut(BaseModel):
     is_system: bool
     # Codes of the groups this position mandatorily grants to its holder.
     groups: list[str] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 

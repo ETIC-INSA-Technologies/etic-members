@@ -41,7 +41,5 @@ def update_settings(
     current: Member = Depends(require_permission("eticmembers.settings.manage")),
 ) -> SettingsOut:
     changes = payload.model_dump(exclude_unset=True)
-    settings_service.update(
-        db, changes=changes, actor_member_id=current.id, request=request
-    )
+    settings_service.update(db, changes=changes, actor_member_id=current.id, request=request)
     return _out(db)

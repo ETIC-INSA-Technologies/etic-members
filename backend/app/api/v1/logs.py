@@ -98,13 +98,9 @@ def log_facets(
 ) -> LogFacets:
     """Distinct action codes and resource types actually present in the log table,
     used to power the autocomplete suggestions on the logs filters."""
-    actions = (
-        db.execute(select(Log.action).distinct().order_by(Log.action)).scalars().all()
-    )
+    actions = db.execute(select(Log.action).distinct().order_by(Log.action)).scalars().all()
     resource_types = (
-        db.execute(select(Log.resource_type).distinct().order_by(Log.resource_type))
-        .scalars()
-        .all()
+        db.execute(select(Log.resource_type).distinct().order_by(Log.resource_type)).scalars().all()
     )
     return LogFacets(actions=list(actions), resource_types=list(resource_types))
 
@@ -136,9 +132,7 @@ def list_logs(
     total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
 
     items = (
-        db.execute(stmt.order_by(Log.created_at.desc()).limit(limit).offset(offset))
-        .scalars()
-        .all()
+        db.execute(stmt.order_by(Log.created_at.desc()).limit(limit).offset(offset)).scalars().all()
     )
 
     actor_labels, resource_labels = _resolve_labels(db, list(items))

@@ -1,31 +1,40 @@
 #!/bin/sh
 # Periodic PostgreSQL backup with retention (cahier §21.4).
-# Runs pg_dump every BACKUP_INTERVAL_SECONDS (default: weekly) and keeps only the
-# BACKUP_MAX_COUNT most recent dumps (older ones are pruned). Because member
-# photos/PDFs live on the filesystem (MEDIA_ROOT), not in Postgres, each dump is
-# small text-only data — so a weekly cadence keeping a handful of dumps takes
-# very little space and stays predictable regardless of how long the service runs.
-# Backups are stored on the db_backups volume (outside the postgres container).
+#
+# The cadence (`db_backup_cron`) and how many dumps to keep (`db_backup_max_count`)
+# are NOT baked into this container's environment: they live in the `app_settings`
+# table and are edited from the admin "Paramètres" page. This script asks the app for
+# the effective value before every cycle (`app.maintenance.schedule`), so a cadence
+# changed in the UI applies without a redeploy. The .env values are only the defaults
+# used when the row is absent or the database is unreachable.
+#
+# Because member photos/PDFs live on the filesystem (MEDIA_ROOT), not in Postgres,
+# each dump is small text-only data — a weekly cadence keeping a handful of dumps
+# takes very little space. Dumps are stored on the db_backups volume (outside the
+# postgres container); scripts/media_backup.sh covers the media.
 set -eu
 
 BACKUP_DIR="/backups"
-# How many dumps to keep. Older ones are pruned after each new dump.
-MAX_COUNT="${BACKUP_MAX_COUNT:-8}"
-# Interval between two dumps, in seconds. Default: 604800 = 7 days (weekly).
-INTERVAL_SECONDS="${BACKUP_INTERVAL_SECONDS:-604800}"
 PGHOST="${PGHOST:-postgres}"
 DB_USER="${POSTGRES_USER:-etic}"
 DB_NAME="${POSTGRES_DB:-etic}"
+SCHEDULE="python -m app.maintenance.schedule"
 
 # pg_dump reads the password from PGPASSWORD.
 export PGPASSWORD="${POSTGRES_PASSWORD:-etic}"
 
 mkdir -p "$BACKUP_DIR"
+if [ ! -w "$BACKUP_DIR" ]; then
+  # The volume predates this image and is still root-owned (this service used to run
+  # as root, from the postgres image). Chown it once, from the host:
+  #   docker run --rm -v <project>_db_backups:/b alpine chown -R 10001:10001 /b
+  echo "[backup] FATAL: ${BACKUP_DIR} is not writable by uid $(id -u)" >&2
+  exit 1
+fi
 
-echo "[backup] service started; interval=${INTERVAL_SECONDS}s max_count=${MAX_COUNT} target=${PGHOST}/${DB_NAME}"
-
-while true; do
-  TS="$(date +%Y%m%d-%H%M%S)"
+run_dump() {
+  MAX_COUNT="$($SCHEDULE get db_backup_max_count)"
+  TS="$(date -u +%Y%m%d-%H%M%S)"
   OUT="${BACKUP_DIR}/${DB_NAME}-${TS}.sql.gz"
   echo "[backup] dumping to ${OUT}"
   if pg_dump -h "$PGHOST" -U "$DB_USER" "$DB_NAME" | gzip > "$OUT"; then
@@ -33,11 +42,28 @@ while true; do
   else
     echo "[backup] FAILED" >&2
     rm -f "$OUT"
+    return 1
   fi
   # Prune old backups, keeping only the MAX_COUNT most recent dumps.
-  ls -1t "${BACKUP_DIR}/${DB_NAME}-"*.sql.gz 2>/dev/null | tail -n "+$((MAX_COUNT + 1))" | while IFS= read -r old; do
-    rm -f "$old"
-  done
-  # Wait until the next dump (weekly by default).
-  sleep "$INTERVAL_SECONDS"
+  ls -1t "${BACKUP_DIR}/${DB_NAME}-"*.sql.gz 2>/dev/null | tail -n "+$((MAX_COUNT + 1))" |
+    while IFS= read -r old; do
+      echo "[backup] pruning ${old}"
+      rm -f "$old"
+    done
+}
+
+echo "[backup] service started; cron=$($SCHEDULE get db_backup_cron) target=${PGHOST}/${DB_NAME}"
+
+# A fresh deployment must not sit unprotected until the first tick — with a weekly
+# cadence that is up to seven days without a single dump.
+if [ -z "$(ls -1 "${BACKUP_DIR}/${DB_NAME}-"*.sql.gz 2>/dev/null)" ]; then
+  echo "[backup] no dump on the volume yet — taking one now"
+  run_dump || true
+fi
+
+while true; do
+  # Blocks until the current minute matches the CRON stored in app_settings, which it
+  # re-reads while waiting: shortening the cadence from the UI takes effect right away.
+  $SCHEDULE wait db_backup_cron
+  run_dump || true
 done

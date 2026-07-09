@@ -2,13 +2,24 @@ import { useBackups } from "../../hooks/useSystem";
 import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { formatAge, formatBytes, formatDuration } from "./format";
+import { formatAge, formatBytes } from "./format";
 import { formatDateTime } from "../../utils/date";
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;
   if (overdue) return <Badge variant="danger">⚠ En retard</Badge>;
   return <Badge variant="success">✓ À jour</Badge>;
+}
+
+/** The schedule actually in force — the CRON stored in the settings, and when it next
+ * fires. Both come from the backend, which reads the same rows as the backup services. */
+function Cadence({ cron, nextRunAt }: { cron: string; nextRunAt: string | null }) {
+  return (
+    <>
+      <span className="mono">{cron}</span> <span className="text-muted">(UTC)</span>
+      {nextRunAt ? <> · prochaine exécution le {formatDateTime(nextRunAt)}</> : null}
+    </>
+  );
 }
 
 interface BackupRow {
@@ -114,7 +125,7 @@ export function BackupsTab() {
               <dl className="kv-list" style={{ marginBottom: 12 }}>
                 <dt>Cadence / rétention</dt>
                 <dd>
-                  cycle toutes les {formatDuration(db.interval_seconds)} · {db.max_count} sauvegardes
+                  <Cadence cron={db.cron} nextRunAt={db.next_run_at} /> · {db.max_count} sauvegardes
                   conservées
                 </dd>
                 <dt>Répertoire</dt>
@@ -166,7 +177,7 @@ export function BackupsTab() {
                 ) : null}
                 <dt>Cadence / rétention</dt>
                 <dd>
-                  cycle toutes les {formatDuration(media.interval_seconds)} ·{" "}
+                  <Cadence cron={media.cron} nextRunAt={media.next_run_at} /> ·{" "}
                   {media.max_snapshots} snapshots conservés
                 </dd>
                 <dt>Espace réellement occupé</dt>

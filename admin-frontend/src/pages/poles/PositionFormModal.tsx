@@ -115,14 +115,6 @@ export function PositionFormModal({
           ))}
         </select>
       </Field>
-      <Field label="Description (optionnelle)" htmlFor="pos-description">
-        <textarea
-          id="pos-description"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          rows={2}
-        />
-      </Field>
       <Field label="Groupes de droits obligatoires" htmlFor="pos-groups">
         <div className="position-group-picker">
           {(groupsQuery.data?.items ?? []).map((g) => (
@@ -152,6 +144,14 @@ export function PositionFormModal({
             <span className="critique-star">*</span> groupe critique
           </p>
         ) : null}
+      </Field>
+      <Field label="Description (optionnelle)" htmlFor="pos-description">
+        <textarea
+          id="pos-description"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          rows={2}
+        />
       </Field>
     </FormModal>
   );

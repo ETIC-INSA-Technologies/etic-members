@@ -1,7 +1,7 @@
 # ETIC Members — Admin frontend
 
 React + TypeScript + Vite single-page app implementing the administration
-interface described in `etic_members.md` §17.1, built against the API
+interface described in `CAHIER_DES_CHARGES.md` §17.1, built against the API
 contract in `../ARCHITECTURE.md`. This directory is self-contained and does
 not import anything from `../backend`.
 

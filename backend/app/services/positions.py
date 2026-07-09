@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import MANDATE_TYPE_LABELS
-from app.core.errors import AppError, conflict, not_found
+from app.core.errors import AppError, conflict, forbidden, not_found
 from app.models import Group, Mandate, Member, Position, PositionGroup
 from app.models.position import compute_is_board
 from app.services import audit
@@ -200,10 +200,10 @@ def delete_position(
         raise not_found("Poste introuvable.", code=code)
 
     if position.is_system:
-        raise conflict(
+        raise forbidden(
             "Ce poste est un poste système et ne peut pas être supprimé.",
             code=code,
-            is_system=True,
+            reason="is_system",
         )
 
     # A mandate always references a valid position (FK, ON DELETE RESTRICT). Refuse the

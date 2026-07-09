@@ -33,6 +33,8 @@ def _to_out(position: Position) -> PositionOut:
         is_board=position.is_board,
         is_system=position.is_system,
         groups=sorted(g.code for g in position.groups),
+        created_at=position.created_at,
+        updated_at=position.updated_at,
     )
 
 

@@ -109,9 +109,7 @@ def test_permission_prefixes(client, make_member, grant_permission):
 
 def test_permission_prefixes_requires_permission(client, make_member):
     m = make_member()
-    resp = client.get(
-        "/api/v1/permissions/prefixes", headers=auth_headers(m.google_sub, m.email)
-    )
+    resp = client.get("/api/v1/permissions/prefixes", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 403
 
 

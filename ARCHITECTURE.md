@@ -1,9 +1,9 @@
-# ETIC Members — Architecture & Team Contract
+# ETIC Members — Architecture & Conventions
 
-> Shared contract for all agents building this project. Read this fully before writing code.
-> Source of truth for requirements: `etic_members.md` (the cahier des charges). This file only
-> fixes the *implementation conventions* so parallel agents stay consistent. When in doubt about
-> behavior, defer to `etic_members.md`.
+> Implementation contract for this project. Read this fully before writing code.
+> Source of truth for requirements: `CAHIER_DES_CHARGES.md` (the cahier des charges). This file only
+> fixes the *implementation conventions* so the codebase stays consistent. When in doubt about
+> behavior, defer to `CAHIER_DES_CHARGES.md`.
 
 ## 1. Stack (imposed)
 
@@ -21,83 +21,79 @@
 etic_members/
   ARCHITECTURE.md            # this file
   DATABASE.md                # DB schema + ERD (kept in sync with alembic/versions/)
-  etic_members.md            # cahier des charges (requirements)
-  README.md                  # dev + deploy instructions (Agent A)
-  docker-compose.yml         # api, postgres, admin-frontend, backup, media-backup — proxied by Dokploy's Traefik (Agent A)
-  .env.example               # all env vars documented (Agent A)
+  CAHIER_DES_CHARGES.md            # cahier des charges (requirements)
+  README.md                  # dev + deploy instructions
+  docker-compose.yml         # api, postgres, admin-frontend, backup, media-backup — proxied by Dokploy's Traefik
+  .env.example               # all env vars documented
+  scripts/
+    backup.sh                # dump Postgres (service `backup`, cadence CRON lue en base)
+    media_backup.sh          # archivage des médias (service `media-backup`, cadence CRON lue en base)
   backend/
-    pyproject.toml           # deps (Agent A)
-    alembic.ini              # (Agent A)
-    Dockerfile               # (Agent A)
+    pyproject.toml           # deps
+    alembic.ini
+    Dockerfile
     alembic/
       env.py
       versions/              # migrations
     app/
-      main.py                # app factory, router registration, middleware (Agent A)
+      main.py                # app factory, router registration, middleware
       core/
-        config.py            # Settings (pydantic-settings) (Agent A)
-        logging.py           # structured logging + token/secret redaction (Agent A)
-        errors.py            # standard error envelope + exception handlers (Agent A)
-        db.py                # engine, SessionLocal, get_db dependency (Agent A)
-      models/                # SQLAlchemy models (Agent A owns ALL models)
+        config.py            # Settings (pydantic-settings)
+        logging.py           # structured logging + token/secret redaction
+        errors.py            # standard error envelope + exception handlers
+        db.py                # engine, SessionLocal, get_db dependency
+      models/                # SQLAlchemy models
         __init__.py
         base.py              # DeclarativeBase, TimestampMixin, UUID pk helper
         member.py group.py permission.py mandate.py application.py log.py
         associations.py      # member_groups, group_permissions, application_permissions, position_groups
         pole.py position.py app_setting.py server_event.py
-      schemas/               # Pydantic request/response models (each agent adds its own file)
-        common.py            # Paginated[T], ErrorEnvelope, etc. (Agent A)
-        me.py member.py group.py permission.py application.py mandate.py logs.py pole.py
+      schemas/               # Pydantic request/response models (one file per feature)
+        common.py            # Paginated[T], ErrorEnvelope, etc.
+        me.py member.py group.py permission.py application.py mandate.py logs.py
+        pole.py position.py settings.py system.py auth.py
       auth/
-        google.py            # Google OIDC ID-token verification (real + dev mock) (Agent A)
-        deps.py              # get_current_member, require_permission, get_calling_application (Agent A)
-        satellite.py         # satellite application authentication (Agent A defines, Agent C extends)
+        google.py            # Google OIDC ID-token verification (real + dev mock)
+        deps.py              # get_current_member, require_permission, get_calling_application
+        satellite.py         # satellite application authentication
       services/
-        rbac.py              # effective-permissions computation (Agent A)
-        audit.py             # append-only audit writer: audit.record(...) (Agent A)
-        members.py files.py groups.py permissions.py applications.py mandates.py poles.py
+        rbac.py              # effective-permissions computation
+        audit.py             # append-only audit writer: audit.record(...)
+        members.py files.py groups.py permissions.py applications.py mandates.py
+        poles.py positions.py app_settings.py server_events.py system.py
+      maintenance/
+        media.py             # reaper de fond : purge des fichiers média orphelins
       api/v1/
-        __init__.py          # aggregates all feature routers into api_v1 router (Agent A)
-        me.py authz.py health.py       # (Agent A)
-        members.py files.py            # (Agent B)
-        groups.py permissions.py applications.py   # (Agent C)
-        mandate.py logs.py poles.py                # (Agent D)
-      tests/
-        conftest.py          # test app + db fixtures (Agent A)
-        test_auth.py test_rbac.py ...  # each agent adds tests for its surface
+        __init__.py          # aggregates all feature routers into api_v1 router
+        auth.py me.py authz.py health.py
+        members.py files.py
+        groups.py permissions.py applications.py
+        mandate.py logs.py poles.py positions.py
+        settings.py system.py
+    tests/                   # pytest (SQLite en mémoire + AUTH_MODE=mock, voir conftest.py)
+      conftest.py            # test app + db fixtures
+      test_auth.py test_rbac.py ...
     seeds/
-      seed_rbac.py           # seed groups, permissions, group_permissions, poles (Agent A)
-  admin-frontend/            # React admin UI (Agent E owns entirely)
+      seed_rbac.py           # seed groups, permissions, group_permissions, poles, positions
+  admin-frontend/            # React admin UI
 ```
 
-## 3. Ownership map (avoid file conflicts)
+## 3. Maintenance
 
-| Agent | Owns (creates/edits) |
-|-------|----------------------|
-| **A — socle-auth** | Everything under `core/`, `models/`, `auth/`, `services/rbac.py`, `services/audit.py`, `schemas/common.py` + `schemas/me.py`, `api/v1/__init__.py`, `api/v1/{me,authz,health}.py`, `main.py`, `alembic/`, `seeds/`, `tests/conftest.py`, docker files, `.env.example`, `README.md`, `pyproject.toml`. Creates **empty router stubs** for members/files/groups/permissions/applications/mandate/logs/poles (see §4). |
-| **B — membres-fichiers** | `api/v1/members.py`, `api/v1/files.py`, `services/members.py`, `services/files.py`, `schemas/member.py`, `tests/test_members.py`, `tests/test_files.py`. |
-| **C — groupes-perms-apps** | `api/v1/groups.py`, `api/v1/permissions.py`, `api/v1/applications.py`, `services/groups.py`, `services/permissions.py`, `services/applications.py`, extends `auth/satellite.py`, `schemas/group.py`, `schemas/permission.py`, `schemas/application.py`, `tests/test_groups.py`, `tests/test_permissions.py`, `tests/test_applications.py`. |
-| **D — mandate-logs-poles** | `api/v1/mandate.py`, `api/v1/logs.py`, `api/v1/poles.py`, `services/mandates.py`, `services/poles.py`, `schemas/mandate.py`, `schemas/logs.py`, `schemas/pole.py`, `tests/test_mandate.py`, `tests/test_logs.py`. |
-| **E — admin-frontend** | `admin-frontend/` (all). |
+Le projet est maintenu de façon unifiée : il n'y a plus de découpage par « agents » ni de
+propriété par fichier (échafaudage de la phase de construction initiale). La séparation par
+couches — routeurs minces dans `api/v1/`, logique métier dans `services/`, schémas Pydantic
+dans `schemas/` — fait foi ; voir les conventions (§12).
 
-**Rule:** never edit a file another agent owns. Feature agents *edit the router stubs* Agent A created — they do not recreate `main.py` or `api/v1/__init__.py`.
+## 4. Router convention
 
-## 4. Router stub convention
+Chaque feature a son routeur dans `app/api/v1/` (un fichier par feature, avec son propre
+`prefix`/`tags`). `app/api/v1/__init__.py` importe chaque `router` et les agrège dans un unique
+`api_v1 = APIRouter(prefix="/api/v1")`, monté par `main.py`.
 
-Agent A creates each feature router file as a stub:
+Prefixes: `/auth`, `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/positions`, `/settings`, `/system`, `/audit-logs`, `/health` (health is unprefixed, mounted at root `/health`). All business endpoints live under `/api/v1`. The logs feature keeps the network path `/audit-logs` (not `/logs`) so ad-blocker/privacy filters that block `/logs` don't break it; the admin-UI route and label are still "Logs".
 
-```python
-# app/api/v1/members.py
-from fastapi import APIRouter
-router = APIRouter(prefix="/members", tags=["members"])
-# feature agent fills this in
-```
-
-`app/api/v1/__init__.py` (Agent A) imports every `router` and includes them in a single `api_v1 = APIRouter(prefix="/api/v1")`. `main.py` mounts `api_v1`. Feature agents ONLY add path operations to their stub file. This guarantees no import/registration conflicts.
-
-Prefixes: `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/audit-logs`, `/health` (health is unprefixed, mounted at root `/health`). All business endpoints live under `/api/v1`. The logs feature keeps the network path `/audit-logs` (not `/logs`) so ad-blocker/privacy filters that block `/logs` don't break it; the admin-UI route and label are still "Logs".
-
-## 5. Cross-cutting APIs every feature agent uses (provided by Agent A)
+## 5. Cross-cutting APIs every feature router uses (provided by the socle)
 
 - **Auth dependency**: `current: Member = Depends(get_current_member)` — resolves and validates the authenticated active member (401 if no/invalid token, 403 if disabled, 404 if Google account not linked to a member).
 - **Permission guard**: `Depends(require_permission("members.delete"))` — FastAPI dependency that 403s with the standard envelope (and records `authz.denied` in audit) if the current member lacks the permission. Use it in the `dependencies=[...]` list of each protected route.
@@ -106,7 +102,7 @@ Prefixes: `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications
 - **DB session**: `db: Session = Depends(get_db)`.
 - **Effective permissions**: `rbac.effective_permissions(db, member_id) -> set[str]`.
 
-Agent A must implement these with stable signatures **before** feature agents run. Feature agents: treat these signatures as the contract; if you need a change, note it for the integrator rather than editing A's files.
+Ces signatures sont le contrat entre le socle (`core/`, `auth/`) et les features : traite-les comme stables et fais évoluer socle + appelants dans le même changement si une modification est nécessaire.
 
 ## 6. Auth behavior (cahier §9, §18.1)
 
@@ -116,7 +112,7 @@ Agent A must implement these with stable signatures **before** feature agents ru
 - **Dev mock** (`AUTH_MODE=mock`): accept a bearer token that is a plain JSON/JWT-like payload with `sub`/`email` for local dev & tests, bypassing Google network calls. `AUTH_MODE=google` (default in prod) uses real verification. Never enable mock when `APP_ENV=production`.
 - Session strategy: MVP = validate the Google ID token on each call (Option A). Keep a seam for internal sessions later; don't implement internal sessions now.
 
-## 7. Data model (cahier §8) — Agent A authoritative
+## 7. Data model (cahier §8)
 
 > Full schema, per-table reference and ERD: **`DATABASE.md`**. Keep it in sync with every migration.
 
@@ -141,7 +137,7 @@ Every error response:
 ```json
 { "error": { "code": "forbidden", "message": "Permission insuffisante.", "details": { "required_permission": "members.delete" } } }
 ```
-HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permission, 404 not found, 409 uniqueness/consistency conflict, 422 validation, 500 server error. Never leak stack traces, secrets, tokens, DB internals. Agent A installs global exception handlers producing this shape; feature agents raise a shared `AppError(code, message, http_status, details)` (defined in `core/errors.py`).
+HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permission, 404 not found, 409 uniqueness/consistency conflict, 422 validation, 500 server error. Never leak stack traces, secrets, tokens, DB internals. `core/errors.py` installs global exception handlers producing this shape; feature code raises a shared `AppError(code, message, http_status, details)` (defined in `core/errors.py`).
 
 ## 9. Permission → endpoint map (cahier §12–15, §18.2)
 
@@ -149,6 +145,7 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 
 | Method & path | Permission |
 |---|---|
+| `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
 | `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) |
 | `POST /authz/check` | authenticated |
 | `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
@@ -167,15 +164,17 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `GET /mandate/current-president` | `eticmembers.president.read` |
 | `GET /mandate/current-board`, `GET /mandate/current-officers`, `GET /mandate/mandates`, `GET /mandate/mandate-years` | `eticmembers.board.read` |
 | `POST/PATCH/DELETE /mandate/mandates...` | `eticmembers.board.manage` |
-| `GET/POST/DELETE /poles...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
+| `GET/POST/PATCH/DELETE /poles...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
 | `GET/POST/PATCH/DELETE /positions...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
-| `GET /audit-logs` | `eticmembers.logs.read` |
+| `GET/PATCH /settings` | `eticmembers.settings.manage` |
+| `GET /audit-logs`, `GET /audit-logs/facets` | `eticmembers.logs.read` |
+| `/system/*` (metrics, backups, storage, events — lecture, résolution d'événements, suppression de fichiers orphelins) | `eticmembers.logs.read` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 
 A member must not be able to grant themselves a critical group/permission or raise their own effective permissions. Enforce in `services` for member-group and group-permission mutations: reject if actor == target and the change would elevate the actor, and require the actor to already hold the managing permission. System groups/permissions require explicit authorization.
 
-## 11. Seed data (Agent A, `seeds/seed_rbac.py`)
+## 11. Seed data (`seeds/seed_rbac.py`)
 
 Seed the groups (`membre`, `conseil_administration`, `president`, `tresorier`, `secretaire`, `administrateur_application` — mark critical ones `is_system=true`), the full permission list from cahier §8.4/§10.4, the `group_permissions` per the examples in §10.2, and the poles list. Provide an idempotent seed runnable via `python -m seeds.seed_rbac` and wired into container startup / a make target. Support `ADMIN_BOOTSTRAP_EMAIL` to grant the first admin the `administrateur_application`/president-level groups.
 
@@ -187,4 +186,3 @@ Seed the groups (`membre`, `conseil_administration`, `president`, `tresorier`, `
 - Every sensitive mutation: (1) permission check, (2) do work in a transaction, (3) `audit.record(...)`.
 - Keep endpoints thin; business logic in `services/`.
 - Return the standard error envelope on all failures.
-```

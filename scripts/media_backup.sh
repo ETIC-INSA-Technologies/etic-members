@@ -6,6 +6,12 @@
 # capture them (cahier §21.4), they need their own backup — otherwise they are lost
 # on every redeploy and have no redundant copy.
 #
+# The cadence (`media_backup_cron`) and the number of snapshots to keep
+# (`media_backup_max_count`) come from the `app_settings` table, edited in the admin
+# "Paramètres" page: this script reads the effective value before every cycle rather
+# than from its environment, so a change in the UI applies with no redeploy. The .env
+# values are the defaults used when the row is absent or the database is unreachable.
+#
 # Each cycle:
 #   1. REAP  — delete media no longer referenced by the DB (replaced photos of a
 #              purged member, cleared references...) so nothing useless accumulates
@@ -18,7 +24,7 @@
 #              extra bytes; only changed/new files consume space. This gives
 #              point-in-time recovery (protection against accidental deletion) at a
 #              fraction of the storage of full copies.
-#   4. PRUNE — keep only the newest MEDIA_BACKUP_SNAPSHOTS snapshots.
+#   4. PRUNE — keep only the newest `media_backup_max_count` snapshots.
 #
 # The mirror guarantees "at least one backup at all times"; the hardlinked snapshots
 # add cheap history. Storage stays proportional to the media actually in use.
@@ -28,22 +34,19 @@ MEDIA_ROOT="${MEDIA_ROOT:-/app/var/media}"
 BACKUP_DIR="/backups"
 MIRROR_DIR="${BACKUP_DIR}/mirror"
 SNAP_DIR="${BACKUP_DIR}/snapshots"
-# Number of dated snapshots to retain (hardlinked, so cheap). Default: 14.
-SNAPSHOTS="${MEDIA_BACKUP_SNAPSHOTS:-14}"
-# Interval between two cycles, in seconds. Default: 86400 = daily.
-INTERVAL_SECONDS="${MEDIA_BACKUP_INTERVAL_SECONDS:-86400}"
+SCHEDULE="python -m app.maintenance.schedule"
 
 mkdir -p "$MIRROR_DIR" "$SNAP_DIR"
 
-echo "[media-backup] service started; interval=${INTERVAL_SECONDS}s snapshots=${SNAPSHOTS} media=${MEDIA_ROOT}"
+run_cycle() {
+  SNAPSHOTS="$($SCHEDULE get media_backup_max_count)"
 
-while true; do
   # 1. Reap orphaned media (uses the app ORM + DATABASE_URL from .env).
   echo "[media-backup] reaping orphaned media"
   python -m app.maintenance.media || echo "[media-backup] reap FAILED (continuing)" >&2
 
   mkdir -p "$MEDIA_ROOT"
-  TS="$(date +%Y%m%d-%H%M%S)"
+  TS="$(date -u +%Y%m%d-%H%M%S)"
 
   # Safety guard: `rsync --delete` mirrors deletions, so a source that is empty
   # because the media volume failed to mount would WIPE the whole backup. Refuse to
@@ -55,8 +58,7 @@ while true; do
   MIRROR_FILES="$(find "$MIRROR_DIR" -type f 2>/dev/null | wc -l)"
   if [ "$SRC_FILES" -eq 0 ] && [ "$MIRROR_FILES" -gt 0 ]; then
     echo "[media-backup] ABORT: live media is empty but mirror holds ${MIRROR_FILES} file(s) — refusing to wipe the backup (volume not mounted?)" >&2
-    sleep "$INTERVAL_SECONDS"
-    continue
+    return 1
   fi
 
   # 2. Refresh the always-present redundant mirror.
@@ -67,6 +69,7 @@ while true; do
     echo "[media-backup] snapshot ${TS} ok"
   else
     echo "[media-backup] mirror FAILED — skipping snapshot" >&2
+    return 1
   fi
 
   # 4. Prune old snapshots, keeping the newest ${SNAPSHOTS}.
@@ -74,6 +77,20 @@ while true; do
     echo "[media-backup] pruning old snapshot ${old}"
     rm -rf "$old"
   done
+}
 
-  sleep "$INTERVAL_SECONDS"
+echo "[media-backup] service started; cron=$($SCHEDULE get media_backup_cron) media=${MEDIA_ROOT}"
+
+# The mirror is the redundancy guarantee, so a fresh deployment builds it immediately
+# instead of waiting for the first tick.
+if [ -z "$(ls -1d "${SNAP_DIR}"/*/ 2>/dev/null)" ]; then
+  echo "[media-backup] no snapshot on the volume yet — running a cycle now"
+  run_cycle || true
+fi
+
+while true; do
+  # Blocks until the current minute matches the CRON stored in app_settings, which it
+  # re-reads while waiting: shortening the cadence from the UI takes effect right away.
+  $SCHEDULE wait media_backup_cron
+  run_cycle || true
 done

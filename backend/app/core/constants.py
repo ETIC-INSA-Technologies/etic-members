@@ -38,9 +38,7 @@ MANDATE_TYPE_LABELS: dict[str, str] = {
 }
 
 # Officer roles that may have at most one holder per mandate year.
-MANDATE_OFFICER_TYPES: frozenset[str] = frozenset(
-    {"president", "secretary_general", "treasurer"}
-)
+MANDATE_OFFICER_TYPES: frozenset[str] = frozenset({"president", "secretary_general", "treasurer"})
 
 # Categories whose holder sits on the board (Conseil d'administration). Used to derive the
 # hidden ``positions.is_board`` flag: Président, Secrétaire général, Trésorier or Conseil

@@ -65,11 +65,12 @@ class Settings(BaseSettings):
     # (see services/app_settings.py + api/v1/settings.py). A key absent from the table
     # falls back to the value here; that is why every setting has a matching env var.
     #
-    # Backup cadences as standard 5-field CRON expressions. Defaults: weekly db dump
-    # (Sunday 03:00) and daily media cycle (03:00). Consumed by the backup services
-    # once they read the effective value from app_settings.
-    BACKUP_DB_CRON: str = "0 3 * * 0"
-    BACKUP_MEDIA_CRON: str = "0 3 * * *"
+    # Backup cadences as standard 5-field CRON expressions, interpreted in UTC. Read
+    # before every cycle by the backup services (maintenance/schedule.py) and by the
+    # "Gestion serveur" page, which flags a backup as overdue when the newest one
+    # predates the run this schedule expected — usually a silently failing service.
+    BACKUP_DB_CRON: str = "0 3 * * 0"  # Sunday 03:00
+    BACKUP_MEDIA_CRON: str = "0 3 * * *"  # every day 03:00
     # Mandate changeover day (MM-DD): the date a new mandate year STARTS. With the
     # default 1st April, mandate 2026-2027 starts on 2026-04-01 (preceded by mandate
     # 2025-2026). Drives the computation of the current mandate year (services/mandates).
@@ -87,11 +88,8 @@ class Settings(BaseSettings):
     # "volume non monté" instead of failing.
     DB_BACKUPS_DIR: str = "./var/backups/db"
     MEDIA_BACKUPS_DIR: str = "./var/backups/media"
-    # Cadences of the backup services (must mirror the values used by scripts/
-    # backup.sh and scripts/media_backup.sh) so the UI can flag an overdue backup —
-    # an overdue backup usually means the backup service is silently failing.
-    BACKUP_INTERVAL_SECONDS: int = 604800  # weekly pg_dump
-    MEDIA_BACKUP_INTERVAL_SECONDS: int = 86400  # daily media cycle
+    # Number of media snapshots to keep (see scripts/media_backup.sh). Default for the
+    # admin-overridable `media_backup_max_count` setting, like BACKUP_MAX_COUNT above.
     MEDIA_BACKUP_SNAPSHOTS: int = 14
     # Grace period for the media reaper: a file younger than this is NEVER deleted,
     # even if it currently looks unreferenced. An upload writes the file to disk

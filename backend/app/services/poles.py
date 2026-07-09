@@ -17,7 +17,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError, conflict, not_found
+from app.core.errors import AppError, conflict, forbidden, not_found
 from app.models import Pole, Position
 from app.services import audit
 
@@ -36,9 +36,7 @@ def resolve_pole(db: Session, code: str) -> Pole:
     """
     pole = db.execute(select(Pole).where(Pole.code == code)).scalar_one_or_none()
     if pole is None:
-        raise AppError(
-            "validation_error", "Pôle inconnu.", 422, {"field": "pole", "pole": code}
-        )
+        raise AppError("validation_error", "Pôle inconnu.", 422, {"field": "pole", "pole": code})
     return pole
 
 
@@ -123,10 +121,10 @@ def delete_pole(
         raise not_found("Pôle introuvable.", code=code)
 
     if pole.is_system:
-        raise conflict(
+        raise forbidden(
             "Ce pôle est un pôle système et ne peut pas être supprimé.",
             code=code,
-            is_system=True,
+            reason="is_system",
         )
 
     # A position always references a valid pole (FK, ON DELETE RESTRICT). Refuse the deletion

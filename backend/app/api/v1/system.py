@@ -37,6 +37,7 @@ from app.services import system as system_service
 
 router = APIRouter(prefix="/system", tags=["system"])
 
+
 @router.get("/metrics", response_model=SystemMetricsOut)
 def get_system_metrics(
     db: Session = Depends(get_db),
@@ -47,9 +48,10 @@ def get_system_metrics(
 
 @router.get("/backups", response_model=BackupsOverviewOut)
 def get_backups_overview(
+    db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.logs.read")),
 ) -> BackupsOverviewOut:
-    return BackupsOverviewOut.model_validate(system_service.backups_overview())
+    return BackupsOverviewOut.model_validate(system_service.backups_overview(db))
 
 
 @router.get("/storage", response_model=StorageOverviewOut)
@@ -207,9 +209,7 @@ def bulk_resolve_server_events(
     if not payload.ids:
         return ServerEventBulkResolveOut(updated=0)
 
-    events = (
-        db.execute(select(ServerEvent).where(ServerEvent.id.in_(payload.ids))).scalars().all()
-    )
+    events = db.execute(select(ServerEvent).where(ServerEvent.id.in_(payload.ids))).scalars().all()
     now = datetime.now(UTC)
     updated = 0
     for event in events:

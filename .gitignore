@@ -78,6 +78,7 @@ acme.json
 # ---------------------------------------------------------------------------
 .DS_Store
 Thumbs.db
+*:Zone.Identifier
 .idea/
 .vscode/
 *.swp

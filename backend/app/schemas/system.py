@@ -88,7 +88,8 @@ class IncidentMetrics(BaseModel):
 
 class BackupFreshness(BaseModel):
     last_db_backup_at: datetime | None = None
-    # None = no backup found yet (unknown), True = older than 1.5x the cadence.
+    # None = unknown (no backup yet, or an unparsable cadence); True = the schedule
+    # expected a more recent run than the newest backup on disk.
     db_backup_overdue: bool | None = None
     last_media_snapshot_at: datetime | None = None
     media_backup_overdue: bool | None = None
@@ -116,7 +117,9 @@ class DbBackupsOut(BaseModel):
     available: bool
     directory: str
     max_count: int
-    interval_seconds: int
+    # Live cadence from ``app_settings`` (5-field CRON, UTC) and the instant it next fires.
+    cron: str
+    next_run_at: datetime | None = None
     count: int
     total_size_bytes: int
     last_backup_at: datetime | None = None
@@ -134,7 +137,8 @@ class MediaSnapshotOut(BaseModel):
 class MediaBackupsOut(BaseModel):
     available: bool
     directory: str
-    interval_seconds: int
+    cron: str
+    next_run_at: datetime | None = None
     max_snapshots: int
     mirror_file_count: int
     mirror_size_bytes: int

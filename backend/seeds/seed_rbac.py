@@ -281,13 +281,9 @@ def _upsert_poles(db: Session) -> None:
 
 
 def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
-    pole_ids = {
-        pole.code: pole.id for pole in db.execute(select(Pole)).scalars().all()
-    }
+    pole_ids = {pole.code: pole.id for pole in db.execute(select(Pole)).scalars().all()}
     for code, name, category, pole_code, group_codes in POSITIONS:
-        position = db.execute(
-            select(Position).where(Position.code == code)
-        ).scalar_one_or_none()
+        position = db.execute(select(Position).where(Position.code == code)).scalar_one_or_none()
         if position is None:
             position = Position(
                 code=code,
@@ -307,9 +303,11 @@ def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
         db.flush()
         # Reconcile the mandatory group links to the seed's set (idempotent).
         wanted = {groups[gc].id for gc in group_codes}
-        existing = db.execute(
-            select(PositionGroup).where(PositionGroup.position_id == position.id)
-        ).scalars().all()
+        existing = (
+            db.execute(select(PositionGroup).where(PositionGroup.position_id == position.id))
+            .scalars()
+            .all()
+        )
         for link in existing:
             if link.group_id not in wanted:
                 db.delete(link)

@@ -343,13 +343,17 @@ des sauvegardes, date de bascule de l'année de mandat.
 par défaut du `.env` » (voir `app.core.config.Settings` et `app.services.app_settings`). Les
 valeurs sont stockées en texte et converties vers leur type réel par le registre de réglages.
 
+Cette table est lue **hors requête HTTP** : les services `backup` et `media-backup` y relisent
+leur cadence CRON et leur rétention avant chaque cycle (`app.maintenance.schedule`). Une valeur
+écrite ici change donc le comportement réel des sauvegardes, sans redémarrage des conteneurs.
+
 ## 3. Tenir ce document à jour
 
 Toute migration Alembic qui ajoute, supprime ou renomme une table ou une colonne doit, dans
 le même commit :
 
 1. mettre à jour le diagramme Mermaid (§1) et la fiche de la table concernée (§2) ;
-2. mettre à jour le diagramme etic_members_db.erd.json ;
+2. mettre à jour le diagramme DATABASE.erd.json ;
 3. mettre à jour la révision Alembic citée en tête de ce fichier ;
 4. répercuter le changement dans `ARCHITECTURE.md` §7 s'il touche une règle structurante
    (liste des tables, listes contrôlées, format d'un champ).

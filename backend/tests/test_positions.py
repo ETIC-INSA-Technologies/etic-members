@@ -151,9 +151,7 @@ def test_attach_system_group_requires_authority(client, make_member, grant_permi
     assert resp.status_code == 403
 
 
-def test_delete_position_in_use_refused(
-    client, make_member, grant_permission, make_position
-):
+def test_delete_position_in_use_refused(client, make_member, grant_permission, make_position):
     m = _manager(make_member, grant_permission)
     grant_permission("membre", "eticmembers.board.manage")
     holder = make_member(email="h@etic-insa.com")
@@ -161,15 +159,44 @@ def test_delete_position_in_use_refused(
 
     session = SessionLocal()
     try:
-        session.add(
-            Mandate(member_id=holder.id, position_id=pos.id, mandate_year="2026-2027")
-        )
+        session.add(Mandate(member_id=holder.id, position_id=pos.id, mandate_year="2026-2027"))
         session.commit()
     finally:
         session.close()
 
     resp = client.delete("/api/v1/positions/charge_si", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 409
+
+
+def test_delete_system_position_refused(client, make_member, grant_permission, make_pole):
+    from app.models import Position
+    from app.models.position import compute_is_board
+
+    m = _manager(make_member, grant_permission)
+    pole = make_pole("si", "SI")
+
+    session = SessionLocal()
+    try:
+        session.add(
+            Position(
+                code="president_sys",
+                name="Président (système)",
+                category="president",
+                pole_id=pole.id,
+                is_board=compute_is_board("president"),
+                is_system=True,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.delete(
+        "/api/v1/positions/president_sys", headers=auth_headers(m.google_sub, m.email)
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "forbidden"
+    assert resp.json()["error"]["details"]["reason"] == "is_system"
 
 
 # --------------------------------------------------------------------------- #
@@ -192,9 +219,7 @@ def _add_mandate(member_id, position_id, mandate_year):
         session.close()
 
 
-def test_current_mandate_grants_position_groups(
-    make_member, grant_permission, make_position
-):
+def test_current_mandate_grants_position_groups(make_member, grant_permission, make_position):
     """A member holding a position on the current mandate inherits its groups' permissions."""
     from app.services import rbac
     from app.services.mandates import current_mandate_year
@@ -220,9 +245,7 @@ def test_current_mandate_grants_position_groups(
         session.close()
 
 
-def test_past_mandate_does_not_grant_position_groups(
-    make_member, grant_permission, make_position
-):
+def test_past_mandate_does_not_grant_position_groups(make_member, grant_permission, make_position):
     """A position held only on a past mandate grants none of its groups today."""
     from app.services import rbac
 
@@ -241,9 +264,7 @@ def test_past_mandate_does_not_grant_position_groups(
         session.close()
 
 
-def test_member_detail_lists_inherited_groups(
-    client, make_member, grant_permission, make_position
-):
+def test_member_detail_lists_inherited_groups(client, make_member, grant_permission, make_position):
     admin_grp = "membre"
     grant_permission(admin_grp, "eticmembers.members.read")
     grant_permission("app_rights", "eticdocs.manage")

@@ -8,9 +8,12 @@ are defensive — a missing mount (local dev, misconfigured compose) degrades to
 ``available: False`` instead of erroring.
 
 Backup layout (see docker-compose.yml + scripts/):
-- DB dumps:   ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz`` (weekly, pruned)
+- DB dumps:   ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz`` (pruned)
 - Media:      ``MEDIA_BACKUPS_DIR/mirror/`` (full copy, always current)
               ``MEDIA_BACKUPS_DIR/snapshots/YYYYMMDD-HHMMSS/`` (hardlinked)
+
+Cadences and retention counts are read from ``app_settings`` — the same rows the backup
+services obey — so the page always describes the schedule that is actually in force.
 """
 
 from __future__ import annotations
@@ -28,11 +31,12 @@ from fastapi import Request
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.core import cron
 from app.core.config import settings
 from app.core.errors import forbidden, not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
-from app.services import audit, rbac
+from app.services import app_settings, audit, rbac
 from app.services.files import (
     _FORM_SUBDIR,
     _PHOTO_SUBDIR,
@@ -45,20 +49,35 @@ logger = get_logger("app.system")
 # Imported at app startup (router -> service), so this is the process start time.
 _PROCESS_STARTED = time.time()
 
-# A backup older than 1.5x its cadence means the backup service is likely broken.
-_OVERDUE_FACTOR = 1.5
+# Slack between a scheduled instant and the moment we call the backup late: it covers
+# the job's own runtime plus clock skew, so a dump still in flight never raises an alarm.
+_OVERDUE_GRACE = timedelta(hours=2)
 
 
 def _mtime_dt(path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
 
 
-def _is_overdue(last: datetime | None, interval_seconds: int) -> bool | None:
-    """None = unknown (no backup found yet — shown as such, not as an alarm)."""
+def _is_overdue(last: datetime | None, cron_expr: str) -> bool | None:
+    """Whether the last backup predates the run the schedule expected by now.
+
+    None = unknown: either no backup was found yet (shown as such, not as an alarm) or
+    the admin stored a CRON we cannot parse — in both cases we have nothing to compare.
+    """
     if last is None:
         return None
-    age = datetime.now(UTC) - last
-    return age > timedelta(seconds=interval_seconds * _OVERDUE_FACTOR)
+    try:
+        expected = cron.previous_occurrence(cron_expr, datetime.now(UTC) - _OVERDUE_GRACE)
+    except cron.CronError:
+        return None
+    return last < expected
+
+
+def _next_run_at(cron_expr: str) -> datetime | None:
+    try:
+        return cron.next_run_at(cron_expr)
+    except cron.CronError:
+        return None
 
 
 def _memory_info() -> dict[str, int | None]:
@@ -154,6 +173,7 @@ def collect_metrics(db: Session) -> dict[str, Any]:
 
     last_db_backup = _last_db_backup_at()
     last_media_snapshot = _last_media_snapshot_at()
+    live = app_settings.get_all(db)  # the cadences an admin set, not the .env defaults
 
     return {
         "generated_at": datetime.now(UTC),
@@ -183,11 +203,9 @@ def collect_metrics(db: Session) -> dict[str, Any]:
         },
         "backups": {
             "last_db_backup_at": last_db_backup,
-            "db_backup_overdue": _is_overdue(last_db_backup, settings.BACKUP_INTERVAL_SECONDS),
+            "db_backup_overdue": _is_overdue(last_db_backup, live["db_backup_cron"]),
             "last_media_snapshot_at": last_media_snapshot,
-            "media_backup_overdue": _is_overdue(
-                last_media_snapshot, settings.MEDIA_BACKUP_INTERVAL_SECONDS
-            ),
+            "media_backup_overdue": _is_overdue(last_media_snapshot, live["media_backup_cron"]),
         },
     }
 
@@ -236,13 +254,15 @@ def _real_disk_usage(root: Path) -> int:
     return total
 
 
-def db_backups_inventory() -> dict[str, Any]:
+def db_backups_inventory(db: Session) -> dict[str, Any]:
     root = Path(settings.DB_BACKUPS_DIR)
+    cron_expr = app_settings.get_value(db, "db_backup_cron")
     info: dict[str, Any] = {
         "available": root.is_dir(),
         "directory": str(root),
-        "max_count": settings.BACKUP_MAX_COUNT,
-        "interval_seconds": settings.BACKUP_INTERVAL_SECONDS,
+        "max_count": app_settings.get_value(db, "db_backup_max_count"),
+        "cron": cron_expr,
+        "next_run_at": _next_run_at(cron_expr),
         "count": 0,
         "total_size_bytes": 0,
         "last_backup_at": None,
@@ -266,19 +286,21 @@ def db_backups_inventory() -> dict[str, Any]:
     info["count"] = len(dumps)
     info["total_size_bytes"] = sum(d["size_bytes"] for d in dumps)
     info["last_backup_at"] = dumps[0]["created_at"] if dumps else None
-    info["overdue"] = _is_overdue(info["last_backup_at"], settings.BACKUP_INTERVAL_SECONDS)
+    info["overdue"] = _is_overdue(info["last_backup_at"], cron_expr)
     return info
 
 
-def media_backups_inventory() -> dict[str, Any]:
+def media_backups_inventory(db: Session) -> dict[str, Any]:
     root = Path(settings.MEDIA_BACKUPS_DIR)
     mirror = root / "mirror"
     snap_dir = root / "snapshots"
+    cron_expr = app_settings.get_value(db, "media_backup_cron")
     info: dict[str, Any] = {
         "available": root.is_dir(),
         "directory": str(root),
-        "interval_seconds": settings.MEDIA_BACKUP_INTERVAL_SECONDS,
-        "max_snapshots": settings.MEDIA_BACKUP_SNAPSHOTS,
+        "cron": cron_expr,
+        "next_run_at": _next_run_at(cron_expr),
+        "max_snapshots": app_settings.get_value(db, "media_backup_max_count"),
         "mirror_file_count": 0,
         "mirror_size_bytes": 0,
         "mirror_updated_at": None,
@@ -310,18 +332,18 @@ def media_backups_inventory() -> dict[str, Any]:
             )
     info["snapshots"] = snapshots
     info["last_snapshot_at"] = snapshots[0]["created_at"] if snapshots else None
-    info["overdue"] = _is_overdue(info["last_snapshot_at"], settings.MEDIA_BACKUP_INTERVAL_SECONDS)
+    info["overdue"] = _is_overdue(info["last_snapshot_at"], cron_expr)
     # Snapshots hardlink into the mirror: dedupe by inode for the true footprint.
     info["real_disk_usage_bytes"] = _real_disk_usage(root)
     return info
 
 
-def backups_overview() -> dict[str, Any]:
+def backups_overview(db: Session) -> dict[str, Any]:
     disk = shutil.disk_usage("/")
     return {
         "generated_at": datetime.now(UTC),
-        "database": db_backups_inventory(),
-        "media": media_backups_inventory(),
+        "database": db_backups_inventory(db),
+        "media": media_backups_inventory(db),
         "disk": {
             "total_bytes": disk.total,
             "used_bytes": disk.used,
