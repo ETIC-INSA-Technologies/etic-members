@@ -134,7 +134,7 @@ a {
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -146,23 +146,28 @@ a {
   gap: 2px;
 }
 
+/* Faint, small, wide-tracked label — reads as a divider heading, clearly subordinate
+   to the page links below it. */
 .sidebar-section-title {
-  padding: 0 12px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  padding: 0 12px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--color-text-muted);
+  opacity: 0.65;
   user-select: none;
 }
 
+/* Page links: full-strength text so they stand out against the faint section
+   headings above them. */
 .sidebar-link {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
   border-radius: var(--radius);
-  color: var(--color-text-muted);
+  color: var(--color-text);
   text-decoration: none;
   font-size: 14px;
   font-weight: 500;
