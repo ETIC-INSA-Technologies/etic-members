@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import ETIC_MEMBERS_APP_CODE
-from app.core.errors import AppError, not_found
+from app.core.errors import AppError, conflict, forbidden, not_found
 from app.models import Application, ApplicationPermission, GroupPermission, Member, Permission
 from app.schemas.permission import PermissionCreate, PermissionUpdate
 from app.services import audit
@@ -77,7 +77,7 @@ def create_permission(
         select(Permission).where(Permission.code == data.code)
     ).scalar_one_or_none()
     if existing is not None:
-        raise AppError("conflict", "Ce code de permission existe déjà.", 409, {"code": data.code})
+        raise conflict("Ce code de permission existe déjà.", code=data.code)
 
     permission = Permission(
         code=data.code,
@@ -155,12 +155,7 @@ def delete_permission(
     confirm: bool,
 ) -> None:
     if permission.is_system:
-        raise AppError(
-            "forbidden",
-            "Les permissions système ne sont pas supprimables.",
-            403,
-            {"reason": "is_system"},
-        )
+        raise forbidden("Les permissions système ne sont pas supprimables.", reason="is_system")
 
     group_usage = db.execute(
         select(func.count())
@@ -174,16 +169,12 @@ def delete_permission(
     ).scalar_one()
     total_usage = group_usage + app_usage
     if total_usage > 0 and not confirm:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Cette permission est encore utilisée. Renvoyez la requête avec confirm=true "
             "pour confirmer la suppression.",
-            409,
-            {
-                "group_usage": group_usage,
-                "application_usage": app_usage,
-                "confirm_required": True,
-            },
+            group_usage=group_usage,
+            application_usage=app_usage,
+            confirm_required=True,
         )
 
     old_value = {"code": permission.code, "name": permission.name, "usage": total_usage}

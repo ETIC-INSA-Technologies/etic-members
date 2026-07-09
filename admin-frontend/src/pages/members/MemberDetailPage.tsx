@@ -22,26 +22,7 @@ import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
 import { MandateTimeline } from "./MandateTimeline";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
-
-function formatBirthDate(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
-}
-
-function formatDateTime(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("fr-FR", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+import { formatDate, formatDateTimeLong } from "../../utils/date";
 
 export function MemberDetailPage() {
   return (
@@ -298,7 +279,7 @@ function MemberDetailPageContent() {
                 {member.phone ? <a href={`tel:${member.phone}`}>{member.phone}</a> : null}
               </DetailItem>
               <DetailItem label="Date de naissance">
-                {member.birth_date ? formatBirthDate(member.birth_date) : null}
+                {member.birth_date ? formatDate(member.birth_date) : null}
               </DetailItem>
             </div>
           ) : null}
@@ -307,9 +288,11 @@ function MemberDetailPageContent() {
 
       <SectionCard title="Activité du compte">
         <div className="detail-grid">
-          <DetailItem label="Date de création">{formatDateTime(member.created_at)}</DetailItem>
+          <DetailItem label="Date de création">{formatDateTimeLong(member.created_at)}</DetailItem>
           <DetailItem label="Dernière connexion">
-            {formatDateTime(member.last_login_at) ?? (
+            {member.last_login_at ? (
+              formatDateTimeLong(member.last_login_at)
+            ) : (
               <span className="text-muted">Jamais connecté</span>
             )}
           </DetailItem>

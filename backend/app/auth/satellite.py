@@ -17,7 +17,7 @@ import hmac
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError
+from app.core.errors import AppError, forbidden
 from app.models import Application
 
 APP_CODE_HEADER = "X-Application-Code"
@@ -38,7 +38,7 @@ def verify_app_secret(db: Session, code: str, secret: str) -> Application:
     if app is None:
         raise AppError("unauthenticated", "Application inconnue.", 401)
     if not app.is_active:
-        raise AppError("forbidden", "Application révoquée.", 403)
+        raise forbidden("Application révoquée.")
     if not app.secret_hash or not hmac.compare_digest(app.secret_hash, hash_secret(secret)):
         raise AppError("unauthenticated", "Secret application invalide.", 401)
     return app

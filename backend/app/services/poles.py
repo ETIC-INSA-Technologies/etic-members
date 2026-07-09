@@ -13,7 +13,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError, not_found
+from app.core.errors import AppError, conflict, not_found
 from app.models import Mandate, Pole
 from app.services import audit
 
@@ -44,7 +44,7 @@ def create_pole(
 
     existing = db.execute(select(Pole).where(Pole.code == code)).scalar_one_or_none()
     if existing is not None:
-        raise AppError("conflict", "Un pôle avec ce code existe déjà.", 409, {"code": code})
+        raise conflict("Un pôle avec ce code existe déjà.", code=code)
 
     pole = Pole(code=code, name=name, description=description, is_system=False)
     db.add(pole)
@@ -106,23 +106,21 @@ def delete_pole(
         raise not_found("Pôle introuvable.", code=code)
 
     if pole.is_system:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Ce pôle est un pôle système et ne peut pas être supprimé.",
-            409,
-            {"code": code, "is_system": True},
+            code=code,
+            is_system=True,
         )
 
     usage_count = db.execute(
         select(func.count()).select_from(Mandate).where(Mandate.pole == code)
     ).scalar_one()
     if usage_count and not force:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Ce pôle est utilisé par des mandats ; suppression refusée sans confirmation "
             "(force=true).",
-            409,
-            {"code": code, "mandates_count": usage_count},
+            code=code,
+            mandates_count=usage_count,
         )
 
     pole_id = pole.id

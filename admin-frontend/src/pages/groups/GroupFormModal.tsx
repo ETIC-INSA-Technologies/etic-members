@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
+import { toSnakeCode } from "../../utils/slug";
 import type { Group } from "../../types/api";
 
 interface GroupFormValues {
@@ -48,7 +49,7 @@ export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }
           <input
             id="code"
             value={code}
-            onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
+            onChange={(e) => setCode(toSnakeCode(e.target.value))}
             disabled={mode === "edit"}
             required
             pattern="[a-z0-9_]+"

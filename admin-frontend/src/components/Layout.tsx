@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useMember } from "../hooks/useMembers";
 import { Button } from "./Button";
 import { Avatar } from "./Avatar";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { memberDisplayName, memberInitials } from "../utils/memberName";
 
 interface NavItem {
@@ -66,6 +68,7 @@ const NAV_SECTIONS: NavSection[] = [
 export function Layout() {
   const { me, hasPermission, logout } = useAuth();
   const location = useLocation();
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
   // Keep only sections that still have at least one permitted item.
   const visibleSections = NAV_SECTIONS.map((section) => ({
@@ -153,7 +156,7 @@ export function Layout() {
             <div className="sidebar-user">{userPreview}</div>
           )}
           <div className="sidebar-footer-actions">
-            <Button size="sm" style={{ flex: 1 }} onClick={logout}>
+            <Button size="sm" style={{ flex: 1 }} onClick={() => setConfirmLogout(true)}>
               Se déconnecter
             </Button>
             {hasPermission("eticmembers.settings.manage") ? (
@@ -172,6 +175,16 @@ export function Layout() {
       <div className="main-area">
         <Outlet />
       </div>
+
+      {confirmLogout ? (
+        <ConfirmDialog
+          title="Se déconnecter"
+          message="Voulez-vous vraiment vous déconnecter ?"
+          confirmLabel="Se déconnecter"
+          onConfirm={logout}
+          onCancel={() => setConfirmLogout(false)}
+        />
+      ) : null}
     </div>
   );
 }

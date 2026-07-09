@@ -8,6 +8,7 @@ import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { membersApi } from "../../api/members";
 import { StatusBadge, AccountTypeBadge, BoolBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { memberDisplayName } from "../../utils/memberName";
+import { formatDate, formatDateTime } from "../../utils/date";
 import { isRowActivation } from "../../utils/rowActivation";
 import { Button } from "../../components/Button";
 import { PageHeader } from "../../components/PageHeader";
@@ -24,26 +25,6 @@ interface OptionalColumn {
   key: string;
   label: string;
   render: (m: Member) => ReactNode;
-}
-
-function formatDate(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
-}
-
-function formatDateTime(value: string | null): string {
-  if (!value) return "Jamais";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("fr-FR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 // Every column is optional and reorderable — only the name and the action link are fixed.
@@ -78,7 +59,7 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
   {
     key: "last_login_at",
     label: "Dernière connexion",
-    render: (m) => formatDateTime(m.last_login_at),
+    render: (m) => formatDateTime(m.last_login_at, "Jamais"),
   },
 ];
 

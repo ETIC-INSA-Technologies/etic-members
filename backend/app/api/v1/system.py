@@ -11,7 +11,7 @@ ad-blocker / privacy filters that block those path substrings.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
@@ -182,7 +182,7 @@ def resolve_server_event(
 
     event.resolved = resolved
     if resolved:
-        event.resolved_at = datetime.now(timezone.utc)
+        event.resolved_at = datetime.now(UTC)
         event.resolved_by_member_id = current.id
     else:
         event.resolved_at = None
@@ -210,7 +210,7 @@ def bulk_resolve_server_events(
     events = (
         db.execute(select(ServerEvent).where(ServerEvent.id.in_(payload.ids))).scalars().all()
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     updated = 0
     for event in events:
         if event.resolved == payload.resolved:

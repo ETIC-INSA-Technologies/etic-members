@@ -9,14 +9,10 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useAuth } from "../../auth/AuthContext";
+import { toSnakeCode } from "../../utils/slug";
 import type { Pole } from "../../types/api";
 import { PoleFormModal } from "./PoleFormModal";
 import type { PoleFormValues } from "./PoleFormModal";
-
-/** snake_case code derived from a pole's display name (used at creation only). */
-function toCode(name: string): string {
-  return name.trim().toLowerCase().replace(/\s+/g, "_");
-}
 
 export function PolesSection() {
   const polesQuery = usePoles();
@@ -32,7 +28,7 @@ export function PolesSection() {
 
   const createMutation = useMutation({
     mutationFn: (values: PoleFormValues) =>
-      polesApi.create({ code: toCode(values.name), name: values.name }),
+      polesApi.create({ code: toSnakeCode(values.name), name: values.name }),
     onSuccess: () => {
       setShowCreate(false);
       invalidate();

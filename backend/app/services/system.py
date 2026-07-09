@@ -20,7 +20,7 @@ import platform
 import shutil
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +29,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.errors import AppError, not_found
+from app.core.errors import forbidden, not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
 from app.services import audit, rbac
@@ -50,14 +50,14 @@ _OVERDUE_FACTOR = 1.5
 
 
 def _mtime_dt(path: Path) -> datetime:
-    return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+    return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
 
 
 def _is_overdue(last: datetime | None, interval_seconds: int) -> bool | None:
     """None = unknown (no backup found yet — shown as such, not as an alarm)."""
     if last is None:
         return None
-    age = datetime.now(timezone.utc) - last
+    age = datetime.now(UTC) - last
     return age > timedelta(seconds=interval_seconds * _OVERDUE_FACTOR)
 
 
@@ -149,14 +149,14 @@ def collect_metrics(db: Session) -> dict[str, Any]:
     last_24h = db.execute(
         select(func.count())
         .select_from(ServerEvent)
-        .where(ServerEvent.created_at >= datetime.now(timezone.utc) - timedelta(hours=24))
+        .where(ServerEvent.created_at >= datetime.now(UTC) - timedelta(hours=24))
     ).scalar_one()
 
     last_db_backup = _last_db_backup_at()
     last_media_snapshot = _last_media_snapshot_at()
 
     return {
-        "generated_at": datetime.now(timezone.utc),
+        "generated_at": datetime.now(UTC),
         "app": {
             "environment": settings.APP_ENV,
             "python_version": platform.python_version(),
@@ -208,7 +208,7 @@ def _dir_inventory(root: Path) -> tuple[int, int, datetime | None, set[int]]:
             count += 1
             size += st.st_size
             inodes.add(st.st_ino)
-            mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
+            mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC)
             if latest is None or mtime > latest:
                 latest = mtime
     return count, size, latest, inodes
@@ -259,7 +259,7 @@ def db_backups_inventory() -> dict[str, Any]:
             {
                 "filename": p.name,
                 "size_bytes": st.st_size,
-                "created_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
+                "created_at": datetime.fromtimestamp(st.st_mtime, tz=UTC),
             }
         )
     info["backups"] = dumps
@@ -319,7 +319,7 @@ def media_backups_inventory() -> dict[str, Any]:
 def backups_overview() -> dict[str, Any]:
     disk = shutil.disk_usage("/")
     return {
-        "generated_at": datetime.now(timezone.utc),
+        "generated_at": datetime.now(UTC),
         "database": db_backups_inventory(),
         "media": media_backups_inventory(),
         "disk": {
@@ -362,7 +362,7 @@ def storage_inventory(db: Session) -> dict[str, Any]:
     root = Path(settings.MEDIA_ROOT)
     disk = shutil.disk_usage("/")
     info: dict[str, Any] = {
-        "generated_at": datetime.now(timezone.utc),
+        "generated_at": datetime.now(UTC),
         "available": root.is_dir(),
         "directory": str(root),
         "total_count": 0,
@@ -412,7 +412,7 @@ def storage_inventory(db: Session) -> dict[str, Any]:
                     "kind": kind,
                     "filename": path.name,
                     "size_bytes": st.st_size,
-                    "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
+                    "modified_at": datetime.fromtimestamp(st.st_mtime, tz=UTC),
                     "content_type": content_type,
                     "member_id": member_id,
                     "member_label": None,
@@ -537,11 +537,9 @@ def delete_storage_file(
 
     if referenced:
         if not rbac.has_permission(db, actor.id, "eticmembers.members.update"):
-            raise AppError(
-                "forbidden",
+            raise forbidden(
                 "Permission insuffisante pour supprimer un fichier encore référencé par un membre.",
-                403,
-                {"required_permission": "eticmembers.members.update"},
+                required_permission="eticmembers.members.update",
             )
         old_url = getattr(member, url_attr)
         setattr(member, url_attr, None)

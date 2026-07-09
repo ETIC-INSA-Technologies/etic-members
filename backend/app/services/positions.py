@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import MANDATE_TYPE_LABELS
-from app.core.errors import AppError, not_found
+from app.core.errors import AppError, conflict, not_found
 from app.models import Group, Mandate, Member, Position, PositionGroup
 from app.models.position import compute_is_board
 from app.services import audit
@@ -90,7 +90,7 @@ def create_position(
 
     existing = db.execute(select(Position).where(Position.code == code)).scalar_one_or_none()
     if existing is not None:
-        raise AppError("conflict", "Un poste avec ce code existe déjà.", 409, {"code": code})
+        raise conflict("Un poste avec ce code existe déjà.", code=code)
 
     groups = _resolve_groups(db, actor, group_codes)
 
@@ -187,11 +187,10 @@ def delete_position(
         raise not_found("Poste introuvable.", code=code)
 
     if position.is_system:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Ce poste est un poste système et ne peut pas être supprimé.",
-            409,
-            {"code": code, "is_system": True},
+            code=code,
+            is_system=True,
         )
 
     # A mandate always references a valid position (FK, ON DELETE RESTRICT). Refuse the
@@ -200,11 +199,10 @@ def delete_position(
         select(func.count()).select_from(Mandate).where(Mandate.position_id == position.id)
     ).scalar_one()
     if usage_count:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Ce poste est utilisé par des mandats ; suppression impossible.",
-            409,
-            {"code": code, "mandates_count": usage_count},
+            code=code,
+            mandates_count=usage_count,
         )
 
     position_id = position.id

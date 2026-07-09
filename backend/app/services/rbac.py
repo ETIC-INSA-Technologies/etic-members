@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import WILDCARD_PERMISSION
-from app.core.errors import AppError
+from app.core.errors import forbidden
 from app.models import GroupPermission, Mandate, Member, MemberGroup, Permission, PositionGroup
 
 # Special authorization required to touch is_system groups/permissions. Not part of the
@@ -98,11 +98,9 @@ def has_permission(db: Session, member_id: uuid.UUID, code: str) -> bool:
 def require_system_authority(db: Session, actor: Member) -> None:
     """Raise 403 unless ``actor`` holds the special system-override permission."""
     if not has_permission(db, actor.id, SYSTEM_OVERRIDE_PERMISSION):
-        raise AppError(
-            "forbidden",
+        raise forbidden(
             "Cette action nécessite une autorisation d'administration système.",
-            403,
-            {"required_permission": SYSTEM_OVERRIDE_PERMISSION},
+            required_permission=SYSTEM_OVERRIDE_PERMISSION,
         )
 
 

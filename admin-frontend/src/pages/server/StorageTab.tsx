@@ -18,7 +18,8 @@ import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
 import { Pagination } from "../../components/Pagination";
 import { usePagination } from "../../hooks/usePagination";
 import { useRowSelection } from "../../hooks/useRowSelection";
-import { formatAge, formatBytes, formatDateTime } from "./format";
+import { formatAge, formatBytes } from "./format";
+import { formatDateTime } from "../../utils/date";
 import type { StoredFile, StoredFileKind, StoredFileStatus } from "../../types/api";
 
 const KIND_LABELS: Record<StoredFileKind, string> = {

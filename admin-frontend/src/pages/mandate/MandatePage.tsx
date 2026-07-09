@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCurrentOfficers, useMandatesByYear, useMandateYears } from "../../hooks/useMandate";
 import { usePoles } from "../../hooks/usePoles";
 import { mandateApi } from "../../api/mandate";
-import { Badge } from "../../components/Badge";
+import { BoardBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
 import { DetailItem } from "../../components/DetailItem";
 import { PageHeader } from "../../components/PageHeader";
@@ -203,11 +203,7 @@ function MandatePageContent() {
                       <td>
                         <span className="inline-flex">
                           {m.position}
-                          {m.is_board ? (
-                            <Badge variant="primary" title="Conseil d'administration">
-                              CA
-                            </Badge>
-                          ) : null}
+                          {m.is_board ? <BoardBadge isBoard /> : null}
                         </span>
                       </td>
                       <td>{poleLabel(m.pole)}</td>

@@ -7,12 +7,12 @@ they must not edit this aggregator or ``main.py``.
 from fastapi import APIRouter
 
 from app.api.v1.applications import router as applications_router
-from app.api.v1.mandate import router as mandate_router
-from app.api.v1.logs import router as logs_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.authz import router as authz_router
 from app.api.v1.files import router as files_router
 from app.api.v1.groups import router as groups_router
+from app.api.v1.logs import router as logs_router
+from app.api.v1.mandate import router as mandate_router
 from app.api.v1.me import router as me_router
 from app.api.v1.members import router as members_router
 from app.api.v1.permissions import router as permissions_router

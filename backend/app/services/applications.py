@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import satellite
-from app.core.errors import AppError, not_found
+from app.core.errors import conflict, not_found
 from app.models import Application, ApplicationPermission, Member, Permission
 from app.schemas.application import ApplicationCreate, ApplicationUpdate
 from app.services import audit
@@ -44,7 +44,7 @@ def create_application(
         select(Application).where(Application.code == data.code)
     ).scalar_one_or_none()
     if existing is not None:
-        raise AppError("conflict", "Ce code d'application existe déjà.", 409, {"code": data.code})
+        raise conflict("Ce code d'application existe déjà.", code=data.code)
 
     plaintext_secret = _generate_secret()
     app = Application(
@@ -167,7 +167,7 @@ def attach_permission(
         )
     ).scalar_one_or_none()
     if existing is not None:
-        raise AppError("conflict", "Cette permission est déjà associée à cette application.", 409)
+        raise conflict("Cette permission est déjà associée à cette application.")
 
     link = ApplicationPermission(application_id=app.id, permission_id=permission.id)
     db.add(link)

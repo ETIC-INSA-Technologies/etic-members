@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { mandateApi } from "../../api/mandate";
 import { Badge } from "../../components/Badge";
+import { BoardBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -110,11 +111,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                   <div className="mandate-role" key={mandate.id}>
                     <span className="inline-flex">
                       <strong>{mandate.position}</strong>
-                      {mandate.is_board ? (
-                        <Badge variant="primary" title="Conseil d'administration">
-                          CA
-                        </Badge>
-                      ) : null}
+                      {mandate.is_board ? <BoardBadge isBoard /> : null}
                     </span>
                     <span>{mandate.pole}</span>
                     <PermissionGate permission="eticmembers.board.manage">

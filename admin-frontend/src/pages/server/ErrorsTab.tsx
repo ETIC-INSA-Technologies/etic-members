@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useState } from "react";
-import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerEvents } from "../../hooks/useSystem";
 import { systemApi } from "../../api/system";
@@ -16,7 +15,8 @@ import { Pagination } from "../../components/Pagination";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { useRowSelection } from "../../hooks/useRowSelection";
-import { isRowActivation } from "../../utils/rowActivation";
+import { useExpandedRow } from "../../hooks/useExpandedRow";
+import { formatTimestamp } from "../../utils/date";
 import type { ServerEvent, ServerEventLevel } from "../../types/api";
 
 const LEVEL_LABELS: Record<ServerEventLevel, string> = {
@@ -29,7 +29,7 @@ const LEVEL_LABELS: Record<ServerEventLevel, string> = {
  * ticket or a message. Omits fields that are empty. */
 function formatEventForCopy(evt: ServerEvent): string {
   const lines = [
-    `Date : ${new Date(evt.created_at).toLocaleString("fr-FR")}`,
+    `Date : ${formatTimestamp(evt.created_at)}`,
     `Niveau : ${LEVEL_LABELS[evt.level] ?? evt.level}`,
     `Source : ${evt.source}`,
     `Message : ${evt.message}`,
@@ -58,15 +58,10 @@ export function ErrorsTab() {
   const [source, setSource] = useState("");
   const [status, setStatus] = useState<"all" | "open" | "resolved">("open");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const { expanded, toggle: toggleExpanded, toggleRow } = useExpandedRow();
   const { count, selectedKeys, isSelected, toggle, setPageSelection, clear, selectionState } =
     useRowSelection<ServerEvent>((evt) => evt.id);
   const queryClient = useQueryClient();
-
-  function toggleRow(e: MouseEvent<HTMLTableRowElement>, id: string) {
-    if (!isRowActivation(e)) return;
-    setExpanded((cur) => (cur === id ? null : id));
-  }
 
   const eventsQuery = useServerEvents({
     level: level || undefined,
@@ -209,7 +204,7 @@ export function ErrorsTab() {
                           onChange={() => toggle(evt)}
                         />
                       </td>
-                      <td>{new Date(evt.created_at).toLocaleString("fr-FR")}</td>
+                      <td>{formatTimestamp(evt.created_at)}</td>
                       <td>
                         <Badge variant={LEVEL_VARIANT[evt.level] ?? "neutral"}>
                           {LEVEL_LABELS[evt.level] ?? evt.level}
@@ -231,7 +226,7 @@ export function ErrorsTab() {
                       <RowActions>
                         <Button
                           size="sm"
-                          onClick={() => setExpanded(expanded === evt.id ? null : evt.id)}
+                          onClick={() => toggleExpanded(evt.id)}
                         >
                           {expanded === evt.id ? "Masquer" : "Détails"}
                         </Button>
@@ -277,7 +272,7 @@ export function ErrorsTab() {
                           ) : null}
                           {evt.resolved && evt.resolved_at ? (
                             <p className="help-text">
-                              Résolue le {new Date(evt.resolved_at).toLocaleString("fr-FR")}
+                              Résolue le {formatTimestamp(evt.resolved_at)}
                               {evt.resolved_by_label ? ` par ${evt.resolved_by_label}` : ""}
                             </p>
                           ) : null}

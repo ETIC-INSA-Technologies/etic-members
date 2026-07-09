@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision: str = "0005_member_last_login_at"
 down_revision: str | None = "0004_rename_audit_logs_to_logs"

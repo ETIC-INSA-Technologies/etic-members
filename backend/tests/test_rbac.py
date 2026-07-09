@@ -20,7 +20,11 @@ def test_effective_permissions_union(make_member, grant_permission):
     finally:
         session.close()
 
-    assert perms == {"eticmembers.profile.read", "eticmembers.members.read", "eticmembers.board.read"}
+    assert perms == {
+        "eticmembers.profile.read",
+        "eticmembers.members.read",
+        "eticmembers.board.read",
+    }
 
 
 def test_effective_permissions_empty_for_no_groups(make_member):
@@ -74,10 +78,14 @@ def test_authz_check_endpoint(client, make_member, grant_permission):
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
-    allowed = client.post("/api/v1/authz/check", json={"permission": "eticmembers.members.read"}, headers=h)
+    allowed = client.post(
+        "/api/v1/authz/check", json={"permission": "eticmembers.members.read"}, headers=h
+    )
     assert allowed.json() == {"allowed": True, "permission": "eticmembers.members.read"}
 
-    denied = client.post("/api/v1/authz/check", json={"permission": "eticmembers.members.delete"}, headers=h)
+    denied = client.post(
+        "/api/v1/authz/check", json={"permission": "eticmembers.members.delete"}, headers=h
+    )
     assert denied.json() == {"allowed": False, "permission": "eticmembers.members.delete"}
 
 

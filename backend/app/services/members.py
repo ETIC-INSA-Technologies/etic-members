@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
-from app.core.errors import AppError, not_found
+from app.core.errors import AppError, conflict, forbidden, not_found
 from app.models import Group, Member, MemberGroup
 from app.models.member import MEMBER_STATUSES
 from app.schemas.member import MemberCreate, MemberUpdate
@@ -149,19 +149,12 @@ def create_member(
         select(Member).where(Member.google_sub == google_sub)
     ).scalar_one_or_none()
     if existing_sub is not None:
-        raise AppError(
-            "conflict",
-            "Ce compte Google est déjà associé à un membre.",
-            409,
-            {"field": "google_sub"},
-        )
+        raise conflict("Ce compte Google est déjà associé à un membre.", field="google_sub")
     existing_email = db.execute(
         select(Member).where(Member.email == data.email)
     ).scalar_one_or_none()
     if existing_email is not None:
-        raise AppError(
-            "conflict", "Cette adresse e-mail est déjà utilisée.", 409, {"field": "email"}
-        )
+        raise conflict("Cette adresse e-mail est déjà utilisée.", field="email")
 
     member = Member(
         google_sub=google_sub,
@@ -184,9 +177,7 @@ def create_member(
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        raise AppError(
-            "conflict", "Conflit d'unicité (google_sub ou email déjà utilisé).", 409
-        ) from exc
+        raise conflict("Conflit d'unicité (google_sub ou email déjà utilisé).") from exc
 
     audit.record(
         db,
@@ -222,9 +213,7 @@ def update_member(
             select(Member).where(Member.email == data.email, Member.id != member.id)
         ).scalar_one_or_none()
         if existing is not None:
-            raise AppError(
-                "conflict", "Cette adresse e-mail est déjà utilisée.", 409, {"field": "email"}
-            )
+            raise conflict("Cette adresse e-mail est déjà utilisée.", field="email")
         old_value["email"] = member.email
         new_value["email"] = data.email
         member.email = data.email
@@ -281,20 +270,18 @@ def update_member(
         # nor a membership form. Refuse the switch while such person-only data exists.
         if data.account_type == "functional":
             if member.mandates:
-                raise AppError(
-                    "conflict",
+                raise conflict(
                     "Impossible de convertir en compte fonctionnel : le membre a des mandats. "
                     "Supprimez-les d'abord.",
-                    409,
-                    {"field": "account_type", "reason": "has_mandates"},
+                    field="account_type",
+                    reason="has_mandates",
                 )
             if member.membership_form_url:
-                raise AppError(
-                    "conflict",
+                raise conflict(
                     "Impossible de convertir en compte fonctionnel : un bulletin d'adhésion est "
                     "présent. Retirez-le d'abord.",
-                    409,
-                    {"field": "account_type", "reason": "has_membership_form"},
+                    field="account_type",
+                    reason="has_membership_form",
                 )
         old_value["account_type"] = member.account_type
         new_value["account_type"] = data.account_type
@@ -389,23 +376,17 @@ def assign_group(
         )
     ).scalar_one_or_none()
     if existing_link is not None:
-        raise AppError(
-            "conflict",
-            "Le membre appartient déjà à ce groupe.",
-            409,
-            {"group_code": group_code},
-        )
+        raise conflict("Le membre appartient déjà à ce groupe.", group_code=group_code)
 
     if actor.id == member.id:
         before = rbac.effective_permissions(db, member.id)
         group_perm_codes = {p.code for p in group.permissions}
         after = before | group_perm_codes
         if group.is_system or after != before:
-            raise AppError(
-                "forbidden",
+            raise forbidden(
                 "Vous ne pouvez pas vous attribuer un groupe qui augmenterait vos propres droits.",
-                403,
-                {"reason": "self_escalation", "group_code": group_code},
+                reason="self_escalation",
+                group_code=group_code,
             )
 
     groups_before = sorted(g.code for g in member.groups)

@@ -15,7 +15,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import AppError, not_found
+from app.core.errors import conflict, forbidden, not_found
 from app.models import Group, GroupPermission, Member, MemberGroup, Permission
 from app.schemas.group import GroupCreate, GroupUpdate
 from app.services import audit, rbac
@@ -46,7 +46,7 @@ def get_group_by_code_or_404(db: Session, group_code: str) -> Group:
 def create_group(db: Session, actor: Member, request: Request | None, data: GroupCreate) -> Group:
     existing = db.execute(select(Group).where(Group.code == data.code)).scalar_one_or_none()
     if existing is not None:
-        raise AppError("conflict", "Ce code de groupe existe déjà.", 409, {"code": data.code})
+        raise conflict("Ce code de groupe existe déjà.", code=data.code)
 
     group = Group(code=data.code, name=data.name, description=data.description, is_system=False)
     db.add(group)
@@ -105,23 +105,17 @@ def delete_group(
     db: Session, actor: Member, request: Request | None, group: Group, *, confirm: bool
 ) -> None:
     if group.is_system:
-        raise AppError(
-            "forbidden",
-            "Les groupes système ne sont pas supprimables.",
-            403,
-            {"reason": "is_system"},
-        )
+        raise forbidden("Les groupes système ne sont pas supprimables.", reason="is_system")
 
     member_count = db.execute(
         select(func.count()).select_from(MemberGroup).where(MemberGroup.group_id == group.id)
     ).scalar_one()
     if member_count > 0 and not confirm:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Des membres sont encore associés à ce groupe. Renvoyez la requête avec "
             "confirm=true pour confirmer la suppression.",
-            409,
-            {"member_count": member_count, "confirm_required": True},
+            member_count=member_count,
+            confirm_required=True,
         )
 
     old_value = {"code": group.code, "name": group.name, "member_count": member_count}
@@ -180,12 +174,11 @@ def attach_permission(
     if is_member_of_group:
         actor_permissions = rbac.effective_permissions(db, actor.id)
         if permission.code not in actor_permissions:
-            raise AppError(
-                "forbidden",
+            raise forbidden(
                 "Vous ne pouvez pas accorder à votre propre groupe une permission que "
                 "vous ne détenez pas déjà.",
-                403,
-                {"reason": "self_escalation", "permission_code": permission.code},
+                reason="self_escalation",
+                permission_code=permission.code,
             )
 
     existing_link = db.execute(
@@ -194,7 +187,7 @@ def attach_permission(
         )
     ).scalar_one_or_none()
     if existing_link is not None:
-        raise AppError("conflict", "Cette permission est déjà associée à ce groupe.", 409)
+        raise conflict("Cette permission est déjà associée à ce groupe.")
 
     link = GroupPermission(group_id=group.id, permission_id=permission.id, created_by=actor.id)
     db.add(link)

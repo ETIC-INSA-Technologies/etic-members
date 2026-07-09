@@ -1,5 +1,4 @@
 import { Fragment, useState } from "react";
-import type { MouseEvent } from "react";
 import { useLogs, useLogFacets } from "../../hooks/useLogs";
 import { Badge } from "../../components/Badge";
 import { PageHeader } from "../../components/PageHeader";
@@ -8,7 +7,8 @@ import { Pagination } from "../../components/Pagination";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { RequirePermission } from "../../components/RequirePermission";
-import { isRowActivation } from "../../utils/rowActivation";
+import { useExpandedRow } from "../../hooks/useExpandedRow";
+import { formatTimestamp } from "../../utils/date";
 
 export function LogsPage() {
   return (
@@ -22,12 +22,7 @@ function LogsPageContent() {
   const [action, setAction] = useState("");
   const [resourceType, setResourceType] = useState("");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
-  const [expanded, setExpanded] = useState<string | null>(null);
-
-  function toggleRow(e: MouseEvent<HTMLTableRowElement>, id: string) {
-    if (!isRowActivation(e)) return;
-    setExpanded((cur) => (cur === id ? null : id));
-  }
+  const { expanded, toggleRow } = useExpandedRow();
 
   const logsQuery = useLogs({
     action: action || undefined,
@@ -97,7 +92,7 @@ function LogsPageContent() {
                   {data.items.map((log) => (
                   <Fragment key={log.id}>
                     <tr className="clickable-row" onClick={(e) => toggleRow(e, log.id)}>
-                      <td>{new Date(log.created_at).toLocaleString("fr-FR")}</td>
+                      <td>{formatTimestamp(log.created_at)}</td>
                       <td>{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
                       <td>
                         <Badge>{log.action}</Badge>

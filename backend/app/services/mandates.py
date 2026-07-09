@@ -29,7 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import MANDATE_OFFICER_TYPES, MANDATE_TYPE_LABELS
-from app.core.errors import AppError, not_found
+from app.core.errors import AppError, conflict, not_found
 from app.models import Mandate, Member, Pole, Position
 from app.services import app_settings, audit
 
@@ -258,11 +258,10 @@ def create_mandate(
 
     # A functional account represents a position, not a person: it can hold no mandate.
     if member.is_functional:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Un compte fonctionnel ne peut pas avoir de mandat.",
-            409,
-            {"member_id": str(member_id), "reason": "functional_account"},
+            member_id=str(member_id),
+            reason="functional_account",
         )
 
     # Reject an exact duplicate (member / position / pole / mandate_year) — cahier §15.3.
@@ -275,20 +274,15 @@ def create_mandate(
         )
     ).scalar_one_or_none()
     if duplicate is not None:
-        raise AppError(
-            "conflict",
-            "Ce mandat existe déjà (même membre, poste, pôle et année de mandat).",
-            409,
-        )
+        raise conflict("Ce mandat existe déjà (même membre, poste, pôle et année de mandat).")
 
     # Enforce a single holder per mandate year for officer roles (cahier §8.7, §22.6).
     if _officer_conflict(db, category=position.category, mandate_year=mandate_year):
-        raise AppError(
-            "conflict",
+        raise conflict(
             f"Un {_officer_label(position.category).lower()} est déjà défini pour cette "
             "année de mandat.",
-            409,
-            {"mandate_year": mandate_year, "category": position.category},
+            mandate_year=mandate_year,
+            category=position.category,
         )
 
     mandate = Mandate(
@@ -301,7 +295,7 @@ def create_mandate(
     try:
         db.flush()
     except IntegrityError as exc:
-        raise AppError("conflict", "Conflit lors de la création du mandat.", 409) from exc
+        raise conflict("Conflit lors de la création du mandat.") from exc
 
     new_value: dict[str, Any] = {
         "member_id": str(member_id),
@@ -361,21 +355,16 @@ def update_mandate(
         )
     ).scalar_one_or_none()
     if duplicate is not None:
-        raise AppError(
-            "conflict",
-            "Ce mandat existe déjà (même membre, poste, pôle et année de mandat).",
-            409,
-        )
+        raise conflict("Ce mandat existe déjà (même membre, poste, pôle et année de mandat).")
 
     if _officer_conflict(
         db, category=position.category, mandate_year=mandate_year, exclude_id=mandate_id
     ):
-        raise AppError(
-            "conflict",
+        raise conflict(
             f"Un {_officer_label(position.category).lower()} est déjà défini pour cette "
             "année de mandat.",
-            409,
-            {"mandate_year": mandate_year, "category": position.category},
+            mandate_year=mandate_year,
+            category=position.category,
         )
 
     mandate.position_id = position_id
@@ -384,7 +373,7 @@ def update_mandate(
     try:
         db.flush()
     except IntegrityError as exc:
-        raise AppError("conflict", "Conflit lors de la modification du mandat.", 409) from exc
+        raise conflict("Conflit lors de la modification du mandat.") from exc
 
     audit.record(
         db,

@@ -10,20 +10,11 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useAuth } from "../../auth/AuthContext";
+import { toSnakeCode } from "../../utils/slug";
 import { positionCategoryLabel } from "../../types/api";
 import type { Position } from "../../types/api";
 import { PositionFormModal } from "./PositionFormModal";
 import type { PositionFormValues } from "./PositionFormModal";
-
-function toCode(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "") // strip accents
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-}
 
 export function PositionsSection() {
   const positionsQuery = usePositions();
@@ -40,7 +31,7 @@ export function PositionsSection() {
   const createMutation = useMutation({
     mutationFn: (values: PositionFormValues) =>
       positionsApi.create({
-        code: toCode(values.name),
+        code: toSnakeCode(values.name),
         name: values.name,
         description: values.description || null,
         category: values.category,
@@ -96,7 +87,7 @@ export function PositionsSection() {
                 <tr>
                   <th>Nom</th>
                   <th>Catégorie</th>
-                  <th>CA</th>
+                  <th aria-label="Conseil d'administration" />
                   <th>Groupes obligatoires</th>
                   <PermissionGate permission="eticmembers.settings.manage">
                     <th className="col-actions" aria-label="Actions" />

@@ -2,7 +2,8 @@ import { useBackups } from "../../hooks/useSystem";
 import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { formatAge, formatBytes, formatDateTime, formatDuration } from "./format";
+import { formatAge, formatBytes, formatDuration } from "./format";
+import { formatDateTime } from "../../utils/date";
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;

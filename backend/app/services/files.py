@@ -21,7 +21,7 @@ from fastapi import Request, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.errors import AppError, not_found
+from app.core.errors import AppError, conflict, forbidden, not_found
 from app.models import Member
 from app.services import audit, rbac
 
@@ -121,12 +121,7 @@ def assert_write_access(db: Session, current: Member, member: Member) -> None:
     if current.id == member.id:
         return
     if not rbac.has_permission(db, current.id, "eticmembers.members.update"):
-        raise AppError(
-            "forbidden",
-            "Permission insuffisante.",
-            403,
-            {"required_permission": "eticmembers.members.update"},
-        )
+        raise forbidden(required_permission="eticmembers.members.update")
 
 
 def assert_read_access(db: Session, current: Member, member: Member) -> None:
@@ -134,12 +129,7 @@ def assert_read_access(db: Session, current: Member, member: Member) -> None:
     if current.id == member.id:
         return
     if not rbac.has_permission(db, current.id, "eticmembers.members.read"):
-        raise AppError(
-            "forbidden",
-            "Permission insuffisante.",
-            403,
-            {"required_permission": "eticmembers.members.read"},
-        )
+        raise forbidden(required_permission="eticmembers.members.read")
 
 
 def validate_and_store_photo(
@@ -226,11 +216,9 @@ def validate_and_store_membership_form(
     store in ``members.membership_form_url``."""
     # A functional account is a position, not a person: it has no membership form.
     if member.is_functional:
-        raise AppError(
-            "conflict",
+        raise conflict(
             "Un compte fonctionnel ne peut pas avoir de bulletin d'adhésion.",
-            409,
-            {"reason": "functional_account"},
+            reason="functional_account",
         )
     if len(content) == 0:
         raise AppError("validation_error", "Fichier vide.", 422)

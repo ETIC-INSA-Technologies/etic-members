@@ -3,6 +3,7 @@ import { Badge } from "../../components/Badge";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { formatAgeShort, formatBytes, formatDuration, formatLoadPct } from "./format";
+import { formatTimestamp } from "../../utils/date";
 
 /** Meter severity: normal below 70%, warning below 90%, danger above. */
 function meterClass(ratio: number): string {
@@ -184,7 +185,7 @@ export function MetricsTab() {
       </div>
 
       <p className="help-text">
-        Instantané du {new Date(m.generated_at).toLocaleString("fr-FR")} — actualisation
+        Instantané du {formatTimestamp(m.generated_at)} — actualisation
         automatique toutes les 30 secondes.
       </p>
     </div>

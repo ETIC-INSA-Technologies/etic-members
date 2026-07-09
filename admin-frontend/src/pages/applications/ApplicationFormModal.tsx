@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
+import { toSnakeCode } from "../../utils/slug";
 import type { Application } from "../../types/api";
 
 interface ApplicationFormValues {
@@ -52,7 +53,7 @@ export function ApplicationFormModal({
           <input
             id="code"
             value={code}
-            onChange={(e) => setCode(e.target.value.trim().toLowerCase().replace(/\s+/g, "_"))}
+            onChange={(e) => setCode(toSnakeCode(e.target.value))}
             disabled={mode === "edit"}
             required
           />

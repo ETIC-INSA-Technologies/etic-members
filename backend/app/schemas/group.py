@@ -25,7 +25,8 @@ class GroupUpdate(BaseModel):
     with a 422 rather than silently ignoring it.
 
     ``is_system`` may only actually be changed by an actor holding the special
-    ``eticmembers.system.manage`` authorization (cahier §13.3, §18.3) — enforced in ``services/groups.py``.
+    ``eticmembers.system.manage`` authorization (cahier §13.3, §18.3) — enforced in
+    ``services/groups.py``.
     """
 
     model_config = ConfigDict(extra="forbid")

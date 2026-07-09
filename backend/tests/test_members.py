@@ -367,7 +367,9 @@ def test_email_only_member_relinked_on_first_login(client, make_member, grant_pe
     assert resp2.status_code == 404
 
 
-def test_email_only_member_not_relinked_when_email_unverified(client, make_member, grant_permission):
+def test_email_only_member_not_relinked_when_email_unverified(
+    client, make_member, grant_permission
+):
     """An unverified email is rejected at the token layer -> the member is never claimed."""
     admin = _admin(make_member, grant_permission)
     client.post(
