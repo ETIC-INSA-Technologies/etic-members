@@ -10,7 +10,7 @@ updating the code in place preserves every existing grant. Renaming rather than
 create-and-drop is what keeps those grants: the seed is create-only, so a permission left
 behind under its old code would stay attached to its groups while no guard reads it.
 
-Revision ID: 0017_rename_organization_permissions
+Revision ID: 0017_rename_org_permissions
 Revises: 0016_consolidate_permissions
 Create Date: 2026-07-10 00:00:00.000000
 """
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0017_rename_organization_permissions"
+revision: str = "0017_rename_org_permissions"
 down_revision: str | None = "0016_consolidate_permissions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
