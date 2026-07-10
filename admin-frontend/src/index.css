@@ -612,19 +612,26 @@ label {
   margin-left: 2px;
 }
 
-/* Asterisk flagging a "critique" (system-protected) group in pickers. Amber, not
-   red, so it can't be read as the required-field mark. */
-.critique-star {
-  color: var(--color-warning);
-  font-weight: 600;
-}
-
-/* Padlock marking an entry the application hardcodes and cannot lose. Muted and icon-sized
-   so it never competes with the "critique" tag it usually sits next to. */
-.core-lock {
+/* The two protection markers. Both are 12px icons so they can sit side by side after a name
+   without ever wrapping the row. Amber, not red: neither is an error state. */
+.critical-lock,
+.core-shield {
   display: inline-flex;
   vertical-align: -2px;
-  color: var(--color-text-muted);
+}
+
+.critical-lock {
+  color: var(--color-warning);
+}
+
+/* An item can be both: keep the pair from touching. */
+.critical-lock + .core-shield {
+  margin-left: 4px;
+}
+
+/* Rarer and stronger than the padlock, so it gets the accent colour rather than amber. */
+.core-shield {
+  color: var(--color-primary);
 }
 
 .field {
@@ -1471,8 +1478,9 @@ tr.is-clickable:hover {
   font-size: 13px;
 }
 
-/* Scrollable, aligned grid of checkboxes (e.g. required groups on a position). */
-.position-group-picker {
+/* Scrollable, aligned grid of checkboxes (a position's required groups, a group's
+   permissions). Rendered by <CheckboxPicker>. */
+.checkbox-picker {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 8px 16px;

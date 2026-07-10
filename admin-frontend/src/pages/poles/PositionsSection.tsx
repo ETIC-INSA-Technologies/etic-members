@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePositions } from "../../hooks/usePositions";
 import { positionsApi } from "../../api/positions";
 import { Button } from "../../components/Button";
-import { BoardBadge } from "../../components/StatusBadge";
+import { BoardBadge, CriticalLock } from "../../components/StatusBadge";
 import { RowActions } from "../../components/RowActions";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -317,16 +317,9 @@ export function PositionsSection() {
                         onClick={canManage ? () => setEditing(p) : undefined}
                       >
                         <td>
-                          {p.name}
+                          {p.name}{" "}
                           {p.is_critical ? (
-                            <span
-                              className="critique-star"
-                              aria-label="critique"
-                              title="Poste critique"
-                            >
-                              {" "}
-                              *
-                            </span>
+                            <CriticalLock title="Poste critique : il accorde un groupe critique, et reste protégé contre la suppression tant que c'est le cas" />
                           ) : null}
                         </td>
                         {visibleKeys.map((key) => renderCell(key, p))}
@@ -336,13 +329,6 @@ export function PositionsSection() {
                 </table>
               </div>
             )}
-
-            {filtered.some((p) => p.is_critical) ? (
-              <p className="help-text" style={{ padding: "0 18px 14px" }}>
-                <span className="critique-star">*</span> poste critique : il accorde un groupe
-                critique, et reste protégé contre la suppression tant que c'est le cas
-              </p>
-            ) : null}
 
             <div className="card-controls">
               <Pagination

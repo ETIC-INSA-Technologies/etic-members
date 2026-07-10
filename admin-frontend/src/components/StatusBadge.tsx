@@ -76,28 +76,22 @@ export function SuperadminBadge() {
   );
 }
 
-/** Tag marking a system-critical ("critique") group or permission. */
-export function CritiqueBadge() {
-  return (
-    <Badge title="Élément critique du système — protégé contre la suppression">critique</Badge>
-  );
-}
+/**
+ * The two protection markers, rendered as icons rather than `<Badge>` pills: an item can be
+ * both critical *and* core, and two pills in one cell wrapped the row. They read as
+ * a pair — the padlock says "protected", the shield says "the application itself depends on
+ * this" — and each carries its explanation in a tooltip.
+ */
 
-/** Marks a group or permission the application cannot function without (hardcoded in its
- * code): it can never be deleted and its critique tag can never be removed, even by a
- * superadministrateur.
- *
- * An icon rather than a `<Badge>`: it usually sits next to the "critique" tag in the same
- * cell, and a second pill pushed the row onto a new line. A padlock reads as "locked"
- * without a word; the tooltip carries the full explanation. */
-export function CoreLock() {
+/** Padlock: a system-critical (`is_system`) item, protected against deletion. `title` is
+ * overridable so a form can name what is locked ("Droit critique", "Poste critique"). */
+export function CriticalLock({
+  title = "Élément critique du système — protégé contre la suppression",
+}: {
+  title?: string;
+}) {
   return (
-    <span
-      className="core-lock"
-      role="img"
-      aria-label="Élément indispensable au fonctionnement de l'application"
-      title="Élément indispensable au fonctionnement de l'application — suppression et retrait du tag critique impossibles"
-    >
+    <span className="critical-lock" role="img" aria-label={title} title={title}>
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
         <rect
           x="3.25"
@@ -113,6 +107,25 @@ export function CoreLock() {
           stroke="currentColor"
           strokeWidth="1.5"
           strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
+/** Shield: an item the application cannot function without (hardcoded in its code). It can
+ * never be deleted and its critical tag can never be removed, even by a superadministrateur. */
+export function CoreShield() {
+  const title =
+    "Élément indispensable au fonctionnement de l'application — suppression et retrait du tag critique impossibles";
+  return (
+    <span className="core-shield" role="img" aria-label={title} title={title}>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path
+          d="M8 1.75 3.25 3.5v3.75c0 2.9 1.95 5.15 4.75 6.25 2.8-1.1 4.75-3.35 4.75-6.25V3.5L8 1.75Z"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
         />
       </svg>
     </span>

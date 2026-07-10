@@ -8,13 +8,14 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CoreLock, CritiqueBadge } from "../../components/StatusBadge";
-import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
+import { CoreShield, CriticalLock } from "../../components/StatusBadge";
+import { CriticalToggleButton } from "../../components/CriticalToggleButton";
 import { RowActions } from "../../components/RowActions";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { GroupFormModal } from "./GroupFormModal";
+import type { GroupFormValues } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { Group } from "../../types/api";
@@ -40,8 +41,18 @@ function GroupsListPageContent() {
     navigate(`/groups/${id}`);
   }
 
+  // The group and its permissions are two separate endpoints, so the form's two halves are
+  // submitted one after the other. Granting sequentially means a code the backend rejects
+  // surfaces its own error rather than being lost among parallel calls; the group already
+  // exists at that point and keeps whatever was granted before the failure.
   const createMutation = useMutation({
-    mutationFn: groupsApi.create,
+    mutationFn: async ({ permissions, ...payload }: GroupFormValues) => {
+      const group = await groupsApi.create(payload);
+      for (const code of permissions) {
+        await groupsApi.assignPermission(group.id, code);
+      }
+      return group;
+    },
     onSuccess: () => {
       setShowCreate(false);
       queryClient.invalidateQueries({ queryKey: ["groups"] });
@@ -49,7 +60,7 @@ function GroupsListPageContent() {
   });
 
   // Only a super administrateur may add/remove the "critique" (is_system) tag.
-  const critiqueMutation = useMutation({
+  const criticalMutation = useMutation({
     mutationFn: (g: Group) => groupsApi.update(g.id, { is_system: !g.is_system }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["groups"] }),
   });
@@ -76,7 +87,7 @@ function GroupsListPageContent() {
         }
       />
 
-      {critiqueMutation.isError ? <ErrorBanner error={critiqueMutation.error} /> : null}
+      {criticalMutation.isError ? <ErrorBanner error={criticalMutation.error} /> : null}
 
       <div className="card">
         <QueryBoundary query={groupsQuery}>
@@ -95,23 +106,23 @@ function GroupsListPageContent() {
                   {data.items.map((g) => (
                     <tr key={g.id} className="clickable-row" onClick={(e) => openGroup(e, g.id)}>
                       <td>
-                        {g.name} {g.is_core ? <CoreLock /> : null}{" "}
-                        {g.is_system ? <CritiqueBadge /> : null}
+                        {g.name} {g.is_system ? <CriticalLock /> : null}
+                        {g.is_core ? <CoreShield /> : null}
                       </td>
                       <td className="mono">{g.code}</td>
                       <td className="text-muted">{g.description || "—"}</td>
                       <RowActions>
                         {isSuperadmin ? (
-                          <CritiqueToggleButton
-                            isCritique={!!g.is_system}
-                            busy={critiqueMutation.isPending}
+                          <CriticalToggleButton
+                            isCritical={!!g.is_system}
+                            busy={criticalMutation.isPending}
                             entityLabel="ce groupe"
                             lockedReason={
                               g.is_core
                                 ? "Groupe indispensable à l'application : tag critique inamovible"
                                 : undefined
                             }
-                            onToggle={() => critiqueMutation.mutate(g)}
+                            onToggle={() => criticalMutation.mutate(g)}
                           />
                         ) : null}
                         <PermissionGate permission="eticmembers.access.manage">

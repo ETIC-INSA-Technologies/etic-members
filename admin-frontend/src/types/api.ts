@@ -270,7 +270,7 @@ export interface GroupCreateRequest {
 export interface GroupUpdateRequest {
   name?: string;
   description?: string;
-  // Add/remove the "critique" tag. Only a super administrateur may change it (server-enforced).
+  // Add/remove the "critical" tag. Only a super administrateur may change it (server-enforced).
   is_system?: boolean;
 }
 
@@ -285,8 +285,8 @@ export interface Permission {
   description?: string | null;
   scope?: string | null; // assumed present per permissions table (§8.4)
   is_system?: boolean; // assumed present per permissions table (§8.4)
-  // Permission câblée dans le code de l'application : suppression et retrait du tag
-  // critique impossibles, même pour un superadministrateur.
+  // Permission câblée dans le code de l'application : suppression impossible,
+  // même pour un superadministrateur.
   is_core?: boolean;
   created_at?: string;
   updated_at?: string;
@@ -321,7 +321,7 @@ export interface PermissionCreateRequest {
 export interface PermissionUpdateRequest {
   name?: string;
   description?: string;
-  // Add/remove the "critique" tag. Only a super administrateur may change it (server-enforced).
+  // Add/remove the "critical" tag. Only a super administrateur may change it (server-enforced).
   is_system?: boolean;
 }
 

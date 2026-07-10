@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
+import { CheckboxPicker } from "../../components/CheckboxPicker";
+import { CriticalLock } from "../../components/StatusBadge";
 import { useGroups } from "../../hooks/useGroups";
 import { usePoles } from "../../hooks/usePoles";
 import { MANDATE_TYPE_OPTIONS } from "../../types/api";
@@ -51,6 +53,7 @@ export function PositionFormModal({
   const [groups, setGroups] = useState<string[]>(initial?.groups ?? []);
 
   const isBoard = BOARD_CATEGORIES.has(category);
+  const availableGroups = groupsQuery.data?.items ?? [];
 
   function toggleGroup(code: string) {
     setGroups((prev) =>
@@ -116,34 +119,20 @@ export function PositionFormModal({
         </select>
       </Field>
       <Field label="Groupes de droits obligatoires" htmlFor="pos-groups">
-        <div className="position-group-picker">
-          {(groupsQuery.data?.items ?? []).map((g) => (
-            <label key={g.id} className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={groups.includes(g.code)}
-                onChange={() => toggleGroup(g.code)}
-              />
-              <span>
+        <CheckboxPicker
+          options={availableGroups.map((g) => ({
+            key: g.code,
+            label: (
+              <>
                 {g.name}
-                {g.is_system ? (
-                  <span className="critique-star" aria-label="critique" title="Groupe critique">
-                    {" "}
-                    *
-                  </span>
-                ) : null}
-              </span>
-            </label>
-          ))}
-          {(groupsQuery.data?.items ?? []).length === 0 ? (
-            <span className="text-muted">Aucun groupe disponible.</span>
-          ) : null}
-        </div>
-        {(groupsQuery.data?.items ?? []).some((g) => g.is_system) ? (
-          <p className="help-text">
-            <span className="critique-star">*</span> groupe critique
-          </p>
-        ) : null}
+                {g.is_system ? <CriticalLock title="Groupe critique" /> : null}
+              </>
+            ),
+          }))}
+          selected={groups}
+          onToggle={toggleGroup}
+          empty="Aucun groupe disponible."
+        />
       </Field>
       <Field label="Description (optionnelle)" htmlFor="pos-description">
         <textarea

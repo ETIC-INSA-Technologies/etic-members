@@ -8,7 +8,7 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CoreLock, CritiqueBadge, StatusBadge } from "../../components/StatusBadge";
+import { CoreShield, CriticalLock, StatusBadge } from "../../components/StatusBadge";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -107,8 +107,8 @@ function GroupDetailPageContent() {
         <div>
           <BackButton fallback="/groups" />
           <h1 style={{ marginTop: 12 }}>
-            {group.name} {group.is_core ? <CoreLock /> : null}{" "}
-            {group.is_system ? <CritiqueBadge /> : null}
+            {group.name} {group.is_system ? <CriticalLock /> : null}
+            {group.is_core ? <CoreShield /> : null}
           </h1>
           <p className="mono">{group.code}</p>
         </div>

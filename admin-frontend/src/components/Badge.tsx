@@ -19,7 +19,7 @@ interface BadgeProps {
 
 /**
  * The single source of truth for pill-shaped tags. Domain-specific badges
- * (status, account type, critique…) build on this — see StatusBadge.tsx.
+ * (status, account type, critical…) build on this — see StatusBadge.tsx.
  */
 export function Badge({ variant = "neutral", title, children }: BadgeProps) {
   const classes = ["badge", VARIANT_CLASS[variant]].filter(Boolean).join(" ");

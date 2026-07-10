@@ -2,15 +2,15 @@ import { useState } from "react";
 import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePermissionPrefixes, usePermissions } from "../../hooks/usePermissions";
-import { useApplications } from "../../hooks/useApplications";
+import { useAppLabel } from "../../hooks/useAppLabel";
 import { usePagination } from "../../hooks/usePagination";
 import { permissionsApi } from "../../api/permissions";
 import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CoreLock, CritiqueBadge } from "../../components/StatusBadge";
-import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
+import { CoreShield, CriticalLock } from "../../components/StatusBadge";
+import { CriticalToggleButton } from "../../components/CriticalToggleButton";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { RowActions } from "../../components/RowActions";
 import { Pagination } from "../../components/Pagination";
@@ -19,7 +19,6 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { PermissionFormModal } from "./PermissionFormModal";
 import { useAuth } from "../../auth/AuthContext";
-import { HOST_APP_CODE, HOST_APP_NAME } from "../../config";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { Permission } from "../../types/api";
 
@@ -41,17 +40,11 @@ function PermissionsListPageContent() {
     app: appFilter || undefined,
   });
   const prefixesQuery = usePermissionPrefixes();
-  const applicationsQuery = useApplications();
   const queryClient = useQueryClient();
   const { isSuperadmin, hasPermission } = useAuth();
 
-  // Show the application's display name (ex. "ETIC Members") for a prefix rather than
-  // its raw code (ex. "eticmembers"); fall back to the code if no app matches.
-  const appNameByCode = new Map<string, string>([
-    [HOST_APP_CODE, HOST_APP_NAME],
-    ...(applicationsQuery.data?.items ?? []).map((app): [string, string] => [app.code, app.name]),
-  ]);
-  const appLabel = (prefix: string) => appNameByCode.get(prefix) ?? prefix;
+  // Show the application's display name (ex. "ETIC Members") for a prefix, not its raw code.
+  const appLabel = useAppLabel();
 
   function changeAppFilter(value: string) {
     setAppFilter(value);
@@ -99,7 +92,7 @@ function PermissionsListPageContent() {
   });
 
   // Only a super administrateur may add/remove the "critique" (is_system) tag.
-  const critiqueMutation = useMutation({
+  const criticalMutation = useMutation({
     mutationFn: (p: Permission) => permissionsApi.update(p.id, { is_system: !p.is_system }),
     onSuccess: () => invalidate(),
   });
@@ -118,7 +111,7 @@ function PermissionsListPageContent() {
         }
       />
 
-      {critiqueMutation.isError ? <ErrorBanner error={critiqueMutation.error} /> : null}
+      {criticalMutation.isError ? <ErrorBanner error={criticalMutation.error} /> : null}
 
       <PaginatedListControls
         data={permissionsQuery.data}
@@ -161,23 +154,23 @@ function PermissionsListPageContent() {
                       onClick={(e) => openEdit(e, p)}
                     >
                       <td className="mono">
-                        {p.code} {p.is_core ? <CoreLock /> : null}{" "}
-                        {p.is_system ? <CritiqueBadge /> : null}
+                        {p.code} {p.is_system ? <CriticalLock /> : null}
+                        {p.is_core ? <CoreShield /> : null}
                       </td>
                       <td>{p.name}</td>
                       <td className="text-muted">{p.description || "—"}</td>
                       <RowActions>
                         {isSuperadmin ? (
-                          <CritiqueToggleButton
-                            isCritique={!!p.is_system}
-                            busy={critiqueMutation.isPending}
+                          <CriticalToggleButton
+                            isCritical={!!p.is_system}
+                            busy={criticalMutation.isPending}
                             entityLabel="cette permission"
                             lockedReason={
                               p.is_core
                                 ? "Permission indispensable à l'application : tag critique inamovible"
                                 : undefined
                             }
-                            onToggle={() => critiqueMutation.mutate(p)}
+                            onToggle={() => criticalMutation.mutate(p)}
                           />
                         ) : null}
                         <PermissionGate permission="eticmembers.access.manage">
