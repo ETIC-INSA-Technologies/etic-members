@@ -81,7 +81,6 @@ export function PositionFormModal({
         <input
           id="pos-name"
           value={name}
-          autoFocus
           onChange={(e) => setName(e.target.value)}
           placeholder="Ex. Responsable DSI"
           required

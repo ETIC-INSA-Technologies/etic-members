@@ -12,6 +12,9 @@ import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RowActions } from "../../components/RowActions";
+import { ListControls } from "../../components/ListControls";
+import { Pagination } from "../../components/Pagination";
+import { usePagination } from "../../hooks/usePagination";
 import { SortableHeader } from "../../components/SortableHeader";
 import type { SortState } from "../../components/SortableHeader";
 import { RequirePermission } from "../../components/RequirePermission";
@@ -65,6 +68,7 @@ function MandatePageContent() {
 
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState<MandateSortKey>>({ by: "name", dir: "asc" });
+  const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
 
   function sortBy(key: MandateSortKey) {
     setSort((prev) =>
@@ -72,6 +76,12 @@ function MandatePageContent() {
         ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
         : { by: key, dir: "asc" },
     );
+    resetOffset();
+  }
+
+  function changeYear(year: string) {
+    setSelectedYear(year);
+    resetOffset();
   }
 
   const [showCreate, setShowCreate] = useState(false);
@@ -107,6 +117,8 @@ function MandatePageContent() {
       (a, b) => factor * valueOf(a).localeCompare(valueOf(b), "fr"),
     );
   }, [mandatesQuery.data, sort, poleNameByCode]);
+
+  const pageMandates = sortedMandates.slice(offset, offset + pageSize);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["current-officers"] });
@@ -193,74 +205,101 @@ function MandatePageContent() {
       <div className="card">
         <div className="card-header">
           <h2>Mandats</h2>
-          <div className="field mandate-year-select">
-            <select
-              aria-label="Année de mandat"
-              value={selectedYear ?? ""}
-              onChange={(e) => setSelectedYear(e.target.value)}
-              disabled={years.length === 0}
-            >
-              {years.length === 0 ? <option value="">Aucune année</option> : null}
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
         <QueryBoundary query={mandatesQuery}>
           {() => (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
-                    <SortableHeader label="Poste" sortKey="position" sort={sort} onSort={sortBy} />
-                    <SortableHeader label="Pôle" sortKey="pole" sort={sort} onSort={sortBy} />
-                    <PermissionGate permission="eticmembers.org.manage">
-                      <th style={{ width: 1 }}>Actions</th>
-                    </PermissionGate>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedMandates.map((m) => (
-                    <tr
-                      key={m.id}
-                      className={canManage ? "clickable-row" : undefined}
-                      onClick={(e) => openEdit(e, m)}
+            <>
+              <div className="card-controls">
+                <ListControls
+                  total={sortedMandates.length}
+                  offset={offset}
+                  count={pageMandates.length}
+                  pageSize={pageSize}
+                  onPageSizeChange={setPageSize}
+                >
+                  <label className="page-size">
+                    <span className="text-muted">Année de mandat</span>
+                    <select
+                      value={selectedYear ?? ""}
+                      onChange={(e) => changeYear(e.target.value)}
+                      disabled={years.length === 0}
                     >
-                      <td>
-                        <Link to={`/members/${m.member_id}`}>
-                          {m.first_name} {m.last_name}
-                        </Link>
-                      </td>
-                      <td>
-                        <span className="inline-flex">
-                          {m.position}
-                          {m.is_board ? <BoardBadge isBoard /> : null}
-                        </span>
-                      </td>
-                      <td>{poleLabel(m.pole)}</td>
+                      {years.length === 0 ? <option value="">Aucune année</option> : null}
+                      {years.map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </ListControls>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
+                      <SortableHeader
+                        label="Poste"
+                        sortKey="position"
+                        sort={sort}
+                        onSort={sortBy}
+                      />
+                      <SortableHeader label="Pôle" sortKey="pole" sort={sort} onSort={sortBy} />
                       <PermissionGate permission="eticmembers.org.manage">
-                        <RowActions>
-                          <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
-                            Supprimer
-                          </Button>
-                        </RowActions>
+                        <th style={{ width: 1 }}>Actions</th>
                       </PermissionGate>
                     </tr>
-                  ))}
-                  {sortedMandates.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="text-muted">
-                        Aucun mandat pour cette année de mandat.
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {pageMandates.map((m) => (
+                      <tr
+                        key={m.id}
+                        className={canManage ? "clickable-row" : undefined}
+                        onClick={(e) => openEdit(e, m)}
+                      >
+                        <td>
+                          <Link to={`/members/${m.member_id}`}>
+                            {m.first_name} {m.last_name}
+                          </Link>
+                        </td>
+                        <td>
+                          <span className="inline-flex">
+                            {m.position}
+                            {m.is_board ? <BoardBadge isBoard /> : null}
+                          </span>
+                        </td>
+                        <td>{poleLabel(m.pole)}</td>
+                        <PermissionGate permission="eticmembers.org.manage">
+                          <RowActions>
+                            <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
+                              Supprimer
+                            </Button>
+                          </RowActions>
+                        </PermissionGate>
+                      </tr>
+                    ))}
+                    {sortedMandates.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="text-muted">
+                          Aucun mandat pour cette année de mandat.
+                        </td>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="card-controls">
+                <Pagination
+                  total={sortedMandates.length}
+                  limit={pageSize}
+                  offset={offset}
+                  onOffsetChange={setOffset}
+                />
+              </div>
+            </>
           )}
         </QueryBoundary>
       </div>

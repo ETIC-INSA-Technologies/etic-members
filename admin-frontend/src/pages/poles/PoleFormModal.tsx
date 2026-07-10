@@ -52,7 +52,6 @@ export function PoleFormModal({
         <input
           id="pole-name"
           value={name}
-          autoFocus
           onChange={(e) => setName(e.target.value)}
           placeholder="Ex. Marketing"
           required

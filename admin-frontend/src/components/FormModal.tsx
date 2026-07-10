@@ -1,7 +1,21 @@
+import { useEffect, useRef } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Modal } from "./Modal";
 import { Button } from "./Button";
 import { ErrorBanner } from "./ErrorBanner";
+
+/**
+ * The first control a user can type into. Checkboxes, radios and file inputs are picked, not
+ * filled; disabled and read-only fields cannot be edited at all. Selects are deliberately
+ * excluded: they already hold a valid value, so focusing one would skip past the text field
+ * the dialog actually opened for.
+ */
+const FIRST_FILLABLE_FIELD = [
+  'input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"])',
+  "textarea",
+]
+  .map((selector) => `${selector}:not([disabled]):not([readonly])`)
+  .join(", ");
 
 /** Dialog width, chosen to match the form's complexity. */
 export type FormModalSize = "sm" | "md" | "lg" | "wide";
@@ -51,6 +65,15 @@ export function FormModal({
   onClose,
   children,
 }: FormModalProps) {
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Every dialog opens with the caret in its first fillable field, so the user can start
+  // typing straight away. Done here rather than with `autoFocus` on each form, so no dialog
+  // can forget it.
+  useEffect(() => {
+    formRef.current?.querySelector<HTMLElement>(FIRST_FILLABLE_FIELD)?.focus();
+  }, []);
+
   return (
     <Modal
       title={title}
@@ -67,7 +90,7 @@ export function FormModal({
         </>
       }
     >
-      <form id={formId} onSubmit={onSubmit}>
+      <form id={formId} ref={formRef} onSubmit={onSubmit}>
         <ErrorBanner error={error} />
         {children}
       </form>
