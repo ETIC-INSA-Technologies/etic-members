@@ -23,7 +23,7 @@ import type { MandateListItem, Officer } from "../../types/api";
 
 export function MandatePage() {
   return (
-    <RequirePermission anyOf={["eticmembers.board.read", "eticmembers.president.read"]}>
+    <RequirePermission anyOf={["eticmembers.organization.read"]}>
       <MandatePageContent />
     </RequirePermission>
   );
@@ -49,7 +49,7 @@ function MandatePageContent() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("eticmembers.board.manage");
+  const canManage = hasPermission("eticmembers.organization.manage");
 
   // Mandates store the pole *code*; show its human label (fall back to the code).
   const poleLabel = (code: string) =>
@@ -128,7 +128,7 @@ function MandatePageContent() {
         title="Mandat"
         subtitle="Bureau actuel et historique des mandats par année de mandat."
         actions={
-          <PermissionGate permission="eticmembers.board.manage">
+          <PermissionGate permission="eticmembers.organization.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               + Créer un mandat
             </Button>
@@ -181,7 +181,7 @@ function MandatePageContent() {
                     <th>Nom</th>
                     <th>Poste</th>
                     <th>Pôle</th>
-                    <PermissionGate permission="eticmembers.board.manage">
+                    <PermissionGate permission="eticmembers.organization.manage">
                       <th style={{ width: 1 }}>Actions</th>
                     </PermissionGate>
                   </tr>
@@ -205,7 +205,7 @@ function MandatePageContent() {
                         </span>
                       </td>
                       <td>{poleLabel(m.pole)}</td>
-                      <PermissionGate permission="eticmembers.board.manage">
+                      <PermissionGate permission="eticmembers.organization.manage">
                         <RowActions>
                           <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
                             Supprimer

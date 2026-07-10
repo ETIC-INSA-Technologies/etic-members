@@ -23,6 +23,39 @@ ETIC_MEMBERS_APP_CODE = "eticmembers"
 # Code of the group that carries the wildcard permission.
 SUPERADMIN_GROUP_CODE = "superadministrateur"
 
+# Group codes the application cannot function without. Only the superadministrateur group
+# qualifies: it is the sole seeded group, carries the wildcard, and is how the bootstrap
+# admin (and any future rescue) gets full access. Core groups are not deletable, keep
+# their "critique" tag, and cannot lose the wildcard permission — even for a
+# superadministrateur (services/groups.py enforces all three).
+CORE_GROUP_CODES: frozenset[str] = frozenset({SUPERADMIN_GROUP_CODE})
+
+# Permission codes hardcoded in the application (route guards, services, admin UI).
+# Deleting one — or removing its "critique" tag and then deleting it — would 403 every
+# endpoint it protects, so these are *core* permissions: not deletable and permanently
+# ``is_system=true``, even for a superadministrateur (services/permissions.py enforces
+# both, the seed re-asserts the tag on every run). Any code referenced by
+# ``require_permission(...)`` / ``rbac.has_permission(...)`` must appear here.
+CORE_PERMISSION_CODES: frozenset[str] = frozenset(
+    {
+        WILDCARD_PERMISSION,
+        "eticmembers.critical.manage",  # rbac.SYSTEM_OVERRIDE_PERMISSION
+        "eticmembers.profile.read",
+        "eticmembers.profile.update",
+        "eticmembers.members.read",
+        "eticmembers.members.manage",
+        "eticmembers.organization.read",
+        "eticmembers.organization.manage",
+        "eticmembers.access.read",
+        "eticmembers.access.manage",
+        "eticmembers.apps.read",
+        "eticmembers.apps.manage",
+        "eticmembers.settings.manage",
+        "eticmembers.system.read",
+        "eticmembers.system.manage",
+    }
+)
+
 # Controlled list of position categories (cahier §8.7). The category is the stable,
 # machine-readable class of an official function ("poste"); it lives on the ``positions``
 # table (``positions.category``) and the mapped value is its default human label. Kept under

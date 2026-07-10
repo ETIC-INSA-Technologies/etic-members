@@ -2,7 +2,7 @@
 
 Anti-escalation (ARCHITECTURE.md §10, cahier §18.3):
   * system groups can only be created/modified/deleted by an actor holding the special
-    ``eticmembers.system.manage`` authorization (not a hardcoded group-name check — cahier §10.3);
+    ``eticmembers.critical.manage`` authorization (not a hardcoded group-name check — cahier §10.3);
   * an actor who is a member of a group cannot attach to that group a permission they do
     not already hold themselves, since that would raise their own effective permissions.
 """
@@ -15,6 +15,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.constants import WILDCARD_PERMISSION
 from app.core.errors import conflict, forbidden, not_found
 from app.models import Group, GroupPermission, Member, MemberGroup, Permission
 from app.schemas.group import GroupCreate, GroupUpdate
@@ -67,6 +68,15 @@ def update_group(
     db: Session, actor: Member, request: Request | None, group: Group, data: GroupUpdate
 ) -> Group:
     wants_system_change = data.is_system is not None and data.is_system != group.is_system
+    # The superadministrateur group is core: untagging it would open the door to its
+    # deletion and to the loss of the last full-access account. Nobody may do it.
+    if group.is_core and wants_system_change and data.is_system is False:
+        raise forbidden(
+            "Ce groupe est indispensable au fonctionnement de l'application : "
+            "son tag critique ne peut pas être retiré.",
+            reason="core_group",
+            group_code=group.code,
+        )
     if group.is_system or wants_system_change:
         require_system_authority(db, actor)
 
@@ -104,6 +114,13 @@ def update_group(
 def delete_group(
     db: Session, actor: Member, request: Request | None, group: Group, *, confirm: bool
 ) -> None:
+    if group.is_core:
+        raise forbidden(
+            "Ce groupe est indispensable au fonctionnement de l'application : "
+            "il ne peut pas être supprimé.",
+            reason="core_group",
+            group_code=group.code,
+        )
     if group.is_system:
         raise forbidden("Les groupes système ne sont pas supprimables.", reason="is_system")
 
@@ -205,6 +222,16 @@ def detach_permission(
     db: Session, actor: Member, request: Request | None, group: Group, permission_code: str
 ) -> None:
     permission = get_permission_by_code_or_404(db, permission_code)
+
+    # The wildcard is what makes the superadministrateur group the rescue path: detaching
+    # it would silently neuter every superadmin, possibly locking everyone out. Refused
+    # for anyone — demote individual members instead of disarming the group.
+    if group.is_core and permission.code == WILDCARD_PERMISSION:
+        raise forbidden(
+            "La permission '*' ne peut pas être retirée du groupe superadministrateur.",
+            reason="core_group",
+            group_code=group.code,
+        )
 
     # Symmetric with attach_permission: *revoking* a critical permission is as much a rights
     # change as granting it, and must not be a way to quietly disarm a group.

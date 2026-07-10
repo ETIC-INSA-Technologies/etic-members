@@ -26,7 +26,7 @@ class ErrorEnvelope(BaseModel):
                 "error": {
                     "code": "forbidden",
                     "message": "Permission insuffisante.",
-                    "details": {"required_permission": "eticmembers.members.delete"},
+                    "details": {"required_permission": "eticmembers.members.manage"},
                 }
             }
         }

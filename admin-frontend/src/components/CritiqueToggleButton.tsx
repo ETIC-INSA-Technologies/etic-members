@@ -7,6 +7,9 @@ interface CritiqueToggleButtonProps {
   busy: boolean;
   /** Object of the "Marquer … comme critique" tooltip, e.g. "ce groupe". */
   entityLabel: string;
+  /** Locks the toggle with an explanatory tooltip (e.g. core permissions, whose
+   * critique tag can never be removed — the backend refuses it too). */
+  lockedReason?: string;
   onToggle: () => void;
 }
 
@@ -19,14 +22,18 @@ export function CritiqueToggleButton({
   isCritique,
   busy,
   entityLabel,
+  lockedReason,
   onToggle,
 }: CritiqueToggleButtonProps) {
   return (
     <Button
       size="sm"
-      disabled={busy}
+      disabled={busy || !!lockedReason}
       onClick={onToggle}
-      title={isCritique ? "Retirer le tag critique" : `Marquer ${entityLabel} comme critique`}
+      title={
+        lockedReason ??
+        (isCritique ? "Retirer le tag critique" : `Marquer ${entityLabel} comme critique`)
+      }
     >
       {isCritique ? "Retirer critique" : "Marquer critique"}
     </Button>

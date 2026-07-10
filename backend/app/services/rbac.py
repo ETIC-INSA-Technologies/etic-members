@@ -30,9 +30,10 @@ from app.models import (
 # Special authorization required to touch is_system groups/permissions. Not part of the
 # cahier's minimal permission list (§10.4) but required to satisfy §13.3/§14.3/§18.3
 # ("modifiables uniquement par des administrateurs explicitement autorisés") without
-# hardcoding a group name. Must be granted (e.g. to `administrateur_application`) in
-# Agent A's seed script — see integration note in the task report.
-SYSTEM_OVERRIDE_PERMISSION = "eticmembers.system.manage"
+# hardcoding a group name. Attached to no group by the seed: only a superadministrateur
+# (wildcard) holds it out of the box. Distinct from ``eticmembers.system.manage``, which
+# covers the server-management actions of the "Système" section.
+SYSTEM_OVERRIDE_PERMISSION = "eticmembers.critical.manage"
 
 
 def _inherited_group_ids_subquery(db: Session, member_ids: Iterable[uuid.UUID] | None):

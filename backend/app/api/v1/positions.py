@@ -41,7 +41,7 @@ def _to_out(position: Position) -> PositionOut:
 @router.get("", response_model=PositionListResponse)
 def list_positions(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.read")),
+    current: Member = Depends(require_permission("eticmembers.organization.read")),
 ) -> PositionListResponse:
     items = positions_service.list_positions(db)
     return PositionListResponse(items=[_to_out(p) for p in items])
@@ -52,7 +52,7 @@ def create_position(
     payload: PositionCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.organization.manage")),
 ) -> PositionOut:
     position = positions_service.create_position(
         db,
@@ -74,7 +74,7 @@ def update_position(
     payload: PositionUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.organization.manage")),
 ) -> PositionOut:
     position = positions_service.update_position(
         db,
@@ -95,7 +95,7 @@ def delete_position(
     code: str,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.organization.manage")),
 ) -> OkResponse:
     positions_service.delete_position(db, code=code, actor=current, request=request)
     return OkResponse()

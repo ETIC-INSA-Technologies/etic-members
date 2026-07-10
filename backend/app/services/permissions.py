@@ -108,6 +108,16 @@ def update_permission(
     data: PermissionUpdate,
 ) -> Permission:
     wants_system_change = data.is_system is not None and data.is_system != permission.is_system
+    # A core permission is referenced by the application code itself: untagging it would
+    # open the door to its deletion and break every endpoint it guards. Nobody may do it,
+    # not even a superadministrateur.
+    if permission.is_core and wants_system_change and data.is_system is False:
+        raise forbidden(
+            "Cette permission est indispensable au fonctionnement de l'application : "
+            "son tag critique ne peut pas être retiré.",
+            reason="core_permission",
+            permission_code=permission.code,
+        )
     if permission.is_system or wants_system_change:
         require_system_authority(db, actor)
 
@@ -154,6 +164,13 @@ def delete_permission(
     *,
     confirm: bool,
 ) -> None:
+    if permission.is_core:
+        raise forbidden(
+            "Cette permission est indispensable au fonctionnement de l'application : "
+            "elle ne peut pas être supprimée.",
+            reason="core_permission",
+            permission_code=permission.code,
+        )
     if permission.is_system:
         raise forbidden("Les permissions système ne sont pas supprimables.", reason="is_system")
 

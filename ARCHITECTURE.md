@@ -74,7 +74,7 @@ etic_members/
       conftest.py            # test app + db fixtures
       test_auth.py test_rbac.py ...
     seeds/
-      seed_rbac.py           # seed groups, permissions, group_permissions, poles, positions
+      seed_rbac.py           # minimal seed: core permissions + superadministrateur group
   admin-frontend/            # React admin UI
 ```
 
@@ -96,7 +96,7 @@ Prefixes: `/auth`, `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/app
 ## 5. Cross-cutting APIs every feature router uses (provided by the socle)
 
 - **Auth dependency**: `current: Member = Depends(get_current_member)` — resolves and validates the authenticated active member (401 if no/invalid token, 403 if disabled, 404 if Google account not linked to a member).
-- **Permission guard**: `Depends(require_permission("members.delete"))` — FastAPI dependency that 403s with the standard envelope (and records `authz.denied` in audit) if the current member lacks the permission. Use it in the `dependencies=[...]` list of each protected route.
+- **Permission guard**: `Depends(require_permission("eticmembers.members.manage"))` — FastAPI dependency that 403s with the standard envelope (and records `authz.denied` in audit) if the current member lacks the permission. Use it in the `dependencies=[...]` list of each protected route.
 - **Satellite caller**: `app: Application | None = Depends(get_calling_application)` — identifies a satellite app on backend-to-backend calls (secret/JWT). Revoked/unknown app => 401/403.
 - **Audit**: `audit.record(db, actor_member_id=..., action="member.created", resource_type="member", resource_id=..., old_value=..., new_value=..., request=request)`. Redacts secrets/tokens; append-only. Call it for every sensitive mutation (see cahier §19.1 for the full list of actions).
 - **DB session**: `db: Session = Depends(get_db)`.
@@ -126,12 +126,14 @@ Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/
 - **`positions`** ("postes", cahier §17): the official functions. A position carries the controlled `category` (`president|secretary_general|treasurer|board|member|other`), its `pole_id` (exactly one pole per position — a function held in several poles is one position per pole), the derived `is_board` flag (never set directly, see `compute_is_board`), and the groups it mandatorily grants via `position_groups`. Officer categories (`president`, `secretary_general`, `treasurer`) are limited to one holder per mandate year.
 - **`mandates`**: link a member to a *position* for a `mandate_year` (format `YYYY-YYYY`). All function metadata lives on the position — the mandate holds no duplicated `type`/`role`/`pole` column. Unique on `(member_id, position_id, mandate_year)`.
 - **`position_groups`**: groups granted dynamically to whoever holds the position on the *current* mandate (never written into `member_groups`, see `services/rbac.py`).
-- **`poles`**: admin-manageable controlled list seeded with marketing, SI, commercial, trésorerie, présidence, performance. Referenced by positions (`ON DELETE RESTRICT`), never by mandates directly.
+- **`poles`**: admin-manageable controlled list (created through the UI, not seeded). Referenced by positions (`ON DELETE RESTRICT`), never by mandates directly.
 - **`logs`**: append-only audit trail of user actions (table renamed from `audit_logs`; the network path stays `/audit-logs`, see §4).
 - **`server_events`**: technical incidents (unhandled exceptions, failed backups, task failures), written on their own transaction so they survive a rolled-back request. Distinct from `logs`.
 - **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default".
 
 `is_system` groups/permissions/poles are not deletable/modifiable via the standard API.
+
+The permission codes hardcoded in the application (route guards, services, admin UI) are **core permissions** (`CORE_PERMISSION_CODES` in `core/constants.py`, exposed as `is_core`): deleting one would 403 every endpoint it protects, so the API refuses both their deletion and the removal of their `is_system` tag — even for a superadministrateur — and the seed re-asserts the tag on every run. The `superadministrateur` group gets the same treatment (`CORE_GROUP_CODES`): not deletable, tag not removable, and its wildcard permission cannot be detached.
 
 A **position** carries no `is_system` column: it is *critical* exactly while it grants at least one `is_system` group (`Position.is_critical`, derived from `position_groups`). Detaching that last critical group declassifies the position — and is itself gated on the system-override authority, so the declassification cannot be used to unlock a deletion.
 
@@ -139,7 +141,7 @@ A **position** carries no `is_system` column: it is *critical* exactly while it 
 
 Every error response:
 ```json
-{ "error": { "code": "forbidden", "message": "Permission insuffisante.", "details": { "required_permission": "members.delete" } } }
+{ "error": { "code": "forbidden", "message": "Permission insuffisante.", "details": { "required_permission": "eticmembers.members.manage" } } }
 ```
 HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permission, 404 not found, 409 uniqueness/consistency conflict, 422 validation, 500 server error. Never leak stack traces, secrets, tokens, DB internals. `core/errors.py` installs global exception handlers producing this shape; feature code raises a shared `AppError(code, message, http_status, details)` (defined in `core/errors.py`).
 
@@ -153,31 +155,23 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) |
 | `POST /authz/check` | authenticated |
 | `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
-| `POST /members` | `eticmembers.members.create` |
-| `PATCH /members/{id}` | `eticmembers.members.update` |
-| `DELETE /members/{id}` (logical: status→disabled) | `eticmembers.members.delete` |
-| `POST /members/{id}/disable` | `eticmembers.members.disable` |
-| `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.groups.manage` |
+| `POST /members`, `PATCH /members/{id}`, `DELETE /members/{id}` (logical: status→disabled), `POST /members/{id}/disable` | `eticmembers.members.manage` |
+| `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.access.manage` |
 | `GET /me`, `GET /me/groups`, `GET /me/permissions` | authenticated only — **no permission**: a member must be able to discover their own permissions before any can be checked |
 | `PATCH /me` (self-editable fields only: phone) | `eticmembers.profile.update` |
-| profile photo | read: `eticmembers.profile.read` (own) / `eticmembers.members.read` (others) · write: `eticmembers.profile.update` (own) / `eticmembers.members.update` (others) |
-| membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.update` **always**, even on one's own record |
+| profile photo | read: `eticmembers.profile.read` (own) / `eticmembers.members.read` (others) · write: `eticmembers.profile.update` (own) / `eticmembers.members.manage` (others) |
+| membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.manage` **always**, even on one's own record |
 
 Self-access is an explicit permission (`profile.*`), never a hardcoded `current.id == member.id` bypass, so it stays revocable and auditable. `members.*` is strictly broader and also grants access to one's own record — an admin is never locked out of their own profile. Enforced by `assert_profile_read_access` / `assert_profile_write_access` / `assert_members_update_access` in `services/members.py`.
-| `GET /groups` | `eticmembers.groups.read` |
-| `POST/PATCH/DELETE /groups...` | `eticmembers.groups.manage` |
-| `GET /permissions` | `eticmembers.permissions.read` |
-| `POST/PATCH/DELETE /permissions...`, `POST/DELETE /groups/{id}/permissions...` | `eticmembers.permissions.manage` |
+| `GET /groups`, `GET /permissions` | `eticmembers.access.read` |
+| `POST/PATCH/DELETE /groups...`, `POST/PATCH/DELETE /permissions...`, `POST/DELETE /groups/{id}/permissions...` | `eticmembers.access.manage` |
 | `GET /applications` | `eticmembers.apps.read` |
 | `POST/PATCH/DELETE /applications...` | `eticmembers.apps.manage` |
-| `GET /mandate/current-president` | `eticmembers.president.read` |
-| `GET /mandate/current-board`, `GET /mandate/current-officers`, `GET /mandate/mandates`, `GET /mandate/mandate-years` | `eticmembers.board.read` |
-| `POST/PATCH/DELETE /mandate/mandates...` | `eticmembers.board.manage` |
-| `GET/POST/PATCH/DELETE /poles...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
-| `GET/POST/PATCH/DELETE /positions...` | `eticmembers.settings.manage` (read: `eticmembers.settings.read`) |
+| `GET /mandate/*` (current-president, current-board, current-officers, mandates, mandate-years), `GET /poles`, `GET /positions` | `eticmembers.organization.read` |
+| `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.organization.manage` |
 | `GET/PATCH /settings` | `eticmembers.settings.manage` |
-| `GET /audit-logs`, `GET /audit-logs/facets` | `eticmembers.logs.read` |
-| `/system/*` (metrics, backups, storage, events — lecture, résolution d'événements, suppression de fichiers orphelins) | `eticmembers.logs.read` |
+| `GET /audit-logs`, `GET /audit-logs/facets`, `/system/*` en lecture (metrics, backups, storage, events) | `eticmembers.system.read` |
+| `/system/*` en écriture (résolution d'événements, suppression de fichiers stockés) | `eticmembers.system.manage` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 
@@ -185,15 +179,21 @@ A member must not be able to grant themselves a critical group/permission or rai
 
 Three invariants, implemented once in `services/rbac.py` and called from every service that mutates an RBAC edge (`member_groups`, `group_permissions`, `position_groups`, `mandates`):
 
-1. **Symmetric difference** (`require_authority_over_groups`). An edge whose endpoint is a critical group may be neither created **nor destroyed** without `eticmembers.system.manage`. Guarding only the resulting set is the classic hole: revoking a critical group is how one strips an officer of their powers, and how one would declassify a critical position to make it deletable.
+1. **Symmetric difference** (`require_authority_over_groups`). An edge whose endpoint is a critical group may be neither created **nor destroyed** without `eticmembers.critical.manage`. Guarding only the resulting set is the classic hole: revoking a critical group is how one strips an officer of their powers, and how one would declassify a critical position to make it deletable.
 2. **No self-escalation** (`require_no_self_escalation`). When actor == target, the groups about to reach them may neither be critical nor carry a permission they do not already hold. Applies to the *granting* direction only — giving up one's own rights is nobody's escalation path.
 3. **Effective, not direct, membership.** Every "does the actor belong to this group / hold this permission" test must go through `rbac.effective_group_ids` / `rbac.effective_permissions`, never a raw `member_groups` lookup. A group inherited from the position held on the current mandate elevates its holder exactly as a directly assigned one does; reading `member_groups` alone leaves that inherited edge unguarded.
 
-The mandate is an RBAC edge, not just a record: holding a position grants its groups, so `create/update/delete_mandate` are gated by the same invariants. `board.manage` alone can neither seat anyone on a critical position nor unseat its holder.
+The mandate is an RBAC edge, not just a record: holding a position grants its groups, so `create/update/delete_mandate` are gated by the same invariants. `organization.manage` alone can neither seat anyone on a critical position nor unseat its holder.
 
 ## 11. Seed data (`seeds/seed_rbac.py`)
 
-Seed the groups (`membre`, `conseil_administration`, `president`, `tresorier`, `secretaire`, `administrateur_application` — mark critical ones `is_system=true`), the full permission list from cahier §8.4/§10.4, the `group_permissions` per the examples in §10.2, and the poles list. Provide an idempotent seed runnable via `python -m seeds.seed_rbac` and wired into container startup / a make target. Support `ADMIN_BOOTSTRAP_EMAIL` to grant the first admin the `administrateur_application`/president-level groups.
+The seed is deliberately minimal: it must not assume how the association organises itself, nor overwrite admin changes on redeploy. It creates only what the application cannot function without:
+
+- the **core permissions** (`CORE_PERMISSION_CODES`, cahier §10.4);
+- the **superadministrateur group**, carrying the wildcard `*` (core group: not deletable, tag critique inamovible, wildcard indétachable);
+- with `ADMIN_BOOTSTRAP_EMAIL`, the bootstrap admin, granted that single group.
+
+Ordinary groups, poles, positions and satellite-app permissions are administered through the UI. Upserts are create-only (names/descriptions set at creation, never touched again); the only field re-asserted on every run is `is_system=true` on core rows. Idempotent, runnable via `python -m seeds.seed_rbac`, wired into container startup.
 
 ## 12. Conventions
 

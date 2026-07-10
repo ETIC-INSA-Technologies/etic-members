@@ -25,7 +25,7 @@ class GroupUpdate(BaseModel):
     with a 422 rather than silently ignoring it.
 
     ``is_system`` may only actually be changed by an actor holding the special
-    ``eticmembers.system.manage`` authorization (cahier §13.3, §18.3) — enforced in
+    ``eticmembers.critical.manage`` authorization (cahier §13.3, §18.3) — enforced in
     ``services/groups.py``.
     """
 
@@ -42,6 +42,10 @@ class GroupResponse(BaseModel):
     name: str
     description: str | None = None
     is_system: bool
+    # Groupe indispensable à l'application (constants.CORE_GROUP_CODES, i.e. le groupe
+    # superadministrateur) : jamais supprimable, tag critique inamovible, permission `*`
+    # indétachable — même pour un superadministrateur.
+    is_core: bool = False
     created_at: datetime
     updated_at: datetime
 

@@ -69,7 +69,7 @@ def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
 PROFILE_READ_PERMISSION = "eticmembers.profile.read"
 PROFILE_UPDATE_PERMISSION = "eticmembers.profile.update"
 MEMBERS_READ_PERMISSION = "eticmembers.members.read"
-MEMBERS_UPDATE_PERMISSION = "eticmembers.members.update"
+MEMBERS_MANAGE_PERMISSION = "eticmembers.members.manage"
 
 # The only profile fields a member may change on themselves. Everything else (email, status,
 # account_type, google_sub, groups, external ids, membership form) stays admin-only: allowing
@@ -107,21 +107,21 @@ def assert_profile_read_access(db: Session, current: Member, member: Member) -> 
 
 def assert_profile_write_access(db: Session, current: Member, member: Member) -> None:
     """Change a member's self-editable data (phone, profile photo): own -> ``profile.update``,
-    someone else's -> ``members.update``."""
+    someone else's -> ``members.manage``."""
     _assert_profile_access(
         db,
         current,
         member,
         self_code=PROFILE_UPDATE_PERMISSION,
-        other_code=MEMBERS_UPDATE_PERMISSION,
+        other_code=MEMBERS_MANAGE_PERMISSION,
     )
 
 
 def assert_members_update_access(db: Session, current: Member) -> None:
     """Change admin-only member data (membership form, status, groups…). Always requires
-    ``members.update``, **including on one's own record** — being the subject of a document
+    ``members.manage``, **including on one's own record** — being the subject of a document
     does not authorize replacing it."""
-    _require_permission(db, current, MEMBERS_UPDATE_PERMISSION)
+    _require_permission(db, current, MEMBERS_MANAGE_PERMISSION)
 
 
 def list_members(

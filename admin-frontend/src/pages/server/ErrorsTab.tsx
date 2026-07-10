@@ -7,6 +7,7 @@ import type { BadgeVariant } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { CopyButton } from "../../components/CopyButton";
 import { RowActions } from "../../components/RowActions";
+import { PermissionGate } from "../../components/PermissionGate";
 import { BulkActionBar } from "../../components/BulkActionBar";
 import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -155,14 +156,16 @@ export function ErrorsTab() {
           </>
         }
       >
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={bulkResolveMutation.isPending}
-          onClick={() => bulkResolveMutation.mutate([...selectedKeys])}
-        >
-          Résoudre la sélection
-        </Button>
+        <PermissionGate permission="eticmembers.system.manage">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={bulkResolveMutation.isPending}
+            onClick={() => bulkResolveMutation.mutate([...selectedKeys])}
+          >
+            Résoudre la sélection
+          </Button>
+        </PermissionGate>
       </BulkActionBar>
 
       <div className="card">
@@ -230,15 +233,17 @@ export function ErrorsTab() {
                         >
                           {expanded === evt.id ? "Masquer" : "Détails"}
                         </Button>
-                        <Button
-                          size="sm"
-                          disabled={resolveMutation.isPending}
-                          onClick={() =>
-                            resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
-                          }
-                        >
-                          {evt.resolved ? "Rouvrir" : "Résoudre"}
-                        </Button>
+                        <PermissionGate permission="eticmembers.system.manage">
+                          <Button
+                            size="sm"
+                            disabled={resolveMutation.isPending}
+                            onClick={() =>
+                              resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
+                            }
+                          >
+                            {evt.resolved ? "Rouvrir" : "Résoudre"}
+                          </Button>
+                        </PermissionGate>
                       </RowActions>
                     </tr>
                     {expanded === evt.id ? (

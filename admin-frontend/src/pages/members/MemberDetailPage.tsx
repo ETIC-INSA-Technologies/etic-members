@@ -158,10 +158,10 @@ function MemberDetailPageContent() {
           <BackButton fallback="/members" />
         </div>
         <div className="header-actions">
-          <PermissionGate permission="eticmembers.members.update">
+          <PermissionGate permission="eticmembers.members.manage">
             <Button onClick={() => setShowEdit(true)}>Modifier</Button>
           </PermissionGate>
-          <PermissionGate permission="eticmembers.members.disable">
+          <PermissionGate permission="eticmembers.members.manage">
             <Button
               disabled={member.status === "disabled"}
               onClick={() => setConfirmAction("disable")}
@@ -169,7 +169,7 @@ function MemberDetailPageContent() {
               Désactiver
             </Button>
           </PermissionGate>
-          <PermissionGate permission="eticmembers.members.delete">
+          <PermissionGate permission="eticmembers.members.manage">
             <Button variant="danger" onClick={() => setConfirmAction("delete")}>
               Supprimer
             </Button>
@@ -185,7 +185,7 @@ function MemberDetailPageContent() {
       <div className="card">
         <div className="card-body">
           <div className="profile-header">
-            {hasPermission("eticmembers.members.update") ? (
+            {hasPermission("eticmembers.members.manage") ? (
               <div className="avatar-wrap">
                 <button
                   type="button"
@@ -305,7 +305,7 @@ function MemberDetailPageContent() {
               {member.slack_id ? <span className="mono">{member.slack_id}</span> : null}
             </DetailItem>
           </div>
-          <PermissionGate permission="eticmembers.members.update">
+          <PermissionGate permission="eticmembers.members.manage">
             <div className="field" style={{ marginTop: 20 }}>
               <label>Bulletin d'adhésion (PDF)</label>
               <div className="file-upload-row">
@@ -345,7 +345,7 @@ function MemberDetailPageContent() {
           {member.groups.map((code) => (
             <span className="chip" key={code}>
               {code}
-              <PermissionGate permission="eticmembers.groups.manage">
+              <PermissionGate permission="eticmembers.access.manage">
                 <button
                   type="button"
                   aria-label={`Retirer le groupe ${code}`}
@@ -370,7 +370,7 @@ function MemberDetailPageContent() {
             <span className="text-muted">Aucun groupe.</span>
           ) : null}
         </div>
-        <PermissionGate permission="eticmembers.groups.manage">
+        <PermissionGate permission="eticmembers.access.manage">
           <div className="tag-select-row" style={{ marginTop: 12 }}>
             {/* Acts as an action menu: picking a group assigns it right away. The value
                 stays "" so the placeholder returns and the same group can be re-picked. */}

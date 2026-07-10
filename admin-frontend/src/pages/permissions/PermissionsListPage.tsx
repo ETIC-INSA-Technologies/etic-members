@@ -9,7 +9,7 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CritiqueBadge } from "../../components/StatusBadge";
+import { CoreBadge, CritiqueBadge } from "../../components/StatusBadge";
 import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { RowActions } from "../../components/RowActions";
@@ -25,7 +25,7 @@ import type { Permission } from "../../types/api";
 
 export function PermissionsListPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.permissions.read"]}>
+    <RequirePermission anyOf={["eticmembers.access.read"]}>
       <PermissionsListPageContent />
     </RequirePermission>
   );
@@ -61,7 +61,7 @@ function PermissionsListPageContent() {
   // A row opens the edit modal, mirroring the "Modifier" button's own guard:
   // needs manage rights, and a critique permission stays locked to super admins.
   const canEdit = (p: Permission) =>
-    hasPermission("eticmembers.permissions.manage") && !(p.is_system && !isSuperadmin);
+    hasPermission("eticmembers.access.manage") && !(p.is_system && !isSuperadmin);
 
   function openEdit(e: MouseEvent<HTMLTableRowElement>, p: Permission) {
     if (!isRowActivation(e) || !canEdit(p)) return;
@@ -110,7 +110,7 @@ function PermissionsListPageContent() {
         title="Permissions"
         subtitle="Permissions disponibles dans le système RBAC."
         actions={
-          <PermissionGate permission="eticmembers.permissions.manage">
+          <PermissionGate permission="eticmembers.access.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               + Créer une permission
             </Button>
@@ -161,7 +161,8 @@ function PermissionsListPageContent() {
                       onClick={(e) => openEdit(e, p)}
                     >
                       <td className="mono">
-                        {p.code} {p.is_system ? <CritiqueBadge /> : null}
+                        {p.code} {p.is_system ? <CritiqueBadge /> : null}{" "}
+                        {p.is_core ? <CoreBadge /> : null}
                       </td>
                       <td>{p.name}</td>
                       <td className="text-muted">{p.description || "—"}</td>
@@ -171,16 +172,25 @@ function PermissionsListPageContent() {
                             isCritique={!!p.is_system}
                             busy={critiqueMutation.isPending}
                             entityLabel="cette permission"
+                            lockedReason={
+                              p.is_core
+                                ? "Permission indispensable à l'application : tag critique inamovible"
+                                : undefined
+                            }
                             onToggle={() => critiqueMutation.mutate(p)}
                           />
                         ) : null}
-                        <PermissionGate permission="eticmembers.permissions.manage">
+                        <PermissionGate permission="eticmembers.access.manage">
                           <Button
                             size="sm"
                             variant="danger"
-                            disabled={p.is_system}
+                            disabled={p.is_system || p.is_core}
                             title={
-                              p.is_system ? "Permission critique : suppression bloquée" : undefined
+                              p.is_core
+                                ? "Permission indispensable à l'application : suppression impossible"
+                                : p.is_system
+                                  ? "Permission critique : suppression bloquée"
+                                  : undefined
                             }
                             onClick={() => setToDelete(p)}
                           >

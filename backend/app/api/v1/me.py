@@ -62,7 +62,7 @@ def update_me(
 ) -> MeResponse:
     """Edit one's own profile. Unlike ``GET /me``, *writing* needs an explicit permission:
     ``eticmembers.profile.update`` on oneself. Only the whitelisted self-editable fields are
-    reachable here — admin fields stay behind ``eticmembers.members.update``."""
+    reachable here — admin fields stay behind ``eticmembers.members.manage``."""
     members_service.assert_profile_write_access(db, current, current)
     members_service.update_own_profile(db, member=current, phone=payload.phone, request=request)
     return _me_response(db, current)

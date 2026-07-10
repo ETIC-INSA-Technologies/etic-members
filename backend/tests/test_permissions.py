@@ -31,8 +31,8 @@ def _declare_application(code: str) -> None:
 
 
 def _manager(make_member, grant_permission, group_code="perm_admin"):
-    grant_permission(group_code, "eticmembers.permissions.read")
-    grant_permission(group_code, "eticmembers.permissions.manage")
+    grant_permission(group_code, "eticmembers.access.read")
+    grant_permission(group_code, "eticmembers.access.manage")
     return make_member(groups=[group_code])
 
 
@@ -53,7 +53,7 @@ def test_list_permissions(client, make_member, grant_permission):
     body = resp.json()
     codes = {p["code"] for p in body["items"]}
     # The manager's own permissions were seeded via grant_permission.
-    assert "eticmembers.permissions.manage" in codes
+    assert "eticmembers.access.manage" in codes
     # Paginated envelope: total reflects all permissions, not just this page.
     assert body["total"] >= len(body["items"])
 
@@ -86,7 +86,7 @@ def test_list_permissions_app_filter(client, make_member, grant_permission):
 
     central = client.get("/api/v1/permissions", headers=h, params={"app": "eticmembers"}).json()
     codes = {p["code"] for p in central["items"]}
-    assert "eticmembers.permissions.manage" in codes
+    assert "eticmembers.access.manage" in codes
     assert all(c.startswith("eticmembers.") for c in codes)
 
 
@@ -130,7 +130,7 @@ def test_create_permission(client, make_member, grant_permission):
 
 
 def test_create_permission_requires_manage(client, make_member, grant_permission):
-    grant_permission("reader", "eticmembers.permissions.read")
+    grant_permission("reader", "eticmembers.access.read")
     reader = make_member(groups=["reader"])
     resp = client.post(
         "/api/v1/permissions",
@@ -272,3 +272,84 @@ def test_delete_unused_permission(client, make_member, grant_permission):
     ).json()
     resp = client.delete(f"/api/v1/permissions/{created['id']}", headers=h)
     assert resp.status_code == 200
+
+
+# --- core permissions (hardcoded in the app) -----------------------------------
+
+
+def _make_core_permission(code: str = "eticmembers.members.read") -> Permission:
+    """Insert a permission whose code is hardcoded in the application (core)."""
+    return _make_system_permission(code)
+
+
+def _superadmin(make_member, grant_permission):
+    grant_permission("sa", "*")
+    return make_member(groups=["sa"])
+
+
+def test_core_permission_delete_refused_even_for_superadmin(client, make_member, grant_permission):
+    perm = _make_core_permission()
+    sa = _superadmin(make_member, grant_permission)
+    resp = client.delete(
+        f"/api/v1/permissions/{perm.id}", headers=auth_headers(sa.google_sub, sa.email)
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "core_permission"
+
+
+def test_core_permission_untag_refused_even_for_superadmin(client, make_member, grant_permission):
+    perm = _make_core_permission()
+    sa = _superadmin(make_member, grant_permission)
+    resp = client.patch(
+        f"/api/v1/permissions/{perm.id}",
+        json={"is_system": False},
+        headers=auth_headers(sa.google_sub, sa.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "core_permission"
+
+
+def test_core_permission_name_still_editable_by_superadmin(client, make_member, grant_permission):
+    perm = _make_core_permission()
+    sa = _superadmin(make_member, grant_permission)
+    resp = client.patch(
+        f"/api/v1/permissions/{perm.id}",
+        json={"name": "Lecture des membres", "description": "Consulter les membres."},
+        headers=auth_headers(sa.google_sub, sa.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "Lecture des membres"
+    assert resp.json()["is_system"] is True
+
+
+def test_is_core_exposed_in_listing(client, make_member, grant_permission):
+    _make_core_permission()
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    client.post(
+        "/api/v1/permissions", json={"code": "eticmembers.custom.read", "name": "C"}, headers=h
+    )
+
+    items = client.get("/api/v1/permissions", headers=h, params={"limit": 200}).json()["items"]
+    by_code = {p["code"]: p for p in items}
+    assert by_code["eticmembers.members.read"]["is_core"] is True
+    # A custom permission (not referenced by the code) stays fully manageable.
+    assert by_code["eticmembers.custom.read"]["is_core"] is False
+    # The manager's own access pair is core too.
+    assert by_code["eticmembers.access.manage"]["is_core"] is True
+
+
+def test_core_set_is_consistent_with_code_and_seed():
+    """Drift guards: the system-override gate is core, and the seed provides every core
+    permission (its module-level assert would fail the import otherwise)."""
+    from app.core.constants import CORE_PERMISSION_CODES
+    from app.services.rbac import SYSTEM_OVERRIDE_PERMISSION
+    from seeds.seed_rbac import PERMISSIONS
+
+    assert SYSTEM_OVERRIDE_PERMISSION in CORE_PERMISSION_CODES
+    seeded = {code for code, *_ in PERMISSIONS}
+    assert CORE_PERMISSION_CODES <= seeded
+    # Every core permission is seeded critical: the tag is not removable afterwards.
+    assert all(
+        is_system for code, *_rest, is_system in PERMISSIONS if code in CORE_PERMISSION_CODES
+    )

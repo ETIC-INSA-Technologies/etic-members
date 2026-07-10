@@ -91,7 +91,7 @@ def _guard_position_holding(
 
     Granting a position hands its groups to the holder; revoking one takes them away. Both
     directions are rights changes, so a critical position may only be handed out or taken
-    back by someone with the system-override authority — otherwise ``board.manage`` alone
+    back by someone with the system-override authority — otherwise ``organization.manage`` alone
     would let an actor unseat the president, or seat themselves.
 
     Anti-self-escalation only applies when ``granting``: taking a position *away* from

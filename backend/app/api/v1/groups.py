@@ -32,7 +32,7 @@ router = APIRouter(prefix="/groups", tags=["groups"])
 @router.get(
     "",
     response_model=GroupListResponse,
-    dependencies=[Depends(require_permission("eticmembers.groups.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.read"))],
 )
 def list_groups(db: Session = Depends(get_db)) -> GroupListResponse:
     items = groups_service.list_groups(db)
@@ -44,7 +44,7 @@ def create_group(
     payload: GroupCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.groups.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> GroupResponse:
     group = groups_service.create_group(db, current, request, payload)
     return GroupResponse.model_validate(group)
@@ -53,7 +53,7 @@ def create_group(
 @router.get(
     "/{group_id}",
     response_model=GroupResponse,
-    dependencies=[Depends(require_permission("eticmembers.groups.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.read"))],
 )
 def get_group(group_id: uuid.UUID, db: Session = Depends(get_db)) -> GroupResponse:
     group = groups_service.get_group(db, group_id)
@@ -66,7 +66,7 @@ def update_group(
     payload: GroupUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.groups.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> GroupResponse:
     group = groups_service.get_group(db, group_id)
     group = groups_service.update_group(db, current, request, group, payload)
@@ -81,7 +81,7 @@ def delete_group(
         False, description="Confirme la suppression malgré des membres associés."
     ),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.groups.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> GroupDeleteResponse:
     group = groups_service.get_group(db, group_id)
     groups_service.delete_group(db, current, request, group, confirm=confirm)
@@ -91,7 +91,7 @@ def delete_group(
 @router.get(
     "/{group_id}/members",
     response_model=GroupMembersResponse,
-    dependencies=[Depends(require_permission("eticmembers.groups.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.read"))],
 )
 def list_group_members(group_id: uuid.UUID, db: Session = Depends(get_db)) -> GroupMembersResponse:
     """Admin view (cahier §17.1: "afficher les membres d'un groupe")."""
@@ -103,7 +103,7 @@ def list_group_members(group_id: uuid.UUID, db: Session = Depends(get_db)) -> Gr
 @router.get(
     "/{group_id}/permissions",
     response_model=GroupPermissionsResponse,
-    dependencies=[Depends(require_permission("eticmembers.groups.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.read"))],
 )
 def list_group_permissions(
     group_id: uuid.UUID, db: Session = Depends(get_db)
@@ -120,7 +120,7 @@ def attach_group_permission(
     payload: GroupPermissionAttach,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.permissions.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> GroupPermissionAssignResponse:
     group = groups_service.get_group(db, group_id)
     permission = groups_service.attach_permission(
@@ -137,7 +137,7 @@ def detach_group_permission(
     permission_code: str,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.permissions.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> GroupPermissionRemoveResponse:
     group = groups_service.get_group(db, group_id)
     groups_service.detach_permission(db, current, request, group, permission_code)

@@ -21,7 +21,7 @@ def _media_tmp(monkeypatch, tmp_path):
 
 
 def _admin(make_member, grant_permission, group_code="file_admin"):
-    for perm in ("eticmembers.members.read", "eticmembers.members.update"):
+    for perm in ("eticmembers.members.read", "eticmembers.members.manage"):
         grant_permission(group_code, perm)
     return make_member(groups=[group_code])
 
@@ -237,7 +237,7 @@ def test_upload_own_membership_form_denied_even_with_profile_update(
         headers=auth_headers(target.google_sub, target.email),
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.update"
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.manage"
 
 
 def test_download_own_membership_form_allowed_with_profile_read(

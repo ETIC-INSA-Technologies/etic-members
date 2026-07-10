@@ -11,7 +11,7 @@ def test_effective_permissions_union(make_member, grant_permission):
     # membre -> profile.read ; conseil_administration -> members.read, board.read
     grant_permission("membre", "eticmembers.profile.read")
     grant_permission("conseil_administration", "eticmembers.members.read")
-    grant_permission("conseil_administration", "eticmembers.board.read")
+    grant_permission("conseil_administration", "eticmembers.organization.read")
     m = make_member(groups=["membre", "conseil_administration"])
 
     session = SessionLocal()
@@ -23,7 +23,7 @@ def test_effective_permissions_union(make_member, grant_permission):
     assert perms == {
         "eticmembers.profile.read",
         "eticmembers.members.read",
-        "eticmembers.board.read",
+        "eticmembers.organization.read",
     }
 
 
@@ -42,7 +42,7 @@ def test_has_permission(make_member, grant_permission):
     session = SessionLocal()
     try:
         assert rbac.has_permission(session, m.id, "eticmembers.profile.read") is True
-        assert rbac.has_permission(session, m.id, "eticmembers.members.delete") is False
+        assert rbac.has_permission(session, m.id, "eticmembers.members.manage") is False
     finally:
         session.close()
 
@@ -55,7 +55,7 @@ def test_superadmin_wildcard_grants_every_permission(make_member, grant_permissi
     try:
         assert rbac.is_superadmin(session, m.id) is True
         # Any permission check succeeds, even for codes never granted explicitly.
-        assert rbac.has_permission(session, m.id, "eticmembers.members.delete") is True
+        assert rbac.has_permission(session, m.id, "eticmembers.members.manage") is True
         assert rbac.has_permission(session, m.id, "anything.at.all") is True
         assert rbac.superadmin_member_ids(session, [m.id]) == {m.id}
     finally:
@@ -84,9 +84,9 @@ def test_authz_check_endpoint(client, make_member, grant_permission):
     assert allowed.json() == {"allowed": True, "permission": "eticmembers.members.read"}
 
     denied = client.post(
-        "/api/v1/authz/check", json={"permission": "eticmembers.members.delete"}, headers=h
+        "/api/v1/authz/check", json={"permission": "eticmembers.members.manage"}, headers=h
     )
-    assert denied.json() == {"allowed": False, "permission": "eticmembers.members.delete"}
+    assert denied.json() == {"allowed": False, "permission": "eticmembers.members.manage"}
 
 
 def test_require_permission_denies_and_audits(make_member, grant_permission):
@@ -101,20 +101,20 @@ def test_require_permission_denies_and_audits(make_member, grant_permission):
     register_exception_handlers(app)
 
     @app.get("/protected")
-    def protected(current: Member = Depends(require_permission("eticmembers.members.delete"))):
+    def protected(current: Member = Depends(require_permission("eticmembers.members.manage"))):
         return {"ok": True}
 
     tc = TestClient(app)
     m = make_member(groups=["membre"])  # no members.delete
     resp = tc.get("/protected", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 403
-    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.delete"
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.manage"
 
     session = SessionLocal()
     try:
         denials = session.query(Log).filter_by(action="authz.denied").all()
         assert len(denials) == 1
-        assert denials[0].new_value == {"required_permission": "eticmembers.members.delete"}
+        assert denials[0].new_value == {"required_permission": "eticmembers.members.manage"}
     finally:
         session.close()
 
@@ -127,12 +127,12 @@ def test_require_permission_allows_holder(make_member, grant_permission):
     from app.core.errors import register_exception_handlers
     from app.models import Member
 
-    grant_permission("membre", "eticmembers.members.delete")
+    grant_permission("membre", "eticmembers.members.manage")
     app = FastAPI()
     register_exception_handlers(app)
 
     @app.get("/protected")
-    def protected(current: Member = Depends(require_permission("eticmembers.members.delete"))):
+    def protected(current: Member = Depends(require_permission("eticmembers.members.manage"))):
         return {"ok": True}
 
     tc = TestClient(app)

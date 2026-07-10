@@ -220,16 +220,20 @@ dernière authentification (UI d'admin ou application satellite), `NULL` si jama
 
 ### 2.2 `groups` — groupes métier (RBAC)
 
-Groupes seedés : `superadministrateur`, `membre`, `conseil_administration`, `president`,
-`tresorier`, `secretaire`, `administrateur_application`. Les groupes critiques sont
-`is_system = true`.
+Seul le groupe `superadministrateur` est seedé (porteur du joker `*`, `is_system = true`).
+C'est un groupe **cœur** (`CORE_GROUP_CODES`) : non supprimable, tag critique inamovible et
+joker indétachable, même pour un superadministrateur. Tous les autres groupes sont créés et
+administrés depuis l'interface.
 
 ### 2.3 `permissions` — permissions disponibles
 
 Chaque `code` est préfixé par le code de l'application propriétaire :
 `{app_code}.{ressource}.{action}`. L'application centrale utilise le préfixe
 `eticmembers.` (ex. `eticmembers.members.read`) ; une application satellite utilise son
-`applications.code` (ex. `eticdocs.read`). Le préfixe est validé à la création contre les
+`applications.code` (ex. `eticdocs.read`). Les codes câblés dans le code de l'application
+(« permissions cœur », `CORE_PERMISSION_CODES` dans `app/core/constants.py`) ne sont ni
+supprimables ni dé-critiquables, même par un superadministrateur — l'API les expose avec
+`is_core=true`. Le préfixe est validé à la création contre les
 applications déclarées.
 
 Le code spécial **`*`** (`WILDCARD_PERMISSION`) est un joker : le membre qui le détient
@@ -246,8 +250,8 @@ Clé primaire composée `(group_id, permission_id)`.
 
 ### 2.6 `poles` — liste contrôlée des pôles
 
-Liste administrable depuis l'interface (permission `eticmembers.settings.manage`), seedée
-avec : `marketing`, `si`, `commercial`, `tresorerie`, `presidence`, `performance`.
+Liste administrable depuis l'interface (permission `eticmembers.organization.manage`) ;
+aucun pôle n'est seedé.
 
 Un pôle **n'est pas** un groupe de permissions : il organise les membres, pas leurs droits.
 Un pôle est référencé par les *postes* qu'il contient (`positions.pole_id`) ; un pôle encore
@@ -262,7 +266,7 @@ La propriété est calculée à la lecture (`Position.is_critical`, exposée en 
 l'API), donc elle ne peut jamais diverger des droits réellement conférés : détacher le
 dernier groupe critique déclasse le poste dans la même transaction, et le rend supprimable.
 
-Ce détachement exige lui-même l'autorité `eticmembers.system.manage` : sans elle on ne peut
+Ce détachement exige lui-même l'autorité `eticmembers.critical.manage` : sans elle on ne peut
 ni déclasser un poste critique, ni — par conséquent — le supprimer.
 
 Un poste est une fonction organisationnelle contrôlée (Président, Responsable DSI,
@@ -289,7 +293,7 @@ Clé primaire composée `(position_id, group_id)`. Les groupes listés ici sont 
 dans `member_groups`. Voir `app.services.rbac.effective_group_ids`.
 
 Cette table est la source de la criticité d'un poste (§2.7). Attacher **ou détacher** un
-groupe critique exige l'autorité `eticmembers.system.manage` : ne garder que l'ensemble
+groupe critique exige l'autorité `eticmembers.critical.manage` : ne garder que l'ensemble
 résultant laisserait déclasser un poste critique pour ensuite le supprimer.
 
 ### 2.9 `mandates` — prise de poste d'une personne sur une année

@@ -82,3 +82,17 @@ export function CritiqueBadge() {
     <Badge title="Élément critique du système — protégé contre la suppression">critique</Badge>
   );
 }
+
+/** Tag marking a group or permission the application cannot function without (hardcoded
+ * in its code): it can never be deleted and its critique tag can never be removed, even
+ * by a superadministrateur. */
+export function CoreBadge() {
+  return (
+    <Badge
+      variant="primary"
+      title="Élément indispensable au fonctionnement de l'application — suppression et retrait du tag critique impossibles"
+    >
+      indispensable
+    </Badge>
+  );
+}

@@ -540,7 +540,7 @@ def delete_storage_file(
     Deleting an **orphan** (unreferenced) file is pure maintenance — the same thing the
     media reaper does automatically, only immediately. Deleting a file a member row
     still **references** also removes that member's document, so it requires the stronger
-    ``members.update`` right and clears the reference to keep the database consistent (no
+    ``members.manage`` right and clears the reference to keep the database consistent (no
     dangling URL pointing at a missing file). The action is journalised.
     """
     subdirs = dict(_STORAGE_KINDS)
@@ -558,10 +558,10 @@ def delete_storage_file(
     referenced = member is not None and getattr(member, url_attr) is not None
 
     if referenced:
-        if not rbac.has_permission(db, actor.id, "eticmembers.members.update"):
+        if not rbac.has_permission(db, actor.id, "eticmembers.members.manage"):
             raise forbidden(
                 "Permission insuffisante pour supprimer un fichier encore référencé par un membre.",
-                required_permission="eticmembers.members.update",
+                required_permission="eticmembers.members.manage",
             )
         old_url = getattr(member, url_attr)
         setattr(member, url_attr, None)

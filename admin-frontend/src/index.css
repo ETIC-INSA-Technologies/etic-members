@@ -77,6 +77,10 @@ body {
   margin: 0;
   background: var(--color-bg);
   color: var(--color-text);
+  /* This is an application, not a document: the arrow is the baseline everywhere. The default
+     `auto` shows a text caret over any block that can hold text — including the empty space of
+     a card, under a table. Controls that really do take text opt back in below. */
+  cursor: default;
 }
 
 a {
@@ -120,7 +124,6 @@ a {
   color: var(--color-text);
   /* App name/subtitle are branding, not selectable text. */
   user-select: none;
-  cursor: default;
 }
 
 .sidebar-brand span {
@@ -523,6 +526,19 @@ textarea {
   user-select: none;
 }
 
+/* The exceptions to `body { cursor: default }`: fields you actually type into get the caret,
+   fields you pick from get the hand. Checkboxes and radios are covered by the pointer rule. */
+input:not([type="checkbox"]):not([type="radio"]),
+textarea {
+  cursor: text;
+}
+
+select,
+input[type="checkbox"],
+input[type="radio"] {
+  cursor: pointer;
+}
+
 /* `:focus-visible` rather than `:focus`: text fields still get the ring on a mouse click
    (browsers always match them, since they take keyboard input), while checkboxes and radios
    only get it when reached with the keyboard — so ticking a box with the mouse no longer
@@ -724,9 +740,8 @@ th {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.02em;
-  /* Column labels are chrome, not data to copy: no text caret over them. */
+  /* Column labels are chrome, not data to copy. */
   user-select: none;
-  cursor: default;
 }
 
 tbody tr:hover {
@@ -812,7 +827,8 @@ tbody tr:hover {
   letter-spacing: 0.02em;
   background: var(--color-neutral-bg);
   color: var(--color-text-muted);
-  /* Decorative labels: not text to select, so keep the arrow cursor. */
+  /* Decorative labels, not text to select. The arrow is restated because a badge often sits
+     inside a `.clickable-row`, whose `cursor: pointer` would otherwise be inherited. */
   user-select: none;
   cursor: default;
 }

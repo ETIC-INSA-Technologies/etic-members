@@ -12,8 +12,8 @@ from tests.conftest import auth_headers
 
 
 def _manager(make_member, grant_permission):
-    grant_permission("membre", "eticmembers.settings.read")
-    grant_permission("membre", "eticmembers.settings.manage")
+    grant_permission("membre", "eticmembers.organization.read")
+    grant_permission("membre", "eticmembers.organization.manage")
     return make_member(groups=["membre"])
 
 
@@ -153,7 +153,7 @@ def test_attach_system_group_requires_authority(client, make_member, grant_permi
 
 def test_delete_position_in_use_refused(client, make_member, grant_permission, make_position):
     m = _manager(make_member, grant_permission)
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     holder = make_member(email="h@etic-insa.com")
     pos = make_position(code="charge_si", name="Chargé SI", category="other")
 
@@ -200,7 +200,7 @@ def test_position_stops_being_critical_when_its_last_critical_group_is_detached(
     Detaching the critical group needs the system authority; once detached, the position is
     an ordinary one and any settings manager may delete it."""
     m = _manager(make_member, grant_permission)
-    grant_permission("membre", "eticmembers.system.manage")
+    grant_permission("membre", "eticmembers.critical.manage")
     h = auth_headers(m.google_sub, m.email)
     _critical_group()
     make_position(code="legacy", name="Legacy", category="other", groups=["critical"])
@@ -223,7 +223,7 @@ def test_detach_critical_group_from_position_requires_authority(
 ):
     """Without the system authority, a settings manager cannot strip the critical group —
     so they cannot declassify the position to unlock its deletion."""
-    m = _manager(make_member, grant_permission)  # no eticmembers.system.manage
+    m = _manager(make_member, grant_permission)  # no eticmembers.critical.manage
     h = auth_headers(m.google_sub, m.email)
     _critical_group()
     make_position(code="legacy", name="Legacy", category="other", groups=["critical"])
@@ -339,7 +339,7 @@ def test_member_detail_lists_inherited_groups(client, make_member, grant_permiss
 
 
 def _board_manager(make_member, grant_permission, email="bm@etic-insa.com"):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     return make_member(groups=["membre"], email=email)
 
 
@@ -393,7 +393,7 @@ def test_cannot_seat_self_on_a_position_granting_rights_one_lacks(
 ):
     """Self-escalation via the mandate: the position grants a group the actor does not hold."""
     actor = _board_manager(make_member, grant_permission)
-    grant_permission("elevated", "eticmembers.members.delete")
+    grant_permission("elevated", "eticmembers.members.manage")
     pos = make_position(code="responsable_dsi", groups=["elevated"])
 
     resp = client.post(

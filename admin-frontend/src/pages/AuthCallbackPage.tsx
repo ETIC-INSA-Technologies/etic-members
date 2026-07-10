@@ -32,7 +32,8 @@ export function AuthCallbackPage() {
 
     completeGoogleLogin(code, state)
       .then(({ token, rememberMe }) => loginWithToken(token, rememberMe))
-      .then(() => navigate("/members", { replace: true }))
+      // "/" picks the landing page from the member's permissions (see App.tsx).
+      .then(() => navigate("/", { replace: true }))
       .catch((err) => setError(err));
   }, [loginWithToken, navigate]);
 

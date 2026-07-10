@@ -8,7 +8,7 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CritiqueBadge, StatusBadge } from "../../components/StatusBadge";
+import { CoreBadge, CritiqueBadge, StatusBadge } from "../../components/StatusBadge";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -20,7 +20,7 @@ import type { MouseEvent } from "react";
 
 export function GroupDetailPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.groups.read"]}>
+    <RequirePermission anyOf={["eticmembers.access.read"]}>
       <GroupDetailPageContent />
     </RequirePermission>
   );
@@ -107,12 +107,13 @@ function GroupDetailPageContent() {
         <div>
           <BackButton fallback="/groups" />
           <h1 style={{ marginTop: 12 }}>
-            {group.name} {group.is_system ? <CritiqueBadge /> : null}
+            {group.name} {group.is_system ? <CritiqueBadge /> : null}{" "}
+            {group.is_core ? <CoreBadge /> : null}
           </h1>
           <p className="mono">{group.code}</p>
         </div>
         <div className="header-actions">
-          <PermissionGate permission="eticmembers.groups.manage">
+          <PermissionGate permission="eticmembers.access.manage">
             <Button
               disabled={group.is_system && !isSuperadmin}
               title={
@@ -125,11 +126,17 @@ function GroupDetailPageContent() {
               Modifier
             </Button>
           </PermissionGate>
-          <PermissionGate permission="eticmembers.groups.manage">
+          <PermissionGate permission="eticmembers.access.manage">
             <Button
               variant="danger"
-              disabled={group.is_system}
-              title={group.is_system ? "Groupe critique : suppression bloquée" : undefined}
+              disabled={group.is_system || group.is_core}
+              title={
+                group.is_core
+                  ? "Groupe indispensable à l'application : suppression impossible"
+                  : group.is_system
+                    ? "Groupe critique : suppression bloquée"
+                    : undefined
+              }
               onClick={() => setShowDelete(true)}
             >
               Supprimer
@@ -160,22 +167,26 @@ function GroupDetailPageContent() {
                 {groupPermissionsQuery.data?.items.map((p) => (
                   <span className="chip" key={p.code}>
                     {p.code}
-                    <PermissionGate permission="eticmembers.permissions.manage">
-                      <button
-                        type="button"
-                        aria-label={`Retirer ${p.code}`}
-                        onClick={() => removePermissionMutation.mutate(p.code)}
-                      >
-                        ✕
-                      </button>
-                    </PermissionGate>
+                    {/* Le joker du groupe superadministrateur est indétachable (le backend
+                        le refuse aussi) : sans lui, plus aucun compte de secours. */}
+                    {group.is_core && p.code === "*" ? null : (
+                      <PermissionGate permission="eticmembers.access.manage">
+                        <button
+                          type="button"
+                          aria-label={`Retirer ${p.code}`}
+                          onClick={() => removePermissionMutation.mutate(p.code)}
+                        >
+                          ✕
+                        </button>
+                      </PermissionGate>
+                    )}
                   </span>
                 ))}
                 {groupPermissionsQuery.data?.items.length === 0 ? (
                   <span className="text-muted">Aucune permission associée.</span>
                 ) : null}
               </div>
-              <PermissionGate permission="eticmembers.permissions.manage">
+              <PermissionGate permission="eticmembers.access.manage">
                 <div className="tag-select-row" style={{ marginTop: 12 }}>
                   {/* Acts as an action menu: picking a permission associates it right away. The
                       value stays "" so the placeholder returns after each association. */}

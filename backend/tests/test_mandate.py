@@ -33,7 +33,7 @@ def _create_mandate_row(member_id, position_id, mandate_year: str) -> None:
 
 
 def test_current_president_none_returns_clear_error(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.president.read")
+    grant_permission("membre", "eticmembers.organization.read")
     m = make_member(groups=["membre"])
     resp = client.get(
         "/api/v1/mandate/current-president", headers=auth_headers(m.google_sub, m.email)
@@ -43,7 +43,7 @@ def test_current_president_none_returns_clear_error(client, make_member, grant_p
 
 
 def test_current_president_single(client, make_member, grant_permission, make_position):
-    grant_permission("membre", "eticmembers.president.read")
+    grant_permission("membre", "eticmembers.organization.read")
     caller = make_member(groups=["membre"])
     president = make_member(email="president@etic-insa.com")
     pos = make_position(code="president", name="Président", category="president", pole="presidence")
@@ -79,7 +79,7 @@ def test_current_president_requires_permission(client, make_member):
 
 
 def test_current_board_empty_when_no_mandates(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.board.read")
+    grant_permission("membre", "eticmembers.organization.read")
     m = make_member(groups=["membre"])
     resp = client.get("/api/v1/mandate/current-board", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
@@ -89,7 +89,7 @@ def test_current_board_empty_when_no_mandates(client, make_member, grant_permiss
 def test_current_board_lists_current_mandate_year_only(
     client, make_member, grant_permission, make_position
 ):
-    grant_permission("membre", "eticmembers.board.read")
+    grant_permission("membre", "eticmembers.organization.read")
     caller = make_member(groups=["membre"])
     president = make_member(email="president2@etic-insa.com")
     old_member = make_member(email="old@etic-insa.com")
@@ -117,7 +117,7 @@ def test_current_board_lists_current_mandate_year_only(
 
 
 def test_create_mandate_success_and_audit(client, make_member, grant_permission, make_position):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target@etic-insa.com")
     pos = make_position(name="Responsable commercial", category="member", pole="commercial")
@@ -151,7 +151,7 @@ def test_create_mandate_success_and_audit(client, make_member, grant_permission,
 def test_create_mandate_rejected_for_functional_account(
     client, make_member, grant_permission, make_position
 ):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="dsi@etic-insa.com", account_type="functional")
     pos = make_position(name="Responsable commercial", category="member", pole="commercial")
@@ -171,7 +171,7 @@ def test_create_mandate_rejected_for_functional_account(
 def test_create_mandate_invalid_mandate_year_format(
     client, make_member, grant_permission, make_position
 ):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target2@etic-insa.com")
     pos = make_position(category="member")
@@ -191,7 +191,7 @@ def test_create_mandate_invalid_mandate_year_format(
 def test_create_mandate_inconsistent_mandate_year(
     client, make_member, grant_permission, make_position
 ):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target3@etic-insa.com")
     pos = make_position(category="member")
@@ -211,7 +211,7 @@ def test_create_mandate_inconsistent_mandate_year(
 def test_create_mandate_rejects_exact_duplicate(
     client, make_member, grant_permission, make_position
 ):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="target4@etic-insa.com")
     pos = make_position(category="member")
@@ -233,7 +233,7 @@ def test_create_mandate_rejects_exact_duplicate(
 def test_create_mandate_enforces_single_current_president(
     client, make_member, grant_permission, make_position
 ):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     p1 = make_member(email="p1@etic-insa.com")
     p2 = make_member(email="p2@etic-insa.com")
@@ -282,7 +282,7 @@ def test_create_mandate_requires_board_manage(client, make_member, make_position
 def test_create_mandate_rejects_unknown_position(client, make_member, grant_permission):
     import uuid as _uuid
 
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     target = make_member(email="badpos@etic-insa.com")
 
@@ -299,7 +299,7 @@ def test_create_mandate_rejects_unknown_position(client, make_member, grant_perm
 
 
 def test_single_treasurer_per_mandate_year(client, make_member, grant_permission, make_position):
-    grant_permission("membre", "eticmembers.board.manage")
+    grant_permission("membre", "eticmembers.organization.manage")
     actor = make_member(groups=["membre"])
     t1 = make_member(email="t1@etic-insa.com")
     t2 = make_member(email="t2@etic-insa.com")
@@ -318,7 +318,7 @@ def test_single_treasurer_per_mandate_year(client, make_member, grant_permission
 
 
 def test_list_mandates_and_mandate_years(client, make_member, grant_permission, make_position):
-    grant_permission("membre", "eticmembers.board.read")
+    grant_permission("membre", "eticmembers.organization.read")
     caller = make_member(groups=["membre"])
     p = make_member(email="listp@etic-insa.com")
     pres = make_position(code="president", name="Président", category="president")
@@ -341,8 +341,8 @@ def test_list_mandates_and_mandate_years(client, make_member, grant_permission, 
 
 
 def test_update_and_delete_mandate(client, make_member, grant_permission, make_position):
-    grant_permission("membre", "eticmembers.board.manage")
-    grant_permission("membre", "eticmembers.board.read")
+    grant_permission("membre", "eticmembers.organization.manage")
+    grant_permission("membre", "eticmembers.organization.read")
     actor = make_member(groups=["membre"])
     target = make_member(email="upd@etic-insa.com")
     memb = make_position(code="membre_ca", name="Membre", category="member")
@@ -383,7 +383,7 @@ def test_update_and_delete_mandate(client, make_member, grant_permission, make_p
 
 
 def test_current_officers(client, make_member, grant_permission, make_position):
-    grant_permission("membre", "eticmembers.board.read")
+    grant_permission("membre", "eticmembers.organization.read")
     caller = make_member(groups=["membre"])
     pres = make_member(email="offp@etic-insa.com")
     treas = make_member(email="offt@etic-insa.com")
@@ -434,7 +434,7 @@ def test_changeover_setting_drives_current_board(
     """Changing the mandate_changeover setting flips which year is 'current'."""
     from datetime import date, timedelta
 
-    grant_permission("membre", "eticmembers.board.read")
+    grant_permission("membre", "eticmembers.organization.read")
     grant_permission("membre", "eticmembers.settings.manage")
     caller = make_member(groups=["membre"])
     h = auth_headers(caller.google_sub, caller.email)

@@ -59,12 +59,12 @@ Mock auth is **automatically refused when `APP_ENV=production`**.
 
 ```bash
 alembic upgrade head          # create all tables
-python -m seeds.seed_rbac     # seed groups, permissions, group_permissions, poles
+python -m seeds.seed_rbac     # minimal seed: core permissions + superadministrateur group
 ```
 
-`seed_rbac` is idempotent. If `ADMIN_BOOTSTRAP_EMAIL` is set, that member is granted the
-admin/president groups (a placeholder member is created if none exists and is relinked to
-the real Google `sub` on first login).
+`seed_rbac` is idempotent and create-only (it never overwrites admin edits). If `ADMIN_BOOTSTRAP_EMAIL` is set, that member is granted the
+`superadministrateur` group (a placeholder member is created if none exists and is relinked
+to the real Google `sub` on first login).
 
 ### 4. Run
 
@@ -166,7 +166,7 @@ from app.services import rbac, audit
 # current active member (401/403/404 handled for you)
 current = Depends(get_current_member)
 # guard a route (403 + authz.denied audit if missing)
-dependencies=[Depends(require_permission("members.delete"))]
+dependencies=[Depends(require_permission("eticmembers.members.manage"))]
 # effective permissions
 rbac.effective_permissions(db, member_id) -> set[str]
 # audit a sensitive mutation

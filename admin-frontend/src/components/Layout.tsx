@@ -39,28 +39,28 @@ const NAV_SECTIONS: NavSection[] = [
       {
         to: "/mandate",
         label: "Mandat",
-        anyOf: ["eticmembers.board.read", "eticmembers.president.read"],
+        anyOf: ["eticmembers.organization.read"],
       },
       {
         to: "/poles",
         label: "Pôles et postes",
-        anyOf: ["eticmembers.settings.read", "eticmembers.settings.manage"],
+        anyOf: ["eticmembers.organization.read"],
       },
     ],
   },
   {
     title: "Accès & droits",
     items: [
-      { to: "/groups", label: "Groupes", anyOf: ["eticmembers.groups.read"] },
-      { to: "/permissions", label: "Permissions", anyOf: ["eticmembers.permissions.read"] },
+      { to: "/groups", label: "Groupes", anyOf: ["eticmembers.access.read"] },
+      { to: "/permissions", label: "Permissions", anyOf: ["eticmembers.access.read"] },
       { to: "/applications", label: "Applications", anyOf: ["eticmembers.apps.read"] },
     ],
   },
   {
     title: "Système",
     items: [
-      { to: "/logs", label: "Logs", anyOf: ["eticmembers.logs.read"] },
-      { to: "/server", label: "Gestion serveur", anyOf: ["eticmembers.logs.read"] },
+      { to: "/logs", label: "Logs", anyOf: ["eticmembers.system.read"] },
+      { to: "/server", label: "Gestion serveur", anyOf: ["eticmembers.system.read"] },
     ],
   },
 ];

@@ -1,6 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AuthProvider } from "./auth/AuthContext";
+import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
@@ -29,6 +29,19 @@ const queryClient = new QueryClient({
   },
 });
 
+/**
+ * Landing route. "Comptes membres" is the natural home of an administrator, but a member
+ * without `members.read` would only be greeted by a permission error there. Send them to
+ * "Mon profil" instead — the one page every authenticated member can open.
+ *
+ * Rendered under `ProtectedRoute`, so `me` is already loaded and `hasPermission` is final.
+ */
+function HomeRedirect() {
+  const { hasPermission } = useAuth();
+  const home = hasPermission("eticmembers.members.read") ? "/members" : "/profile";
+  return <Navigate to={home} replace />;
+}
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -40,7 +53,7 @@ function App() {
 
             <Route element={<ProtectedRoute />}>
               <Route element={<Layout />}>
-                <Route path="/" element={<Navigate to="/members" replace />} />
+                <Route path="/" element={<HomeRedirect />} />
                 <Route path="/members" element={<MembersListPage />} />
                 <Route path="/functional-accounts" element={<FunctionalAccountsPage />} />
                 <Route path="/members/:id" element={<MemberDetailPage />} />

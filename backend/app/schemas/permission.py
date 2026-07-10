@@ -24,7 +24,7 @@ class PermissionCreate(BaseModel):
 
 class PermissionUpdate(BaseModel):
     """``code`` is immutable after creation (cahier §14.3). ``is_system`` may only be
-    actually changed by an actor holding the special ``eticmembers.system.manage`` authorization
+    actually changed by an actor holding the special ``eticmembers.critical.manage`` authorization
     (cahier §18.3) — enforced in ``services/permissions.py``."""
 
     model_config = ConfigDict(extra="forbid")
@@ -42,6 +42,9 @@ class PermissionResponse(BaseModel):
     description: str | None = None
     scope: str | None = None
     is_system: bool
+    # Permission câblée dans le code de l'application (constants.CORE_PERMISSION_CODES) :
+    # jamais supprimable, tag critique inamovible — même pour un superadministrateur.
+    is_core: bool = False
     created_at: datetime
     updated_at: datetime
 

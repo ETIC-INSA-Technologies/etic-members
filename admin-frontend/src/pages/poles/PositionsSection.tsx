@@ -59,7 +59,7 @@ export function PositionsSection() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("eticmembers.settings.manage");
+  const canManage = hasPermission("eticmembers.organization.manage");
 
   const [poleFilter, setPoleFilter] = useState("");
   const [sort, setSort] = useState<SortState<PositionSortKey>>({ by: "name", dir: "asc" });
@@ -228,7 +228,7 @@ export function PositionsSection() {
     <>
       <div className="card-header">
         <h2>Postes</h2>
-        <PermissionGate permission="eticmembers.settings.manage">
+        <PermissionGate permission="eticmembers.organization.manage">
           <Button variant="primary" onClick={() => setShowCreate(true)}>
             + Ajouter un poste
           </Button>

@@ -8,7 +8,7 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CritiqueBadge } from "../../components/StatusBadge";
+import { CoreBadge, CritiqueBadge } from "../../components/StatusBadge";
 import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
 import { RowActions } from "../../components/RowActions";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -21,7 +21,7 @@ import type { Group } from "../../types/api";
 
 export function GroupsListPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.groups.read"]}>
+    <RequirePermission anyOf={["eticmembers.access.read"]}>
       <GroupsListPageContent />
     </RequirePermission>
   );
@@ -68,7 +68,7 @@ function GroupsListPageContent() {
         title="Groupes"
         subtitle="Groupes de droits et rattachement des membres."
         actions={
-          <PermissionGate permission="eticmembers.groups.manage">
+          <PermissionGate permission="eticmembers.access.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               + Créer un groupe
             </Button>
@@ -95,7 +95,8 @@ function GroupsListPageContent() {
                   {data.items.map((g) => (
                     <tr key={g.id} className="clickable-row" onClick={(e) => openGroup(e, g.id)}>
                       <td>
-                        {g.name} {g.is_system ? <CritiqueBadge /> : null}
+                        {g.name} {g.is_system ? <CritiqueBadge /> : null}{" "}
+                        {g.is_core ? <CoreBadge /> : null}
                       </td>
                       <td className="mono">{g.code}</td>
                       <td className="text-muted">{g.description || "—"}</td>
@@ -105,15 +106,26 @@ function GroupsListPageContent() {
                             isCritique={!!g.is_system}
                             busy={critiqueMutation.isPending}
                             entityLabel="ce groupe"
+                            lockedReason={
+                              g.is_core
+                                ? "Groupe indispensable à l'application : tag critique inamovible"
+                                : undefined
+                            }
                             onToggle={() => critiqueMutation.mutate(g)}
                           />
                         ) : null}
-                        <PermissionGate permission="eticmembers.groups.manage">
+                        <PermissionGate permission="eticmembers.access.manage">
                           <Button
                             size="sm"
                             variant="danger"
-                            disabled={g.is_system}
-                            title={g.is_system ? "Groupe critique : suppression bloquée" : undefined}
+                            disabled={g.is_system || g.is_core}
+                            title={
+                              g.is_core
+                                ? "Groupe indispensable à l'application : suppression impossible"
+                                : g.is_system
+                                  ? "Groupe critique : suppression bloquée"
+                                  : undefined
+                            }
                             onClick={() => setToDelete(g)}
                           >
                             Supprimer

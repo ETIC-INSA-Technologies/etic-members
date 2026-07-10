@@ -19,7 +19,7 @@ router = APIRouter(prefix="/poles", tags=["poles"])
 @router.get("", response_model=PoleListResponse)
 def list_poles(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.read")),
+    current: Member = Depends(require_permission("eticmembers.organization.read")),
 ) -> PoleListResponse:
     items = poles_service.list_poles(db)
     return PoleListResponse(items=[PoleOut.model_validate(p) for p in items])
@@ -30,7 +30,7 @@ def create_pole(
     payload: PoleCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.organization.manage")),
 ) -> PoleOut:
     pole = poles_service.create_pole(
         db,
@@ -49,7 +49,7 @@ def update_pole(
     payload: PoleUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.organization.manage")),
 ) -> PoleOut:
     pole = poles_service.update_pole(
         db,
@@ -67,7 +67,7 @@ def delete_pole(
     code: str,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.settings.manage")),
+    current: Member = Depends(require_permission("eticmembers.organization.manage")),
 ) -> OkResponse:
     """Refused with 409 while any position still belongs to the pole (``positions.pole_id``
     is ON DELETE RESTRICT): move or delete those positions first."""

@@ -28,7 +28,7 @@ export function ProfilePage() {
   // `members.update` is strictly broader than `profile.update`, and the backend accepts
   // either on one's own record — mirror that here so the UI never hides an allowed action.
   const canEdit =
-    hasPermission("eticmembers.profile.update") || hasPermission("eticmembers.members.update");
+    hasPermission("eticmembers.profile.update") || hasPermission("eticmembers.members.manage");
 
   const photoInputRef = useRef<HTMLInputElement>(null);
   // The photo URL is stable, so bump this to force the avatar to re-fetch after an upload.
@@ -109,7 +109,6 @@ export function ProfilePage() {
                 </button>
                 {me.profile_picture_url ? (
                   <Button
-                    variant="ghost"
                     size="sm"
                     onClick={() => deletePhoto.mutate()}
                     disabled={deletePhoto.isPending}

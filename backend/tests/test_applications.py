@@ -151,7 +151,7 @@ def test_rotate_secret_invalidates_old(client, make_member, grant_permission):
 
 def test_attach_and_detach_application_permission(client, make_member, grant_permission):
     admin = _apps_admin(make_member, grant_permission)
-    grant_permission("apps_admin", "eticmembers.permissions.manage")
+    grant_permission("apps_admin", "eticmembers.access.manage")
     h = auth_headers(admin.google_sub, admin.email)
     created = _create_app(client, admin).json()
 

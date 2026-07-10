@@ -10,11 +10,11 @@ from tests.conftest import auth_headers
 def _admin(make_member, grant_permission, group_code="admin_group"):
     for perm in (
         "eticmembers.members.read",
-        "eticmembers.members.create",
-        "eticmembers.members.update",
-        "eticmembers.members.delete",
-        "eticmembers.members.disable",
-        "eticmembers.groups.manage",
+        "eticmembers.members.manage",
+        "eticmembers.members.manage",
+        "eticmembers.members.manage",
+        "eticmembers.members.manage",
+        "eticmembers.access.manage",
     ):
         grant_permission(group_code, perm)
     return make_member(groups=[group_code])
@@ -243,7 +243,7 @@ def test_convert_to_functional_rejected_when_mandate_exists(
     client, make_member, grant_permission, make_position
 ):
     admin = _admin(make_member, grant_permission)
-    grant_permission("admin_group", "eticmembers.board.manage")
+    grant_permission("admin_group", "eticmembers.organization.manage")
 
     pos = make_position(name="Responsable commercial", category="member", pole="commercial")
     target = make_member(email="hasmandate@etic-insa.com")
@@ -664,7 +664,7 @@ def test_assign_group_unknown_code_404(client, make_member, grant_permission):
 def test_remove_group_not_assigned_404(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()
-    grant_permission("tresorier", "eticmembers.board.read")  # ensure the group exists
+    grant_permission("tresorier", "eticmembers.organization.read")  # ensure the group exists
 
     resp = client.delete(
         f"/api/v1/members/{target.id}/groups/tresorier",
@@ -692,7 +692,7 @@ def test_anti_escalation_self_system_group_refused(client, make_member, grant_pe
     from app.core.db import SessionLocal
     from app.models import Group
 
-    grant_permission("manager", "eticmembers.groups.manage")
+    grant_permission("manager", "eticmembers.access.manage")
     actor = make_member(groups=["manager"])
 
     session = SessionLocal()
@@ -721,8 +721,8 @@ def test_anti_escalation_self_system_group_refused_even_with_system_authority(
     from app.core.db import SessionLocal
     from app.models import Group
 
-    grant_permission("manager", "eticmembers.groups.manage")
-    grant_permission("manager", "eticmembers.system.manage")
+    grant_permission("manager", "eticmembers.access.manage")
+    grant_permission("manager", "eticmembers.critical.manage")
     actor = make_member(groups=["manager"])
 
     session = SessionLocal()
@@ -744,8 +744,8 @@ def test_anti_escalation_self_system_group_refused_even_with_system_authority(
 def test_anti_escalation_self_permission_gain_refused(client, make_member, grant_permission):
     """Even a non-system group is refused for self-assignment if it would grant a new
     effective permission."""
-    grant_permission("manager", "eticmembers.groups.manage")
-    grant_permission("elevated", "eticmembers.members.delete")
+    grant_permission("manager", "eticmembers.access.manage")
+    grant_permission("elevated", "eticmembers.members.manage")
     actor = make_member(groups=["manager"])
 
     resp = client.post(
@@ -758,8 +758,8 @@ def test_anti_escalation_self_permission_gain_refused(client, make_member, grant
 
 def test_non_self_group_assignment_by_manager_allowed(client, make_member, grant_permission):
     """The same elevation is fine when applied to someone else by an authorized manager."""
-    grant_permission("manager", "eticmembers.groups.manage")
-    grant_permission("elevated", "eticmembers.members.delete")
+    grant_permission("manager", "eticmembers.access.manage")
+    grant_permission("elevated", "eticmembers.members.manage")
     actor = make_member(groups=["manager"])
     target = make_member()
 
@@ -773,10 +773,10 @@ def test_non_self_group_assignment_by_manager_allowed(client, make_member, grant
 
 def test_self_assignment_without_escalation_allowed(client, make_member, grant_permission):
     """Adding oneself to a non-system group that grants no new permission is fine."""
-    grant_permission("manager", "eticmembers.groups.manage")
+    grant_permission("manager", "eticmembers.access.manage")
     actor = make_member(groups=["manager"])
     # "manager" already grants groups.manage; re-add via a synonym group with the same perm.
-    grant_permission("manager_twin", "eticmembers.groups.manage")
+    grant_permission("manager_twin", "eticmembers.access.manage")
 
     resp = client.post(
         f"/api/v1/members/{actor.id}/groups",

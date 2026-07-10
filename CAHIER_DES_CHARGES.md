@@ -349,26 +349,20 @@ Stocker les permissions disponibles dans le système (`code` stable, nom lisible
 
 ```text
 *
+eticmembers.critical.manage
 eticmembers.profile.read
 eticmembers.profile.update
 eticmembers.members.read
-eticmembers.members.create
-eticmembers.members.update
-eticmembers.members.delete
-eticmembers.members.disable
-eticmembers.groups.read
-eticmembers.groups.manage
-eticmembers.permissions.read
-eticmembers.permissions.manage
+eticmembers.members.manage
+eticmembers.organization.read
+eticmembers.organization.manage
+eticmembers.access.read
+eticmembers.access.manage
 eticmembers.apps.read
 eticmembers.apps.manage
-eticmembers.board.read
-eticmembers.board.manage
-eticmembers.president.read
-eticmembers.president.manage
-eticmembers.settings.read
 eticmembers.settings.manage
-eticmembers.logs.read
+eticmembers.system.read
+eticmembers.system.manage
 eticdocs.read
 eticdocs.manage
 ```
@@ -841,8 +835,7 @@ Permissions :
 ```text
 eticmembers.profile.read
 eticmembers.members.read
-eticmembers.board.read
-eticmembers.president.read
+eticmembers.organization.read
 ```
 
 ### Président
@@ -860,17 +853,16 @@ Permissions :
 ```text
 eticmembers.profile.read
 eticmembers.members.read
-eticmembers.members.create
-eticmembers.members.update
-eticmembers.members.delete
-eticmembers.groups.manage
-eticmembers.permissions.manage
+eticmembers.members.manage
+eticmembers.access.read
+eticmembers.access.manage
+eticmembers.apps.read
 eticmembers.apps.manage
-eticmembers.board.read
-eticmembers.board.manage
-eticmembers.president.read
-eticmembers.president.manage
+eticmembers.organization.read
+eticmembers.organization.manage
 eticmembers.settings.manage
+eticmembers.system.read
+eticmembers.system.manage
 ```
 
 ---
@@ -888,7 +880,7 @@ if user is president
 À faire :
 
 ```text
-if user has permission members.delete
+if user has permission eticmembers.members.manage
 ```
 
 Cette règle est essentielle.
@@ -910,24 +902,24 @@ eticmembers.profile.update
 
 ```text
 eticmembers.members.read
-eticmembers.members.create
-eticmembers.members.update
-eticmembers.members.delete
-eticmembers.members.disable
+eticmembers.members.manage
 ```
 
-### Groupes
+### Organisation (mandats, pôles, postes)
+
+Une seule paire gère la partie organisationnelle. Qui peut gérer les mandats/postes peut
+attribuer le poste de président — il n'existe pas de permission `president.*` séparée.
 
 ```text
-eticmembers.groups.read
-eticmembers.groups.manage
+eticmembers.organization.read
+eticmembers.organization.manage
 ```
 
-### Permissions
+### Droits d'accès (groupes + permissions)
 
 ```text
-eticmembers.permissions.read
-eticmembers.permissions.manage
+eticmembers.access.read
+eticmembers.access.manage
 ```
 
 ### Applications
@@ -939,32 +931,52 @@ eticmembers.apps.manage
 
 ### Applications satellites
 
+Exemples — ces permissions ne sont pas seedées : elles sont créées depuis l'interface au
+moment de déclarer l'application satellite.
+
 ```text
 eticdocs.read
 eticdocs.manage
 ```
 
-### Association
+### Réglages
+
+Une seule permission **critique** ouvre la page des réglages de ETIC Members (lecture et
+écriture).
 
 ```text
-eticmembers.board.read
-eticmembers.board.manage
-eticmembers.president.read
-eticmembers.president.manage
-```
-
-### Paramètres
-
-```text
-eticmembers.settings.read
 eticmembers.settings.manage
 ```
 
-### Audit
+### Système (logs + gestion serveur)
+
+`system.read` couvre la consultation (logs d'audit, métriques, sauvegardes, stockage) ;
+`system.manage` couvre les actions serveur (résolution d'incidents, suppression de
+fichiers stockés).
 
 ```text
-eticmembers.logs.read
+eticmembers.system.read
+eticmembers.system.manage
 ```
+
+### Éléments critiques
+
+Autorisation spéciale qui protège le tag « critique » (`is_system`) : requise pour le
+poser/retirer et pour toucher aux groupes/permissions critiques. Attachée à aucun groupe
+par défaut (seul le superadministrateur la détient via `*`).
+
+```text
+eticmembers.critical.manage
+```
+
+### Permissions cœur (indestructibles)
+
+Toutes les permissions ci-dessus (`*` compris) sont câblées dans le code de l'application :
+leur suppression casserait les endpoints qu'elles protègent. Elles forment la liste
+`CORE_PERMISSION_CODES` (`backend/app/core/constants.py`) et sont **indestructibles** :
+suppression refusée et tag critique inamovible, y compris pour un superadministrateur.
+Le seed ré-affirme `is_system=true` sur ces codes à chaque démarrage, et l'API les expose
+avec `is_core=true` pour que l'interface les signale (badge « indispensable »).
 
 ---
 
@@ -976,14 +988,14 @@ Exemple :
 
 ```text
 Action demandée : supprimer un membre
-Permission nécessaire : eticmembers.members.delete
+Permission nécessaire : eticmembers.members.manage
 ```
 
 Flux :
 
 1. L’utilisateur demande l’action.
 2. L’application récupère l’identité du membre via `/me`.
-3. L’application vérifie que `eticmembers.members.delete` est présente dans les permissions.
+3. L’application vérifie que `eticmembers.members.manage` est présente dans les permissions.
 4. Si oui, l’action est autorisée.
 5. Sinon, l’action est refusée.
 
@@ -1035,7 +1047,7 @@ Exemple :
     "code": "forbidden",
     "message": "Permission insuffisante.",
     "details": {
-      "required_permission": "eticmembers.members.delete"
+      "required_permission": "eticmembers.members.manage"
     }
   }
 }
@@ -1080,7 +1092,7 @@ Réponse (schéma exact : OpenAPI `/docs`) :
   "account_type": "person",
   "status": "active",
   "groups": ["president", "conseil_administration"],
-  "permissions": ["eticmembers.members.read", "eticmembers.board.read"],
+  "permissions": ["eticmembers.members.read", "eticmembers.organization.read"],
   "is_superadmin": false
 }
 ```
@@ -1125,8 +1137,7 @@ Réponse :
   "member_id": "uuid",
   "permissions": [
     "eticmembers.members.read",
-    "eticmembers.members.update",
-    "eticmembers.members.delete"
+    "eticmembers.members.manage"
   ]
 }
 ```
@@ -1143,7 +1154,7 @@ Corps de requête :
 
 ```json
 {
-  "permission": "eticmembers.members.delete"
+  "permission": "eticmembers.members.manage"
 }
 ```
 
@@ -1152,7 +1163,7 @@ Réponse si autorisé :
 ```json
 {
   "allowed": true,
-  "permission": "eticmembers.members.delete"
+  "permission": "eticmembers.members.manage"
 }
 ```
 
@@ -1161,7 +1172,7 @@ Réponse si refusé :
 ```json
 {
   "allowed": false,
-  "permission": "eticmembers.members.delete"
+  "permission": "eticmembers.members.manage"
 }
 ```
 
@@ -1232,7 +1243,7 @@ Rôle : créer un membre.
 Permission nécessaire :
 
 ```text
-eticmembers.members.create
+eticmembers.members.manage
 ```
 
 Règles :
@@ -1259,7 +1270,7 @@ Rôle : modifier un membre.
 Permission nécessaire :
 
 ```text
-eticmembers.members.update
+eticmembers.members.manage
 ```
 
 Mise à jour partielle : seuls les champs fournis sont modifiés.
@@ -1282,7 +1293,7 @@ Rôle : supprimer un membre.
 Permission nécessaire :
 
 ```text
-eticmembers.members.delete
+eticmembers.members.manage
 ```
 
 Recommandation :
@@ -1311,7 +1322,7 @@ Rôle : désactiver un membre sans le supprimer.
 Permission nécessaire :
 
 ```text
-eticmembers.members.disable
+eticmembers.members.manage
 ```
 
 Réponse :
@@ -1335,7 +1346,7 @@ Rôle : lister les groupes.
 Permission nécessaire :
 
 ```text
-eticmembers.groups.read
+eticmembers.access.read
 ```
 
 Réponse :
@@ -1362,7 +1373,7 @@ Rôle : créer un groupe.
 Permission nécessaire :
 
 ```text
-eticmembers.groups.manage
+eticmembers.access.manage
 ```
 
 Corps de requête :
@@ -1391,7 +1402,7 @@ Rôle : modifier un groupe.
 Permission nécessaire :
 
 ```text
-eticmembers.groups.manage
+eticmembers.access.manage
 ```
 
 Corps de requête :
@@ -1417,7 +1428,7 @@ Rôle : supprimer un groupe.
 Permission nécessaire :
 
 ```text
-eticmembers.groups.manage
+eticmembers.access.manage
 ```
 
 Règles :
@@ -1435,7 +1446,7 @@ Rôle : attribuer un groupe à un membre.
 Permission nécessaire :
 
 ```text
-eticmembers.groups.manage
+eticmembers.access.manage
 ```
 
 Corps de requête :
@@ -1465,7 +1476,7 @@ Rôle : retirer un groupe à un membre.
 Permission nécessaire :
 
 ```text
-eticmembers.groups.manage
+eticmembers.access.manage
 ```
 
 Réponse :
@@ -1489,7 +1500,7 @@ Rôle : lister les permissions.
 Permission nécessaire :
 
 ```text
-eticmembers.permissions.read
+eticmembers.access.read
 ```
 
 Réponse :
@@ -1516,7 +1527,7 @@ Rôle : créer une permission.
 Permission nécessaire :
 
 ```text
-eticmembers.permissions.manage
+eticmembers.access.manage
 ```
 
 Corps de requête :
@@ -1558,7 +1569,7 @@ Rôle : modifier une permission.
 Permission nécessaire :
 
 ```text
-eticmembers.permissions.manage
+eticmembers.access.manage
 ```
 
 Règles :
@@ -1576,7 +1587,7 @@ Rôle : supprimer une permission.
 Permission nécessaire :
 
 ```text
-eticmembers.permissions.manage
+eticmembers.access.manage
 ```
 
 Règles :
@@ -1594,14 +1605,14 @@ Rôle : associer une permission à un groupe.
 Permission nécessaire :
 
 ```text
-eticmembers.permissions.manage
+eticmembers.access.manage
 ```
 
 Corps de requête :
 
 ```json
 {
-  "permission_code": "eticmembers.members.delete"
+  "permission_code": "eticmembers.members.manage"
 }
 ```
 
@@ -1610,7 +1621,7 @@ Réponse :
 ```json
 {
   "group_id": "uuid",
-  "permission_code": "eticmembers.members.delete",
+  "permission_code": "eticmembers.members.manage",
   "assigned": true
 }
 ```
@@ -1624,7 +1635,7 @@ Rôle : retirer une permission d’un groupe.
 Permission nécessaire :
 
 ```text
-eticmembers.permissions.manage
+eticmembers.access.manage
 ```
 
 Réponse :
@@ -1632,7 +1643,7 @@ Réponse :
 ```json
 {
   "group_id": "uuid",
-  "permission_code": "eticmembers.members.delete",
+  "permission_code": "eticmembers.members.manage",
   "removed": true
 }
 ```
@@ -1657,7 +1668,7 @@ bascule, pour permettre d’enregistrer le nouveau bureau en avance.
 
 Rôle : récupérer le président actuel de l’association.
 
-Permission nécessaire : `eticmembers.president.read`
+Permission nécessaire : `eticmembers.organization.read`
 
 Règles :
 
@@ -1666,7 +1677,7 @@ Règles :
 * il ne doit y avoir qu’un seul président actuel ;
 * si aucun président actuel n’est défini, retourner une erreur claire (`404`).
 
-`GET /mandate/current-officers` (permission `eticmembers.board.read`) retourne de la même façon
+`GET /mandate/current-officers` (permission `eticmembers.organization.read`) retourne de la même façon
 le bureau courant : président, trésorier et secrétaire général — chaque clé absente si le poste
 n’est pas pourvu.
 
@@ -1676,7 +1687,7 @@ n’est pas pourvu.
 
 Rôle : récupérer tous les mandats de l’année de mandat courante (le « trombinoscope » du mandat).
 
-Permission nécessaire : `eticmembers.board.read`
+Permission nécessaire : `eticmembers.organization.read`
 
 Endpoints de consultation associés (même permission) :
 
@@ -1690,7 +1701,7 @@ Endpoints de consultation associés (même permission) :
 
 Rôle : créer, modifier, supprimer un mandat.
 
-Permission nécessaire : `eticmembers.board.manage`
+Permission nécessaire : `eticmembers.organization.manage`
 
 Corps de création : `{ member_id, position_id, mandate_year }`.
 
@@ -1793,7 +1804,7 @@ Pour une suppression de membre :
 ```text
 POST /authz/check
 {
-  "permission": "eticmembers.members.delete"
+  "permission": "eticmembers.members.manage"
 }
 ```
 
@@ -1840,7 +1851,7 @@ Les pôles sont des entités métier d’organisation des membres, distinctes de
 * consulter les logs d’audit ;
 * modifier les réglages applicatifs (page « Paramètres », voir §8.15) ;
 * suivre la santé du serveur : métriques, incidents techniques, état des sauvegardes, fichiers
-  stockés (page « Gestion serveur », permission `eticmembers.logs.read`).
+  stockés (page « Gestion serveur », permission `eticmembers.system.read` ; actions : `eticmembers.system.manage`).
 
 ---
 
@@ -1864,7 +1875,7 @@ En production :
 Les **postes** sont les fonctions officielles de l’association (Président, Responsable DSI,
 Chargé SI…). Ils forment une liste contrôlée, administrable, distincte à la fois des groupes de
 droits et des pôles. Modèle : §8.12 ; endpoints : `GET/POST/PATCH/DELETE /positions` (lecture :
-`eticmembers.settings.read`, mutation : `eticmembers.settings.manage`).
+`eticmembers.organization.read`, mutation : `eticmembers.organization.manage`).
 
 Règles métier :
 
@@ -1914,9 +1925,9 @@ Exemples :
 | Endpoint                     | Permission                        |
 | ---------------------------- | --------------------------------- |
 | `GET /members`               | `eticmembers.members.read`        |
-| `DELETE /members/{id}`       | `eticmembers.members.delete`      |
-| `POST /mandate/mandates`     | `eticmembers.board.manage`        |
-| `GET /audit-logs`            | `eticmembers.logs.read`           |
+| `DELETE /members/{id}`       | `eticmembers.members.manage`      |
+| `POST /mandate/mandates`     | `eticmembers.organization.manage`        |
+| `GET /audit-logs`            | `eticmembers.system.read`           |
 
 > La carte **complète et vérifiée** permission → endpoint est maintenue dans
 > **`ARCHITECTURE.md` §9** ; elle n’est pas dupliquée ici.
@@ -1932,10 +1943,10 @@ Un membre classique ne doit pas recevoir de permission administrative.
 Les permissions critiques doivent être limitées :
 
 ```text
-eticmembers.members.delete
-eticmembers.groups.manage
-eticmembers.permissions.manage
+eticmembers.access.manage
 eticmembers.settings.manage
+eticmembers.system.manage
+eticmembers.critical.manage
 ```
 
 Les actions qui modifient les droits doivent être protégées contre l’auto-élévation.

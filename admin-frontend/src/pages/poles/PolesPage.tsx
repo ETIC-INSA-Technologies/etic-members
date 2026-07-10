@@ -5,7 +5,7 @@ import { PositionsSection } from "./PositionsSection";
 
 export function PolesPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.settings.read", "eticmembers.settings.manage"]}>
+    <RequirePermission anyOf={["eticmembers.organization.read", "eticmembers.organization.manage"]}>
       <div className="page">
         <PageHeader
           title="Pôles et postes"

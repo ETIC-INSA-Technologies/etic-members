@@ -83,7 +83,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
 
   return (
     <div>
-      <PermissionGate permission="eticmembers.board.manage">
+      <PermissionGate permission="eticmembers.organization.manage">
         <div style={{ marginBottom: 12 }}>
           <Button size="sm" onClick={() => setShowCreate(true)}>
             + Ajouter un mandat
@@ -112,7 +112,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                       {mandate.is_board ? <BoardBadge isBoard /> : null}
                     </span>
                     <span>{mandate.pole}</span>
-                    <PermissionGate permission="eticmembers.board.manage">
+                    <PermissionGate permission="eticmembers.organization.manage">
                       <span className="row-actions">
                         <Button size="sm" onClick={() => setEditing(mandate)}>
                           Modifier

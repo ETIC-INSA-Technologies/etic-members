@@ -10,7 +10,7 @@ interface PermissionGroup {
 /**
  * Regroupe une liste de permissions (`app.resource.action`) par application, c.-à-d. le
  * premier segment (avant le premier point). Le reste de la permission est affiché tel quel.
- * Ex : ["eticmembers.members.read", "eticmembers.logs.read", "eticdocs.manage"]
+ * Ex : ["eticmembers.members.read", "eticmembers.system.read", "eticdocs.manage"]
  *   -> [{ prefix: "eticmembers", actions: ["logs.read", "members.read"] },
  *       { prefix: "eticdocs", actions: ["manage"] }]
  * Les permissions sans point sont regroupées sous leur propre nom.

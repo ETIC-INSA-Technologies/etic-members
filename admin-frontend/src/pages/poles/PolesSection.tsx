@@ -18,7 +18,7 @@ export function PolesSection() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("eticmembers.settings.manage");
+  const canManage = hasPermission("eticmembers.organization.manage");
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Pole | null>(null);
@@ -56,7 +56,7 @@ export function PolesSection() {
     <>
       <div className="card-header">
         <h2>Pôles</h2>
-        <PermissionGate permission="eticmembers.settings.manage">
+        <PermissionGate permission="eticmembers.organization.manage">
           <Button variant="primary" onClick={() => setShowCreate(true)}>
             + Ajouter un pôle
           </Button>
@@ -73,7 +73,7 @@ export function PolesSection() {
                 <tr>
                   <th>Nom</th>
                   <th>Code</th>
-                  <PermissionGate permission="eticmembers.settings.manage">
+                  <PermissionGate permission="eticmembers.organization.manage">
                     <th className="col-actions" aria-label="Actions" />
                   </PermissionGate>
                 </tr>
@@ -87,7 +87,7 @@ export function PolesSection() {
                   >
                     <td>{p.name}</td>
                     <td className="mono">{p.code}</td>
-                    <PermissionGate permission="eticmembers.settings.manage">
+                    <PermissionGate permission="eticmembers.organization.manage">
                       <RowActions>
                         <Button size="sm" variant="danger" onClick={() => setToDelete(p)}>
                           Supprimer

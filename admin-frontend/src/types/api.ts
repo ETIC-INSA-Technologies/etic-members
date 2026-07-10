@@ -250,6 +250,9 @@ export interface Group {
   name: string;
   description?: string | null;
   is_system?: boolean; // assumed present per groups table (§8.3)
+  // Groupe indispensable à l'application (superadministrateur) : suppression, retrait du
+  // tag critique et détachement de `*` impossibles, même pour un superadministrateur.
+  is_core?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -282,6 +285,9 @@ export interface Permission {
   description?: string | null;
   scope?: string | null; // assumed present per permissions table (§8.4)
   is_system?: boolean; // assumed present per permissions table (§8.4)
+  // Permission câblée dans le code de l'application : suppression et retrait du tag
+  // critique impossibles, même pour un superadministrateur.
+  is_core?: boolean;
   created_at?: string;
   updated_at?: string;
 }

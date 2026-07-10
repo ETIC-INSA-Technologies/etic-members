@@ -55,7 +55,7 @@ def test_events_require_permission(client, make_member):
 
 
 def test_events_list_and_filter(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -70,7 +70,8 @@ def test_events_list_and_filter(client, make_member, grant_permission):
 
 
 def test_resolve_flow(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
     h = auth_headers(m.google_sub, m.email)
 
@@ -94,7 +95,7 @@ def test_resolve_flow(client, make_member, grant_permission):
 
 
 def test_resolve_requires_permission(client, make_member):
-    """Without logs.read, the resolve mutation is forbidden."""
+    """Without system.manage, the resolve mutation is forbidden."""
     m = make_member()
     h = auth_headers(m.google_sub, m.email)
     eid = server_events.record(source="exception", message="x")
@@ -103,7 +104,8 @@ def test_resolve_requires_permission(client, make_member):
 
 
 def test_bulk_resolve(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
     h = auth_headers(m.google_sub, m.email)
 
@@ -174,7 +176,7 @@ def test_metrics_require_permission(client, make_member):
 
 
 def test_metrics_snapshot(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -208,7 +210,7 @@ def test_backups_unavailable_when_not_mounted(client, make_member, grant_permiss
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", "/nonexistent/db")
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", "/nonexistent/media")
 
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -246,7 +248,7 @@ def test_backups_inventory(client, make_member, grant_permission, monkeypatch, t
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(media_dir))
 
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -295,7 +297,7 @@ def test_backups_inventory_reflects_admin_settings(
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
 
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
@@ -337,7 +339,7 @@ def test_backup_is_overdue_against_the_run_its_cadence_expected(
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
 
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
@@ -367,7 +369,7 @@ def test_storage_unavailable_when_missing(client, make_member, grant_permission,
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", "/nonexistent/media-root")
 
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
     m = make_member(groups=["membre"])
     resp = client.get("/api/v1/system/storage", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
@@ -384,8 +386,8 @@ def test_storage_inventory(client, make_member, grant_permission, monkeypatch, t
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
 
-    grant_permission("membre", "eticmembers.logs.read")
-    grant_permission("membre", "eticmembers.members.update")
+    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.members.manage")
     m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
     h = auth_headers(m.google_sub, m.email)
 
@@ -459,7 +461,8 @@ def test_storage_delete_orphan(client, make_member, grant_permission, monkeypatc
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -468,23 +471,24 @@ def test_storage_delete_orphan(client, make_member, grant_permission, monkeypatc
     orphan_path = tmp_path / "photos" / f"{orphan_id}.bin"
     orphan_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 50)
 
-    # logs.read alone can delete an orphan (no member referenced).
+    # system.manage alone can delete an orphan (no member referenced).
     resp = client.delete(f"/api/v1/system/storage/file?kind=photo&member_id={orphan_id}", headers=h)
     assert resp.status_code == 200
     assert resp.json()["was_referenced"] is False
     assert not orphan_path.exists()
 
 
-def test_storage_delete_referenced_needs_members_update(
+def test_storage_delete_referenced_needs_members_manage(
     client, make_member, grant_permission, monkeypatch, tmp_path
 ):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     # An admin able to upload/delete member files necessarily also reads them.
     grant_permission("uploader", "eticmembers.members.read")
-    grant_permission("uploader", "eticmembers.members.update")
+    grant_permission("uploader", "eticmembers.members.manage")
     m = make_member(groups=["membre", "uploader"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -500,15 +504,17 @@ def test_storage_delete_referenced_needs_members_update(
     photo_path = tmp_path / "photos" / f"{m.id}.bin"
     assert photo_path.exists()
 
-    # A user with only logs.read cannot delete a referenced file.
-    grant_permission("readers", "eticmembers.logs.read")
+    # A user with the server-management right but not members.manage cannot delete a
+    # referenced file.
+    grant_permission("readers", "eticmembers.system.read")
+    grant_permission("readers", "eticmembers.system.manage")
     reader = make_member(groups=["readers"])
     rh = auth_headers(reader.google_sub, reader.email)
     resp = client.delete(f"/api/v1/system/storage/file?kind=photo&member_id={m.id}", headers=rh)
     assert resp.status_code == 403
     assert photo_path.exists()
 
-    # With members.update the file is deleted AND the member reference is cleared.
+    # With members.manage the file is deleted AND the member reference is cleared.
     resp = client.delete(f"/api/v1/system/storage/file?kind=photo&member_id={m.id}", headers=h)
     assert resp.status_code == 200
     assert resp.json()["was_referenced"] is True
@@ -526,7 +532,8 @@ def test_storage_bulk_delete(client, make_member, grant_permission, monkeypatch,
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -575,7 +582,8 @@ def test_storage_delete_unknown_and_missing(
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
-    grant_permission("membre", "eticmembers.logs.read")
+    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
