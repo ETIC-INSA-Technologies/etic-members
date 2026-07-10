@@ -644,6 +644,68 @@ def test_update_member(client, make_member, grant_permission):
     assert resp.json()["first_name"] == "New"
 
 
+def test_update_member_null_clears_optional_field(client, make_member, grant_permission):
+    """An explicit null empties the column: that is how the admin UI erases a field."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member(email="clearme@etic-insa.com", first_name="Jean", last_name="Dupont")
+    h = auth_headers(admin.google_sub, admin.email)
+    client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"phone": "0612345678", "birth_date": "1990-05-04", "hubspot_id": "83871199"},
+        headers=h,
+    )
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"phone": None, "birth_date": None, "hubspot_id": None, "last_name": None},
+        headers=h,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["phone"] is None
+    assert body["birth_date"] is None
+    assert body["hubspot_id"] is None
+    assert body["last_name"] is None
+    # A field absent from the body is untouched.
+    assert body["first_name"] == "Jean"
+
+
+def test_update_member_omitted_field_is_untouched(client, make_member, grant_permission):
+    """The counterpart: omitting a field must not clear it."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member(email="keepme@etic-insa.com", first_name="Marie", last_name="Curie")
+    h = auth_headers(admin.google_sub, admin.email)
+
+    resp = client.patch(f"/api/v1/members/{target.id}", json={"first_name": "Marion"}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["last_name"] == "Curie"
+
+
+def test_update_member_rejects_null_on_required_field(client, make_member, grant_permission):
+    """`email`, `status` and `account_type` back a member's identity: they can be changed,
+    never emptied."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member(email="required@etic-insa.com")
+    h = auth_headers(admin.google_sub, admin.email)
+
+    for field in ("email", "status", "account_type"):
+        resp = client.patch(f"/api/v1/members/{target.id}", json={field: None}, headers=h)
+        assert resp.status_code == 422, field
+        assert resp.json()["error"]["details"]["field"] == field
+
+
+def test_update_own_profile_null_clears_field(client, make_member, grant_permission):
+    """`PATCH /me` follows the same rule, so a member can erase their own phone number."""
+    grant_permission("membre", "eticmembers.profile.update")
+    me = make_member(email="self.clear@etic-insa.com", groups=["membre"])
+    h = auth_headers(me.google_sub, me.email)
+    client.patch("/api/v1/me", json={"phone": "0612345678"}, headers=h)
+
+    resp = client.patch("/api/v1/me", json={"phone": None}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["phone"] is None
+
+
 def test_update_member_forbids_google_sub_change(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()

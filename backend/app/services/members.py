@@ -129,6 +129,22 @@ def assert_members_update_access(db: Session, current: Member) -> None:
     _require_permission(db, current, MEMBERS_MANAGE_PERMISSION)
 
 
+# Columns a member row cannot live without: they may be *changed* by a PATCH, never emptied.
+# Every other updatable field is nullable, and an explicit null clears it.
+NON_CLEARABLE_FIELDS = ("email", "status", "account_type")
+
+
+def _reject_null_on_required_fields(data: MemberUpdate, provided: set[str]) -> None:
+    for field in NON_CLEARABLE_FIELDS:
+        if field in provided and getattr(data, field) is None:
+            raise AppError(
+                "validation_error",
+                "Ce champ est obligatoire et ne peut pas être vidé.",
+                422,
+                {"field": field},
+            )
+
+
 def _direct_members_of_group(group_code: str):
     """SELECT of the ids of members the group is directly assigned to."""
     return (
@@ -298,7 +314,13 @@ def update_member(
     old_value: dict = {}
     new_value: dict = {}
 
-    if data.email is not None and data.email != member.email:
+    # A PATCH body distinguishes "field absent" from "field explicitly null": the first leaves
+    # the column alone, the second clears it. `model_fields_set` holds the keys actually sent,
+    # so an optional field can be emptied — testing `is not None` made that impossible.
+    provided = data.model_fields_set
+    _reject_null_on_required_fields(data, provided)
+
+    if "email" in provided and data.email != member.email:
         existing = db.execute(
             select(Member).where(Member.email == data.email, Member.id != member.id)
         ).scalar_one_or_none()
@@ -308,42 +330,42 @@ def update_member(
         new_value["email"] = data.email
         member.email = data.email
 
-    if data.first_name is not None and data.first_name != member.first_name:
+    if "first_name" in provided and data.first_name != member.first_name:
         old_value["first_name"] = member.first_name
         new_value["first_name"] = data.first_name
         member.first_name = data.first_name
 
-    if data.last_name is not None and data.last_name != member.last_name:
+    if "last_name" in provided and data.last_name != member.last_name:
         old_value["last_name"] = member.last_name
         new_value["last_name"] = data.last_name
         member.last_name = data.last_name
 
-    if data.phone is not None and data.phone != member.phone:
+    if "phone" in provided and data.phone != member.phone:
         old_value["phone"] = member.phone
         new_value["phone"] = data.phone
         member.phone = data.phone
 
-    if data.birth_date is not None and data.birth_date != member.birth_date:
+    if "birth_date" in provided and data.birth_date != member.birth_date:
         old_value["birth_date"] = member.birth_date.isoformat() if member.birth_date else None
-        new_value["birth_date"] = data.birth_date.isoformat()
+        new_value["birth_date"] = data.birth_date.isoformat() if data.birth_date else None
         member.birth_date = data.birth_date
 
-    if data.role is not None and data.role != member.role:
+    if "role" in provided and data.role != member.role:
         old_value["role"] = member.role
         new_value["role"] = data.role
         member.role = data.role
 
-    if data.hubspot_id is not None and data.hubspot_id != member.hubspot_id:
+    if "hubspot_id" in provided and data.hubspot_id != member.hubspot_id:
         old_value["hubspot_id"] = member.hubspot_id
         new_value["hubspot_id"] = data.hubspot_id
         member.hubspot_id = data.hubspot_id
 
-    if data.slack_id is not None and data.slack_id != member.slack_id:
+    if "slack_id" in provided and data.slack_id != member.slack_id:
         old_value["slack_id"] = member.slack_id
         new_value["slack_id"] = data.slack_id
         member.slack_id = data.slack_id
 
-    if data.status is not None and data.status != member.status:
+    if "status" in provided and data.status != member.status:
         if data.status not in MEMBER_STATUSES:
             raise AppError("validation_error", "Statut invalide.", 422, {"field": "status"})
         old_value["status"] = member.status
@@ -355,7 +377,7 @@ def update_member(
             member.disabled_at = None
         member.status = data.status
 
-    if data.account_type is not None and data.account_type != member.account_type:
+    if "account_type" in provided and data.account_type != member.account_type:
         # A functional account is a role/position mailbox: it must have neither a mandate
         # nor a membership form. Refuse the switch while such person-only data exists.
         if data.account_type == "functional":
@@ -412,12 +434,18 @@ def update_own_profile(db: Session, *, member: Member, data: MeUpdate, request=N
     """
     editable = FUNCTIONAL_SELF_EDITABLE_FIELDS if member.is_functional else SELF_EDITABLE_FIELDS
 
+    # Same rule as ``update_member``: a field absent from the body is left alone, a field sent
+    # as null is cleared. Every self-editable field is nullable, so none is protected here.
+    provided = data.model_fields_set
+
     old_value: dict = {}
     new_value: dict = {}
     for field in editable:
+        if field not in provided:
+            continue
         value = getattr(data, field)
         previous = getattr(member, field)
-        if value is None or value == previous:
+        if value == previous:
             continue
         old_value[field] = previous.isoformat() if hasattr(previous, "isoformat") else previous
         new_value[field] = value.isoformat() if hasattr(value, "isoformat") else value

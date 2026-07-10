@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCurrentOfficers, useMandatesByYear, useMandateYears } from "../../hooks/useMandate";
 import { usePoles } from "../../hooks/usePoles";
+import { usePositions } from "../../hooks/usePositions";
+import { useGroups } from "../../hooks/useGroups";
 import { mandateApi } from "../../api/mandate";
 import { BoardBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
@@ -55,6 +57,8 @@ function MandatePageContent() {
   const officersQuery = useCurrentOfficers();
   const mandateYearsQuery = useMandateYears();
   const polesQuery = usePoles();
+  const positionsQuery = usePositions();
+  const groupsQuery = useGroups();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("eticmembers.org.manage");
@@ -66,10 +70,17 @@ function MandatePageContent() {
   );
   const poleLabel = (code: string) => poleNameByCode.get(code) ?? code;
 
+  // Un mandat n'a pas de groupes en propre : il hérite de ceux du poste occupé. On joint donc
+  // la ligne à son poste (par `position_id`) pour connaître les groupes qu'elle accorde.
+  const groupCodesByPositionId = useMemo(
+    () => new Map((positionsQuery.data?.items ?? []).map((p) => [p.id, p.groups])),
+    [positionsQuery.data],
+  );
+
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState<MandateSortKey>>({ by: "name", dir: "asc" });
-  // Restreint la liste aux mandats dont le poste siège au conseil d'administration.
-  const [boardOnly, setBoardOnly] = useState(false);
+  // "" = tous les groupes ; sinon le code d'un groupe accordé par le poste du mandat.
+  const [group, setGroup] = useState("");
   const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
 
   function sortBy(key: MandateSortKey) {
@@ -86,8 +97,8 @@ function MandatePageContent() {
     resetOffset();
   }
 
-  function changeBoardOnly(checked: boolean) {
-    setBoardOnly(checked);
+  function changeGroup(code: string) {
+    setGroup(code);
     resetOffset();
   }
 
@@ -110,7 +121,9 @@ function MandatePageContent() {
   // client-side. Sorting compares the *displayed* values: the name column shows "Prénom Nom",
   // the pole column its human label.
   const sortedMandates = useMemo(() => {
-    const base = (mandatesQuery.data?.items ?? []).filter((m) => !boardOnly || m.is_board);
+    const base = (mandatesQuery.data?.items ?? []).filter(
+      (m) => !group || (groupCodesByPositionId.get(m.position_id) ?? []).includes(group),
+    );
     const valueOf = (m: MandateListItem): string => {
       switch (sort.by) {
         case "name":
@@ -123,7 +136,7 @@ function MandatePageContent() {
     };
     const factor = sort.dir === "asc" ? 1 : -1;
     return [...base].sort((a, b) => factor * valueOf(a).localeCompare(valueOf(b), "fr"));
-  }, [mandatesQuery.data, boardOnly, sort, poleNameByCode]);
+  }, [mandatesQuery.data, group, groupCodesByPositionId, sort, poleNameByCode]);
 
   const pageMandates = sortedMandates.slice(offset, offset + pageSize);
 
@@ -224,15 +237,19 @@ function MandatePageContent() {
                   pageSize={pageSize}
                   onPageSizeChange={setPageSize}
                   filters={
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        name="board-only"
-                        checked={boardOnly}
-                        onChange={(e) => changeBoardOnly(e.target.checked)}
-                      />
-                      <span>Conseil d'administration uniquement</span>
-                    </label>
+                    <select
+                      name="group"
+                      aria-label="Filtrer par groupe"
+                      value={group}
+                      onChange={(e) => changeGroup(e.target.value)}
+                    >
+                      <option value="">Tous les groupes</option>
+                      {groupsQuery.data?.items.map((g) => (
+                        <option key={g.id} value={g.code}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
                   }
                 >
                   <label className="page-size">
@@ -302,8 +319,8 @@ function MandatePageContent() {
                     {sortedMandates.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="text-muted">
-                          {boardOnly
-                            ? "Aucun membre du conseil d'administration pour cette année de mandat."
+                          {group
+                            ? "Aucun mandat n'accorde ce groupe pour cette année de mandat."
                             : "Aucun mandat pour cette année de mandat."}
                         </td>
                       </tr>

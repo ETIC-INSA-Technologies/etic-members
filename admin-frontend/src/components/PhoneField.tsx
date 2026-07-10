@@ -33,7 +33,11 @@ export function PhoneField({
     >
       <input
         id={id}
-        type="tel"
+        // `type="search"`, not `type="tel"`: LastPass keys off the type and decorates every
+        // tel field whatever the NO_AUTOFILL markers say. `inputMode` keeps the phone keypad
+        // on mobile, which is all `tel` bought us here — it validates nothing.
+        type="search"
+        inputMode="tel"
         value={value}
         disabled={disabled}
         placeholder={placeholder}
