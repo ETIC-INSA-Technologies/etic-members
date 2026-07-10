@@ -28,8 +28,7 @@ _OLD = "eticmembers.system.read"
 _NEW = "eticmembers.system.manage"
 
 _NEW_DESCRIPTION = (
-    "Consulter les logs, les métriques serveur, les sauvegardes et le stockage ; "
-    "résoudre les incidents et supprimer des fichiers du stockage interne."
+    "Consulter les logs, les métriques serveur, les sauvegardes et le stockage."
 )
 
 

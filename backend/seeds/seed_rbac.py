@@ -159,8 +159,7 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
     (
         "eticmembers.system.manage",
         "Gestion du système",
-        "Consulter les logs, les métriques serveur, les sauvegardes et le stockage ; "
-        "résoudre les incidents et supprimer des fichiers du stockage interne.",
+        "Consulter les logs, les métriques serveur, les sauvegardes et le stockage.",
         "system",
         True,
     ),

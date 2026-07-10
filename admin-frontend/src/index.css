@@ -1182,6 +1182,13 @@ tr.is-clickable:hover {
   cursor: help;
 }
 
+/* Padlock closing an inherited chip. Same glyph as `.critical-lock`, but it inherits the
+   chip's colour: the lock here means "imposed by a position", not "critical". */
+.chip-lock {
+  display: inline-flex;
+  margin-left: 6px;
+}
+
 .chip button {
   border: none;
   background: transparent;

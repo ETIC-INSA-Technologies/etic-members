@@ -6,6 +6,7 @@ import { useMember } from "../../hooks/useMembers";
 import { membersApi } from "../../api/members";
 import { filesApi } from "../../api/files";
 import { StatusBadge, BoolBadge, AccountTypeBadge, SuperadminBadge } from "../../components/StatusBadge";
+import { LockIcon } from "../../components/LockIcon";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -303,6 +304,13 @@ function MemberDetailPageContent() {
       ) : null}
 
       <SectionCard title="Groupes">
+        <PermissionGate permission="eticmembers.access.manage">
+          <div style={{ marginBottom: 12 }}>
+            <Button size="sm" onClick={() => setShowGroups(true)}>
+              + Ajouter des groupes
+            </Button>
+          </div>
+        </PermissionGate>
         <div className="chip-list">
           {member.groups.map((code) => (
             <span className="chip" key={code}>
@@ -325,20 +333,15 @@ function MemberDetailPageContent() {
               title={`Groupe imposé par le poste « ${g.position_name} » : il ne peut pas être retiré manuellement.`}
             >
               {g.code}
-              <span aria-hidden="true" style={{ marginLeft: 6 }}>🔒</span>
+              <span className="chip-lock" aria-hidden="true">
+                <LockIcon />
+              </span>
             </span>
           ))}
           {member.groups.length === 0 && inheritedGroups.length === 0 ? (
             <span className="text-muted">Aucun groupe.</span>
           ) : null}
         </div>
-        <PermissionGate permission="eticmembers.access.manage">
-          <div style={{ marginTop: 12 }}>
-            <Button size="sm" onClick={() => setShowGroups(true)}>
-              + Ajouter des groupes
-            </Button>
-          </div>
-        </PermissionGate>
         {removeGroupMutation.isError ? <ErrorBanner error={removeGroupMutation.error} /> : null}
       </SectionCard>
 
