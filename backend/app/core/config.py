@@ -125,8 +125,18 @@ class Settings(BaseSettings):
     # served as static files — always streamed through an authorized endpoint that
     # checks permissions first (see api/v1/files.py).
     MEDIA_ROOT: str = "./var/media"
+    # Per-file caps: generous enough to never bother a legitimate user, small enough to
+    # stop abuse. A membership form is a 1-2 page scanned PDF without photos, so it
+    # needs no more headroom than a profile photo.
     MAX_PHOTO_SIZE_BYTES: int = 5 * 1024 * 1024  # 5 MB
-    MAX_MEMBERSHIP_FORM_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB
+    MAX_MEMBERSHIP_FORM_SIZE_BYTES: int = 5 * 1024 * 1024  # 5 MB
+
+    # --- Global request body cap ------------------------------------------------
+    # Default ceiling on ANY request body (enforced by BodySizeLimitMiddleware before
+    # the body is buffered). Safety net so no endpoint — present or future — accepts
+    # unbounded uploads by default; must stay above the largest per-file cap plus
+    # multipart overhead.
+    MAX_REQUEST_BODY_BYTES: int = 8 * 1024 * 1024  # 8 MB
 
     @property
     def allowed_origins_list(self) -> list[str]:

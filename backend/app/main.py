@@ -6,9 +6,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.ext import api_ext
 from app.api.v1 import api_v1
@@ -26,6 +28,64 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-XSS-Protection": "0",
 }
+
+
+class BodySizeLimitMiddleware:
+    """Reject any request body over ``settings.MAX_REQUEST_BODY_BYTES`` (413).
+
+    Default safety net so no endpoint accepts unbounded uploads: per-file rules
+    (photo/BA, see ``services/files.py``) still apply their own smaller caps, but they
+    only run *after* the body has been read — this middleware is what stops an abusive
+    multi-GB body from being buffered at all. Honest clients are cut off by the
+    ``Content-Length`` check before any transfer; chunked/lying clients are cut off
+    mid-stream as soon as the counted bytes exceed the cap.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        declared = next(
+            (v for k, v in scope.get("headers", []) if k == b"content-length"), None
+        )
+        if declared is not None:
+            try:
+                if int(declared) > self.max_bytes:
+                    response = JSONResponse(
+                        status_code=413,
+                        content={
+                            "error": {
+                                "code": "payload_too_large",
+                                "message": "Fichier ou requête trop volumineux.",
+                                "details": {"max_bytes": self.max_bytes},
+                            }
+                        },
+                    )
+                    await response(scope, receive, send)
+                    return
+            except ValueError:
+                pass  # malformed header — let the server/framework reject it
+
+        received = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    # Must be an HTTPException: FastAPI re-raises those from body
+                    # parsing (anything else is swallowed into a generic 400). The
+                    # registered handler maps 413 to the payload_too_large envelope.
+                    raise StarletteHTTPException(413, "Fichier ou requête trop volumineux.")
+            return message
+
+        await self.app(scope, limited_receive, send)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -79,6 +139,9 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
 
+    # Innermost of the custom middleware so its 413 responses still get CORS +
+    # security headers from the layers added below.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.MAX_REQUEST_BODY_BYTES)
     # CORS — cahier §16.1.1: never the sole security mechanism.
     app.add_middleware(
         CORSMiddleware,

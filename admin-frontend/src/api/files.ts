@@ -1,4 +1,4 @@
-import { api } from "./client";
+import { api, ApiError } from "./client";
 
 /**
  * Member file endpoints (membership PDF + profile photo).
@@ -22,13 +22,32 @@ import { api } from "./client";
  *                    write: members.update — always, even on one's own record: an
  *                    administrative document is not self-serviceable.
  */
+// Mirror the backend caps (settings.MAX_PHOTO_SIZE_BYTES / MAX_MEMBERSHIP_FORM_SIZE_BYTES)
+// so an oversized file is refused with a clear message before any upload starts.
+export const MAX_PHOTO_SIZE_BYTES = 5 * 1024 * 1024;
+export const MAX_MEMBERSHIP_FORM_SIZE_BYTES = 5 * 1024 * 1024;
+
+function assertMaxSize(file: File, maxBytes: number, label: string): void {
+  if (file.size > maxBytes) {
+    const maxMb = Math.round(maxBytes / (1024 * 1024));
+    throw new ApiError(
+      413,
+      "payload_too_large",
+      `${label} dépasse la taille maximale autorisée (${maxMb} Mo).`,
+      { max_bytes: maxBytes, size: file.size },
+    );
+  }
+}
+
 export const filesApi = {
-  uploadPhoto: (memberId: string, file: File) => {
+  uploadPhoto: async (memberId: string, file: File) => {
+    assertMaxSize(file, MAX_PHOTO_SIZE_BYTES, "La photo");
     const form = new FormData();
     form.append("file", file);
     return api.postForm<{ profile_picture_url: string }>(`/members/${memberId}/photo`, form);
   },
-  uploadMembershipForm: (memberId: string, file: File) => {
+  uploadMembershipForm: async (memberId: string, file: File) => {
+    assertMaxSize(file, MAX_MEMBERSHIP_FORM_SIZE_BYTES, "Le bulletin d'adhésion");
     const form = new FormData();
     form.append("file", file);
     return api.postForm<{ membership_form_url: string }>(

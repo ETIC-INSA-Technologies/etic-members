@@ -289,7 +289,9 @@ def test_upload_membership_form_rejects_non_pdf(client, make_member, grant_permi
 def test_upload_membership_form_rejects_oversized(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()
-    big = PDF_MAGIC + b"\x00" * (11 * 1024 * 1024)
+    # > MAX_MEMBERSHIP_FORM_SIZE_BYTES (5 MB) but < the global body cap (8 MB), so the
+    # per-file 422 is what fires — the 413 middleware path has its own test below.
+    big = PDF_MAGIC + b"\x00" * (6 * 1024 * 1024)
 
     resp = client.post(
         f"/api/v1/members/{target.id}/membership-form",
@@ -441,3 +443,48 @@ def test_file_access_is_audited(client, make_member, grant_permission):
         assert any(str(e.resource_id) == str(target.id) for e in accessed)
     finally:
         session.close()
+
+
+# --- global request body cap (BodySizeLimitMiddleware) ---------------------------
+
+
+def test_request_body_over_global_cap_rejected_413(client, make_member, grant_permission):
+    """Any body above MAX_REQUEST_BODY_BYTES is refused before per-file validation."""
+    from app.core.config import settings
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    big = PNG_MAGIC + b"\x00" * (settings.MAX_REQUEST_BODY_BYTES + 1024)
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("huge.png", big, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 413
+    assert resp.json()["error"]["code"] == "payload_too_large"
+
+
+def test_chunked_body_over_global_cap_rejected_413(client, make_member, grant_permission):
+    """Without Content-Length (chunked transfer) the cap is enforced mid-stream, so a
+    lying/streaming client cannot get an unbounded body buffered."""
+    from app.core.config import settings
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    def body_chunks():
+        chunk = b"\x00" * (1024 * 1024)
+        for _ in range(settings.MAX_REQUEST_BODY_BYTES // len(chunk) + 2):
+            yield chunk
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        content=body_chunks(),
+        headers={
+            **auth_headers(admin.google_sub, admin.email),
+            "Content-Type": "multipart/form-data; boundary=deadbeef",
+        },
+    )
+    assert resp.status_code == 413
+    assert resp.json()["error"]["code"] == "payload_too_large"
