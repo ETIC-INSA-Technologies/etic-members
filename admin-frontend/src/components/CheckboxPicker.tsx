@@ -4,6 +4,10 @@ export interface CheckboxOption {
   /** Value carried in the selection array. */
   key: string;
   label: ReactNode;
+  /** Locks the box in its current state (e.g. a permission that cannot be revoked). */
+  disabled?: boolean;
+  /** Native tooltip, typically explaining why the box is disabled. */
+  title?: string;
 }
 
 interface CheckboxPickerProps {
@@ -30,10 +34,11 @@ export function CheckboxPicker({ options, selected, onToggle, empty = "Aucun él
   return (
     <div className="checkbox-picker">
       {options.map((option) => (
-        <label key={option.key} className="checkbox-row">
+        <label key={option.key} className="checkbox-row" title={option.title}>
           <input
             type="checkbox"
             checked={selected.includes(option.key)}
+            disabled={option.disabled}
             onChange={() => onToggle(option.key)}
           />
           <span>{option.label}</span>

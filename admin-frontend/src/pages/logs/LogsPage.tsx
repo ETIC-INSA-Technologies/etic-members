@@ -12,7 +12,7 @@ import { formatTimestamp } from "../../utils/date";
 
 export function LogsPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.system.read"]}>
+    <RequirePermission anyOf={["eticmembers.system.manage"]}>
       <LogsPageContent />
     </RequirePermission>
   );

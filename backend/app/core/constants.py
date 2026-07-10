@@ -51,7 +51,6 @@ CORE_PERMISSION_CODES: frozenset[str] = frozenset(
         "eticmembers.apps.read",
         "eticmembers.apps.manage",
         "eticmembers.settings.manage",
-        "eticmembers.system.read",
         "eticmembers.system.manage",
     }
 )

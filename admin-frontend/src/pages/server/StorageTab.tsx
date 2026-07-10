@@ -174,12 +174,12 @@ export function StorageTab() {
     clear();
   }, [clear, kind, status, sort, offset, pageSize]);
 
-  // Deletions require the server-management right; deleting a file a member still
-  // references also edits that member, so it additionally needs members.manage (the
-  // server enforces both). Mirrors the backend rule so we don't show a button that
-  // would 403.
+  // system.manage (already required to see the page) lets one delete orphan files;
+  // deleting a file a member still references also edits that member, so it additionally
+  // needs members.manage (the server enforces it). Mirrors the backend rule so we don't
+  // show a button that would 403.
   function canDelete(f: StoredFile): boolean {
-    if (!isDeletable(f) || !hasPermission("eticmembers.system.manage")) return false;
+    if (!isDeletable(f)) return false;
     return f.status === "referenced" ? hasPermission("eticmembers.members.manage") : true;
   }
 

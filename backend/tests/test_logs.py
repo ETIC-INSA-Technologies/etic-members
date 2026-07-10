@@ -14,7 +14,7 @@ def test_audit_logs_requires_permission(client, make_member):
 
 def test_mutation_is_journaled_and_visible(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.org.manage")
-    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -33,7 +33,7 @@ def test_mutation_is_journaled_and_visible(client, make_member, grant_permission
 
 def test_audit_logs_filter_by_resource_type(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.org.manage")
-    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -48,7 +48,7 @@ def test_audit_logs_filter_by_resource_type(client, make_member, grant_permissio
 
 def test_audit_logs_filter_by_actor(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.org.manage")
-    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -63,7 +63,7 @@ def test_audit_logs_filter_by_actor(client, make_member, grant_permission):
 
 def test_audit_logs_pagination(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.org.manage")
-    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -84,7 +84,7 @@ def test_audit_logs_no_secrets_leaked(client, make_member, grant_permission):
     """Log values are redacted at write time (services/audit.py); sanity check the
     read endpoint doesn't reintroduce any raw secret-shaped keys."""
     grant_permission("membre", "eticmembers.org.manage")
-    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -104,7 +104,7 @@ def test_audit_logs_resolve_human_labels(client, make_member, grant_permission):
     """The actor and resource are exposed as readable labels (name/role) alongside the
     raw ids, so the UI can keep ids in the detail view only."""
     grant_permission("membre", "eticmembers.org.manage")
-    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"], first_name="Alice", last_name="Martin")
     h = auth_headers(m.google_sub, m.email)
 
@@ -122,7 +122,7 @@ def test_audit_logs_resolve_human_labels(client, make_member, grant_permission):
 
 def test_audit_logs_functional_actor_shows_role(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.org.manage")
-    grant_permission("membre", "eticmembers.system.read")
+    grant_permission("membre", "eticmembers.system.manage")
     m = make_member(groups=["membre"], account_type="functional", first_name=None, last_name=None)
     # Give the functional account a role label.
     from app.core.db import SessionLocal

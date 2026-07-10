@@ -154,18 +154,13 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
         "settings",
         True,
     ),
-    # Partie système : logs + gestion serveur.
-    (
-        "eticmembers.system.read",
-        "Consultation du système",
-        "Consulter les logs, les métriques serveur, les sauvegardes et le stockage.",
-        "system",
-        True,
-    ),
+    # Partie système : une seule permission couvre la consultation (logs, métriques,
+    # sauvegardes, stockage) et les actions serveur.
     (
         "eticmembers.system.manage",
         "Gestion du système",
-        "Résoudre les incidents serveur et supprimer des fichiers du stockage interne.",
+        "Consulter les logs, les métriques serveur, les sauvegardes et le stockage ; "
+        "résoudre les incidents et supprimer des fichiers du stockage interne.",
         "system",
         True,
     ),

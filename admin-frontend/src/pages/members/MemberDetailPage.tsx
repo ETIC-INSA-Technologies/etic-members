@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthContext";
 import { useMember } from "../../hooks/useMembers";
-import { useGroups } from "../../hooks/useGroups";
 import { membersApi } from "../../api/members";
 import { filesApi } from "../../api/files";
 import { StatusBadge, BoolBadge, AccountTypeBadge, SuperadminBadge } from "../../components/StatusBadge";
@@ -20,6 +19,7 @@ import { AvatarEditor } from "../../components/AvatarEditor";
 import { SectionCard } from "../../components/SectionCard";
 import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
+import { MemberGroupsModal } from "./MemberGroupsModal";
 import { MandateTimeline } from "./MandateTimeline";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
 import { formatDate, formatDateTimeLong } from "../../utils/date";
@@ -37,10 +37,10 @@ function MemberDetailPageContent() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const memberQuery = useMember(id);
-  const groupsQuery = useGroups();
   const { hasPermission } = useAuth();
 
   const [showEdit, setShowEdit] = useState(false);
+  const [showGroups, setShowGroups] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | "deletePhoto" | null>(null);
   // Bumped after each photo upload to force AuthImage to re-fetch (the URL is stable).
   const [photoVersion, setPhotoVersion] = useState(0);
@@ -75,9 +75,24 @@ function MemberDetailPageContent() {
     },
   });
 
-  const assignGroupMutation = useMutation({
-    mutationFn: (code: string) => membersApi.assignGroup(id as string, code),
-    onSuccess: invalidate,
+  // The modal hands back the groups the member should end up with; the API grants and revokes
+  // one at a time, so apply the difference. Inherited groups are never in either set — they
+  // come from the position, and the modal keeps their boxes locked.
+  const saveGroupsMutation = useMutation({
+    mutationFn: async (codes: string[]) => {
+      const before = new Set(memberQuery.data?.groups ?? []);
+      const after = new Set(codes);
+      for (const code of after) {
+        if (!before.has(code)) await membersApi.assignGroup(id as string, code);
+      }
+      for (const code of before) {
+        if (!after.has(code)) await membersApi.removeGroup(id as string, code);
+      }
+    },
+    onSuccess: () => {
+      setShowGroups(false);
+      invalidate();
+    },
   });
 
   const removeGroupMutation = useMutation({
@@ -144,11 +159,6 @@ function MemberDetailPageContent() {
   const member = memberQuery.data;
   const isFunctional = member.account_type === "functional";
   const inheritedGroups = member.inherited_groups ?? [];
-  const inheritedCodes = new Set(inheritedGroups.map((g) => g.code));
-  // A group already held (directly or inherited from the current position) can't be added.
-  const assignableGroups = (groupsQuery.data?.items ?? []).filter(
-    (g) => !member.groups.includes(g.code) && !inheritedCodes.has(g.code),
-  );
 
   return (
     <div className="page">
@@ -323,32 +333,12 @@ function MemberDetailPageContent() {
           ) : null}
         </div>
         <PermissionGate permission="eticmembers.access.manage">
-          <div className="tag-select-row" style={{ marginTop: 12 }}>
-            {/* Acts as an action menu: picking a group assigns it right away. The value
-                stays "" so the placeholder returns and the same group can be re-picked. */}
-            <select
-              value=""
-              disabled={assignGroupMutation.isPending || assignableGroups.length === 0}
-              onChange={(e) => {
-                if (e.target.value) assignGroupMutation.mutate(e.target.value);
-              }}
-            >
-              <option value="">
-                {assignableGroups.length === 0
-                  ? "Aucun groupe à ajouter"
-                  : assignGroupMutation.isPending
-                    ? "Ajout en cours…"
-                    : "Ajouter un groupe…"}
-              </option>
-              {assignableGroups.map((g) => (
-                <option key={g.id} value={g.code}>
-                  {g.name} {g.is_system ? "(critique)" : ""}
-                </option>
-              ))}
-            </select>
+          <div style={{ marginTop: 12 }}>
+            <Button size="sm" onClick={() => setShowGroups(true)}>
+              + Ajouter des groupes
+            </Button>
           </div>
         </PermissionGate>
-        {assignGroupMutation.isError ? <ErrorBanner error={assignGroupMutation.error} /> : null}
         {removeGroupMutation.isError ? <ErrorBanner error={removeGroupMutation.error} /> : null}
       </SectionCard>
 
@@ -362,6 +352,20 @@ function MemberDetailPageContent() {
       >
         google_sub : {member.google_sub}
       </div>
+
+      {showGroups ? (
+        <MemberGroupsModal
+          initialGroups={member.groups}
+          inheritedGroups={inheritedGroups}
+          busy={saveGroupsMutation.isPending}
+          error={saveGroupsMutation.error}
+          onClose={() => {
+            setShowGroups(false);
+            saveGroupsMutation.reset();
+          }}
+          onSubmit={(codes) => saveGroupsMutation.mutate(codes)}
+        />
+      ) : null}
 
       {showEdit ? (
         <MemberFormModal

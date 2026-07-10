@@ -111,7 +111,6 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                       <strong>{mandate.position}</strong>
                       {mandate.is_board ? <BoardBadge isBoard /> : null}
                     </span>
-                    <span>{mandate.pole}</span>
                     <PermissionGate permission="eticmembers.org.manage">
                       <span className="row-actions">
                         <Button size="sm" onClick={() => setEditing(mandate)}>

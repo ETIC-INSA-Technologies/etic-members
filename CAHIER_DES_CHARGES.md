@@ -361,7 +361,6 @@ eticmembers.access.manage
 eticmembers.apps.read
 eticmembers.apps.manage
 eticmembers.settings.manage
-eticmembers.system.read
 eticmembers.system.manage
 eticdocs.read
 eticdocs.manage
@@ -861,7 +860,6 @@ eticmembers.apps.manage
 eticmembers.org.read
 eticmembers.org.manage
 eticmembers.settings.manage
-eticmembers.system.read
 eticmembers.system.manage
 ```
 
@@ -950,12 +948,11 @@ eticmembers.settings.manage
 
 ### Système (logs + gestion serveur)
 
-`system.read` couvre la consultation (logs d'audit, métriques, sauvegardes, stockage) ;
-`system.manage` couvre les actions serveur (résolution d'incidents, suppression de
-fichiers stockés).
+Une seule permission couvre toute la partie système : la consultation (logs d'audit,
+métriques, sauvegardes, stockage) comme les actions serveur (résolution d'incidents,
+suppression de fichiers stockés).
 
 ```text
-eticmembers.system.read
 eticmembers.system.manage
 ```
 
@@ -1851,7 +1848,7 @@ Les pôles sont des entités métier d’organisation des membres, distinctes de
 * consulter les logs d’audit ;
 * modifier les réglages applicatifs (page « Paramètres », voir §8.15) ;
 * suivre la santé du serveur : métriques, incidents techniques, état des sauvegardes, fichiers
-  stockés (page « Gestion serveur », permission `eticmembers.system.read` ; actions : `eticmembers.system.manage`).
+  stockés (page « Gestion serveur », permission `eticmembers.system.manage`).
 
 ---
 
@@ -1927,7 +1924,7 @@ Exemples :
 | `GET /members`               | `eticmembers.members.read`        |
 | `DELETE /members/{id}`       | `eticmembers.members.manage`      |
 | `POST /mandate/mandates`     | `eticmembers.org.manage`        |
-| `GET /audit-logs`            | `eticmembers.system.read`           |
+| `GET /audit-logs`            | `eticmembers.system.manage`         |
 
 > La carte **complète et vérifiée** permission → endpoint est maintenue dans
 > **`ARCHITECTURE.md` §9** ; elle n’est pas dupliquée ici.

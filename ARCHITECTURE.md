@@ -170,8 +170,7 @@ Self-access is an explicit permission (`profile.*`), never a hardcoded `current.
 | `GET /mandate/*` (current-president, current-board, current-officers, mandates, mandate-years), `GET /poles`, `GET /positions` | `eticmembers.org.read` |
 | `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.org.manage` |
 | `GET/PATCH /settings` | `eticmembers.settings.manage` |
-| `GET /audit-logs`, `GET /audit-logs/facets`, `/system/*` en lecture (metrics, backups, storage, events) | `eticmembers.system.read` |
-| `/system/*` en écriture (résolution d'événements, suppression de fichiers stockés) | `eticmembers.system.manage` |
+| `GET /audit-logs`, `GET /audit-logs/facets`, `/system/*` (lecture des metrics/backups/storage/events **et** écriture : résolution d'événements, suppression de fichiers stockés) | `eticmembers.system.manage` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 

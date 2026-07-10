@@ -85,8 +85,7 @@ _METADATA: dict[str, tuple[str, str, str]] = {
     ),
     "eticmembers.critical.manage": (
         "Administration des éléments critiques",
-        "Poser ou retirer le tag « critique » et modifier ou supprimer les groupes, "
-        "permissions et pôles marqués critiques.",
+        "Gérer le tag « critique » et les groupes, permissions et pôles marqués critiques.",
         "critical",
     ),
     "eticmembers.profile.read": (

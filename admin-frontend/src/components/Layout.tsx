@@ -60,8 +60,8 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: "Système",
     items: [
-      { to: "/logs", label: "Logs", anyOf: ["eticmembers.system.read"] },
-      { to: "/server", label: "Gestion serveur", anyOf: ["eticmembers.system.read"] },
+      { to: "/logs", label: "Logs", anyOf: ["eticmembers.system.manage"] },
+      { to: "/server", label: "Gestion serveur", anyOf: ["eticmembers.system.manage"] },
     ],
   },
 ];

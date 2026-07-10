@@ -13,29 +13,37 @@ export interface GroupFormValues {
   code: string;
   name: string;
   description: string;
-  /** Permission codes to grant to the new group. Always empty in edit mode. */
+  /** Permission codes the group should end up with. */
   permissions: string[];
 }
 
 interface GroupFormModalProps {
   mode: "create" | "edit";
   initial?: Group;
+  /** Codes already granted to the group, pre-checked in the picker. */
+  initialPermissions?: string[];
   busy: boolean;
   error: unknown;
   onSubmit: (values: GroupFormValues) => void;
   onClose: () => void;
 }
 
+/** Wildcard permission of the superadmin group: revoking it would lock everyone out. */
+const WILDCARD = "*";
+
 interface PermissionPickerProps {
   selected: string[];
   onToggle: (code: string) => void;
+  /** The group cannot exist without the wildcard, so its box stays locked. */
+  lockWildcard: boolean;
+  isCreate: boolean;
 }
 
 /**
- * Permission picker for a group being created. Its own component so the permission
- * catalogue is only fetched when the section is actually shown.
+ * The group's permissions, as a checkbox grid filtered by application. Its own component
+ * so the permission catalogue is only fetched while the modal is open.
  */
-function GroupPermissionPicker({ selected, onToggle }: PermissionPickerProps) {
+function GroupPermissionPicker({ selected, onToggle, lockWildcard, isCreate }: PermissionPickerProps) {
   // Narrows the checkbox list to one application. The selection is untouched by the filter,
   // so permissions picked under one application stay selected while browsing another.
   const [appFilter, setAppFilter] = useState("");
@@ -48,7 +56,9 @@ function GroupPermissionPicker({ selected, onToggle }: PermissionPickerProps) {
   const help =
     selected.length > 0
       ? `${selected.length} droit${selected.length > 1 ? "s" : ""} sélectionné${selected.length > 1 ? "s" : ""}.`
-      : "Les droits peuvent aussi être associés après la création, depuis la fiche du groupe.";
+      : isCreate
+        ? "Les droits peuvent aussi être associés après la création, depuis la fiche du groupe."
+        : "Ce groupe n'accorde aucun droit.";
 
   return (
     <Field label="Droits du groupe" help={help}>
@@ -66,15 +76,22 @@ function GroupPermissionPicker({ selected, onToggle }: PermissionPickerProps) {
         ))}
       </select>
       <CheckboxPicker
-        options={permissions.map((p) => ({
-          key: p.code,
-          label: (
-            <>
-              <span className="mono">{p.code}</span>
-              {p.is_system ? <CriticalLock title="Droit critique" /> : null}
-            </>
-          ),
-        }))}
+        options={permissions.map((p) => {
+          const locked = lockWildcard && p.code === WILDCARD;
+          return {
+            key: p.code,
+            disabled: locked,
+            title: locked
+              ? "Droit indispensable au groupe superadministrateur : retrait impossible"
+              : undefined,
+            label: (
+              <>
+                <span className="mono">{p.code}</span>
+                {p.is_system ? <CriticalLock title="Droit critique" /> : null}
+              </>
+            ),
+          };
+        })}
         selected={selected}
         onToggle={onToggle}
         empty="Aucun droit disponible."
@@ -83,11 +100,19 @@ function GroupPermissionPicker({ selected, onToggle }: PermissionPickerProps) {
   );
 }
 
-export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }: GroupFormModalProps) {
+export function GroupFormModal({
+  mode,
+  initial,
+  initialPermissions,
+  busy,
+  error,
+  onSubmit,
+  onClose,
+}: GroupFormModalProps) {
   const [code, setCode] = useState(initial?.code ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
-  const [permissions, setPermissions] = useState<string[]>([]);
+  const [permissions, setPermissions] = useState<string[]>(initialPermissions ?? []);
 
   const isCreate = mode === "create";
 
@@ -141,11 +166,12 @@ export function GroupFormModal({ mode, initial, busy, error, onSubmit, onClose }
           onChange={(e) => setDescription(e.target.value)}
         />
       </Field>
-      {/* Only on creation: an existing group's permissions are edited from its detail page,
-          where they can be added and removed one by one. */}
-      {isCreate ? (
-        <GroupPermissionPicker selected={permissions} onToggle={togglePermission} />
-      ) : null}
+      <GroupPermissionPicker
+        selected={permissions}
+        onToggle={togglePermission}
+        lockWildcard={!isCreate && !!initial?.is_core}
+        isCreate={isCreate}
+      />
     </FormModal>
   );
 }

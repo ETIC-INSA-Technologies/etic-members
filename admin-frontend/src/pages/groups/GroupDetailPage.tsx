@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useGroup, useGroupMembers, useGroupPermissions } from "../../hooks/useGroups";
-import { usePermissions } from "../../hooks/usePermissions";
 import { groupsApi } from "../../api/groups";
 import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -16,6 +15,7 @@ import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
 import { groupDeleteConflictMessage } from "../../utils/deleteConflict";
 import { BackButton } from "../../components/BackButton";
 import { GroupFormModal } from "./GroupFormModal";
+import type { GroupFormValues } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { MouseEvent } from "react";
@@ -42,8 +42,6 @@ function GroupDetailPageContent() {
   const groupQuery = useGroup(id);
   const membersQuery = useGroupMembers(groupQuery.data?.code);
   const groupPermissionsQuery = useGroupPermissions(id);
-  // The assignable-permissions picker needs the full catalogue, not one page.
-  const allPermissionsQuery = usePermissions({ limit: 200 });
 
   const [showEdit, setShowEdit] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
@@ -54,9 +52,20 @@ function GroupDetailPageContent() {
     queryClient.invalidateQueries({ queryKey: ["group-members", groupQuery.data?.code] });
   };
 
+  // The modal hands back the permissions the group should end up with; the API only knows
+  // how to grant and revoke one at a time, so apply the difference with the current set.
   const updateMutation = useMutation({
-    mutationFn: (values: { name: string; description: string }) =>
-      groupsApi.update(id as string, values),
+    mutationFn: async ({ name, description, permissions }: GroupFormValues) => {
+      await groupsApi.update(id as string, { name, description });
+      const before = new Set(groupPermissionsQuery.data?.items.map((p) => p.code) ?? []);
+      const after = new Set(permissions);
+      for (const code of after) {
+        if (!before.has(code)) await groupsApi.assignPermission(id as string, code);
+      }
+      for (const code of before) {
+        if (!after.has(code)) await groupsApi.removePermission(id as string, code);
+      }
+    },
     onSuccess: () => {
       setShowEdit(false);
       invalidate();
@@ -70,11 +79,6 @@ function GroupDetailPageContent() {
       queryClient.invalidateQueries({ queryKey: ["members"] });
       navigate("/groups");
     },
-  });
-
-  const assignPermissionMutation = useMutation({
-    mutationFn: (code: string) => groupsApi.assignPermission(id as string, code),
-    onSuccess: invalidate,
   });
 
   const removePermissionMutation = useMutation({
@@ -102,10 +106,10 @@ function GroupDetailPageContent() {
   }
 
   const group = groupQuery.data;
-  const currentPermissionCodes = new Set(groupPermissionsQuery.data?.items.map((p) => p.code) ?? []);
-  const assignablePermissions = (allPermissionsQuery.data?.items ?? []).filter(
-    (p) => !currentPermissionCodes.has(p.code),
-  );
+  const currentPermissionCodes = groupPermissionsQuery.data?.items.map((p) => p.code) ?? [];
+  // Editing diffs against the group's current permissions: opening the modal before they
+  // are known would pre-check nothing, and saving would then revoke every permission.
+  const permissionsReady = groupPermissionsQuery.isSuccess;
 
   return (
     <div className="page">
@@ -121,7 +125,7 @@ function GroupDetailPageContent() {
         <div className="header-actions">
           <PermissionGate permission="eticmembers.access.manage">
             <Button
-              disabled={group.is_system && !isSuperadmin}
+              disabled={(group.is_system && !isSuperadmin) || !permissionsReady}
               title={
                 group.is_system && !isSuperadmin
                   ? "Groupe critique : modification bloquée"
@@ -168,59 +172,30 @@ function GroupDetailPageContent() {
               /groups/{"{id}"}/permissions` à confirmer côté backend).
             </div>
           ) : (
-            <>
-              <div className="chip-list">
-                {groupPermissionsQuery.data?.items.map((p) => (
-                  <span className="chip" key={p.code}>
-                    {p.code}
-                    {/* Le joker du groupe superadministrateur est indétachable (le backend
-                        le refuse aussi) : sans lui, plus aucun compte de secours. */}
-                    {group.is_core && p.code === "*" ? null : (
-                      <PermissionGate permission="eticmembers.access.manage">
-                        <button
-                          type="button"
-                          aria-label={`Retirer ${p.code}`}
-                          onClick={() => removePermissionMutation.mutate(p.code)}
-                        >
-                          ✕
-                        </button>
-                      </PermissionGate>
-                    )}
-                  </span>
-                ))}
-                {groupPermissionsQuery.data?.items.length === 0 ? (
-                  <span className="text-muted">Aucune permission associée.</span>
-                ) : null}
-              </div>
-              <PermissionGate permission="eticmembers.access.manage">
-                <div className="tag-select-row" style={{ marginTop: 12 }}>
-                  {/* Acts as an action menu: picking a permission associates it right away. The
-                      value stays "" so the placeholder returns after each association. */}
-                  <select
-                    value=""
-                    disabled={assignPermissionMutation.isPending || assignablePermissions.length === 0}
-                    onChange={(e) => {
-                      if (e.target.value) assignPermissionMutation.mutate(e.target.value);
-                    }}
-                  >
-                    <option value="">
-                      {assignablePermissions.length === 0
-                        ? "Aucune permission à associer"
-                        : assignPermissionMutation.isPending
-                          ? "Association en cours…"
-                          : "Associer une permission…"}
-                    </option>
-                    {assignablePermissions.map((p) => (
-                      <option key={p.id} value={p.code}>
-                        {p.code} — {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </PermissionGate>
-            </>
+            <div className="chip-list">
+              {groupPermissionsQuery.data?.items.map((p) => (
+                <span className="chip" key={p.code}>
+                  {p.code}
+                  {/* Le joker du groupe superadministrateur est indétachable (le backend
+                      le refuse aussi) : sans lui, plus aucun compte de secours. */}
+                  {group.is_core && p.code === "*" ? null : (
+                    <PermissionGate permission="eticmembers.access.manage">
+                      <button
+                        type="button"
+                        aria-label={`Retirer ${p.code}`}
+                        onClick={() => removePermissionMutation.mutate(p.code)}
+                      >
+                        ✕
+                      </button>
+                    </PermissionGate>
+                  )}
+                </span>
+              ))}
+              {groupPermissionsQuery.data?.items.length === 0 ? (
+                <span className="text-muted">Aucune permission associée.</span>
+              ) : null}
+            </div>
           )}
-          {assignPermissionMutation.isError ? <ErrorBanner error={assignPermissionMutation.error} /> : null}
           {removePermissionMutation.isError ? <ErrorBanner error={removePermissionMutation.error} /> : null}
         </div>
       </div>
@@ -270,15 +245,14 @@ function GroupDetailPageContent() {
         <GroupFormModal
           mode="edit"
           initial={group}
+          initialPermissions={currentPermissionCodes}
           busy={updateMutation.isPending}
           error={updateMutation.error}
           onClose={() => {
             setShowEdit(false);
             updateMutation.reset();
           }}
-          onSubmit={(values) =>
-            updateMutation.mutate({ name: values.name, description: values.description })
-          }
+          onSubmit={(values) => updateMutation.mutate(values)}
         />
       ) : null}
 

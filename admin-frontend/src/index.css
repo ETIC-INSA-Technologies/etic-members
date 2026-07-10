@@ -1489,7 +1489,8 @@ tr.is-clickable:hover {
   border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 12px;
-  max-height: 220px;
+  /* Two rows more than the previous 220px: a row is ~18px tall plus the 8px row gap. */
+  max-height: 272px;
   overflow-y: auto;
 }
 
@@ -1509,15 +1510,6 @@ tr.is-clickable:hover {
   min-height: 0;
   margin: 0;
   flex-shrink: 0;
-}
-
-.tag-select-row {
-  display: flex;
-  gap: 8px;
-}
-
-.tag-select-row select {
-  flex: 1;
 }
 
 .section-title {
