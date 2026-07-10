@@ -523,9 +523,13 @@ textarea {
   user-select: none;
 }
 
-input:focus,
-select:focus,
-textarea:focus {
+/* `:focus-visible` rather than `:focus`: text fields still get the ring on a mouse click
+   (browsers always match them, since they take keyboard input), while checkboxes and radios
+   only get it when reached with the keyboard — so ticking a box with the mouse no longer
+   leaves a blue outline behind. Keyboard navigation keeps a visible focus everywhere. */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }
@@ -697,7 +701,8 @@ table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  /* Tables are chrome, not selectable prose — applies to every th/td/tr (inherited). */
+  /* The table's own frame is chrome, not selectable prose. Data cells opt back in below:
+     row values (an e-mail, a permission code) must stay copy-pasteable. */
   user-select: none;
 }
 
@@ -707,6 +712,10 @@ td {
   padding: 10px 12px;
   border-bottom: 1px solid var(--color-border);
   vertical-align: middle;
+}
+
+td {
+  user-select: text;
 }
 
 th {

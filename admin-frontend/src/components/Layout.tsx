@@ -98,9 +98,11 @@ export function Layout() {
     return path === to || path.startsWith(`${to}/`);
   }
 
-  // The connected user can open their own member page (same route the member list uses).
-  const canViewOwnProfile = !!me?.member_id && hasPermission("eticmembers.members.read");
-  const ownProfilePath = me?.member_id ? `/members/${me.member_id}` : null;
+  // "Mon profil" is reachable by every authenticated member, whatever their permissions: it
+  // reads /me, not the admin member endpoint. The admin page /members/:id still requires
+  // `members.read` — a different, permission-gated surface.
+  const canViewOwnProfile = !!me?.member_id;
+  const ownProfilePath = canViewOwnProfile ? "/profile" : null;
   const isOwnProfileActive = !!ownProfilePath && path === ownProfilePath;
 
   const userPreview = me ? (

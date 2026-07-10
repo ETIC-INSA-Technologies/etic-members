@@ -31,6 +31,7 @@ from app.models import (
     PositionGroup,
 )
 from app.models.position import compute_is_board
+from app.services.rbac import SYSTEM_OVERRIDE_PERMISSION
 
 logger = get_logger("seeds.rbac")
 
@@ -84,8 +85,13 @@ GROUPS: list[dict] = [
 # (code, name, scope, is_system)
 PERMISSIONS: list[tuple[str, str, str, bool]] = [
     (WILDCARD_PERMISSION, "Accès total (super administrateur)", "*", True),
-    ("eticmembers.profile.read", "Lire son profil", "profile", False),
-    ("eticmembers.profile.update", "Modifier son profil", "profile", False),
+    # Gate for the "critique" (is_system) tag itself. Deliberately attached to no group: only
+    # a super administrateur (wildcard) holds it out of the box, and can grant it explicitly.
+    (SYSTEM_OVERRIDE_PERMISSION, "Administrer les éléments critiques", "system", True),
+    # Self-profile access (cahier §10.4). is_system because their codes are referenced from
+    # services/members.py: deleting or renaming them would silently break self-access.
+    ("eticmembers.profile.read", "Lire son profil", "profile", True),
+    ("eticmembers.profile.update", "Modifier son profil", "profile", True),
     ("eticmembers.members.read", "Lire les membres", "members", True),
     ("eticmembers.members.create", "Créer un membre", "members", True),
     ("eticmembers.members.update", "Modifier un membre", "members", True),

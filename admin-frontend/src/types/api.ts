@@ -37,10 +37,21 @@ export interface MeResponse {
   role: string | null; // functional accounts only — their display label
   account_type: AccountType;
   status: MemberStatus;
+  phone: string | null; // person accounts only
+  profile_picture_url: string | null;
   groups: string[];
   permissions: string[];
   // True when the member holds the wildcard permission "*" (super administrateur).
   is_superadmin: boolean;
+}
+
+/**
+ * Body of `PATCH /me`. Deliberately narrow: the backend only lets a member change these
+ * fields on themselves (`services.members.SELF_EDITABLE_FIELDS`). The profile photo is
+ * changed through the dedicated file endpoints, not here.
+ */
+export interface MeUpdateRequest {
+  phone?: string | null;
 }
 
 export interface MeGroupsResponse {

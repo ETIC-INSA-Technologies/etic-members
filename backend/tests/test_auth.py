@@ -97,6 +97,8 @@ def test_me_shape(client, make_member, grant_permission):
         "role",
         "account_type",
         "status",
+        "phone",
+        "profile_picture_url",
         "groups",
         "permissions",
         "is_superadmin",
@@ -359,8 +361,14 @@ def test_session_token_wins_dispatch_over_mock_mode(session_secret):
 
     # Same claims, no valid signature: mock mode must not rescue it.
     forged = jwt.encode(
-        {"iss": session_module.ISSUER, "aud": session_module.AUDIENCE, "sub": "attacker",
-         "email_verified": True, "iat": int(time.time()), "exp": int(time.time()) + 3600},
+        {
+            "iss": session_module.ISSUER,
+            "aud": session_module.AUDIENCE,
+            "sub": "attacker",
+            "email_verified": True,
+            "iat": int(time.time()),
+            "exp": int(time.time()) + 3600,
+        },
         "wrong-secret",
         algorithm="HS256",
     )
@@ -474,3 +482,74 @@ def test_login_without_a_session_secret_is_a_server_error(client, google_login, 
     resp = _login(client, remember_me=False)
     assert resp.status_code == 500
     assert resp.json()["error"]["code"] == "server_misconfigured"
+
+
+# --- PATCH /me (self-profile edit) --------------------------------------------
+
+
+def test_patch_me_updates_own_phone(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.profile.update")
+    m = make_member(groups=["membre"])
+
+    resp = client.patch(
+        "/api/v1/me",
+        json={"phone": "06 12 34 56 78"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 200
+    # Normalised to E.164 by the shared phone validator.
+    assert resp.json()["phone"] == "+33612345678"
+
+
+def test_patch_me_requires_profile_update(client, make_member):
+    m = make_member()
+    resp = client.patch(
+        "/api/v1/me", json={"phone": "0612345678"}, headers=auth_headers(m.google_sub, m.email)
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.profile.update"
+
+
+def test_patch_me_ignores_non_whitelisted_fields(client, make_member, grant_permission):
+    """Only SELF_EDITABLE_FIELDS are reachable: an attempt to raise one's own privileges or
+    change identity through PATCH /me must not take effect."""
+    grant_permission("membre", "eticmembers.profile.update")
+    m = make_member(groups=["membre"], status="active")
+
+    resp = client.patch(
+        "/api/v1/me",
+        json={
+            "phone": "0612345678",
+            "email": "attacker@evil.com",
+            "status": "disabled",
+            "account_type": "functional",
+            "is_superadmin": True,
+        },
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["email"] == m.email
+    assert body["status"] == "active"
+    assert body["account_type"] == "person"
+    assert body["is_superadmin"] is False
+
+
+def test_patch_me_rejected_for_functional_account(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.profile.update")
+    m = make_member(groups=["membre"], account_type="functional")
+
+    resp = client.patch(
+        "/api/v1/me", json={"phone": "0612345678"}, headers=auth_headers(m.google_sub, m.email)
+    )
+    assert resp.status_code == 403
+
+
+def test_patch_me_rejects_invalid_phone(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.profile.update")
+    m = make_member(groups=["membre"])
+
+    resp = client.patch(
+        "/api/v1/me", json={"phone": "not-a-phone"}, headers=auth_headers(m.google_sub, m.email)
+    )
+    assert resp.status_code == 422

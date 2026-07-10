@@ -43,7 +43,7 @@ export function LoginPage() {
           Rester connecté
         </label>
         <p className="login-remember-hint" id="remember-me-hint">
-          Garde la session ouverte 30 jours sur cet appareil, au lieu d'une heure. À éviter sur un
+          Garde la session ouverte 30 jours sur cet appareil, au lieu de deux heures. À éviter sur un
           ordinateur partagé.
         </p>
       </div>

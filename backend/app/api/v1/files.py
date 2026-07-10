@@ -19,7 +19,12 @@ from app.core.db import get_db
 from app.models import Member
 from app.schemas.common import OkResponse
 from app.services import files as files_service
-from app.services.members import get_member_or_404
+from app.services.members import (
+    assert_members_update_access,
+    assert_profile_read_access,
+    assert_profile_write_access,
+    get_member_or_404,
+)
 
 router = APIRouter(prefix="/members", tags=["files"])
 
@@ -38,7 +43,7 @@ async def upload_photo(
     db: Session = Depends(get_db),
 ) -> FileUploadResponse:
     member = get_member_or_404(db, member_id)
-    files_service.assert_write_access(db, current, member)
+    assert_profile_write_access(db, current, member)
     content = await file.read()
     url = files_service.validate_and_store_photo(
         db, member=member, upload=file, content=content, actor=current, request=request
@@ -54,7 +59,7 @@ def download_photo(
     db: Session = Depends(get_db),
 ) -> FileResponse:
     member = get_member_or_404(db, member_id)
-    files_service.assert_read_access(db, current, member)
+    assert_profile_read_access(db, current, member)
     path, content_type, filename = files_service.get_photo_file(
         db, member=member, actor=current, request=request
     )
@@ -69,7 +74,7 @@ def delete_photo(
     db: Session = Depends(get_db),
 ) -> OkResponse:
     member = get_member_or_404(db, member_id)
-    files_service.assert_write_access(db, current, member)
+    assert_profile_write_access(db, current, member)
     files_service.delete_photo(db, member=member, actor=current, request=request)
     return OkResponse()
 
@@ -83,7 +88,8 @@ async def upload_membership_form(
     db: Session = Depends(get_db),
 ) -> FileUploadResponse:
     member = get_member_or_404(db, member_id)
-    files_service.assert_write_access(db, current, member)
+    # Never self-serviceable: the membership form is an administrative document.
+    assert_members_update_access(db, current)
     content = await file.read()
     url = files_service.validate_and_store_membership_form(
         db, member=member, upload=file, content=content, actor=current, request=request
@@ -99,7 +105,7 @@ def download_membership_form(
     db: Session = Depends(get_db),
 ) -> FileResponse:
     member = get_member_or_404(db, member_id)
-    files_service.assert_read_access(db, current, member)
+    assert_profile_read_access(db, current, member)
     path, filename = files_service.get_membership_form_file(
         db, member=member, actor=current, request=request
     )

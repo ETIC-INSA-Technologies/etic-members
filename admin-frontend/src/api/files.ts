@@ -15,8 +15,12 @@ import { api } from "./client";
  *   POST   /members/{id}/membership-form    multipart "file" -> { membership_form_url }
  *   GET    /members/{id}/membership-form    (served/redirected binary)
  *
- * Permission: write requires `eticmembers.members.update`; read requires `eticmembers.members.read`
- * (or self), per ARCHITECTURE.md §9.
+ * Permissions (see backend `services/members.py`):
+ *   photo            read: profile.read (own) | members.read (others)
+ *                    write: profile.update (own) | members.update (others)
+ *   membership form  read: profile.read (own) | members.read (others)
+ *                    write: members.update — always, even on one's own record: an
+ *                    administrative document is not self-serviceable.
  */
 export const filesApi = {
   uploadPhoto: (memberId: string, file: File) => {

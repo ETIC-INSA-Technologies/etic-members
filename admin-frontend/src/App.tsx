@@ -8,6 +8,7 @@ import { AuthCallbackPage } from "./pages/AuthCallbackPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
 import { FunctionalAccountsPage } from "./pages/members/FunctionalAccountsPage";
 import { MemberDetailPage } from "./pages/members/MemberDetailPage";
+import { ProfilePage } from "./pages/profile/ProfilePage";
 import { GroupsListPage } from "./pages/groups/GroupsListPage";
 import { GroupDetailPage } from "./pages/groups/GroupDetailPage";
 import { PermissionsListPage } from "./pages/permissions/PermissionsListPage";
@@ -43,6 +44,8 @@ function App() {
                 <Route path="/members" element={<MembersListPage />} />
                 <Route path="/functional-accounts" element={<FunctionalAccountsPage />} />
                 <Route path="/members/:id" element={<MemberDetailPage />} />
+                {/* Any authenticated member: no permission guard (see backend GET /me). */}
+                <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/groups" element={<GroupsListPage />} />
                 <Route path="/groups/:id" element={<GroupDetailPage />} />
                 <Route path="/permissions" element={<PermissionsListPage />} />

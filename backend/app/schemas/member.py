@@ -24,7 +24,7 @@ def _validate_email(value: str) -> str:
     return value
 
 
-def _validate_phone(value: str) -> str:
+def validate_phone(value: str) -> str:
     """Parse, validate and normalise the phone number to E.164 (ex. ``+33612345678``)."""
     try:
         parsed = phonenumbers.parse(value, _DEFAULT_PHONE_REGION)
@@ -159,7 +159,7 @@ class MemberCreate(BaseModel):
     def _check_phone(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        return _validate_phone(v)
+        return validate_phone(v)
 
     @field_validator("status")
     @classmethod
@@ -208,7 +208,7 @@ class MemberUpdate(BaseModel):
     def _check_phone(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        return _validate_phone(v)
+        return validate_phone(v)
 
     @field_validator("status")
     @classmethod

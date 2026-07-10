@@ -105,8 +105,10 @@ def test_upload_photo_requires_write_access(client, make_member):
     assert resp.status_code == 403
 
 
-def test_upload_own_photo_allowed_without_permission(client, make_member):
-    target = make_member()
+def test_upload_own_photo_allowed_with_profile_update(client, make_member, grant_permission):
+    """Self-access is an explicit permission (profile.update), not a hardcoded id bypass."""
+    grant_permission("membre", "eticmembers.profile.update")
+    target = make_member(groups=["membre"])
 
     resp = client.post(
         f"/api/v1/members/{target.id}/photo",
@@ -114,6 +116,19 @@ def test_upload_own_photo_allowed_without_permission(client, make_member):
         headers=auth_headers(target.google_sub, target.email),
     )
     assert resp.status_code == 200
+
+
+def test_upload_own_photo_denied_without_profile_update(client, make_member):
+    """No profile.update -> a member cannot even touch their own photo."""
+    target = make_member()
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(target.google_sub, target.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.profile.update"
 
 
 # --- photo delete ----------------------------------------------------------------
@@ -165,8 +180,9 @@ def test_delete_photo_requires_write_access(client, make_member, grant_permissio
     assert resp.status_code == 403
 
 
-def test_delete_own_photo_allowed_without_permission(client, make_member):
-    target = make_member()
+def test_delete_own_photo_allowed_with_profile_update(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.profile.update")
+    target = make_member(groups=["membre"])
     client.post(
         f"/api/v1/members/{target.id}/photo",
         files={"file": ("photo.png", PNG_MAGIC, "image/png")},
@@ -205,6 +221,43 @@ def test_upload_membership_form_success(client, make_member, grant_permission):
     )
     assert resp.status_code == 200
     assert resp.json()["url"] == f"/api/v1/members/{target.id}/membership-form"
+
+
+def test_upload_own_membership_form_denied_even_with_profile_update(
+    client, make_member, grant_permission
+):
+    """The membership form is an administrative document: being its subject does not
+    authorize replacing it. Always needs members.update, even on one's own record."""
+    grant_permission("membre", "eticmembers.profile.update")
+    target = make_member(groups=["membre"])
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("ba.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(target.google_sub, target.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.update"
+
+
+def test_download_own_membership_form_allowed_with_profile_read(
+    client, make_member, grant_permission
+):
+    """Reading one's own form stays possible (profile.read) — only writing is admin-only."""
+    admin = _admin(make_member, grant_permission)
+    grant_permission("membre", "eticmembers.profile.read")
+    target = make_member(groups=["membre"])
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("ba.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/membership-form",
+        headers=auth_headers(target.google_sub, target.email),
+    )
+    assert resp.status_code == 200
 
 
 def test_upload_membership_form_rejected_for_functional_account(
@@ -267,8 +320,10 @@ def test_download_photo_requires_authorization(client, make_member, grant_permis
 
 
 def test_download_photo_self_allowed(client, make_member, grant_permission):
+    """Self read of one's own photo goes through profile.read, not members.read."""
     admin = _admin(make_member, grant_permission)
-    target = make_member()
+    grant_permission("membre", "eticmembers.profile.read")
+    target = make_member(groups=["membre"])
     client.post(
         f"/api/v1/members/{target.id}/photo",
         files={"file": ("photo.png", PNG_MAGIC, "image/png")},

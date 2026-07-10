@@ -482,6 +482,8 @@ def test_storage_delete_referenced_needs_members_update(
 
     monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
     grant_permission("membre", "eticmembers.logs.read")
+    # An admin able to upload/delete member files necessarily also reads them.
+    grant_permission("uploader", "eticmembers.members.read")
     grant_permission("uploader", "eticmembers.members.update")
     m = make_member(groups=["membre", "uploader"])
     h = auth_headers(m.google_sub, m.email)

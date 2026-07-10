@@ -158,7 +158,12 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `DELETE /members/{id}` (logical: status→disabled) | `eticmembers.members.delete` |
 | `POST /members/{id}/disable` | `eticmembers.members.disable` |
 | `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.groups.manage` |
-| member file upload/read (bulletin PDF, photo) | `eticmembers.members.update` to write, `eticmembers.members.read` (or self) to read |
+| `GET /me`, `GET /me/groups`, `GET /me/permissions` | authenticated only — **no permission**: a member must be able to discover their own permissions before any can be checked |
+| `PATCH /me` (self-editable fields only: phone) | `eticmembers.profile.update` |
+| profile photo | read: `eticmembers.profile.read` (own) / `eticmembers.members.read` (others) · write: `eticmembers.profile.update` (own) / `eticmembers.members.update` (others) |
+| membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.update` **always**, even on one's own record |
+
+Self-access is an explicit permission (`profile.*`), never a hardcoded `current.id == member.id` bypass, so it stays revocable and auditable. `members.*` is strictly broader and also grants access to one's own record — an admin is never locked out of their own profile. Enforced by `assert_profile_read_access` / `assert_profile_write_access` / `assert_members_update_access` in `services/members.py`.
 | `GET /groups` | `eticmembers.groups.read` |
 | `POST/PATCH/DELETE /groups...` | `eticmembers.groups.manage` |
 | `GET /permissions` | `eticmembers.permissions.read` |

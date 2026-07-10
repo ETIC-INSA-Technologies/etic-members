@@ -21,9 +21,9 @@ from fastapi import Request, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.errors import AppError, conflict, forbidden, not_found
+from app.core.errors import AppError, conflict, not_found
 from app.models import Member
-from app.services import audit, rbac
+from app.services import audit
 
 _PHOTO_SUBDIR = "photos"
 _FORM_SUBDIR = "membership_forms"
@@ -113,23 +113,6 @@ def _sniff_photo_content_type(content: bytes) -> str | None:
 def _looks_dangerous(content: bytes) -> bool:
     head = content[:4096].lower()
     return any(marker in head for marker in _DANGEROUS_CONTENT_MARKERS)
-
-
-def assert_write_access(db: Session, current: Member, member: Member) -> None:
-    """Write permission (cahier / ARCHITECTURE.md §9 permission map): ``eticmembers.members.update``
-    or acting on one's own file."""
-    if current.id == member.id:
-        return
-    if not rbac.has_permission(db, current.id, "eticmembers.members.update"):
-        raise forbidden(required_permission="eticmembers.members.update")
-
-
-def assert_read_access(db: Session, current: Member, member: Member) -> None:
-    """Read permission: ``eticmembers.members.read`` or self."""
-    if current.id == member.id:
-        return
-    if not rbac.has_permission(db, current.id, "eticmembers.members.read"):
-        raise forbidden(required_permission="eticmembers.members.read")
 
 
 def validate_and_store_photo(

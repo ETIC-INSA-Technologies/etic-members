@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
-from app.core.errors import AppError, conflict, not_found
+from app.core.errors import AppError, conflict, forbidden, not_found
 from app.models import Group, Member, MemberGroup
 from app.models.member import MEMBER_STATUSES
 from app.schemas.member import MemberCreate, MemberUpdate
@@ -59,6 +59,69 @@ def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
     if member is None:
         raise not_found("Membre introuvable.")
     return member
+
+
+# --- Profile access (cahier §10.4) --------------------------------------------------
+# Acting on one's OWN record is governed by the ``profile.*`` pair, granted to every member
+# through the `membre` group. Acting on someone else's requires the admin ``members.*`` pair.
+# Self-access is therefore an explicit, revocable, auditable permission — not a hardcoded
+# ``current.id == member.id`` bypass.
+PROFILE_READ_PERMISSION = "eticmembers.profile.read"
+PROFILE_UPDATE_PERMISSION = "eticmembers.profile.update"
+MEMBERS_READ_PERMISSION = "eticmembers.members.read"
+MEMBERS_UPDATE_PERMISSION = "eticmembers.members.update"
+
+# The only profile fields a member may change on themselves. Everything else (email, status,
+# account_type, google_sub, groups, external ids, membership form) stays admin-only: allowing
+# self-edits there would be a privilege-escalation or identity-spoofing vector.
+SELF_EDITABLE_FIELDS = ("phone",)
+
+
+def _require_permission(db: Session, current: Member, code: str) -> None:
+    if not rbac.has_permission(db, current.id, code):
+        raise forbidden(required_permission=code)
+
+
+def _assert_profile_access(
+    db: Session, current: Member, member: Member, *, self_code: str, other_code: str
+) -> None:
+    """On someone else's record, only ``other_code`` (the admin permission) grants access. On
+    one's own, ``self_code`` is enough — but ``other_code`` also grants it, since it is
+    strictly broader: an admin who may edit every member must not be locked out of their own
+    record just because they lack the self permission."""
+    if current.id != member.id:
+        _require_permission(db, current, other_code)
+        return
+    if not rbac.has_permission(db, current.id, self_code) and not rbac.has_permission(
+        db, current.id, other_code
+    ):
+        raise forbidden(required_permission=self_code)
+
+
+def assert_profile_read_access(db: Session, current: Member, member: Member) -> None:
+    """Read a member's profile: own -> ``profile.read``, someone else's -> ``members.read``."""
+    _assert_profile_access(
+        db, current, member, self_code=PROFILE_READ_PERMISSION, other_code=MEMBERS_READ_PERMISSION
+    )
+
+
+def assert_profile_write_access(db: Session, current: Member, member: Member) -> None:
+    """Change a member's self-editable data (phone, profile photo): own -> ``profile.update``,
+    someone else's -> ``members.update``."""
+    _assert_profile_access(
+        db,
+        current,
+        member,
+        self_code=PROFILE_UPDATE_PERMISSION,
+        other_code=MEMBERS_UPDATE_PERMISSION,
+    )
+
+
+def assert_members_update_access(db: Session, current: Member) -> None:
+    """Change admin-only member data (membership form, status, groups…). Always requires
+    ``members.update``, **including on one's own record** — being the subject of a document
+    does not authorize replacing it."""
+    _require_permission(db, current, MEMBERS_UPDATE_PERMISSION)
 
 
 def list_members(
@@ -302,6 +365,38 @@ def update_member(
     audit.record(
         db,
         actor_member_id=actor.id,
+        action="member.updated",
+        resource_type="member",
+        resource_id=member.id,
+        old_value=old_value,
+        new_value=new_value,
+        request=request,
+    )
+    return member
+
+
+def update_own_profile(db: Session, *, member: Member, phone: str | None, request=None) -> Member:
+    """``PATCH /me`` — the member edits their own profile.
+
+    Deliberately narrow: only the fields in :data:`SELF_EDITABLE_FIELDS` are reachable here,
+    so this endpoint can never touch email, status, groups or any other privilege-bearing
+    column. Authorization (``profile.update``) is checked by the router.
+    """
+    if member.is_functional:
+        # `phone` is a person-only column (Member.PERSON_ONLY_FIELDS); a functional account
+        # keeps it NULL, so there is nothing self-editable on one.
+        raise forbidden("Un compte fonctionnel n'a pas de profil modifiable.")
+
+    if phone is None or phone == member.phone:
+        return member
+
+    old_value = {"phone": member.phone}
+    new_value = {"phone": phone}
+    member.phone = phone
+    db.flush()
+    audit.record(
+        db,
+        actor_member_id=member.id,
         action="member.updated",
         resource_type="member",
         resource_id=member.id,
