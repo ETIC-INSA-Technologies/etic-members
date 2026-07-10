@@ -68,6 +68,8 @@ function MandatePageContent() {
 
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState<MandateSortKey>>({ by: "name", dir: "asc" });
+  // "" = tous les mandats ; "board" = seulement ceux dont le poste siège au CA.
+  const [boardFilter, setBoardFilter] = useState("");
   const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
 
   function sortBy(key: MandateSortKey) {
@@ -81,6 +83,11 @@ function MandatePageContent() {
 
   function changeYear(year: string) {
     setSelectedYear(year);
+    resetOffset();
+  }
+
+  function changeBoardFilter(value: string) {
+    setBoardFilter(value);
     resetOffset();
   }
 
@@ -99,9 +106,11 @@ function MandatePageContent() {
 
   const mandatesQuery = useMandatesByYear(selectedYear);
 
-  // One year's mandates arrive in a single response, so sorting is client-side. Compare the
-  // *displayed* values: the name column shows "Prénom Nom", the pole column its human label.
+  // One year's mandates arrive in a single response, so filtering, sorting and paging are all
+  // client-side. Sorting compares the *displayed* values: the name column shows "Prénom Nom",
+  // the pole column its human label.
   const sortedMandates = useMemo(() => {
+    const base = (mandatesQuery.data?.items ?? []).filter((m) => !boardFilter || m.is_board);
     const valueOf = (m: MandateListItem): string => {
       switch (sort.by) {
         case "name":
@@ -113,10 +122,8 @@ function MandatePageContent() {
       }
     };
     const factor = sort.dir === "asc" ? 1 : -1;
-    return [...(mandatesQuery.data?.items ?? [])].sort(
-      (a, b) => factor * valueOf(a).localeCompare(valueOf(b), "fr"),
-    );
-  }, [mandatesQuery.data, sort, poleNameByCode]);
+    return [...base].sort((a, b) => factor * valueOf(a).localeCompare(valueOf(b), "fr"));
+  }, [mandatesQuery.data, boardFilter, sort, poleNameByCode]);
 
   const pageMandates = sortedMandates.slice(offset, offset + pageSize);
 
@@ -216,6 +223,16 @@ function MandatePageContent() {
                   count={pageMandates.length}
                   pageSize={pageSize}
                   onPageSizeChange={setPageSize}
+                  filters={
+                    <select
+                      aria-label="Filtrer les mandats"
+                      value={boardFilter}
+                      onChange={(e) => changeBoardFilter(e.target.value)}
+                    >
+                      <option value="">Tous les mandats</option>
+                      <option value="board">Conseil d'administration</option>
+                    </select>
+                  }
                 >
                   <label className="page-size">
                     <span className="text-muted">Année de mandat</span>
@@ -283,7 +300,9 @@ function MandatePageContent() {
                     {sortedMandates.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="text-muted">
-                          Aucun mandat pour cette année de mandat.
+                          {boardFilter
+                            ? "Aucun membre du conseil d'administration pour cette année de mandat."
+                            : "Aucun mandat pour cette année de mandat."}
                         </td>
                       </tr>
                     ) : null}
