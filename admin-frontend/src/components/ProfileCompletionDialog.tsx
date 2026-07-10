@@ -110,7 +110,7 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
             Ignorer
           </Button>
           <Button type="submit" form="profile-completion-form" variant="primary" disabled={busy}>
-            {busy ? "Enregistrement…" : "Sauvegarder"}
+            {busy ? "Enregistrement…" : "Enregistrer"}
           </Button>
         </>
       }

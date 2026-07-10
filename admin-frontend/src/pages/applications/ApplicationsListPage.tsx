@@ -157,7 +157,9 @@ function ApplicationsListPageContent() {
             setEditing(null);
             updateMutation.reset();
           }}
-          onSubmit={(values) => updateMutation.mutate(values)}
+          // The modal always returns `code`, but PATCH forbids it (immutable field):
+          // strip it before sending.
+          onSubmit={({ code: _code, ...values }) => updateMutation.mutate(values)}
         />
       ) : null}
 
