@@ -1154,8 +1154,17 @@ tr.is-clickable:hover {
 
 /* --- Combobox (type-ahead picker, see <MemberSearchSelect>) --- */
 
+/* The wrapper stands where a bare <input> would, so `.modal-body .field > input` (a
+   direct-child rule) no longer reaches the control: restate the field sizing here, and
+   keep the shared `--control-height` so the picker lines up with the neighbouring selects. */
 .combobox {
   position: relative;
+  width: 100%;
+}
+
+.combobox > input {
+  width: 100%;
+  min-height: var(--control-height);
 }
 
 /* Floats over the following fields rather than pushing them down. */

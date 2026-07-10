@@ -167,7 +167,7 @@ function MandatePageContent() {
         actions={
           <PermissionGate permission="eticmembers.org.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
-              + Créer un mandat
+              + Ajouter un mandat
             </Button>
           </PermissionGate>
         }

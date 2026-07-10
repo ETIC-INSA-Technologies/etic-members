@@ -16,7 +16,7 @@ interface MemberSearchSelectProps {
 }
 
 /** How many suggestions the server returns — a dropdown nobody scrolls to the end of. */
-const SUGGESTION_LIMIT = 8;
+const SUGGESTION_LIMIT = 4;
 
 /**
  * Type-ahead picker for an active member, searching server-side on name and e-mail.
@@ -90,7 +90,9 @@ export function MemberSearchSelect({
       <input
         id={id}
         ref={inputRef}
-        type="text"
+        // `search`, like every other free-text field in a dialog: it is the type password
+        // managers leave alone, on top of the NO_AUTOFILL attributes.
+        type="search"
         role="combobox"
         aria-expanded={open}
         aria-controls={listId}
