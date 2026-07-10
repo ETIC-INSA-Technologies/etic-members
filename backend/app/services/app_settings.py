@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.core import cron
 from app.core.config import settings
+from app.core.constants import MAX_MANDATE_YEAR, MIN_MANDATE_YEAR
 from app.core.errors import AppError
 from app.models import AppSetting
 from app.services import audit
@@ -67,10 +68,10 @@ def _coerce_year(key: str, raw: Any) -> int:
             422,
             {"field": key},
         ) from None
-    if not (1900 <= value <= 2999):
+    if not (MIN_MANDATE_YEAR <= value <= MAX_MANDATE_YEAR):
         raise AppError(
             "validation_error",
-            "L'année doit être comprise entre 1900 et 2999.",
+            f"L'année doit être comprise entre {MIN_MANDATE_YEAR} et {MAX_MANDATE_YEAR}.",
             422,
             {"field": key},
         )

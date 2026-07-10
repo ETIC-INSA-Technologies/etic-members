@@ -171,3 +171,21 @@ def test_byte_size_below_minimum_rejected(client, make_member, grant_permission)
         headers=auth_headers(m.google_sub, m.email),
     )
     assert resp.status_code == 422
+
+
+def test_mandate_start_year_bounds(client, make_member, grant_permission):
+    """The first mandate year is constrained to [2000, 2100]."""
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    for out_of_range in (1999, 2101):
+        resp = client.patch(
+            "/api/v1/settings", json={"mandate_start_year": out_of_range}, headers=h
+        )
+        assert resp.status_code == 422, out_of_range
+
+    for accepted in (2000, 2100):
+        resp = client.patch("/api/v1/settings", json={"mandate_start_year": accepted}, headers=h)
+        assert resp.status_code == 200, accepted
+        assert resp.json()["mandate_start_year"] == accepted

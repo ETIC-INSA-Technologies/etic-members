@@ -75,3 +75,9 @@ MANDATE_OFFICER_TYPES: frozenset[str] = frozenset({"president", "secretary_gener
 BOARD_CATEGORIES: frozenset[str] = frozenset(
     {"president", "secretary_general", "treasurer", "board"}
 )
+
+# Bounds of the "first mandate year" setting (``mandate_start_year``): the earliest year
+# the mandate-year dropdown may start from. Shared by the settings schema (fast 422 on the
+# request shape) and the settings service (authoritative validation).
+MIN_MANDATE_YEAR = 2000
+MAX_MANDATE_YEAR = 2100

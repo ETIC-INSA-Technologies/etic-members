@@ -37,12 +37,164 @@ function formatMmddLabel(value: string): string {
   return `${day} ${MONTHS[month - 1] ?? ""}`.trim();
 }
 
+/** Days in `month` (1-12). Uses a leap year, matching the backend's `date(2000, m, d)`. */
+function daysInMonth(month: number): number {
+  return new Date(2000, month, 0).getDate();
+}
+
+const BYTES_PER_MB = 1024 * 1024;
+const MIN_SIZE_BYTES = 1024; // mirrors the backend's `_MIN_BYTE_SIZE`
+// Mirror `app.core.constants.MIN_MANDATE_YEAR` / `MAX_MANDATE_YEAR`.
+const MIN_MANDATE_YEAR = 2000;
+const MAX_MANDATE_YEAR = 2100;
+
+/** Sizes are stored in bytes but edited in MiB — the unit admins actually think in. */
+function bytesToMb(bytes: number): number {
+  // Trim floating-point noise so 5242880 renders as "5", not "4.999999".
+  return Math.round((bytes / BYTES_PER_MB) * 100) / 100;
+}
+
+function mbToBytes(mb: number): number {
+  return Math.round(mb * BYTES_PER_MB);
+}
+
+// --- Numeric fields: typed, never stepped -------------------------------------------
+//
+// Every numeric setting is a free-text field (`type="text"`), so nothing can nudge a
+// value: no spinner buttons, no mouse wheel, no arrow keys. In exchange the browser
+// validates nothing, so each field is parsed and checked here, and an invalid draft
+// blocks the save instead of being silently coerced (`Number("")` is 0, `Number("4abc")`
+// is NaN — both would otherwise be sent to the API).
+
+type NumericKey =
+  | "db_backup_max_count"
+  | "media_backup_max_count"
+  | "mandate_start_year"
+  | "changeover_day"
+  | "max_photo_size_bytes"
+  | "max_membership_form_size_bytes"
+  | "max_request_body_bytes";
+
+type Drafts = Record<NumericKey, string>;
+type Errors = Partial<Record<NumericKey, string>>;
+
+const INTEGER_RE = /^\d+$/;
+const DECIMAL_RE = /^\d*[.,]?\d+$/;
+
+/** Accepts the French decimal comma as well as the dot. */
+function parseDecimal(raw: string): number {
+  return Number(raw.trim().replace(",", "."));
+}
+
+function integerError(raw: string, min: number, max?: number): string | undefined {
+  const value = raw.trim();
+  if (value === "") return "Valeur requise.";
+  if (!INTEGER_RE.test(value)) return "Entrez un nombre entier.";
+  const n = Number(value);
+  if (n < min) return `La valeur minimale est ${min}.`;
+  if (max !== undefined && n > max) return `La valeur maximale est ${max}.`;
+  return undefined;
+}
+
+function sizeError(raw: string): string | undefined {
+  const value = raw.trim();
+  if (value === "") return "Valeur requise.";
+  if (!DECIMAL_RE.test(value)) return "Entrez un nombre (ex. 5 ou 5,5).";
+  if (mbToBytes(parseDecimal(value)) < MIN_SIZE_BYTES) return "La taille minimale est 1 Kio.";
+  return undefined;
+}
+
+function draftsFrom(values: AppSettingsValues): Drafts {
+  return {
+    db_backup_max_count: String(values.db_backup_max_count),
+    media_backup_max_count: String(values.media_backup_max_count),
+    mandate_start_year: String(values.mandate_start_year),
+    changeover_day: String(parseMmdd(values.mandate_changeover).day),
+    max_photo_size_bytes: String(bytesToMb(values.max_photo_size_bytes)),
+    max_membership_form_size_bytes: String(bytesToMb(values.max_membership_form_size_bytes)),
+    max_request_body_bytes: String(bytesToMb(values.max_request_body_bytes)),
+  };
+}
+
+/** Per-field rules + the cross-field rule the backend also enforces. */
+function validateDrafts(drafts: Drafts, month: number): Errors {
+  const errors: Errors = {
+    db_backup_max_count: integerError(drafts.db_backup_max_count, 1),
+    media_backup_max_count: integerError(drafts.media_backup_max_count, 1),
+    mandate_start_year: integerError(drafts.mandate_start_year, MIN_MANDATE_YEAR, MAX_MANDATE_YEAR),
+    changeover_day: integerError(drafts.changeover_day, 1, daysInMonth(month)),
+    max_photo_size_bytes: sizeError(drafts.max_photo_size_bytes),
+    max_membership_form_size_bytes: sizeError(drafts.max_membership_form_size_bytes),
+    max_request_body_bytes: sizeError(drafts.max_request_body_bytes),
+  };
+
+  // A per-file cap above the global body cap would make every such upload 413 — the
+  // middleware runs first. Surface it here rather than after a round-trip.
+  const sizeKeys = [
+    "max_photo_size_bytes",
+    "max_membership_form_size_bytes",
+    "max_request_body_bytes",
+  ] as const;
+  if (sizeKeys.every((key) => !errors[key])) {
+    const body = mbToBytes(parseDecimal(drafts.max_request_body_bytes));
+    const largestFile = Math.max(
+      mbToBytes(parseDecimal(drafts.max_photo_size_bytes)),
+      mbToBytes(parseDecimal(drafts.max_membership_form_size_bytes)),
+    );
+    if (body < largestFile) {
+      errors.max_request_body_bytes =
+        "Doit être supérieur ou égal au plus grand plafond par fichier.";
+    }
+  }
+
+  return errors;
+}
+
 /** "Défaut : <value>" hint line, with the value emphasised in monospace. */
 function DefaultHint({ children }: { children: ReactNode }) {
   return (
     <>
       Défaut&nbsp;: <span className="mono">{children}</span>
     </>
+  );
+}
+
+/** A field's help line: the validation error when there is one, the hint otherwise. */
+function FieldHelp({ error, children }: { error?: string; children: ReactNode }) {
+  if (error) return <span className="field-error">{error}</span>;
+  return <>{children}</>;
+}
+
+interface NumericInputProps {
+  id: string;
+  className: string;
+  value: string;
+  error?: string;
+  onChange: (raw: string) => void;
+  /** "numeric" for integers, "decimal" for sizes — drives the mobile keypad. */
+  inputMode?: "numeric" | "decimal";
+}
+
+/** A plain text box for a number: no spinner, no stepping, validated by this page. */
+function NumericInput({
+  id,
+  className,
+  value,
+  error,
+  onChange,
+  inputMode = "numeric",
+}: NumericInputProps) {
+  return (
+    <input
+      id={id}
+      className={className}
+      type="text"
+      inputMode={inputMode}
+      autoComplete="off"
+      aria-invalid={error ? true : undefined}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
   );
 }
 
@@ -58,8 +210,10 @@ function SettingsPageContent() {
   const settingsQuery = useSettings();
   const updateMutation = useUpdateSettings();
 
-  // Local editable copy, hydrated from the server value once loaded.
+  // Local editable copy, hydrated from the server value once loaded. `form` holds the
+  // canonical (typed) values; `drafts` holds exactly what the user typed.
   const [form, setForm] = useState<AppSettingsValues | null>(null);
+  const [drafts, setDrafts] = useState<Drafts | null>(null);
   const [saved, setSaved] = useState(false);
 
   const serverValues: AppSettingsValues | null = useMemo(() => {
@@ -69,10 +223,20 @@ function SettingsPageContent() {
   }, [settingsQuery.data]);
 
   useEffect(() => {
-    if (serverValues && form === null) setForm(serverValues);
+    if (serverValues && form === null) {
+      setForm(serverValues);
+      setDrafts(draftsFrom(serverValues));
+    }
   }, [serverValues, form]);
 
-  if (settingsQuery.isLoading || !form || !settingsQuery.data) {
+  const month = form ? parseMmdd(form.mandate_changeover).month : 1;
+  const errors = useMemo(
+    () => (drafts ? validateDrafts(drafts, month) : {}),
+    [drafts, month],
+  );
+  const hasErrors = Object.values(errors).some(Boolean);
+
+  if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data) {
     return (
       <div className="page page-narrow">
         <PageHeader title="Paramètres" subtitle="Configuration de l'application." />
@@ -89,19 +253,48 @@ function SettingsPageContent() {
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
   }
 
+  /** Record what was typed, and promote it into `form` only once it is valid. */
+  function setDraft(key: NumericKey, raw: string) {
+    setSaved(false);
+    setDrafts((prev) => (prev ? { ...prev, [key]: raw } : prev));
+
+    switch (key) {
+      case "db_backup_max_count":
+      case "media_backup_max_count":
+        if (!integerError(raw, 1)) set(key, Number(raw.trim()));
+        break;
+      case "mandate_start_year":
+        if (!integerError(raw, MIN_MANDATE_YEAR, MAX_MANDATE_YEAR)) set(key, Number(raw.trim()));
+        break;
+      case "changeover_day":
+        if (!integerError(raw, 1, daysInMonth(month)))
+          set("mandate_changeover", formatMmdd(month, Number(raw.trim())));
+        break;
+      default:
+        if (!sizeError(raw)) set(key, mbToBytes(parseDecimal(raw)));
+    }
+  }
+
+  /** Changing the month can strand an out-of-range day (e.g. 31 février): clamp it. */
+  function setMonth(nextMonth: number) {
+    const typedDay = Number(drafts!.changeover_day.trim()) || 1;
+    const day = Math.min(Math.max(typedDay, 1), daysInMonth(nextMonth));
+    setDrafts((prev) => (prev ? { ...prev, changeover_day: String(day) } : prev));
+    set("mandate_changeover", formatMmdd(nextMonth, day));
+  }
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!form) return;
+    if (!form || hasErrors) return;
     updateMutation.mutate(form, {
       onSuccess: (data) => {
         const { defaults: _d, ...values } = data;
         setForm(values);
+        setDrafts(draftsFrom(values));
         setSaved(true);
       },
     });
   }
-
-  const changeover = parseMmdd(form.mandate_changeover);
 
   return (
     <form className="page page-narrow" onSubmit={handleSubmit}>
@@ -124,19 +317,18 @@ function SettingsPageContent() {
             label="Sauvegardes conservées"
             htmlFor="db-max"
             help={
-              <>
+              <FieldHelp error={errors.db_backup_max_count}>
                 Nombre de dumps à conserver.{" "}
                 <DefaultHint>{defaults.db_backup_max_count}</DefaultHint>
-              </>
+              </FieldHelp>
             }
           >
-            <input
+            <NumericInput
               id="db-max"
               className="input-count"
-              type="number"
-              min={1}
-              value={form.db_backup_max_count}
-              onChange={(e) => set("db_backup_max_count", Number(e.target.value))}
+              value={drafts.db_backup_max_count}
+              error={errors.db_backup_max_count}
+              onChange={(raw) => setDraft("db_backup_max_count", raw)}
             />
           </Field>
         </div>
@@ -154,19 +346,18 @@ function SettingsPageContent() {
             label="Sauvegardes conservées"
             htmlFor="media-max"
             help={
-              <>
+              <FieldHelp error={errors.media_backup_max_count}>
                 Nombre de snapshots à conserver.{" "}
                 <DefaultHint>{defaults.media_backup_max_count}</DefaultHint>
-              </>
+              </FieldHelp>
             }
           >
-            <input
+            <NumericInput
               id="media-max"
               className="input-count"
-              type="number"
-              min={1}
-              value={form.media_backup_max_count}
-              onChange={(e) => set("media_backup_max_count", Number(e.target.value))}
+              value={drafts.media_backup_max_count}
+              error={errors.media_backup_max_count}
+              onChange={(raw) => setDraft("media_backup_max_count", raw)}
             />
           </Field>
         </div>
@@ -177,30 +368,22 @@ function SettingsPageContent() {
           <Field
             label="Date de changement de mandat"
             help={
-              <>
+              <FieldHelp error={errors.changeover_day}>
                 Jour marquant la séparation entre deux mandats.{" "}
                 <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
-              </>
+              </FieldHelp>
             }
           >
             <div className="control-row">
               <label className="sr-only" htmlFor="changeover-day">
                 Jour
               </label>
-              <input
+              <NumericInput
                 id="changeover-day"
                 className="input-day"
-                type="number"
-                name="changeover-day"
-                min={1}
-                max={31}
-                value={changeover.day}
-                onChange={(e) =>
-                  set(
-                    "mandate_changeover",
-                    formatMmdd(changeover.month, Math.min(31, Math.max(1, Number(e.target.value) || 1))),
-                  )
-                }
+                value={drafts.changeover_day}
+                error={errors.changeover_day}
+                onChange={(raw) => setDraft("changeover_day", raw)}
               />
               <label className="sr-only" htmlFor="changeover-month">
                 Mois
@@ -208,8 +391,8 @@ function SettingsPageContent() {
               <select
                 id="changeover-month"
                 name="changeover-month"
-                value={changeover.month}
-                onChange={(e) => set("mandate_changeover", formatMmdd(Number(e.target.value), changeover.day))}
+                value={month}
+                onChange={(e) => setMonth(Number(e.target.value))}
               >
                 {MONTHS.map((name, i) => (
                   <option key={name} value={i + 1}>
@@ -223,21 +406,19 @@ function SettingsPageContent() {
             label="Première année de mandat"
             htmlFor="mandate-start-year"
             help={
-              <>
+              <FieldHelp error={errors.mandate_start_year}>
                 Première année proposée dans le menu « année de mandat » (ex. 2010 →{" "}
                 <span className="mono">2010-2011</span>).{" "}
                 <DefaultHint>{defaults.mandate_start_year}</DefaultHint>
-              </>
+              </FieldHelp>
             }
           >
-            <input
+            <NumericInput
               id="mandate-start-year"
               className="input-count"
-              type="number"
-              min={1900}
-              max={2999}
-              value={form.mandate_start_year}
-              onChange={(e) => set("mandate_start_year", Number(e.target.value))}
+              value={drafts.mandate_start_year}
+              error={errors.mandate_start_year}
+              onChange={(raw) => setDraft("mandate_start_year", raw)}
             />
           </Field>
         </div>
@@ -249,41 +430,39 @@ function SettingsPageContent() {
             id="max-photo"
             label="Photo de profil"
             help="Taille maximale d'une photo de profil."
-            value={form.max_photo_size_bytes}
+            value={drafts.max_photo_size_bytes}
+            error={errors.max_photo_size_bytes}
             defaultValue={defaults.max_photo_size_bytes}
-            onChange={(v) => set("max_photo_size_bytes", v)}
+            onChange={(raw) => setDraft("max_photo_size_bytes", raw)}
           />
           <SizeField
             id="max-form"
             label="Bulletin d'adhésion (PDF)"
             help="Taille maximale d'un bulletin d'adhésion."
-            value={form.max_membership_form_size_bytes}
+            value={drafts.max_membership_form_size_bytes}
+            error={errors.max_membership_form_size_bytes}
             defaultValue={defaults.max_membership_form_size_bytes}
-            onChange={(v) => set("max_membership_form_size_bytes", v)}
+            onChange={(raw) => setDraft("max_membership_form_size_bytes", raw)}
           />
         </div>
-        <Field
+        <SizeField
+          id="max-body"
           label="Plafond global d'une requête"
-          htmlFor="max-body"
-          help={
-            <>
-              S'applique à tout corps de requête, avant même la vérification par fichier : il doit
-              donc rester supérieur ou égal aux deux plafonds ci-dessus.{" "}
-              <DefaultHint>{formatBytes(defaults.max_request_body_bytes)}</DefaultHint>
-            </>
-          }
-        >
-          <MegabyteInput
-            id="max-body"
-            value={form.max_request_body_bytes}
-            onChange={(v) => set("max_request_body_bytes", v)}
-          />
-        </Field>
+          help="S'applique à tout corps de requête, avant même la vérification par fichier : il doit donc rester supérieur ou égal aux deux plafonds ci-dessus."
+          value={drafts.max_request_body_bytes}
+          error={errors.max_request_body_bytes}
+          defaultValue={defaults.max_request_body_bytes}
+          onChange={(raw) => setDraft("max_request_body_bytes", raw)}
+        />
       </SectionCard>
 
       <div className="form-actions-bar">
         {saved && !dirty ? <span className="settings-saved">✓ Enregistré</span> : null}
-        <Button type="submit" variant="primary" disabled={!dirty || updateMutation.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={!dirty || hasErrors || updateMutation.isPending}
+        >
           {updateMutation.isPending ? "Enregistrement…" : "Enregistrer"}
         </Button>
       </div>
@@ -291,68 +470,38 @@ function SettingsPageContent() {
   );
 }
 
-const BYTES_PER_MB = 1024 * 1024;
-
-/** Sizes are stored in bytes but edited in MiB — the unit admins actually think in. */
-function bytesToMb(bytes: number): number {
-  // Trim floating-point noise so 5242880 renders as "5", not "4.999999".
-  return Math.round((bytes / BYTES_PER_MB) * 100) / 100;
-}
-
-function mbToBytes(mb: number): number {
-  return Math.round(mb * BYTES_PER_MB);
-}
-
-interface MegabyteInputProps {
-  id: string;
-  value: number; // bytes
-  onChange: (bytes: number) => void;
-}
-
-/** Number input expressed in MiB, with the unit as a suffix; emits bytes.
- *
- * Sizes are free-form, so this field is typed rather than stepped: `.input-size` hides
- * the spinner buttons, and `step="any"` lifts the browser's step constraint. Without it
- * the browser only accepts values on the `min + n * step` grid — a plain "4" would be
- * rejected ("les deux valeurs les plus proches sont 3.6 et 4.1"). */
-function MegabyteInput({ id, value, onChange }: MegabyteInputProps) {
-  return (
-    <div className="control-row">
-      <input
-        id={id}
-        className="input-size"
-        type="number"
-        min={0.1}
-        step="any"
-        value={bytesToMb(value)}
-        onChange={(e) => onChange(mbToBytes(Number(e.target.value)))}
-      />
-      <span className="input-suffix">Mo</span>
-    </div>
-  );
-}
-
 interface SizeFieldProps {
   id: string;
   label: string;
   help: string;
-  value: number; // bytes
+  value: string; // draft, in MiB
+  error?: string;
   defaultValue: number; // bytes
-  onChange: (bytes: number) => void;
+  onChange: (raw: string) => void;
 }
 
-function SizeField({ id, label, help, value, defaultValue, onChange }: SizeFieldProps) {
+function SizeField({ id, label, help, value, error, defaultValue, onChange }: SizeFieldProps) {
   return (
     <Field
       label={label}
       htmlFor={id}
       help={
-        <>
+        <FieldHelp error={error}>
           {help} <DefaultHint>{formatBytes(defaultValue)}</DefaultHint>
-        </>
+        </FieldHelp>
       }
     >
-      <MegabyteInput id={id} value={value} onChange={onChange} />
+      <div className="control-row">
+        <NumericInput
+          id={id}
+          className="input-size"
+          inputMode="decimal"
+          value={value}
+          error={error}
+          onChange={onChange}
+        />
+        <span className="input-suffix">Mo</span>
+      </div>
     </Field>
   );
 }

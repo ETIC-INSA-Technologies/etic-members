@@ -123,7 +123,7 @@ export function Layout() {
       <Avatar
         size={32}
         initials={memberInitials(me)}
-        src={me.member_id ? `/members/${me.member_id}/photo` : null}
+        src={me.profile_picture_url ? `/members/${me.member_id}/photo` : null}
       />
       <span className="sidebar-user-info">
         {/* "Prénom Nom" for a person, the role for a functional account. */}

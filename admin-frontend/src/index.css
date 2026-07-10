@@ -1654,21 +1654,23 @@ tr.is-clickable:hover {
   width: 72px;
 }
 
-/* File-size fields are typed, never stepped: their values are free-form (decimals, and
-   no meaningful increment), so the spinner buttons are dropped. Counts, day and year
-   keep theirs. Chromium/Safari use the spin-button pseudo-elements; Firefox needs
-   `appearance: textfield`. */
-.input-size::-webkit-outer-spin-button,
-.input-size::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  appearance: none;
-  margin: 0;
-}
-
 .input-size {
   width: 120px;
-  -moz-appearance: textfield;
-  appearance: textfield;
+}
+
+/* Numeric settings are plain text boxes (see SettingsPage): nothing can nudge a value,
+   so validation lives in the page and surfaces here. */
+.page-narrow input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.page-narrow input[aria-invalid="true"]:focus {
+  outline-color: var(--color-danger);
+}
+
+/* Replaces the field's hint line while the typed value is invalid. */
+.field-error {
+  color: var(--color-danger);
 }
 
 /* A control cluster (e.g. day + month, or a number + its unit) on one line. */
