@@ -34,17 +34,20 @@ export function FileUploadButton({
       <Button variant={variant} disabled={busy} onClick={() => inputRef.current?.click()}>
         {busy ? busyLabel : children}
       </Button>
-      <input
-        ref={inputRef}
-        type="file"
-        accept={accept}
-        style={{ display: "none" }}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onSelect(file);
-          e.target.value = "";
-        }}
-      />
+      <label style={{ display: "none" }}>
+        {children}
+        <input
+          ref={inputRef}
+          type="file"
+          name="file-upload"
+          accept={accept}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onSelect(file);
+            e.target.value = "";
+          }}
+        />
+      </label>
     </>
   );
 }

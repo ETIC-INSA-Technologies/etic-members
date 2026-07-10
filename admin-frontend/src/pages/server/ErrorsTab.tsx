@@ -98,7 +98,12 @@ export function ErrorsTab() {
 
   const filters = (
     <>
+      <label className="sr-only" htmlFor="errors-level">
+        Filtrer par niveau
+      </label>
       <select
+        id="errors-level"
+        name="level-filter"
         value={level}
         onChange={(e) => {
           setLevel(e.target.value as "" | ServerEventLevel);
@@ -110,7 +115,12 @@ export function ErrorsTab() {
         <option value="error">Erreur</option>
         <option value="critical">Critique</option>
       </select>
+      <label className="sr-only" htmlFor="errors-source">
+        Filtrer par source
+      </label>
       <input
+        id="errors-source"
+        name="source-filter"
         placeholder="Filtrer par source (ex. backup, exception)"
         value={source}
         onChange={(e) => {
@@ -118,7 +128,12 @@ export function ErrorsTab() {
           setOffset(0);
         }}
       />
+      <label className="sr-only" htmlFor="errors-status">
+        Filtrer par statut
+      </label>
       <select
+        id="errors-status"
+        name="status-filter"
         value={status}
         onChange={(e) => {
           setStatus(e.target.value as "all" | "open" | "resolved");
@@ -197,9 +212,13 @@ export function ErrorsTab() {
                       onClick={(e) => toggleRow(e, evt.id)}
                     >
                       <td className="col-checkbox">
+                        <label className="sr-only" htmlFor={`select-evt-${evt.id}`}>
+                          Sélectionner cette ligne
+                        </label>
                         <input
+                          id={`select-evt-${evt.id}`}
                           type="checkbox"
-                          aria-label="Sélectionner cette ligne"
+                          name="select-row"
                           checked={isSelected(evt)}
                           onChange={() => toggle(evt)}
                         />

@@ -61,18 +61,21 @@ export function AvatarEditor({
             <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
           </svg>
         </span>
-        <input
-          ref={inputRef}
-          type="file"
-          accept={ACCEPTED_TYPES}
-          style={{ display: "none" }}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onSelect(file);
-            // Reset so re-picking the same file fires `change` again.
-            e.target.value = "";
-          }}
-        />
+        <label style={{ display: "none" }}>
+          {editLabel}
+          <input
+            ref={inputRef}
+            type="file"
+            name="avatar-file"
+            accept={ACCEPTED_TYPES}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onSelect(file);
+              // Reset so re-picking the same file fires `change` again.
+              e.target.value = "";
+            }}
+          />
+        </label>
       </button>
       {src ? (
         <button

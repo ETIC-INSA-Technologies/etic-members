@@ -5,6 +5,11 @@ import { ssoApi } from "../api/sso";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Loading } from "../components/Loading";
 import { Button } from "../components/Button";
+import { ProfileCompletionDialog } from "../components/ProfileCompletionDialog";
+import {
+  isProfilePromptDismissed,
+  shouldPromptProfileCompletion,
+} from "../utils/profileCompletion";
 
 /** sessionStorage key holding the /authorize URL to resume after a login round-trip. */
 export const SSO_RESUME_KEY = "etic_sso_resume";
@@ -20,10 +25,11 @@ export const SSO_RESUME_KEY = "etic_sso_resume";
  * any consent screen: satellites are internal, trusted applications.
  */
 export function AuthorizePage() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { me, isAuthenticated, isLoading, hasPermission } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<unknown>(null);
   const [appName, setAppName] = useState<string | null>(null);
+  const [profilePromptClosed, setProfilePromptClosed] = useState(isProfilePromptDismissed);
   const ran = useRef(false);
 
   const params = new URLSearchParams(window.location.search);
@@ -31,6 +37,12 @@ export function AuthorizePage() {
   const redirectUri = params.get("redirect_uri");
   const state = params.get("state");
   const paramsValid = !!appCode && !!redirectUri;
+
+  // A login towards a satellite is a login like any other: if required profile info is
+  // missing, hold the redirection and open the completion dialog first. Its logout button
+  // drops the session, which re-enters the anonymous branch below (stash + /login).
+  const needsProfile =
+    isAuthenticated && !profilePromptClosed && shouldPromptProfileCompletion(me, hasPermission);
 
   useEffect(() => {
     if (isLoading || !paramsValid || ran.current) return;
@@ -42,6 +54,8 @@ export function AuthorizePage() {
       return;
     }
 
+    if (needsProfile) return; // resumes once the dialog is saved or ignored
+
     ran.current = true;
     sessionStorage.removeItem(SSO_RESUME_KEY);
     ssoApi
@@ -52,7 +66,7 @@ export function AuthorizePage() {
         window.location.replace(redirect_url);
       })
       .catch((err) => setError(err));
-  }, [isLoading, isAuthenticated, paramsValid, appCode, redirectUri, state, navigate]);
+  }, [isLoading, isAuthenticated, needsProfile, paramsValid, appCode, redirectUri, state, navigate]);
 
   return (
     <div className="login-screen">
@@ -73,6 +87,10 @@ export function AuthorizePage() {
           </Button>
         )}
       </div>
+
+      {needsProfile ? (
+        <ProfileCompletionDialog onContinue={() => setProfilePromptClosed(true)} />
+      ) : null}
     </div>
   );
 }

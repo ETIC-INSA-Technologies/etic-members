@@ -172,7 +172,7 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `POST /members`, `PATCH /members/{id}`, `DELETE /members/{id}` (logical: status→disabled), `POST /members/{id}/disable` | `eticmembers.members.manage` |
 | `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.access.manage` |
 | `GET /me`, `GET /me/groups`, `GET /me/permissions` | authenticated only — **no permission**: a member must be able to discover their own permissions before any can be checked |
-| `PATCH /me` (self-editable fields only: phone) | `eticmembers.profile.update` |
+| `PATCH /me` (self-editable fields only — person: first_name, last_name, phone, birth_date ; functional: role) | `eticmembers.profile.update` |
 | profile photo | read: `eticmembers.profile.read` (own) / `eticmembers.members.read` (others) · write: `eticmembers.profile.update` (own) / `eticmembers.members.manage` (others) |
 | membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.manage` **always**, even on one's own record |
 

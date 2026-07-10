@@ -248,20 +248,27 @@ export function PositionsSection() {
                 pageSize={pageSize}
                 onPageSizeChange={setPageSize}
                 filters={
-                  <select
-                    value={poleFilter}
-                    onChange={(e) => {
-                      setPoleFilter(e.target.value);
-                      resetOffset();
-                    }}
-                  >
-                    <option value="">Tous les pôles</option>
-                    {(polesQuery.data?.items ?? []).map((pole) => (
-                      <option key={pole.id} value={pole.code}>
-                        {pole.name}
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <label className="sr-only" htmlFor="positions-pole">
+                      Filtrer par pôle
+                    </label>
+                    <select
+                      id="positions-pole"
+                      name="pole-filter"
+                      value={poleFilter}
+                      onChange={(e) => {
+                        setPoleFilter(e.target.value);
+                        resetOffset();
+                      }}
+                    >
+                      <option value="">Tous les pôles</option>
+                      {(polesQuery.data?.items ?? []).map((pole) => (
+                        <option key={pole.id} value={pole.code}>
+                          {pole.name}
+                        </option>
+                      ))}
+                    </select>
+                  </>
                 }
               >
                 <ColumnPicker

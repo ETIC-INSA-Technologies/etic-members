@@ -43,7 +43,12 @@ function LogsPageContent() {
         onPageSizeChange={setPageSize}
         filters={
           <>
+            <label className="sr-only" htmlFor="logs-action">
+              Filtrer par action
+            </label>
             <input
+              id="logs-action"
+              name="action-filter"
               list="log-actions"
               placeholder="Filtrer par action (ex. member.created)"
               value={action}
@@ -57,7 +62,12 @@ function LogsPageContent() {
                 <option key={a} value={a} />
               ))}
             </datalist>
+            <label className="sr-only" htmlFor="logs-resource-type">
+              Filtrer par type de ressource
+            </label>
             <input
+              id="logs-resource-type"
+              name="resource-type-filter"
               list="log-resource-types"
               placeholder="Filtrer par type de ressource (ex. member)"
               value={resourceType}

@@ -8,6 +8,8 @@ interface PhoneFieldProps {
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  /** Marks the field as mandatory (asterisk + native `required` on the input). */
+  required?: boolean;
 }
 
 /**
@@ -20,11 +22,13 @@ export function PhoneField({
   onChange,
   disabled,
   placeholder = "+33 6 12 34 56 78",
+  required = false,
 }: PhoneFieldProps) {
   return (
     <Field
       label="Téléphone"
       htmlFor={id}
+      required={required}
       help="Format français ou international (ex. 06 12 34 56 78)."
     >
       <input
@@ -33,6 +37,7 @@ export function PhoneField({
         value={value}
         disabled={disabled}
         placeholder={placeholder}
+        required={required}
         onChange={(e) => onChange(e.target.value)}
         {...NO_AUTOFILL}
       />

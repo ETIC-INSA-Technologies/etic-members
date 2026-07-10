@@ -52,7 +52,7 @@ export function ListControls({
       <div className="list-controls-actions">
         <label className="page-size">
           <span className="text-muted">Par page</span>
-          <select value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
+          <select name="page-size" value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
             {PAGE_SIZE_OPTIONS.map((n) => (
               <option key={n} value={n}>
                 {n}

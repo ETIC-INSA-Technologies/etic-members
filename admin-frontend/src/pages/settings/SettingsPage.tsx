@@ -184,12 +184,16 @@ function SettingsPageContent() {
             }
           >
             <div className="control-row">
+              <label className="sr-only" htmlFor="changeover-day">
+                Jour
+              </label>
               <input
+                id="changeover-day"
                 className="input-day"
                 type="number"
+                name="changeover-day"
                 min={1}
                 max={31}
-                aria-label="Jour"
                 value={changeover.day}
                 onChange={(e) =>
                   set(
@@ -198,8 +202,12 @@ function SettingsPageContent() {
                   )
                 }
               />
+              <label className="sr-only" htmlFor="changeover-month">
+                Mois
+              </label>
               <select
-                aria-label="Mois"
+                id="changeover-month"
+                name="changeover-month"
                 value={changeover.month}
                 onChange={(e) => set("mandate_changeover", formatMmdd(Number(e.target.value), changeover.day))}
               >
@@ -301,16 +309,21 @@ interface MegabyteInputProps {
   onChange: (bytes: number) => void;
 }
 
-/** Number input expressed in MiB, with the unit as a suffix; emits bytes. */
+/** Number input expressed in MiB, with the unit as a suffix; emits bytes.
+ *
+ * Sizes are free-form, so this field is typed rather than stepped: `.input-size` hides
+ * the spinner buttons, and `step="any"` lifts the browser's step constraint. Without it
+ * the browser only accepts values on the `min + n * step` grid — a plain "4" would be
+ * rejected ("les deux valeurs les plus proches sont 3.6 et 4.1"). */
 function MegabyteInput({ id, value, onChange }: MegabyteInputProps) {
   return (
     <div className="control-row">
       <input
         id={id}
-        className="input-count"
+        className="input-size"
         type="number"
         min={0.1}
-        step={0.5}
+        step="any"
         value={bytesToMb(value)}
         onChange={(e) => onChange(mbToBytes(Number(e.target.value)))}
       />

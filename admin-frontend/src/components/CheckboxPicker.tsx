@@ -37,6 +37,7 @@ export function CheckboxPicker({ options, selected, onToggle, empty = "Aucun él
         <label key={option.key} className="checkbox-row" title={option.title}>
           <input
             type="checkbox"
+            name={option.key}
             checked={selected.includes(option.key)}
             disabled={option.disabled}
             onChange={() => onToggle(option.key)}

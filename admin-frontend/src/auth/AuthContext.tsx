@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { meApi } from "../api/me";
 import { AUTH_EVENT, ApiError } from "../api/client";
 import { clearToken, getToken, setToken } from "./tokenStorage";
+import { clearProfilePromptDismissal } from "../utils/profileCompletion";
 import type { MeResponse } from "../types/api";
 
 interface AuthContextValue {
@@ -83,6 +84,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(() => {
     clearToken();
+    // "Ignorer" on the profile-completion dialog only holds for the login session.
+    clearProfilePromptDismissal();
     setMe(null);
     setError(null);
   }, []);

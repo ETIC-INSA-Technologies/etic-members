@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.member import validate_phone
 
@@ -21,8 +22,9 @@ class MeResponse(BaseModel):
     role: str | None = None
     account_type: str
     status: str
-    # Person-only; the only field a member may change on themselves (see MeUpdate).
+    # Person-only, self-editable (see MeUpdate).
     phone: str | None = None
+    birth_date: date | None = None
     profile_picture_url: str | None = None
     groups: list[str]
     permissions: list[str]
@@ -32,9 +34,19 @@ class MeResponse(BaseModel):
 
 class MeUpdate(BaseModel):
     """Body of ``PATCH /me``. Intentionally limited to the fields a member may change on
-    themselves (``services.members.SELF_EDITABLE_FIELDS``); everything else is admin-only."""
+    themselves (``services.members.SELF_EDITABLE_FIELDS`` /
+    ``FUNCTIONAL_SELF_EDITABLE_FIELDS``); everything else is admin-only. ``extra="forbid"``
+    so an attempt to slip in an admin field (email, status, groups…) is a 422, never a
+    silent no-op."""
 
+    model_config = ConfigDict(extra="forbid")
+
+    first_name: str | None = None
+    last_name: str | None = None
     phone: str | None = None
+    birth_date: date | None = None
+    # Functional accounts only — their display label.
+    role: str | None = None
 
     @field_validator("phone")
     @classmethod

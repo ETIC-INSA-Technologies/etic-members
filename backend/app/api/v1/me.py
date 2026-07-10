@@ -34,6 +34,7 @@ def _me_response(db: Session, member: Member) -> MeResponse:
         account_type=member.account_type,
         status=member.status,
         phone=member.phone,
+        birth_date=member.birth_date,
         profile_picture_url=member.profile_picture_url,
         groups=sorted(g.code for g in member.groups),
         permissions=sorted(effective),
@@ -64,7 +65,7 @@ def update_me(
     ``eticmembers.profile.update`` on oneself. Only the whitelisted self-editable fields are
     reachable here — admin fields stay behind ``eticmembers.members.manage``."""
     members_service.assert_profile_write_access(db, current, current)
-    members_service.update_own_profile(db, member=current, phone=payload.phone, request=request)
+    members_service.update_own_profile(db, member=current, data=payload, request=request)
     return _me_response(db, current)
 
 

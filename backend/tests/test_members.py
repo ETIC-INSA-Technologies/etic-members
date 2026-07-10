@@ -502,6 +502,78 @@ def test_list_members_filter_by_group(client, make_member, grant_permission):
     assert ids == [str(grouped.id)]
 
 
+def test_list_members_filter_by_group_includes_inherited(
+    client, make_member, make_position, grant_permission
+):
+    """A group imposed by the position held on the current mandate makes the holder a member
+    of that group, so the filter must return them — even with no direct assignment."""
+    admin = _admin(make_member, grant_permission)
+    holder = make_position(code="resp_com", name="Responsable Com", groups=["com_group"])
+    inheritor = make_member(email="inheritor@etic-insa.com")
+    direct = make_member(email="direct@etic-insa.com", groups=["com_group"])
+    # Same position, but on a past mandate year: the group is no longer held.
+    former = make_member(email="former.com@etic-insa.com")
+
+    session = SessionLocal()
+    try:
+        current = current_mandate_year(session)
+        past_start = int(current.split("-")[0]) - 1
+        session.add(Mandate(member_id=inheritor.id, position_id=holder.id, mandate_year=current))
+        session.add(
+            Mandate(
+                member_id=former.id,
+                position_id=holder.id,
+                mandate_year=f"{past_start}-{past_start + 1}",
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.get(
+        "/api/v1/members",
+        params={"group": "com_group"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    ids = {i["id"] for i in body["items"]}
+    assert ids == {str(direct.id), str(inheritor.id)}
+    # The total must agree with the rows, and a member matching both sources appears once.
+    assert body["total"] == 2
+
+
+def test_list_members_filter_by_group_counts_dual_source_once(
+    client, make_member, make_position, grant_permission
+):
+    """Directly assigned *and* inherited from the position: one row, not two."""
+    admin = _admin(make_member, grant_permission)
+    position = make_position(code="resp_rh", name="Responsable RH", groups=["rh_group"])
+    both = make_member(email="both@etic-insa.com", groups=["rh_group"])
+
+    session = SessionLocal()
+    try:
+        session.add(
+            Mandate(
+                member_id=both.id,
+                position_id=position.id,
+                mandate_year=current_mandate_year(session),
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.get(
+        "/api/v1/members",
+        params={"group": "rh_group"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    body = resp.json()
+    assert [i["id"] for i in body["items"]] == [str(both.id)]
+    assert body["total"] == 1
+
+
 def test_list_members_requires_permission(client, make_member):
     m = make_member()
     resp = client.get("/api/v1/members", headers=auth_headers(m.google_sub, m.email))
@@ -873,3 +945,4 @@ def test_last_login_recorded_on_authenticated_request(client, make_member, grant
         f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
     ).json()
     assert detail["last_login_at"] is not None
+

@@ -62,8 +62,12 @@ function GroupPermissionPicker({ selected, onToggle, lockWildcard, isCreate }: P
 
   return (
     <Field label="Droits du groupe" help={help}>
+      <label className="sr-only" htmlFor="group-app-filter">
+        Limiter aux droits d'une application
+      </label>
       <select
-        aria-label="Limiter aux droits d'une application"
+        id="group-app-filter"
+        name="app-filter"
         value={appFilter}
         onChange={(e) => setAppFilter(e.target.value)}
         style={{ marginBottom: 8 }}

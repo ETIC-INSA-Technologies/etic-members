@@ -268,7 +268,12 @@ export function StorageTab() {
         onPageSizeChange={setPageSize}
         filters={
           <>
+            <label className="sr-only" htmlFor="storage-kind">
+              Filtrer par type
+            </label>
             <select
+              id="storage-kind"
+              name="kind-filter"
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value as "" | StoredFileKind);
@@ -279,7 +284,12 @@ export function StorageTab() {
               <option value="photo">Photos de profil</option>
               <option value="membership_form">Bulletins d'adhésion</option>
             </select>
+            <label className="sr-only" htmlFor="storage-status">
+              Filtrer par statut
+            </label>
             <select
+              id="storage-status"
+              name="status-filter"
               value={status}
               onChange={(e) => {
                 setStatus(e.target.value as "" | StoredFileStatus);
@@ -373,12 +383,21 @@ export function StorageTab() {
                   >
                     <td className="col-checkbox">
                       {selectable ? (
-                        <input
-                          type="checkbox"
-                          aria-label="Sélectionner ce fichier"
-                          checked={selected}
-                          onChange={() => toggle(f)}
-                        />
+                        <>
+                          <label
+                            className="sr-only"
+                            htmlFor={`select-file-${f.kind}-${f.member_id ?? f.filename}`}
+                          >
+                            Sélectionner ce fichier
+                          </label>
+                          <input
+                            id={`select-file-${f.kind}-${f.member_id ?? f.filename}`}
+                            type="checkbox"
+                            name="select-row"
+                            checked={selected}
+                            onChange={() => toggle(f)}
+                          />
+                        </>
                       ) : null}
                     </td>
                     <td>

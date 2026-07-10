@@ -122,7 +122,7 @@ function PermissionsListPageContent() {
         filters={
           <label className="page-size">
             <span className="text-muted">Application</span>
-            <select value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
+            <select name="app-filter" value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
               <option value="">Toutes</option>
               {(prefixesQuery.data?.items ?? []).map((prefix) => (
                 <option key={prefix} value={prefix}>

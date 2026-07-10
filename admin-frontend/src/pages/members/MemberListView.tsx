@@ -201,8 +201,13 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
           onPageSizeChange={setPageSize}
           filters={
             <>
+              <label className="sr-only" htmlFor="members-search">
+                Rechercher
+              </label>
               <input
+                id="members-search"
                 type="search"
+                name="member-search"
                 {...NO_AUTOFILL}
                 placeholder={
                   isFunctional ? "Rechercher rôle, e-mail…" : "Rechercher nom, prénom, e-mail…"
@@ -213,7 +218,12 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
                   setOffset(0);
                 }}
               />
+              <label className="sr-only" htmlFor="members-status">
+                Filtrer par statut
+              </label>
               <select
+                id="members-status"
+                name="status-filter"
                 value={status}
                 onChange={(e) => {
                   setStatus(e.target.value as MemberStatus | "");
@@ -225,7 +235,12 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
                 <option value="alumni">Alumni</option>
                 <option value="disabled">Désactivé</option>
               </select>
+              <label className="sr-only" htmlFor="members-group">
+                Filtrer par groupe
+              </label>
               <select
+                id="members-group"
+                name="group-filter"
                 value={group}
                 onChange={(e) => {
                   setGroup(e.target.value);

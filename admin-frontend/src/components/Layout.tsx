@@ -5,13 +5,19 @@ import { useMember } from "../hooks/useMembers";
 import { Button } from "./Button";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
 import { memberDisplayName, memberInitials } from "../utils/memberName";
 import { ownMemberPath } from "../utils/ownMemberPath";
+import {
+  isProfilePromptDismissed,
+  shouldPromptProfileCompletion,
+} from "../utils/profileCompletion";
 
 interface NavItem {
   to: string;
   label: string;
-  /** Shown if the user holds at least one of these permissions. Empty = always shown. */
+  /** Shown if the user holds at least one of these permissions. Omit the field to always
+   * show the item; an empty array hides it from everyone, superadmin included. */
   anyOf?: string[];
 }
 
@@ -70,6 +76,12 @@ export function Layout() {
   const { me, hasPermission, logout } = useAuth();
   const location = useLocation();
   const [confirmLogout, setConfirmLogout] = useState(false);
+
+  // Profile-completion prompt: shown once per login when required info is missing
+  // ("Ignorer" silences it for the session — see utils/profileCompletion.ts).
+  const [profilePromptClosed, setProfilePromptClosed] = useState(isProfilePromptDismissed);
+  const showProfilePrompt =
+    !profilePromptClosed && shouldPromptProfileCompletion(me, hasPermission);
 
   // Keep only sections that still have at least one permitted item.
   const visibleSections = NAV_SECTIONS.map((section) => ({
@@ -189,6 +201,10 @@ export function Layout() {
           onConfirm={logout}
           onCancel={() => setConfirmLogout(false)}
         />
+      ) : null}
+
+      {showProfilePrompt ? (
+        <ProfileCompletionDialog onContinue={() => setProfilePromptClosed(true)} />
       ) : null}
     </div>
   );

@@ -74,7 +74,9 @@ export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: C
                 ⠿
               </span>
               <span className="column-picker-label">
-                <input type="checkbox" checked={isVisible} readOnly tabIndex={-1} aria-hidden="true" />
+                <label className="column-picker-checkbox">
+                  <input type="checkbox" name="column-visible" checked={isVisible} readOnly tabIndex={-1} aria-hidden="true" />
+                </label>
                 {label}
               </span>
             </div>

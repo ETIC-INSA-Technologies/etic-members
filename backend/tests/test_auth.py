@@ -98,6 +98,7 @@ def test_me_shape(client, make_member, grant_permission):
         "account_type",
         "status",
         "phone",
+        "birth_date",
         "profile_picture_url",
         "groups",
         "permissions",
@@ -510,9 +511,33 @@ def test_patch_me_requires_profile_update(client, make_member):
     assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.profile.update"
 
 
-def test_patch_me_ignores_non_whitelisted_fields(client, make_member, grant_permission):
-    """Only SELF_EDITABLE_FIELDS are reachable: an attempt to raise one's own privileges or
-    change identity through PATCH /me must not take effect."""
+def test_patch_me_person_fills_profile_fields(client, make_member, grant_permission):
+    """A person completes their own name, phone and birth date (profile-completion dialog)."""
+    grant_permission("membre", "eticmembers.profile.update")
+    m = make_member(groups=["membre"])
+
+    resp = client.patch(
+        "/api/v1/me",
+        json={
+            "first_name": "Ada",
+            "last_name": "Lovelace",
+            "phone": "06 12 34 56 78",
+            "birth_date": "2003-05-14",
+        },
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["first_name"] == "Ada"
+    assert body["last_name"] == "Lovelace"
+    assert body["phone"] == "+33612345678"
+    assert body["birth_date"] == "2003-05-14"
+
+
+def test_patch_me_rejects_non_whitelisted_fields(client, make_member, grant_permission):
+    """Only the self-editable fields are reachable: an attempt to raise one's own privileges
+    or change identity through PATCH /me is rejected outright (extra="forbid"), never
+    silently applied."""
     grant_permission("membre", "eticmembers.profile.update")
     m = make_member(groups=["membre"], status="active")
 
@@ -527,22 +552,54 @@ def test_patch_me_ignores_non_whitelisted_fields(client, make_member, grant_perm
         },
         headers=auth_headers(m.google_sub, m.email),
     )
-    assert resp.status_code == 200
-    body = resp.json()
+    assert resp.status_code == 422
+
+    # Nothing was applied — not even the legitimate phone in the same payload.
+    body = client.get("/api/v1/me", headers=auth_headers(m.google_sub, m.email)).json()
     assert body["email"] == m.email
     assert body["status"] == "active"
     assert body["account_type"] == "person"
+    assert body["phone"] is None
     assert body["is_superadmin"] is False
 
 
-def test_patch_me_rejected_for_functional_account(client, make_member, grant_permission):
+def test_patch_me_functional_fills_role(client, make_member, grant_permission):
+    """A functional account's only self-editable field is its role (its display label)."""
     grant_permission("membre", "eticmembers.profile.update")
     m = make_member(groups=["membre"], account_type="functional")
 
     resp = client.patch(
-        "/api/v1/me", json={"phone": "0612345678"}, headers=auth_headers(m.google_sub, m.email)
+        "/api/v1/me",
+        json={"role": "Responsable DSI"},
+        headers=auth_headers(m.google_sub, m.email),
     )
-    assert resp.status_code == 403
+    assert resp.status_code == 200
+    assert resp.json()["role"] == "Responsable DSI"
+
+
+def test_patch_me_ignores_foreign_type_fields(client, make_member, grant_permission):
+    """Fields of the other account type are ignored: a person cannot set `role`, a
+    functional account cannot set person fields."""
+    grant_permission("membre", "eticmembers.profile.update")
+    person = make_member(groups=["membre"])
+    functional = make_member(groups=["membre"], account_type="functional")
+
+    resp = client.patch(
+        "/api/v1/me",
+        json={"role": "Président"},
+        headers=auth_headers(person.google_sub, person.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["role"] is None
+
+    resp = client.patch(
+        "/api/v1/me",
+        json={"first_name": "Sneaky", "phone": "0612345678"},
+        headers=auth_headers(functional.google_sub, functional.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["phone"] is None
+    assert resp.json()["first_name"] != "Sneaky"
 
 
 def test_patch_me_rejects_invalid_phone(client, make_member, grant_permission):

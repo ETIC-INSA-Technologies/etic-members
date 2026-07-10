@@ -81,6 +81,12 @@ https://admin.etic-insa.com/authorize
 ETIC Members authentifie l'utilisateur (Google) si nécessaire, puis redirige vers
 `redirect_uri` avec `code` et `state`.
 
+> Si des informations obligatoires du profil du membre ne sont pas renseignées (nom,
+> prénom, téléphone, date de naissance — ou rôle pour un compte fonctionnel), ETIC Members
+> affiche d'abord une fenêtre de complétion de profil : la redirection vers le satellite
+> n'a lieu qu'après « Sauvegarder » ou « Ignorer ». Rien à faire côté satellite — le flux
+> reste identique, seulement différé.
+
 ### 3.2 Échanger le code (backend satellite)
 
 Vérifier d'abord que le `state` reçu correspond à celui émis. Puis, **dans les 60

@@ -227,6 +227,7 @@ function MandatePageContent() {
                     <label className="checkbox-row">
                       <input
                         type="checkbox"
+                        name="board-only"
                         checked={boardOnly}
                         onChange={(e) => changeBoardOnly(e.target.checked)}
                       />
@@ -237,6 +238,7 @@ function MandatePageContent() {
                   <label className="page-size">
                     <span className="text-muted">Année de mandat</span>
                     <select
+                      name="mandate-year"
                       value={selectedYear ?? ""}
                       onChange={(e) => changeYear(e.target.value)}
                       disabled={years.length === 0}

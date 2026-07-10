@@ -32,12 +32,13 @@ export interface MeResponse {
   member_id: string;
   google_sub: string;
   email: string;
-  first_name: string;
-  last_name: string;
+  first_name: string | null;
+  last_name: string | null;
   role: string | null; // functional accounts only — their display label
   account_type: AccountType;
   status: MemberStatus;
   phone: string | null; // person accounts only
+  birth_date: string | null; // person accounts only, ISO date
   profile_picture_url: string | null;
   groups: string[];
   permissions: string[];
@@ -47,11 +48,16 @@ export interface MeResponse {
 
 /**
  * Body of `PATCH /me`. Deliberately narrow: the backend only lets a member change these
- * fields on themselves (`services.members.SELF_EDITABLE_FIELDS`). The profile photo is
- * changed through the dedicated file endpoints, not here.
+ * fields on themselves (`services.members.SELF_EDITABLE_FIELDS` — person fields — and
+ * `FUNCTIONAL_SELF_EDITABLE_FIELDS` — `role`; fields of the other account type are
+ * ignored). The profile photo is changed through the dedicated file endpoints, not here.
  */
 export interface MeUpdateRequest {
+  first_name?: string | null;
+  last_name?: string | null;
   phone?: string | null;
+  birth_date?: string | null;
+  role?: string | null;
 }
 
 export interface MeGroupsResponse {

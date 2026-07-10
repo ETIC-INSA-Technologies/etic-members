@@ -16,11 +16,13 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.errors import AppError, conflict, forbidden, not_found
-from app.models import Group, Member, MemberGroup
+from app.models import Group, Mandate, Member, MemberGroup, PositionGroup
 from app.models.member import MEMBER_STATUSES
+from app.schemas.me import MeUpdate
 from app.schemas.member import MemberCreate, MemberUpdate
 from app.services import audit, rbac
 from app.services.groups import get_group_by_code_or_404
+from app.services.mandates import current_mandate_year
 
 # Sort keys the listing accepts, mapped to the ORM column(s) to order by. A key mapping to
 # several columns sorts by them in sequence. "name" mirrors the displayed "Prénom Nom", so
@@ -71,10 +73,13 @@ PROFILE_UPDATE_PERMISSION = "eticmembers.profile.update"
 MEMBERS_READ_PERMISSION = "eticmembers.members.read"
 MEMBERS_MANAGE_PERMISSION = "eticmembers.members.manage"
 
-# The only profile fields a member may change on themselves. Everything else (email, status,
-# account_type, google_sub, groups, external ids, membership form) stays admin-only: allowing
-# self-edits there would be a privilege-escalation or identity-spoofing vector.
-SELF_EDITABLE_FIELDS = ("phone",)
+# The only profile fields a member may change on themselves, per account type. Everything
+# else (email, status, account_type, google_sub, groups, external ids, membership form) stays
+# admin-only: allowing self-edits there would be a privilege-escalation or identity-spoofing
+# vector. Fields of the *other* account type sent in the payload are ignored, mirroring the
+# person/functional invariant enforced by ``_clear_foreign_type_fields``.
+SELF_EDITABLE_FIELDS = ("first_name", "last_name", "phone", "birth_date")
+FUNCTIONAL_SELF_EDITABLE_FIELDS = ("role",)
 
 
 def _require_permission(db: Session, current: Member, code: str) -> None:
@@ -124,6 +129,26 @@ def assert_members_update_access(db: Session, current: Member) -> None:
     _require_permission(db, current, MEMBERS_MANAGE_PERMISSION)
 
 
+def _direct_members_of_group(group_code: str):
+    """SELECT of the ids of members the group is directly assigned to."""
+    return (
+        select(MemberGroup.member_id)
+        .join(Group, Group.id == MemberGroup.group_id)
+        .where(Group.code == group_code)
+    )
+
+
+def _position_members_of_group(db: Session, group_code: str):
+    """SELECT of the ids of members holding, on the current mandate year, a position that
+    imposes the group."""
+    return (
+        select(Mandate.member_id)
+        .join(PositionGroup, PositionGroup.position_id == Mandate.position_id)
+        .join(Group, Group.id == PositionGroup.group_id)
+        .where(Group.code == group_code, Mandate.mandate_year == current_mandate_year(db))
+    )
+
+
 def list_members(
     db: Session,
     *,
@@ -145,14 +170,16 @@ def list_members(
         count_stmt = count_stmt.where(Member.account_type == account_type)
 
     if group:
-        stmt = stmt.join(MemberGroup, MemberGroup.member_id == Member.id).join(
-            Group, Group.id == MemberGroup.group_id
+        # "Belongs to the group" means *effectively*: directly assigned, or inherited from a
+        # position held on the current mandate year — the same two sources as
+        # ``rbac.effective_group_ids``. Expressed as two ``IN`` subqueries rather than joins,
+        # so a member never appears twice when both sources match.
+        cond = or_(
+            Member.id.in_(_direct_members_of_group(group)),
+            Member.id.in_(_position_members_of_group(db, group)),
         )
-        count_stmt = count_stmt.join(MemberGroup, MemberGroup.member_id == Member.id).join(
-            Group, Group.id == MemberGroup.group_id
-        )
-        stmt = stmt.where(Group.code == group)
-        count_stmt = count_stmt.where(Group.code == group)
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
 
     if status:
         stmt = stmt.where(Member.status == status)
@@ -375,24 +402,30 @@ def update_member(
     return member
 
 
-def update_own_profile(db: Session, *, member: Member, phone: str | None, request=None) -> Member:
+def update_own_profile(db: Session, *, member: Member, data: MeUpdate, request=None) -> Member:
     """``PATCH /me`` — the member edits their own profile.
 
-    Deliberately narrow: only the fields in :data:`SELF_EDITABLE_FIELDS` are reachable here,
-    so this endpoint can never touch email, status, groups or any other privilege-bearing
-    column. Authorization (``profile.update``) is checked by the router.
+    Deliberately narrow: only the fields in :data:`SELF_EDITABLE_FIELDS` (person) or
+    :data:`FUNCTIONAL_SELF_EDITABLE_FIELDS` (functional account) are reachable here, so this
+    endpoint can never touch email, status, groups or any other privilege-bearing column.
+    Authorization (``profile.update``) is checked by the router.
     """
-    if member.is_functional:
-        # `phone` is a person-only column (Member.PERSON_ONLY_FIELDS); a functional account
-        # keeps it NULL, so there is nothing self-editable on one.
-        raise forbidden("Un compte fonctionnel n'a pas de profil modifiable.")
+    editable = FUNCTIONAL_SELF_EDITABLE_FIELDS if member.is_functional else SELF_EDITABLE_FIELDS
 
-    if phone is None or phone == member.phone:
+    old_value: dict = {}
+    new_value: dict = {}
+    for field in editable:
+        value = getattr(data, field)
+        previous = getattr(member, field)
+        if value is None or value == previous:
+            continue
+        old_value[field] = previous.isoformat() if hasattr(previous, "isoformat") else previous
+        new_value[field] = value.isoformat() if hasattr(value, "isoformat") else value
+        setattr(member, field, value)
+
+    if not new_value:
         return member
 
-    old_value = {"phone": member.phone}
-    new_value = {"phone": phone}
-    member.phone = phone
     db.flush()
     audit.record(
         db,
