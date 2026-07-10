@@ -1030,7 +1030,9 @@ tbody tr:hover {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 60px 20px;
+  /* Trimmed from 60px so the taller `.modal-body` (72vh) still fits between header and
+     footer on a laptop screen without the overlay itself having to scroll. */
+  padding: 48px 20px;
   z-index: 100;
   overflow-y: auto;
 }
@@ -1040,22 +1042,22 @@ tbody tr:hover {
   border-radius: 10px;
   border: 1px solid var(--color-border);
   width: 100%;
-  max-width: 520px;
+  max-width: 560px;
   box-shadow: var(--shadow-md);
 }
 
 /* Width scales with form complexity: sm for a single field, lg for dense or
    two-column forms, wide for media previews. */
 .modal-sm {
-  max-width: 420px;
+  max-width: 460px;
 }
 
 .modal-lg {
-  max-width: 640px;
+  max-width: 690px;
 }
 
 .modal-wide {
-  max-width: 900px;
+  max-width: 960px;
 }
 
 /* Media preview (storage tab): center the image/PDF and cap its height. */
@@ -1103,8 +1105,8 @@ tr.is-clickable:hover {
 }
 
 .modal-body {
-  padding: 20px;
-  max-height: 65vh;
+  padding: 22px;
+  max-height: 72vh;
   overflow-y: auto;
 }
 

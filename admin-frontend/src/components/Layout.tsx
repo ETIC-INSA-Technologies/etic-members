@@ -6,6 +6,7 @@ import { Button } from "./Button";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { memberDisplayName, memberInitials } from "../utils/memberName";
+import { ownMemberPath } from "../utils/ownMemberPath";
 
 interface NavItem {
   to: string;
@@ -39,12 +40,12 @@ const NAV_SECTIONS: NavSection[] = [
       {
         to: "/mandate",
         label: "Mandat",
-        anyOf: ["eticmembers.organization.read"],
+        anyOf: ["eticmembers.org.read"],
       },
       {
         to: "/poles",
         label: "Pôles et postes",
-        anyOf: ["eticmembers.organization.read"],
+        anyOf: ["eticmembers.org.read"],
       },
     ],
   },
@@ -86,7 +87,14 @@ export function Layout() {
   const memberId = path.match(/^\/members\/([^/]+)$/)?.[1];
   const viewedAccountType = useMember(memberId).data?.account_type;
 
+  // Clicking one's own name goes to the admin fiche when allowed, else to "Mon profil".
+  const ownPath = ownMemberPath(me, hasPermission);
+  const isOwnProfileActive = !!ownPath && path === ownPath;
+
   function isItemActive(to: string): boolean {
+    // Own fiche: the footer link already carries the highlight, so don't light up
+    // "Comptes membres" as well.
+    if (isOwnProfileActive) return false;
     if (memberId) {
       // On a member detail: highlight strictly by account type, and nothing until it's
       // known (rather than defaulting to "Comptes membres" and overwriting it).
@@ -97,13 +105,6 @@ export function Layout() {
     // Default: active on the section root and any of its subpaths.
     return path === to || path.startsWith(`${to}/`);
   }
-
-  // "Mon profil" is reachable by every authenticated member, whatever their permissions: it
-  // reads /me, not the admin member endpoint. The admin page /members/:id still requires
-  // `members.read` — a different, permission-gated surface.
-  const canViewOwnProfile = !!me?.member_id;
-  const ownProfilePath = canViewOwnProfile ? "/profile" : null;
-  const isOwnProfileActive = !!ownProfilePath && path === ownProfilePath;
 
   const userPreview = me ? (
     <>
@@ -116,7 +117,7 @@ export function Layout() {
         {/* "Prénom Nom" for a person, the role for a functional account. */}
         <span className="sidebar-user-name">{memberDisplayName(me)}</span>
       </span>
-      {canViewOwnProfile ? <ChevronIcon /> : null}
+      {ownPath ? <ChevronIcon /> : null}
     </>
   ) : null;
 
@@ -146,11 +147,13 @@ export function Layout() {
           ))}
         </nav>
         <div className="sidebar-footer">
-          {canViewOwnProfile && ownProfilePath ? (
+          {ownPath ? (
             <NavLink
-              to={ownProfilePath}
+              to={ownPath}
               title="Voir ma fiche"
-              className={`sidebar-user is-link${isOwnProfileActive ? " active" : ""}`}
+              // Function form: React Router would otherwise auto-add its own "active" class,
+              // which /members/:id would match on every other member's page too.
+              className={() => `sidebar-user is-link${isOwnProfileActive ? " active" : ""}`}
             >
               {userPreview}
             </NavLink>

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import uuid
 
+from sqlalchemy import func, select
+
 from app.core.db import SessionLocal
-from app.models import Group, MemberGroup, Permission
+from app.models import Group, Member, MemberGroup, Permission
 from app.services import rbac
 from tests.conftest import auth_headers
 
@@ -196,6 +198,20 @@ def test_delete_group_with_members_requires_confirm(client, make_member, grant_p
     confirmed = client.delete(f"/api/v1/groups/{created['id']}?confirm=true", headers=h)
     assert confirmed.status_code == 200
     assert confirmed.json()["deleted"] is True
+
+    # The confirmed delete cascades: the membership rows go away, but the members themselves
+    # stay — deleting a group must never delete the people who belonged to it.
+    session = SessionLocal()
+    try:
+        remaining = session.execute(
+            select(func.count())
+            .select_from(MemberGroup)
+            .where(MemberGroup.group_id == uuid.UUID(created["id"]))
+        ).scalar_one()
+        assert remaining == 0
+        assert session.get(Member, other.id) is not None
+    finally:
+        session.close()
 
 
 # --------------------------------------------------------------------------- #

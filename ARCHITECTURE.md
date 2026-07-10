@@ -167,8 +167,8 @@ Self-access is an explicit permission (`profile.*`), never a hardcoded `current.
 | `POST/PATCH/DELETE /groups...`, `POST/PATCH/DELETE /permissions...`, `POST/DELETE /groups/{id}/permissions...` | `eticmembers.access.manage` |
 | `GET /applications` | `eticmembers.apps.read` |
 | `POST/PATCH/DELETE /applications...` | `eticmembers.apps.manage` |
-| `GET /mandate/*` (current-president, current-board, current-officers, mandates, mandate-years), `GET /poles`, `GET /positions` | `eticmembers.organization.read` |
-| `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.organization.manage` |
+| `GET /mandate/*` (current-president, current-board, current-officers, mandates, mandate-years), `GET /poles`, `GET /positions` | `eticmembers.org.read` |
+| `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.org.manage` |
 | `GET/PATCH /settings` | `eticmembers.settings.manage` |
 | `GET /audit-logs`, `GET /audit-logs/facets`, `/system/*` en lecture (metrics, backups, storage, events) | `eticmembers.system.read` |
 | `/system/*` en écriture (résolution d'événements, suppression de fichiers stockés) | `eticmembers.system.manage` |
@@ -183,7 +183,7 @@ Three invariants, implemented once in `services/rbac.py` and called from every s
 2. **No self-escalation** (`require_no_self_escalation`). When actor == target, the groups about to reach them may neither be critical nor carry a permission they do not already hold. Applies to the *granting* direction only — giving up one's own rights is nobody's escalation path.
 3. **Effective, not direct, membership.** Every "does the actor belong to this group / hold this permission" test must go through `rbac.effective_group_ids` / `rbac.effective_permissions`, never a raw `member_groups` lookup. A group inherited from the position held on the current mandate elevates its holder exactly as a directly assigned one does; reading `member_groups` alone leaves that inherited edge unguarded.
 
-The mandate is an RBAC edge, not just a record: holding a position grants its groups, so `create/update/delete_mandate` are gated by the same invariants. `organization.manage` alone can neither seat anyone on a critical position nor unseat its holder.
+The mandate is an RBAC edge, not just a record: holding a position grants its groups, so `create/update/delete_mandate` are gated by the same invariants. `org.manage` alone can neither seat anyone on a critical position nor unseat its holder.
 
 ## 11. Seed data (`seeds/seed_rbac.py`)
 

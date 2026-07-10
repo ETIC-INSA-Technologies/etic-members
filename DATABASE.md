@@ -250,7 +250,7 @@ Clé primaire composée `(group_id, permission_id)`.
 
 ### 2.6 `poles` — liste contrôlée des pôles
 
-Liste administrable depuis l'interface (permission `eticmembers.organization.manage`) ;
+Liste administrable depuis l'interface (permission `eticmembers.org.manage`) ;
 aucun pôle n'est seedé.
 
 Un pôle **n'est pas** un groupe de permissions : il organise les membres, pas leurs droits.

@@ -103,17 +103,17 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
     # Organisation: mandats, pôles et postes. Whoever manages the organisation can assign
     # any position — including président (no separate president.* permission).
     (
-        "eticmembers.organization.read",
+        "eticmembers.org.read",
         "Lecture de l'organisation",
         "Consulter les mandats, les pôles et les postes.",
-        "organization",
+        "org",
         True,
     ),
     (
-        "eticmembers.organization.manage",
+        "eticmembers.org.manage",
         "Gestion de l'organisation",
         "Gérer les mandats, les pôles et les postes — y compris attribuer le poste de président.",
-        "organization",
+        "org",
         True,
     ),
     # Droits d'accès : groupes + permissions, gérés par une seule paire.

@@ -24,5 +24,8 @@ export const permissionsApi = {
   create: (payload: PermissionCreateRequest) => api.post<Permission>("/permissions", payload),
   update: (id: string, payload: PermissionUpdateRequest) =>
     api.patch<Permission>(`/permissions/${id}`, payload),
-  remove: (id: string) => api.delete<void>(`/permissions/${id}`),
+  // `confirm` acknowledges the cascade: the permission is detached from the groups
+  // and applications still using it. Without it the backend answers 409.
+  remove: (id: string, confirm = false) =>
+    api.delete<void>(`/permissions/${id}`, confirm ? { confirm: true } : undefined),
 };

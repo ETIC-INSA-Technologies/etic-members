@@ -395,9 +395,13 @@ function MemberDetailPageContent() {
           title="Supprimer la photo de profil"
           message={`Supprimer la photo de profil de ${memberDisplayName(member)} ?`}
           confirmLabel="Supprimer"
+          error={deletePhotoMutation.error}
           busy={deletePhotoMutation.isPending}
           onConfirm={() => deletePhotoMutation.mutate()}
-          onCancel={() => setConfirmAction(null)}
+          onCancel={() => {
+            setConfirmAction(null);
+            deletePhotoMutation.reset();
+          }}
         />
       ) : null}
 
@@ -406,9 +410,13 @@ function MemberDetailPageContent() {
           title="Désactiver le membre"
           message={`Désactiver ${memberDisplayName(member)} ? Ce compte perdra l'accès aux applications satellites.`}
           confirmLabel="Désactiver"
+          error={disableMutation.error}
           busy={disableMutation.isPending}
           onConfirm={() => disableMutation.mutate()}
-          onCancel={() => setConfirmAction(null)}
+          onCancel={() => {
+            setConfirmAction(null);
+            disableMutation.reset();
+          }}
         />
       ) : null}
 
@@ -417,9 +425,13 @@ function MemberDetailPageContent() {
           title="Supprimer le membre"
           message="Suppression logique : le statut du membre passera à 'disabled' et son historique sera conservé."
           confirmLabel="Supprimer"
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate(undefined, { onSuccess: () => navigate("/members") })}
-          onCancel={() => setConfirmAction(null)}
+          onCancel={() => {
+            setConfirmAction(null);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
     </div>

@@ -448,6 +448,7 @@ export function StorageTab() {
               : `Supprimer définitivement ce fichier (${toDelete.filename}) ? Cette action est irréversible.`
           }
           confirmLabel="Supprimer"
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate(toDelete)}
           onCancel={() => {
@@ -469,6 +470,7 @@ export function StorageTab() {
               : "")
           }
           confirmLabel="Supprimer"
+          error={bulkDeleteMutation.error}
           busy={bulkDeleteMutation.isPending}
           onConfirm={() => bulkDeleteMutation.mutate(selectedFiles)}
           onCancel={() => {
@@ -478,13 +480,6 @@ export function StorageTab() {
         />
       ) : null}
 
-      {deleteMutation.isError ? (
-        <ErrorBanner error={deleteMutation.error} />
-      ) : null}
-
-      {bulkDeleteMutation.isError ? (
-        <ErrorBanner error={bulkDeleteMutation.error} />
-      ) : null}
     </div>
   );
 }

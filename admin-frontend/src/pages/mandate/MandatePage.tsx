@@ -23,7 +23,7 @@ import type { MandateListItem, Officer } from "../../types/api";
 
 export function MandatePage() {
   return (
-    <RequirePermission anyOf={["eticmembers.organization.read"]}>
+    <RequirePermission anyOf={["eticmembers.org.read"]}>
       <MandatePageContent />
     </RequirePermission>
   );
@@ -49,7 +49,7 @@ function MandatePageContent() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("eticmembers.organization.manage");
+  const canManage = hasPermission("eticmembers.org.manage");
 
   // Mandates store the pole *code*; show its human label (fall back to the code).
   const poleLabel = (code: string) =>
@@ -128,7 +128,7 @@ function MandatePageContent() {
         title="Mandat"
         subtitle="Bureau actuel et historique des mandats par année de mandat."
         actions={
-          <PermissionGate permission="eticmembers.organization.manage">
+          <PermissionGate permission="eticmembers.org.manage">
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               + Créer un mandat
             </Button>
@@ -181,7 +181,7 @@ function MandatePageContent() {
                     <th>Nom</th>
                     <th>Poste</th>
                     <th>Pôle</th>
-                    <PermissionGate permission="eticmembers.organization.manage">
+                    <PermissionGate permission="eticmembers.org.manage">
                       <th style={{ width: 1 }}>Actions</th>
                     </PermissionGate>
                   </tr>
@@ -205,7 +205,7 @@ function MandatePageContent() {
                         </span>
                       </td>
                       <td>{poleLabel(m.pole)}</td>
-                      <PermissionGate permission="eticmembers.organization.manage">
+                      <PermissionGate permission="eticmembers.org.manage">
                         <RowActions>
                           <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
                             Supprimer
@@ -267,9 +267,13 @@ function MandatePageContent() {
           title="Supprimer le mandat"
           message={`Supprimer le mandat « ${deleting.position} » de ${deleting.first_name} ${deleting.last_name} pour ${deleting.mandate_year} ?`}
           confirmLabel="Supprimer"
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate()}
-          onCancel={() => setDeleting(null)}
+          onCancel={() => {
+            setDeleting(null);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
     </div>

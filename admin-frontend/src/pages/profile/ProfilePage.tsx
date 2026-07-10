@@ -167,7 +167,7 @@ export function ProfilePage() {
 
       <SectionCard title="Permissions effectives">
         <PermissionGroups permissions={me.permissions} />
-        <p className="help-text">
+        <p className="help-text" style={{ marginTop: 16 }}>
           Vos groupes et permissions sont gérés par les administrateurs de l'association. Le
           bulletin d'adhésion, document administratif, n'est pas modifiable ici.
         </p>
@@ -177,9 +177,13 @@ export function ProfilePage() {
         <ConfirmDialog
           title="Supprimer la photo"
           message="Supprimer votre photo de profil ? Vos initiales seront affichées à la place."
+          error={deletePhoto.error}
           busy={deletePhoto.isPending}
           onConfirm={() => deletePhoto.mutate()}
-          onCancel={() => setConfirmDeletePhoto(false)}
+          onCancel={() => {
+            setConfirmDeletePhoto(false);
+            deletePhoto.reset();
+          }}
         />
       ) : null}
     </div>

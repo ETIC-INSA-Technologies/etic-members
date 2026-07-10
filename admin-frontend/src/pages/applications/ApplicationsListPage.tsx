@@ -167,10 +167,14 @@ function ApplicationsListPageContent() {
       {toDelete ? (
         <ConfirmDialog
           title="Supprimer l'application"
-          message={`Supprimer "${toDelete.name}" ? Elle ne pourra plus appeler l'API.`}
+          message={`Supprimer « ${toDelete.name} » ? Elle ne pourra plus appeler l'API.`}
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate(toDelete.id)}
-          onCancel={() => setToDelete(null)}
+          onCancel={() => {
+            setToDelete(null);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
     </div>

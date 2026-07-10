@@ -48,7 +48,7 @@ def _officer_item(member: Member, mandate: Mandate) -> OfficerItem:
 @router.get("/current-officers", response_model=CurrentOfficersResponse)
 def get_current_officers(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.read")),
+    current: Member = Depends(require_permission("eticmembers.org.read")),
 ) -> CurrentOfficersResponse:
     year, officers = mandates_service.get_current_officers(db)
     return CurrentOfficersResponse(
@@ -66,7 +66,7 @@ def get_current_officers(
 @router.get("/mandate-years", response_model=MandateYearsResponse)
 def list_mandate_years(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.read")),
+    current: Member = Depends(require_permission("eticmembers.org.read")),
 ) -> MandateYearsResponse:
     return MandateYearsResponse(
         items=mandates_service.list_mandate_years(db),
@@ -79,7 +79,7 @@ def list_mandate_years(
 def list_mandates(
     mandate_year: str | None = Query(None),
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.read")),
+    current: Member = Depends(require_permission("eticmembers.org.read")),
 ) -> MandateListResponse:
     entries = mandates_service.list_mandates(db, mandate_year)
     return MandateListResponse(
@@ -105,7 +105,7 @@ def list_mandates(
 @router.get("/current-president", response_model=CurrentPresidentResponse)
 def get_current_president(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.read")),
+    current: Member = Depends(require_permission("eticmembers.org.read")),
 ) -> CurrentPresidentResponse:
     member, mandate = mandates_service.get_current_president(db)
     return CurrentPresidentResponse(
@@ -125,7 +125,7 @@ def get_current_president(
 @router.get("/current-board", response_model=CurrentBoardResponse)
 def get_current_board(
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.read")),
+    current: Member = Depends(require_permission("eticmembers.org.read")),
 ) -> CurrentBoardResponse:
     entries = mandates_service.get_current_board(db)
     return CurrentBoardResponse(
@@ -152,7 +152,7 @@ def create_mandate(
     payload: MandateCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.manage")),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
 ) -> MandateOut:
     mandate = mandates_service.create_mandate(
         db,
@@ -171,7 +171,7 @@ def update_mandate(
     payload: MandateUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.manage")),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
 ) -> MandateOut:
     mandate = mandates_service.update_mandate(
         db,
@@ -189,7 +189,7 @@ def delete_mandate(
     mandate_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.organization.manage")),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
 ) -> None:
     mandates_service.delete_mandate(
         db, actor_member_id=current.id, mandate_id=mandate_id, request=request

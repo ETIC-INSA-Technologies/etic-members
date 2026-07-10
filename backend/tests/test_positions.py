@@ -12,8 +12,8 @@ from tests.conftest import auth_headers
 
 
 def _manager(make_member, grant_permission):
-    grant_permission("membre", "eticmembers.organization.read")
-    grant_permission("membre", "eticmembers.organization.manage")
+    grant_permission("membre", "eticmembers.org.read")
+    grant_permission("membre", "eticmembers.org.manage")
     return make_member(groups=["membre"])
 
 
@@ -153,7 +153,7 @@ def test_attach_system_group_requires_authority(client, make_member, grant_permi
 
 def test_delete_position_in_use_refused(client, make_member, grant_permission, make_position):
     m = _manager(make_member, grant_permission)
-    grant_permission("membre", "eticmembers.organization.manage")
+    grant_permission("membre", "eticmembers.org.manage")
     holder = make_member(email="h@etic-insa.com")
     pos = make_position(code="charge_si", name="Chargé SI", category="other")
 
@@ -339,7 +339,7 @@ def test_member_detail_lists_inherited_groups(client, make_member, grant_permiss
 
 
 def _board_manager(make_member, grant_permission, email="bm@etic-insa.com"):
-    grant_permission("membre", "eticmembers.organization.manage")
+    grant_permission("membre", "eticmembers.org.manage")
     return make_member(groups=["membre"], email=email)
 
 

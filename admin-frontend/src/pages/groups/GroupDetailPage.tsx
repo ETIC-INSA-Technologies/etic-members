@@ -12,6 +12,8 @@ import { CoreShield, CriticalLock, StatusBadge } from "../../components/StatusBa
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
+import { groupDeleteConflictMessage } from "../../utils/deleteConflict";
 import { BackButton } from "../../components/BackButton";
 import { GroupFormModal } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
@@ -61,9 +63,13 @@ function GroupDetailPageContent() {
     },
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: () => groupsApi.remove(id as string),
-    onSuccess: () => navigate("/groups"),
+  const deleteMutation = useConfirmableDelete<string>({
+    mutationFn: (groupId, confirm) => groupsApi.remove(groupId, confirm),
+    onSuccess: () => {
+      // The cascade changed group membership; drop the members caches before leaving.
+      queryClient.invalidateQueries({ queryKey: ["members"] });
+      navigate("/groups");
+    },
   });
 
   const assignPermissionMutation = useMutation({
@@ -279,13 +285,21 @@ function GroupDetailPageContent() {
       {showDelete ? (
         <ConfirmDialog
           title="Supprimer le groupe"
-          message={`Supprimer "${group.name}" ? Cette action est journalisée.`}
+          message={
+            deleteMutation.conflict
+              ? groupDeleteConflictMessage(deleteMutation.conflict, group.name)
+              : `Supprimer « ${group.name} » ? Cette action est journalisée.`
+          }
+          confirmLabel={deleteMutation.conflict ? "Supprimer quand même" : "Confirmer"}
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate()}
-          onCancel={() => setShowDelete(false)}
+          onConfirm={() => deleteMutation.confirm(id as string)}
+          onCancel={() => {
+            setShowDelete(false);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
-      {deleteMutation.isError ? <ErrorBanner error={deleteMutation.error} /> : null}
     </div>
   );
 }

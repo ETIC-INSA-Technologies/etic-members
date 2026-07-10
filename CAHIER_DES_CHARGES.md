@@ -354,8 +354,8 @@ eticmembers.profile.read
 eticmembers.profile.update
 eticmembers.members.read
 eticmembers.members.manage
-eticmembers.organization.read
-eticmembers.organization.manage
+eticmembers.org.read
+eticmembers.org.manage
 eticmembers.access.read
 eticmembers.access.manage
 eticmembers.apps.read
@@ -835,7 +835,7 @@ Permissions :
 ```text
 eticmembers.profile.read
 eticmembers.members.read
-eticmembers.organization.read
+eticmembers.org.read
 ```
 
 ### Président
@@ -858,8 +858,8 @@ eticmembers.access.read
 eticmembers.access.manage
 eticmembers.apps.read
 eticmembers.apps.manage
-eticmembers.organization.read
-eticmembers.organization.manage
+eticmembers.org.read
+eticmembers.org.manage
 eticmembers.settings.manage
 eticmembers.system.read
 eticmembers.system.manage
@@ -911,8 +911,8 @@ Une seule paire gère la partie organisationnelle. Qui peut gérer les mandats/p
 attribuer le poste de président — il n'existe pas de permission `president.*` séparée.
 
 ```text
-eticmembers.organization.read
-eticmembers.organization.manage
+eticmembers.org.read
+eticmembers.org.manage
 ```
 
 ### Droits d'accès (groupes + permissions)
@@ -1092,7 +1092,7 @@ Réponse (schéma exact : OpenAPI `/docs`) :
   "account_type": "person",
   "status": "active",
   "groups": ["president", "conseil_administration"],
-  "permissions": ["eticmembers.members.read", "eticmembers.organization.read"],
+  "permissions": ["eticmembers.members.read", "eticmembers.org.read"],
   "is_superadmin": false
 }
 ```
@@ -1668,7 +1668,7 @@ bascule, pour permettre d’enregistrer le nouveau bureau en avance.
 
 Rôle : récupérer le président actuel de l’association.
 
-Permission nécessaire : `eticmembers.organization.read`
+Permission nécessaire : `eticmembers.org.read`
 
 Règles :
 
@@ -1677,7 +1677,7 @@ Règles :
 * il ne doit y avoir qu’un seul président actuel ;
 * si aucun président actuel n’est défini, retourner une erreur claire (`404`).
 
-`GET /mandate/current-officers` (permission `eticmembers.organization.read`) retourne de la même façon
+`GET /mandate/current-officers` (permission `eticmembers.org.read`) retourne de la même façon
 le bureau courant : président, trésorier et secrétaire général — chaque clé absente si le poste
 n’est pas pourvu.
 
@@ -1687,7 +1687,7 @@ n’est pas pourvu.
 
 Rôle : récupérer tous les mandats de l’année de mandat courante (le « trombinoscope » du mandat).
 
-Permission nécessaire : `eticmembers.organization.read`
+Permission nécessaire : `eticmembers.org.read`
 
 Endpoints de consultation associés (même permission) :
 
@@ -1701,7 +1701,7 @@ Endpoints de consultation associés (même permission) :
 
 Rôle : créer, modifier, supprimer un mandat.
 
-Permission nécessaire : `eticmembers.organization.manage`
+Permission nécessaire : `eticmembers.org.manage`
 
 Corps de création : `{ member_id, position_id, mandate_year }`.
 
@@ -1875,7 +1875,7 @@ En production :
 Les **postes** sont les fonctions officielles de l’association (Président, Responsable DSI,
 Chargé SI…). Ils forment une liste contrôlée, administrable, distincte à la fois des groupes de
 droits et des pôles. Modèle : §8.12 ; endpoints : `GET/POST/PATCH/DELETE /positions` (lecture :
-`eticmembers.organization.read`, mutation : `eticmembers.organization.manage`).
+`eticmembers.org.read`, mutation : `eticmembers.org.manage`).
 
 Règles métier :
 
@@ -1926,7 +1926,7 @@ Exemples :
 | ---------------------------- | --------------------------------- |
 | `GET /members`               | `eticmembers.members.read`        |
 | `DELETE /members/{id}`       | `eticmembers.members.manage`      |
-| `POST /mandate/mandates`     | `eticmembers.organization.manage`        |
+| `POST /mandate/mandates`     | `eticmembers.org.manage`        |
 | `GET /audit-logs`            | `eticmembers.system.read`           |
 
 > La carte **complète et vérifiée** permission → endpoint est maintenue dans

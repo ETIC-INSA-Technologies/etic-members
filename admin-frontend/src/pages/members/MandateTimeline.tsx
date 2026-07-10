@@ -83,7 +83,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
 
   return (
     <div>
-      <PermissionGate permission="eticmembers.organization.manage">
+      <PermissionGate permission="eticmembers.org.manage">
         <div style={{ marginBottom: 12 }}>
           <Button size="sm" onClick={() => setShowCreate(true)}>
             + Ajouter un mandat
@@ -112,7 +112,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                       {mandate.is_board ? <BoardBadge isBoard /> : null}
                     </span>
                     <span>{mandate.pole}</span>
-                    <PermissionGate permission="eticmembers.organization.manage">
+                    <PermissionGate permission="eticmembers.org.manage">
                       <span className="row-actions">
                         <Button size="sm" onClick={() => setEditing(mandate)}>
                           Modifier
@@ -170,9 +170,13 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
           title="Supprimer le mandat"
           message={`Supprimer le mandat « ${deleting.position} » pour ${deleting.mandate_year} ?`}
           confirmLabel="Supprimer"
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate()}
-          onCancel={() => setDeleting(null)}
+          onCancel={() => {
+            setDeleting(null);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
 

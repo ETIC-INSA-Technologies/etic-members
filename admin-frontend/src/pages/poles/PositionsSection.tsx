@@ -59,7 +59,7 @@ export function PositionsSection() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("eticmembers.organization.manage");
+  const canManage = hasPermission("eticmembers.org.manage");
 
   const [poleFilter, setPoleFilter] = useState("");
   const [sort, setSort] = useState<SortState<PositionSortKey>>({ by: "name", dir: "asc" });
@@ -228,7 +228,7 @@ export function PositionsSection() {
     <>
       <div className="card-header">
         <h2>Postes</h2>
-        <PermissionGate permission="eticmembers.organization.manage">
+        <PermissionGate permission="eticmembers.org.manage">
           <Button variant="primary" onClick={() => setShowCreate(true)}>
             + Ajouter un poste
           </Button>
@@ -236,7 +236,6 @@ export function PositionsSection() {
       </div>
 
       {updateMutation.isError ? <ErrorBanner error={updateMutation.error} /> : null}
-      {deleteMutation.isError ? <ErrorBanner error={deleteMutation.error} /> : null}
 
       <QueryBoundary query={positionsQuery} empty="Aucun poste défini.">
         {() => (
@@ -380,9 +379,13 @@ export function PositionsSection() {
           title="Supprimer le poste"
           message={`Supprimer le poste « ${toDelete.name} » ?`}
           confirmLabel="Supprimer"
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate(toDelete.code)}
-          onCancel={() => setToDelete(null)}
+          onCancel={() => {
+            setToDelete(null);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
     </>

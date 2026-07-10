@@ -243,7 +243,7 @@ def test_convert_to_functional_rejected_when_mandate_exists(
     client, make_member, grant_permission, make_position
 ):
     admin = _admin(make_member, grant_permission)
-    grant_permission("admin_group", "eticmembers.organization.manage")
+    grant_permission("admin_group", "eticmembers.org.manage")
 
     pos = make_position(name="Responsable commercial", category="member", pole="commercial")
     target = make_member(email="hasmandate@etic-insa.com")
@@ -664,7 +664,7 @@ def test_assign_group_unknown_code_404(client, make_member, grant_permission):
 def test_remove_group_not_assigned_404(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()
-    grant_permission("tresorier", "eticmembers.organization.read")  # ensure the group exists
+    grant_permission("tresorier", "eticmembers.org.read")  # ensure the group exists
 
     resp = client.delete(
         f"/api/v1/members/{target.id}/groups/tresorier",

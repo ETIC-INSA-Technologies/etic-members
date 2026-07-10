@@ -11,7 +11,7 @@ def test_effective_permissions_union(make_member, grant_permission):
     # membre -> profile.read ; conseil_administration -> members.read, board.read
     grant_permission("membre", "eticmembers.profile.read")
     grant_permission("conseil_administration", "eticmembers.members.read")
-    grant_permission("conseil_administration", "eticmembers.organization.read")
+    grant_permission("conseil_administration", "eticmembers.org.read")
     m = make_member(groups=["membre", "conseil_administration"])
 
     session = SessionLocal()
@@ -23,7 +23,7 @@ def test_effective_permissions_union(make_member, grant_permission):
     assert perms == {
         "eticmembers.profile.read",
         "eticmembers.members.read",
-        "eticmembers.organization.read",
+        "eticmembers.org.read",
     }
 
 

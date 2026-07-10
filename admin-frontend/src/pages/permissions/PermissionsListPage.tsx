@@ -17,6 +17,8 @@ import { Pagination } from "../../components/Pagination";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
+import { permissionDeleteConflictMessage } from "../../utils/deleteConflict";
 import { PermissionFormModal } from "./PermissionFormModal";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
@@ -83,11 +85,14 @@ function PermissionsListPageContent() {
     },
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => permissionsApi.remove(id),
+  const deleteMutation = useConfirmableDelete<Permission>({
+    mutationFn: (permission, confirm) => permissionsApi.remove(permission.id, confirm),
     onSuccess: () => {
       setToDelete(null);
       invalidate();
+      // The cascade detached the permission from the groups and applications using it.
+      queryClient.invalidateQueries({ queryKey: ["groups"] });
+      queryClient.invalidateQueries({ queryKey: ["applications"] });
     },
   });
 
@@ -241,10 +246,19 @@ function PermissionsListPageContent() {
       {toDelete ? (
         <ConfirmDialog
           title="Supprimer la permission"
-          message={`Supprimer "${toDelete.code}" ? Cette action est journalisée.`}
+          message={
+            deleteMutation.conflict
+              ? permissionDeleteConflictMessage(deleteMutation.conflict, toDelete.code)
+              : `Supprimer « ${toDelete.code} » ? Cette action est journalisée.`
+          }
+          confirmLabel={deleteMutation.conflict ? "Supprimer quand même" : "Confirmer"}
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate(toDelete.id)}
-          onCancel={() => setToDelete(null)}
+          onConfirm={() => deleteMutation.confirm(toDelete)}
+          onCancel={() => {
+            setToDelete(null);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
     </div>

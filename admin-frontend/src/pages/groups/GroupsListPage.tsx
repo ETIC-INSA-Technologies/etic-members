@@ -14,6 +14,8 @@ import { RowActions } from "../../components/RowActions";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
+import { groupDeleteConflictMessage } from "../../utils/deleteConflict";
 import { GroupFormModal } from "./GroupFormModal";
 import type { GroupFormValues } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
@@ -65,13 +67,20 @@ function GroupsListPageContent() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["groups"] }),
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => groupsApi.remove(id),
+  const deleteMutation = useConfirmableDelete<Group>({
+    mutationFn: (group, confirm) => groupsApi.remove(group.id, confirm),
     onSuccess: () => {
       setToDelete(null);
       queryClient.invalidateQueries({ queryKey: ["groups"] });
+      // Members list and detail both cache group membership, which the cascade changed.
+      queryClient.invalidateQueries({ queryKey: ["members"] });
     },
   });
+
+  function closeDelete() {
+    setToDelete(null);
+    deleteMutation.reset();
+  }
 
   return (
     <div className="page">
@@ -168,10 +177,16 @@ function GroupsListPageContent() {
       {toDelete ? (
         <ConfirmDialog
           title="Supprimer le groupe"
-          message={`Supprimer le groupe "${toDelete.name}" ? Cette action est journalisée.`}
+          message={
+            deleteMutation.conflict
+              ? groupDeleteConflictMessage(deleteMutation.conflict, toDelete.name)
+              : `Supprimer le groupe « ${toDelete.name} » ? Cette action est journalisée.`
+          }
+          confirmLabel={deleteMutation.conflict ? "Supprimer quand même" : "Confirmer"}
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate(toDelete.id)}
-          onCancel={() => setToDelete(null)}
+          onConfirm={() => deleteMutation.confirm(toDelete)}
+          onCancel={closeDelete}
         />
       ) : null}
     </div>

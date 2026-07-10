@@ -29,7 +29,7 @@ def test_get_settings_requires_permission(client, make_member):
 def test_update_requires_manage_permission(client, make_member, grant_permission):
     # organization.manage (which gates poles/positions, formerly settings.*) must NOT
     # open the settings page: only settings.manage does.
-    grant_permission("membre", "eticmembers.organization.manage")
+    grant_permission("membre", "eticmembers.org.manage")
     m = make_member(groups=["membre"])
     resp = client.patch(
         "/api/v1/settings",

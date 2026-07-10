@@ -4,7 +4,6 @@ import { usePoles } from "../../hooks/usePoles";
 import { polesApi } from "../../api/poles";
 import { Button } from "../../components/Button";
 import { RowActions } from "../../components/RowActions";
-import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -18,7 +17,7 @@ export function PolesSection() {
   const polesQuery = usePoles();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const canManage = hasPermission("eticmembers.organization.manage");
+  const canManage = hasPermission("eticmembers.org.manage");
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Pole | null>(null);
@@ -56,14 +55,12 @@ export function PolesSection() {
     <>
       <div className="card-header">
         <h2>Pôles</h2>
-        <PermissionGate permission="eticmembers.organization.manage">
+        <PermissionGate permission="eticmembers.org.manage">
           <Button variant="primary" onClick={() => setShowCreate(true)}>
             + Ajouter un pôle
           </Button>
         </PermissionGate>
       </div>
-
-      {deleteMutation.isError ? <ErrorBanner error={deleteMutation.error} /> : null}
 
       <QueryBoundary query={polesQuery} empty="Aucun pôle défini.">
         {(data) => (
@@ -73,7 +70,7 @@ export function PolesSection() {
                 <tr>
                   <th>Nom</th>
                   <th>Code</th>
-                  <PermissionGate permission="eticmembers.organization.manage">
+                  <PermissionGate permission="eticmembers.org.manage">
                     <th className="col-actions" aria-label="Actions" />
                   </PermissionGate>
                 </tr>
@@ -87,7 +84,7 @@ export function PolesSection() {
                   >
                     <td>{p.name}</td>
                     <td className="mono">{p.code}</td>
-                    <PermissionGate permission="eticmembers.organization.manage">
+                    <PermissionGate permission="eticmembers.org.manage">
                       <RowActions>
                         <Button size="sm" variant="danger" onClick={() => setToDelete(p)}>
                           Supprimer
@@ -134,9 +131,13 @@ export function PolesSection() {
           title="Supprimer le pôle"
           message={`Supprimer le pôle « ${toDelete.name} » ?`}
           confirmLabel="Supprimer"
+          error={deleteMutation.error}
           busy={deleteMutation.isPending}
           onConfirm={() => deleteMutation.mutate(toDelete.code)}
-          onCancel={() => setToDelete(null)}
+          onCancel={() => {
+            setToDelete(null);
+            deleteMutation.reset();
+          }}
         />
       ) : null}
     </>
