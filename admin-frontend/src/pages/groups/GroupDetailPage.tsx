@@ -8,7 +8,6 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { CoreShield, CriticalLock, StatusBadge } from "../../components/StatusBadge";
-import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
@@ -22,7 +21,7 @@ import type { MouseEvent } from "react";
 
 export function GroupDetailPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.access.read"]}>
+    <RequirePermission anyOf={["eticmembers.access.manage"]}>
       <GroupDetailPageContent />
     </RequirePermission>
   );
@@ -123,35 +122,31 @@ function GroupDetailPageContent() {
           <p className="mono">{group.code}</p>
         </div>
         <div className="header-actions">
-          <PermissionGate permission="eticmembers.access.manage">
-            <Button
-              disabled={(group.is_system && !isSuperadmin) || !permissionsReady}
-              title={
-                group.is_system && !isSuperadmin
-                  ? "Groupe critique : modification bloquée"
+          <Button
+            disabled={(group.is_system && !isSuperadmin) || !permissionsReady}
+            title={
+              group.is_system && !isSuperadmin
+                ? "Groupe critique : modification bloquée"
+                : undefined
+            }
+            onClick={() => setShowEdit(true)}
+          >
+            Modifier
+          </Button>
+          <Button
+            variant="danger"
+            disabled={group.is_system || group.is_core}
+            title={
+              group.is_core
+                ? "Groupe indispensable à l'application : suppression impossible"
+                : group.is_system
+                  ? "Groupe critique : suppression bloquée"
                   : undefined
-              }
-              onClick={() => setShowEdit(true)}
-            >
-              Modifier
-            </Button>
-          </PermissionGate>
-          <PermissionGate permission="eticmembers.access.manage">
-            <Button
-              variant="danger"
-              disabled={group.is_system || group.is_core}
-              title={
-                group.is_core
-                  ? "Groupe indispensable à l'application : suppression impossible"
-                  : group.is_system
-                    ? "Groupe critique : suppression bloquée"
-                    : undefined
-              }
-              onClick={() => setShowDelete(true)}
-            >
-              Supprimer
-            </Button>
-          </PermissionGate>
+            }
+            onClick={() => setShowDelete(true)}
+          >
+            Supprimer
+          </Button>
         </div>
       </div>
 
@@ -179,15 +174,13 @@ function GroupDetailPageContent() {
                   {/* Le joker du groupe superadministrateur est indétachable (le backend
                       le refuse aussi) : sans lui, plus aucun compte de secours. */}
                   {group.is_core && p.code === "*" ? null : (
-                    <PermissionGate permission="eticmembers.access.manage">
-                      <button
-                        type="button"
-                        aria-label={`Retirer ${p.code}`}
-                        onClick={() => removePermissionMutation.mutate(p.code)}
-                      >
-                        ✕
-                      </button>
-                    </PermissionGate>
+                    <button
+                      type="button"
+                      aria-label={`Retirer ${p.code}`}
+                      onClick={() => removePermissionMutation.mutate(p.code)}
+                    >
+                      ✕
+                    </button>
                   )}
                 </span>
               ))}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { completeGoogleLogin } from "../auth/googleAuth";
 import { useAuth } from "../auth/AuthContext";
+import { SSO_RESUME_KEY } from "./AuthorizePage";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Loading } from "../components/Loading";
 import { Button } from "../components/Button";
@@ -32,8 +33,17 @@ export function AuthCallbackPage() {
 
     completeGoogleLogin(code, state)
       .then(({ token, rememberMe }) => loginWithToken(token, rememberMe))
-      // "/" picks the landing page from the member's permissions (see App.tsx).
-      .then(() => navigate("/", { replace: true }))
+      .then(() => {
+        // A login triggered by a satellite's SSO redirect resumes on /authorize;
+        // otherwise "/" picks the landing page from the member's permissions (App.tsx).
+        const resume = sessionStorage.getItem(SSO_RESUME_KEY);
+        if (resume) {
+          sessionStorage.removeItem(SSO_RESUME_KEY);
+          navigate(resume, { replace: true });
+        } else {
+          navigate("/", { replace: true });
+        }
+      })
       .catch((err) => setError(err));
   }, [loginWithToken, navigate]);
 

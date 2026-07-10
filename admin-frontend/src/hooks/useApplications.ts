@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { applicationsApi } from "../api/applications";
 
 interface UseApplicationsOptions {
-  /** Skip the request — listing applications needs `apps.read`. */
+  /** Skip the request — listing applications needs `access.manage`. */
   enabled?: boolean;
 }
 

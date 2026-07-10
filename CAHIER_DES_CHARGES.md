@@ -356,10 +356,7 @@ eticmembers.members.read
 eticmembers.members.manage
 eticmembers.org.read
 eticmembers.org.manage
-eticmembers.access.read
 eticmembers.access.manage
-eticmembers.apps.read
-eticmembers.apps.manage
 eticmembers.settings.manage
 eticmembers.system.manage
 eticdocs.read
@@ -853,10 +850,7 @@ Permissions :
 eticmembers.profile.read
 eticmembers.members.read
 eticmembers.members.manage
-eticmembers.access.read
 eticmembers.access.manage
-eticmembers.apps.read
-eticmembers.apps.manage
 eticmembers.org.read
 eticmembers.org.manage
 eticmembers.settings.manage
@@ -913,18 +907,13 @@ eticmembers.org.read
 eticmembers.org.manage
 ```
 
-### Droits d'accès (groupes + permissions)
+### Droits d'accès (groupes + permissions + applications)
+
+Une seule permission couvre la consultation et la gestion des groupes, des permissions
+et des applications satellites déclarées.
 
 ```text
-eticmembers.access.read
 eticmembers.access.manage
-```
-
-### Applications
-
-```text
-eticmembers.apps.read
-eticmembers.apps.manage
 ```
 
 ### Applications satellites
@@ -1343,7 +1332,7 @@ Rôle : lister les groupes.
 Permission nécessaire :
 
 ```text
-eticmembers.access.read
+eticmembers.access.manage
 ```
 
 Réponse :
@@ -1497,7 +1486,7 @@ Rôle : lister les permissions.
 Permission nécessaire :
 
 ```text
-eticmembers.access.read
+eticmembers.access.manage
 ```
 
 Réponse :
@@ -1760,54 +1749,68 @@ Règles :
 * les appels sensibles doivent être journalisés avec l’utilisateur et l’application appelante ;
 * CORS ne doit jamais être utilisé comme unique mécanisme de sécurité.
 
+> **Mécanisme retenu (implémenté)** : secret applicatif robuste (en-têtes
+> `X-Application-Code` / `X-Application-Secret`, haché SHA-256 en base) pour identifier
+> l’application, plus un **SSO centralisé** : ETIC Members authentifie l’utilisateur
+> (Google) et délivre au satellite, via un code à usage unique, un **jeton utilisateur
+> scoped à l’application** (`aud = code de l’app`, signé `INTERNAL_JWT_SECRET`). Le
+> satellite valide ce jeton par **introspection** (`POST /api/ext/v1/sso/introspect`),
+> qui relit le membre et ses permissions en base — c’est le mécanisme de révocation. Les
+> permissions retournées sont filtrées à celles de l’application (son préfixe + les
+> permissions rattachées via `application_permissions`, qui font office de scopes).
+> L’API externe consommée par les satellites est isolée sous `/api/ext/v1`, disjointe de
+> l’API d’administration `/api/v1`. Détails : `ARCHITECTURE.md` §13 et
+> `docs/SSO_INTEGRATION.md`.
+
 ---
 
 ## 16.2 Flux standard
 
 ```text
-1. L’utilisateur se connecte avec Google.
-2. L’application satellite récupère un token Google.
-3. Le frontend transmet le token au backend satellite.
-4. Le backend satellite vérifie le token ou le transmet à l’API centrale.
-5. L’API centrale vérifie le token.
-6. L’API centrale extrait le `sub`.
-7. L’API centrale recherche le membre en base.
-8. L’API centrale retourne le membre, ses groupes et ses permissions.
-9. L’application satellite autorise ou refuse l’action.
+1. L’utilisateur ouvre l’application satellite ; pas de session locale.
+2. Le satellite redirige le navigateur vers ETIC Members :
+   https://admin…/authorize?app=<code>&redirect_uri=<callback>&state=<anti-CSRF>
+3. ETIC Members authentifie l’utilisateur avec Google (ou réutilise sa session).
+4. ETIC Members redirige vers le satellite avec un code à usage unique (TTL 60 s).
+5. Le backend satellite échange le code : POST /api/ext/v1/sso/token
+   (authentifié par son code + secret d’application).
+6. L’API centrale vérifie le code, identifie le membre, délivre un jeton d’application.
+7. À chaque requête, le backend satellite introspecte le jeton :
+   POST /api/ext/v1/sso/introspect → identité + permissions à jour, filtrées pour l’app.
+8. L’application satellite autorise ou refuse l’action.
 ```
+
+L’utilisateur ne se connecte donc qu’à un seul endroit (ETIC Members) ; le satellite ne
+voit jamais de credentials Google et ne stocke aucun mot de passe.
 
 ---
 
 ## 16.3 Exemple d’utilisation
 
-Une application satellite veut afficher une page d’administration des membres.
+Une application satellite `cave` veut afficher une page de gestion de stock.
 
-Permission nécessaire :
+Permission nécessaire (déclarée par l’application, préfixée par son code) :
 
 ```text
-eticmembers.members.read
+cave.stock.read
 ```
 
 Flux :
 
 ```text
-GET /me
-→ vérifier que "eticmembers.members.read" est dans permissions
+POST /api/ext/v1/sso/introspect { "token": "<jeton>" }
+→ vérifier active = true et que "cave.stock.read" est dans permissions
 → afficher ou refuser la page
 ```
 
-Pour une suppression de membre :
+Pour connaître le profil complet (mandat courant, pôle, groupes) :
 
 ```text
-POST /authz/check
-{
-  "permission": "eticmembers.members.manage"
-}
+GET /api/ext/v1/me   (en-têtes application + Authorization: Bearer <jeton>)
 ```
 
-Si `allowed = true`, l’action peut être proposée à l’utilisateur.
-
-Le backend de l’application satellite doit tout de même protéger son propre endpoint.
+Le backend de l’application satellite doit tout de même protéger son propre endpoint :
+la vérification a lieu côté serveur du satellite, jamais uniquement dans son frontend.
 
 ---
 

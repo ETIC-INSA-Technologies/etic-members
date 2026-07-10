@@ -11,8 +11,7 @@ from tests.conftest import auth_headers
 
 
 def _apps_admin(make_member, grant_permission, group_code="apps_admin"):
-    grant_permission(group_code, "eticmembers.apps.read")
-    grant_permission(group_code, "eticmembers.apps.manage")
+    grant_permission(group_code, "eticmembers.access.manage")
     return make_member(groups=[group_code])
 
 
@@ -34,7 +33,8 @@ def test_list_applications_requires_permission(client, make_member):
 
 
 def test_create_application_requires_manage(client, make_member, grant_permission):
-    grant_permission("reader", "eticmembers.apps.read")
+    # An unrelated permission does not open the access area.
+    grant_permission("reader", "eticmembers.members.read")
     reader = make_member(groups=["reader"])
     resp = _create_app(client, reader)
     assert resp.status_code == 403

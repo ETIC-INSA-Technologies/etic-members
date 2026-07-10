@@ -1,11 +1,29 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { startGoogleLogin } from "../auth/googleAuth";
+import { useAuth } from "../auth/AuthContext";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { SSO_RESUME_KEY } from "./AuthorizePage";
 
 export function LoginPage() {
+  const { isAuthenticated } = useAuth();
+  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<unknown>(null);
+
+  // Already connected (e.g. sent here by /authorize in another tab's session): go
+  // straight back to the pending SSO round-trip, or to the landing page.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const resume = sessionStorage.getItem(SSO_RESUME_KEY);
+    if (resume) {
+      sessionStorage.removeItem(SSO_RESUME_KEY);
+      navigate(resume, { replace: true });
+    } else {
+      navigate("/", { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   async function handleGoogleLogin() {
     setError(null);

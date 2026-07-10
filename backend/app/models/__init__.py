@@ -18,6 +18,7 @@ from app.models.permission import Permission
 from app.models.pole import Pole
 from app.models.position import Position
 from app.models.server_event import ServerEvent
+from app.models.sso_code import SsoAuthorizationCode
 
 __all__ = [
     "Base",
@@ -35,4 +36,5 @@ __all__ = [
     "Pole",
     "Position",
     "ServerEvent",
+    "SsoAuthorizationCode",
 ]

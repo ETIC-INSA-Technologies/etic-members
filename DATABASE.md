@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0014_position_pole`**.
+> Révision Alembic décrite ici : **`0020_sso`**.
 
 SGBD : PostgreSQL 16. Les tests tournent sur SQLite via les types portables de
 `app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`, `INET` → `VARCHAR(45)`).
@@ -38,6 +38,9 @@ erDiagram
 
     applications ||--o{ application_permissions : "déclare"
     permissions  ||--o{ application_permissions : "déclarée par"
+
+    applications ||--o{ sso_authorization_codes : "cible de"
+    members      ||--o{ sso_authorization_codes : "émis pour"
 
     members      ||--o{ logs : "acteur de"
     applications ||--o{ logs : "origine de"
@@ -149,6 +152,20 @@ erDiagram
         text base_url
         boolean is_active "défaut true"
         varchar secret_hash "64, SHA-256 hex"
+        boolean sso_enabled "défaut false"
+        text redirect_uris "une URI par ligne, match exact"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    sso_authorization_codes {
+        uuid id PK
+        varchar code_hash UK "64, SHA-256 hex, indexé"
+        uuid application_id FK "-> applications.id, CASCADE"
+        uuid member_id FK "-> members.id, CASCADE"
+        text redirect_uri
+        timestamptz expires_at
+        timestamptz used_at "NULL tant que non consommé"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -320,11 +337,43 @@ période »), distinct des droits (« avoir les droits du président », porté 
 `secret_hash` contient le digest SHA-256 hexadécimal du secret partagé de l'application,
 utilisé pour l'authentification backend-à-backend (`app/auth/satellite.py`).
 
+Colonnes SSO (voir `ARCHITECTURE.md` §13 et `docs/SSO_INTEGRATION.md`) :
+
+- `sso_enabled` : l'application peut faire transiter ses utilisateurs par le flux
+  `/authorize`. Non impliqué par la possession d'un secret — une app purement consommatrice
+  d'API le laisse à `false`.
+- `redirect_uris` : liste blanche des URLs de retour SSO, **une par ligne, comparaison
+  exacte** (pas de préfixe : un open redirect naît d'une comparaison laxiste). `base_url`
+  reste documentaire et ne joue aucun rôle dans le SSO. Validation à l'écriture : https
+  obligatoire hors localhost en production, ni query ni fragment.
+
 ### 2.11 `application_permissions` — permissions déclarées par une application
 
 Clé primaire composée `(application_id, permission_id)`. Documente quelles permissions sont
 utilisées par quelle application ; facilite l'audit et la détection de permissions
 inutilisées.
+
+Depuis le SSO, cette table fait aussi office de **scopes déclarés** : à l'introspection,
+une application ne voit des permissions du membre que celles de son propre préfixe
+(`<app_code>.…`) plus celles explicitement rattachées ici
+(`rbac.effective_permissions_for_app`). Rattacher `eticmembers.members.read` à une app est
+donc l'acte, audité, qui l'autorise à connaître cette permission-là de ses utilisateurs.
+
+### 2.11 bis `sso_authorization_codes` — codes SSO à usage unique
+
+Pont entre la redirection navigateur du flux SSO et l'échange serveur-à-serveur
+(`app/models/sso_code.py`, `app/services/sso.py`) :
+
+| Colonne | Rôle |
+|---|---|
+| `code_hash` | SHA-256 hexadécimal du code remis au navigateur — le clair n'est **jamais** stocké ni journalisé |
+| `application_id` / `member_id` | à qui et pour quelle app le code a été émis (FK `ON DELETE CASCADE`) |
+| `redirect_uri` | URL de retour exacte de l'émission, re-comparée à l'échange |
+| `expires_at` | émission + `SSO_CODE_TTL_SECONDS` (60 s par défaut) |
+| `used_at` | usage unique : réclamé par `UPDATE … WHERE used_at IS NULL` atomique (un seul gagnant, quel que soit le nombre de workers) |
+
+Les lignes périmées sont purgées opportunément au prochain échange — pas de cron. Un code
+ayant échoué à l'échange reste brûlé : le rejouer après un échec ne fonctionne pas non plus.
 
 ### 2.12 `logs` — journal d'audit des actions utilisateur
 
@@ -335,7 +384,8 @@ doit survivre à la suppression de la ressource.
 Exemples d'`action` : `member.created`, `member.updated`, `member.disabled`,
 `member.deleted`, `group.created`, `member_group.added`, `permission.created`,
 `group_permission.added`, `mandate.created`, `position.created`, `pole.deleted`,
-`authz.denied`.
+`authz.denied`, `sso.code_issued`, `sso.token_issued`, `sso.token_exchange_failed`,
+`sso.introspection_failed`.
 
 > La table s'appelle `logs` (renommée depuis `audit_logs` par la migration
 > `0004_rename_audit_logs_to_logs`). Le chemin réseau reste `/api/v1/audit-logs` pour que les

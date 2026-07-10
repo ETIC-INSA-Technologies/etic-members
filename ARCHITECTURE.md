@@ -48,17 +48,24 @@ etic_members/
         member.py group.py permission.py mandate.py application.py log.py
         associations.py      # member_groups, group_permissions, application_permissions, position_groups
         pole.py position.py app_setting.py server_event.py
+        sso_code.py          # one-time SSO authorization codes (hashed)
       schemas/               # Pydantic request/response models (one file per feature)
         common.py            # Paginated[T], ErrorEnvelope, etc.
         me.py member.py group.py permission.py application.py mandate.py logs.py
         pole.py position.py settings.py system.py auth.py
+        ext.py               # external-API schemas (minimal surface for satellites)
       auth/
         google.py            # Google OIDC ID-token verification (real + dev mock)
+        session.py           # ETIC session tokens (admin frontend)
+        app_tokens.py        # per-application user tokens (satellites, SSO)
+        tokens.py            # bearer-token dispatch by issuer
         deps.py              # get_current_member, require_permission, get_calling_application
-        satellite.py         # satellite application authentication
+        ext_deps.py          # require_application, get_ext_member (external API)
+        satellite.py         # satellite application authentication (shared secret)
       services/
-        rbac.py              # effective-permissions computation
+        rbac.py              # effective-permissions computation (+ app-scoped filtering)
         audit.py             # append-only audit writer: audit.record(...)
+        sso.py               # SSO codes issuance/exchange + token introspection
         members.py files.py groups.py permissions.py applications.py mandates.py
         poles.py positions.py app_settings.py server_events.py system.py
       maintenance/
@@ -70,12 +77,17 @@ etic_members/
         groups.py permissions.py applications.py
         mandate.py logs.py poles.py positions.py
         settings.py system.py
+      api/ext/
+        __init__.py          # aggregates the external routers into api_ext (/api/ext/v1)
+        sso.py me.py         # satellite-facing endpoints (app credentials + app tokens)
     tests/                   # pytest (SQLite en mémoire + AUTH_MODE=mock, voir conftest.py)
       conftest.py            # test app + db fixtures
       test_auth.py test_rbac.py ...
     seeds/
       seed_rbac.py           # minimal seed: core permissions + superadministrateur group
   admin-frontend/            # React admin UI
+  docs/
+    SSO_INTEGRATION.md       # guide d'intégration SSO/API pour les applications satellites
 ```
 
 ## 3. Maintenance
@@ -97,7 +109,7 @@ Prefixes: `/auth`, `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/app
 
 - **Auth dependency**: `current: Member = Depends(get_current_member)` — resolves and validates the authenticated active member (401 if no/invalid token, 403 if disabled, 404 if Google account not linked to a member).
 - **Permission guard**: `Depends(require_permission("eticmembers.members.manage"))` — FastAPI dependency that 403s with the standard envelope (and records `authz.denied` in audit) if the current member lacks the permission. Use it in the `dependencies=[...]` list of each protected route.
-- **Satellite caller**: `app: Application | None = Depends(get_calling_application)` — identifies a satellite app on backend-to-backend calls (secret/JWT). Revoked/unknown app => 401/403.
+- **Satellite caller**: `app: Application | None = Depends(get_calling_application)` — identifies a satellite app on backend-to-backend calls (secret/JWT). Revoked/unknown app => 401/403. On the external API (`api/ext/`), use the stricter `auth/ext_deps.py` dependencies instead: `require_application` (headers mandatory) and `get_ext_member` (app credentials + per-app user token, see §13).
 - **Audit**: `audit.record(db, actor_member_id=..., action="member.created", resource_type="member", resource_id=..., old_value=..., new_value=..., request=request)`. Redacts secrets/tokens; append-only. Call it for every sensitive mutation (see cahier §19.1 for the full list of actions).
 - **DB session**: `db: Session = Depends(get_db)`.
 - **Effective permissions**: `rbac.effective_permissions(db, member_id) -> set[str]`.
@@ -152,6 +164,8 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | Method & path | Permission |
 |---|---|
 | `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
+| `POST /auth/sso/authorize` | authenticated active member (no specific perm) — émission d'un code SSO pour une app satellite (voir §13) |
+| `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*`) — API externe des satellites, voir §13 |
 | `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) |
 | `POST /authz/check` | authenticated |
 | `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
@@ -163,10 +177,7 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.manage` **always**, even on one's own record |
 
 Self-access is an explicit permission (`profile.*`), never a hardcoded `current.id == member.id` bypass, so it stays revocable and auditable. `members.*` is strictly broader and also grants access to one's own record — an admin is never locked out of their own profile. Enforced by `assert_profile_read_access` / `assert_profile_write_access` / `assert_members_update_access` in `services/members.py`.
-| `GET /groups`, `GET /permissions` | `eticmembers.access.read` |
-| `POST/PATCH/DELETE /groups...`, `POST/PATCH/DELETE /permissions...`, `POST/DELETE /groups/{id}/permissions...` | `eticmembers.access.manage` |
-| `GET /applications` | `eticmembers.apps.read` |
-| `POST/PATCH/DELETE /applications...` | `eticmembers.apps.manage` |
+| `GET/POST/PATCH/DELETE /groups...`, `/permissions...`, `/groups/{id}/permissions...`, `/applications...` (lecture **et** écriture) | `eticmembers.access.manage` |
 | `GET /mandate/*` (current-president, current-board, current-officers, mandates, mandate-years), `GET /poles`, `GET /positions` | `eticmembers.org.read` |
 | `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.org.manage` |
 | `GET/PATCH /settings` | `eticmembers.settings.manage` |
@@ -202,3 +213,79 @@ Ordinary groups, poles, positions and satellite-app permissions are administered
 - Every sensitive mutation: (1) permission check, (2) do work in a transaction, (3) `audit.record(...)`.
 - Keep endpoints thin; business logic in `services/`.
 - Return the standard error envelope on all failures.
+
+## 13. SSO & API externe (applications satellites)
+
+ETIC Members est la brique centrale d'authentification et de droits du SI : les
+applications internes (« satellites ») n'implémentent ni login ni RBAC — elles délèguent
+tout à ETIC Members. Guide d'intégration pas à pas : **`docs/SSO_INTEGRATION.md`**.
+
+### Deux APIs, deux authentifications, aucun recouvrement
+
+| | `/api/v1` (admin) | `/api/ext/v1` (satellites) |
+|---|---|---|
+| Consommateur | admin-frontend (navigateur) | backends des satellites (serveur-à-serveur) |
+| Auth appelant | jeton de session (`iss: etic-members`, signé `SESSION_SECRET`) | en-têtes `X-Application-Code` / `X-Application-Secret` |
+| Auth utilisateur | idem (le jeton EST l'utilisateur) | jeton d'app (`iss: etic-members-sso`, `aud: <app_code>`, signé `INTERNAL_JWT_SECRET`) |
+| CORS | origines du frontend admin | **aucun** — jamais appelé depuis un navigateur |
+
+Les deux familles de jetons sont scellées l'une contre l'autre : émetteurs distincts
+(`auth/tokens.py` route sur `iss`, un jeton d'app n'atteint jamais le vérificateur de
+session) **et** secrets de signature distincts (même un `iss` forgé échoue sur la
+signature). Testé dans `tests/test_sso.py`.
+
+### Flux SSO (authorization code, usage unique)
+
+1. Le satellite redirige le navigateur vers `https://admin…/authorize?app=<code>&redirect_uri=<uri>&state=<opaque>`.
+2. La page `/authorize` (admin-frontend, hors ProtectedRoute) réutilise le login Google
+   existant si besoin, puis appelle `POST /api/v1/auth/sso/authorize` (session requise,
+   aucune permission : être membre actif suffit — les droits sont décidés par le satellite
+   à l'introspection).
+3. Le backend valide l'app (`is_active`, `sso_enabled`) et la `redirect_uri` (**match
+   exact** contre la whitelist `applications.redirect_uris` ; jamais de redirection vers
+   une URI non validée), stocke un code **hashé SHA-256** (table
+   `sso_authorization_codes`, TTL `SSO_CODE_TTL_SECONDS` = 60 s), et renvoie l'URL de
+   redirection avec `code` + `state`.
+4. Le backend du satellite échange le code : `POST /api/ext/v1/sso/token` (identifiants
+   d'app requis). Usage unique garanti multi-workers par un `UPDATE … WHERE used_at IS
+   NULL` atomique ; tout échec répond le même `invalid_grant` (la raison précise va dans
+   l'audit). Réponse : jeton d'app (TTL `APP_TOKEN_TTL_SECONDS` = 1 h) + profil minimal.
+5. À chaque requête, le backend du satellite valide le jeton : `POST
+   /api/ext/v1/sso/introspect` (style RFC 7662 : toujours 200, `{"active": false}` sans
+   cause en cas d'échec). Cache conseillé : 30–60 s max.
+
+### Révocation
+
+Comme les sessions admin, les jetons d'app sont **stateless** : la révocation passe par
+l'introspection, qui relit membre et permissions en base à chaque appel. Désactiver un
+membre (ou révoquer/désactiver l'app) coupe l'accès au prochain introspect ; faire tourner
+`INTERNAL_JWT_SECRET` invalide tous les jetons satellites en vol.
+
+### Permissions vues par un satellite (data minimization)
+
+`rbac.effective_permissions_for_app` filtre les permissions effectives du membre à ce que
+l'app appelante a le droit de voir : ses propres codes (`<app_code>.…`) **plus** les codes
+explicitement rattachés via `application_permissions` — qui joue le rôle de *scopes
+déclarés* (seul moyen de voir un code d'un autre préfixe, ex. `eticmembers.members.read`,
+déclaré et audité depuis l'admin). Les codes des autres applications ne fuient jamais, et
+le wildcard `*` d'un superadministrateur est **développé** en liste concrète, jamais
+exposé tel quel.
+
+### Endpoints externes
+
+| Method & path | Auth |
+|---|---|
+| `POST /api/v1/auth/sso/authorize` | session (membre actif, aucune permission) |
+| `POST /api/ext/v1/sso/token` | identifiants d'application |
+| `POST /api/ext/v1/sso/introspect` | identifiants d'application |
+| `GET /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app |
+| `GET /api/ext/v1/me/permissions` | identifiants d'application + Bearer jeton d'app |
+
+`GET /api/ext/v1/me` renvoie le profil réduit (jamais `google_sub` ni les champs
+administratifs), les groupes effectifs, le mandat courant et l'historique des mandats
+(position, catégorie, pôle), et les permissions filtrées. Les schémas vivent dans
+`schemas/ext.py`, volontairement disjoints des schémas admin : leur surface est un contrat
+avec chaque satellite.
+
+Durcissement recommandé (hors application) : `limit_req` nginx/Traefik sur
+`/api/v1/auth/sso/authorize` et `/api/ext/v1/sso/token`.

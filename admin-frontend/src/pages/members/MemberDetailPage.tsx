@@ -24,6 +24,7 @@ import { MemberGroupsModal } from "./MemberGroupsModal";
 import { MandateTimeline } from "./MandateTimeline";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
 import { formatDate, formatDateTimeLong } from "../../utils/date";
+import { isBootstrapSub } from "../../utils/googleSub";
 
 export function MemberDetailPage() {
   return (
@@ -361,10 +362,14 @@ function MemberDetailPageContent() {
       </SectionCard>
 
       <div
-        className="mono text-muted"
+        className="text-muted"
         style={{ marginTop: 24, textAlign: "center", fontSize: "0.7rem", opacity: 0.6 }}
       >
-        google_sub : {member.google_sub}
+        {isBootstrapSub(member.google_sub) ? (
+          "Compte Google non lié"
+        ) : (
+          <span className="mono">google_sub : {member.google_sub}</span>
+        )}
       </div>
 
       {showGroups ? (

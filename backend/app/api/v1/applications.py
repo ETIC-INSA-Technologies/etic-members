@@ -29,7 +29,7 @@ router = APIRouter(prefix="/applications", tags=["applications"])
 @router.get(
     "",
     response_model=ApplicationListResponse,
-    dependencies=[Depends(require_permission("eticmembers.apps.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.manage"))],
 )
 def list_applications(db: Session = Depends(get_db)) -> ApplicationListResponse:
     items = applications_service.list_applications(db)
@@ -41,7 +41,7 @@ def create_application(
     payload: ApplicationCreate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.apps.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> ApplicationCreatedResponse:
     """Create a satellite application and issue its secret. The plaintext secret is
     returned ONCE here — only its SHA-256 hash is persisted (cahier §16.1.1)."""
@@ -54,7 +54,7 @@ def create_application(
 @router.get(
     "/{application_id}",
     response_model=ApplicationResponse,
-    dependencies=[Depends(require_permission("eticmembers.apps.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.manage"))],
 )
 def get_application(
     application_id: uuid.UUID, db: Session = Depends(get_db)
@@ -69,7 +69,7 @@ def update_application(
     payload: ApplicationUpdate,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.apps.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> ApplicationResponse:
     app = applications_service.get_application(db, application_id)
     app = applications_service.update_application(db, current, request, app, payload)
@@ -81,7 +81,7 @@ def revoke_application(
     application_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.apps.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> ApplicationDeleteResponse:
     """Revoke (``is_active=false``) rather than hard-delete — a revoked application can no
     longer authenticate against the API (cahier §16.1.1)."""
@@ -95,7 +95,7 @@ def rotate_secret(
     application_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.apps.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> ApplicationCreatedResponse:
     """Issue a new secret for the application, invalidating the previous one."""
     app = applications_service.get_application(db, application_id)
@@ -108,7 +108,7 @@ def rotate_secret(
 @router.get(
     "/{application_id}/permissions",
     response_model=ApplicationPermissionsResponse,
-    dependencies=[Depends(require_permission("eticmembers.apps.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.manage"))],
 )
 def list_application_permissions(
     application_id: uuid.UUID, db: Session = Depends(get_db)
@@ -125,7 +125,7 @@ def attach_application_permission(
     payload: ApplicationPermissionAttach,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.apps.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> ApplicationPermissionActionResponse:
     app = applications_service.get_application(db, application_id)
     permission = applications_service.attach_permission(
@@ -145,7 +145,7 @@ def detach_application_permission(
     permission_code: str,
     request: Request,
     db: Session = Depends(get_db),
-    current: Member = Depends(require_permission("eticmembers.apps.manage")),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> ApplicationPermissionActionResponse:
     app = applications_service.get_application(db, application_id)
     applications_service.detach_permission(db, current, request, app, permission_code)

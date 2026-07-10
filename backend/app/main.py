@@ -10,6 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+from app.api.ext import api_ext
 from app.api.v1 import api_v1
 from app.api.v1.health import router as health_router
 from app.core.config import settings
@@ -91,7 +92,8 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(health_router)  # /health at root
-    app.include_router(api_v1)  # /api/v1/*
+    app.include_router(api_v1)  # /api/v1/* (admin API — session tokens)
+    app.include_router(api_ext)  # /api/ext/v1/* (satellite API — app credentials + app tokens)
 
     return app
 

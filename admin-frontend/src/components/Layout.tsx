@@ -52,9 +52,9 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: "Accès & droits",
     items: [
-      { to: "/groups", label: "Groupes", anyOf: ["eticmembers.access.read"] },
-      { to: "/permissions", label: "Permissions", anyOf: ["eticmembers.access.read"] },
-      { to: "/applications", label: "Applications", anyOf: ["eticmembers.apps.read"] },
+      { to: "/groups", label: "Groupes", anyOf: ["eticmembers.access.manage"] },
+      { to: "/permissions", label: "Permissions", anyOf: ["eticmembers.access.manage"] },
+      { to: "/applications", label: "Applications", anyOf: ["eticmembers.access.manage"] },
     ],
   },
   {

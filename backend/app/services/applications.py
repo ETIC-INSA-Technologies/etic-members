@@ -9,17 +9,53 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from urllib.parse import urlsplit
 
 from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import satellite
-from app.core.errors import conflict, not_found
+from app.core.config import settings
+from app.core.errors import AppError, conflict, not_found
 from app.models import Application, ApplicationPermission, Member, Permission
 from app.schemas.application import ApplicationCreate, ApplicationUpdate
 from app.services import audit
 from app.services.permissions import get_permission_by_code_or_404
+
+
+def _serialize_redirect_uris(uris: list[str]) -> str | None:
+    """Validate and store the SSO callback whitelist (one URI per line, exact-match).
+
+    https is required outside development — except plain-host localhost callbacks, so a
+    satellite can be developed against a deployed ETIC Members. Fragments are refused
+    (they never reach the satellite backend and only invite confusion); so are query
+    strings (the code/state parameters are appended by us, and an attacker-chosen fixed
+    query has no legitimate use)."""
+    cleaned: list[str] = []
+    for uri in uris:
+        uri = uri.strip()
+        if not uri:
+            continue
+        parts = urlsplit(uri)
+        is_localhost = parts.hostname in ("localhost", "127.0.0.1")
+        if parts.scheme not in ("http", "https") or not parts.netloc:
+            raise AppError("invalid_redirect_uri", f"URL de retour invalide : {uri}", 400)
+        if parts.scheme == "http" and settings.is_production and not is_localhost:
+            raise AppError(
+                "invalid_redirect_uri",
+                f"URL de retour non https refusée en production : {uri}",
+                400,
+            )
+        if parts.fragment or parts.query:
+            raise AppError(
+                "invalid_redirect_uri",
+                f"URL de retour avec query ou fragment refusée : {uri}",
+                400,
+            )
+        if uri not in cleaned:
+            cleaned.append(uri)
+    return "\n".join(cleaned) or None
 
 
 def list_applications(db: Session) -> list[Application]:
@@ -54,6 +90,8 @@ def create_application(
         base_url=data.base_url,
         is_active=True,
         secret_hash=satellite.hash_secret(plaintext_secret),
+        sso_enabled=data.sso_enabled,
+        redirect_uris=_serialize_redirect_uris(data.redirect_uris),
     )
     db.add(app)
     db.flush()
@@ -63,7 +101,12 @@ def create_application(
         action="application.created",
         resource_type="application",
         resource_id=app.id,
-        new_value={"code": app.code, "name": app.name},
+        new_value={
+            "code": app.code,
+            "name": app.name,
+            "sso_enabled": app.sso_enabled,
+            "redirect_uris": app.redirect_uri_list,
+        },
         request=request,
     )
     return app, plaintext_secret
@@ -81,6 +124,8 @@ def update_application(
         "description": app.description,
         "base_url": app.base_url,
         "is_active": app.is_active,
+        "sso_enabled": app.sso_enabled,
+        "redirect_uris": app.redirect_uri_list,
     }
     if data.name is not None:
         app.name = data.name
@@ -90,6 +135,10 @@ def update_application(
         app.base_url = data.base_url
     if data.is_active is not None:
         app.is_active = data.is_active
+    if data.sso_enabled is not None:
+        app.sso_enabled = data.sso_enabled
+    if data.redirect_uris is not None:
+        app.redirect_uris = _serialize_redirect_uris(data.redirect_uris)
     db.flush()
 
     new_value = {
@@ -97,6 +146,8 @@ def update_application(
         "description": app.description,
         "base_url": app.base_url,
         "is_active": app.is_active,
+        "sso_enabled": app.sso_enabled,
+        "redirect_uris": app.redirect_uri_list,
     }
     audit.record(
         db,

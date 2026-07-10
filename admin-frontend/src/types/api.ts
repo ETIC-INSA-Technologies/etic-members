@@ -356,6 +356,10 @@ export interface Application {
   description?: string | null;
   base_url?: string | null;
   is_active: boolean;
+  /** SSO: whether the app may send users through the /authorize flow. */
+  sso_enabled: boolean;
+  /** Exact-match whitelist of SSO callback URIs. */
+  redirect_uris: string[];
   created_at?: string;
   updated_at?: string;
 }
@@ -369,6 +373,8 @@ export interface ApplicationCreateRequest {
   name: string;
   description?: string;
   base_url?: string;
+  sso_enabled?: boolean;
+  redirect_uris?: string[];
 }
 
 export interface ApplicationUpdateRequest {
@@ -376,6 +382,24 @@ export interface ApplicationUpdateRequest {
   description?: string;
   base_url?: string;
   is_active?: boolean;
+  sso_enabled?: boolean;
+  redirect_uris?: string[];
+}
+
+// ---------------------------------------------------------------------------
+// SSO (satellite login through ETIC Members)
+// ---------------------------------------------------------------------------
+
+export interface SsoAuthorizeRequest {
+  app_code: string;
+  redirect_uri: string;
+  state?: string;
+}
+
+export interface SsoAuthorizeResponse {
+  /** Whitelisted redirect_uri with the one-time code (+ state) appended. */
+  redirect_url: string;
+  app_name: string;
 }
 
 // ---------------------------------------------------------------------------

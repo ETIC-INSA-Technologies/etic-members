@@ -1,0 +1,106 @@
+"""Pydantic schemas for the external API (``/api/ext/v1``) consumed by satellite apps.
+
+Deliberately NOT shared with the admin schemas (me.py, member.py): what satellites see is
+a minimal, stable surface — no ``google_sub``, no administrative fields, no groups of
+other members. Growing this file is an API contract change for every satellite; keep it
+lean (data minimization, cahier §16.1.1).
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from pydantic import BaseModel, Field
+
+
+class SsoTokenRequest(BaseModel):
+    """Code redemption sent by a satellite backend after its /callback received the code."""
+
+    code: str = Field(min_length=1)
+    #: Must be byte-identical to the redirect_uri the code was issued for.
+    redirect_uri: str = Field(min_length=1, max_length=2048)
+
+
+class ExtMemberBrief(BaseModel):
+    id: uuid.UUID
+    email: str
+    first_name: str | None = None
+    last_name: str | None = None
+
+
+class SsoTokenResponse(BaseModel):
+    #: The per-application user token (JWT, aud = the calling app's code).
+    access_token: str
+    token_type: str = "Bearer"
+    #: Seconds until ``access_token`` expires.
+    expires_in: int
+    member: ExtMemberBrief
+
+
+class SsoIntrospectRequest(BaseModel):
+    #: The user token as received from the satellite's own frontend/session.
+    token: str = Field(min_length=1)
+
+
+class SsoIntrospectResponse(BaseModel):
+    """RFC 7662-style: ``active`` is the only guaranteed field; the rest only when true."""
+
+    active: bool
+    member_id: uuid.UUID | None = None
+    email: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    status: str | None = None
+    #: Effective permissions filtered to what the calling app may see (never ``*``).
+    permissions: list[str] | None = None
+    is_superadmin: bool | None = None
+    #: Token expiry (unix timestamp) — introspection results must not be cached past it.
+    exp: int | None = None
+    app_code: str | None = None
+
+
+class ExtGroupBrief(BaseModel):
+    code: str
+    name: str
+
+
+class ExtPoleBrief(BaseModel):
+    code: str
+    name: str
+
+
+class ExtPositionBrief(BaseModel):
+    code: str
+    name: str
+    category: str
+    is_board: bool
+
+
+class ExtMandateBrief(BaseModel):
+    mandate_year: str
+    position: ExtPositionBrief
+    pole: ExtPoleBrief
+
+
+class ExtMeResponse(BaseModel):
+    member_id: uuid.UUID
+    email: str
+    first_name: str | None = None
+    last_name: str | None = None
+    profile_picture_url: str | None = None
+    status: str
+    #: Effective groups (direct + inherited from the current mandate's position).
+    groups: list[ExtGroupBrief]
+    #: The mandate of the current mandate year, if any.
+    current_mandate: ExtMandateBrief | None = None
+    #: Full mandate history, oldest first.
+    mandates: list[ExtMandateBrief]
+    #: Effective permissions filtered to what the calling app may see (never ``*``).
+    permissions: list[str]
+    is_superadmin: bool
+
+
+class ExtMePermissionsResponse(BaseModel):
+    member_id: uuid.UUID
+    permissions: list[str]
+    is_superadmin: bool

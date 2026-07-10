@@ -8,17 +8,15 @@ import { Button } from "../../components/Button";
 import { RowActions } from "../../components/RowActions";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ApplicationFormModal } from "./ApplicationFormModal";
-import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { Application } from "../../types/api";
 
 export function ApplicationsListPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.apps.read"]}>
+    <RequirePermission anyOf={["eticmembers.access.manage"]}>
       <ApplicationsListPageContent />
     </RequirePermission>
   );
@@ -27,12 +25,10 @@ export function ApplicationsListPage() {
 function ApplicationsListPageContent() {
   const applicationsQuery = useApplications();
   const queryClient = useQueryClient();
-  const { hasPermission } = useAuth();
-  const canManage = hasPermission("eticmembers.apps.manage");
   const [showCreate, setShowCreate] = useState(false);
 
   function openEdit(e: MouseEvent<HTMLTableRowElement>, a: Application) {
-    if (!isRowActivation(e) || !canManage) return;
+    if (!isRowActivation(e)) return;
     setEditing(a);
   }
   const [editing, setEditing] = useState<Application | null>(null);
@@ -49,8 +45,13 @@ function ApplicationsListPageContent() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (values: { name: string; description: string; base_url: string }) =>
-      applicationsApi.update(editing!.id, values),
+    mutationFn: (values: {
+      name: string;
+      description: string;
+      base_url: string;
+      sso_enabled: boolean;
+      redirect_uris: string[];
+    }) => applicationsApi.update(editing!.id, values),
     onSuccess: () => {
       setEditing(null);
       invalidate();
@@ -77,11 +78,9 @@ function ApplicationsListPageContent() {
         title="Applications satellites"
         subtitle="Applications déclarées pouvant consommer l'API centrale."
         actions={
-          <PermissionGate permission="eticmembers.apps.manage">
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
-              + Déclarer une application
-            </Button>
-          </PermissionGate>
+          <Button variant="primary" onClick={() => setShowCreate(true)}>
+            + Déclarer une application
+          </Button>
         }
       />
 
@@ -95,38 +94,36 @@ function ApplicationsListPageContent() {
                     <th>Nom</th>
                     <th>Code</th>
                     <th>URL</th>
+                    <th>SSO</th>
                     <th>État</th>
                     <th />
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.map((a) => (
-                    <tr
-                      key={a.id}
-                      className={canManage ? "clickable-row" : undefined}
-                      onClick={(e) => openEdit(e, a)}
-                    >
+                    <tr key={a.id} className="clickable-row" onClick={(e) => openEdit(e, a)}>
                       <td>{a.name}</td>
                       <td className="mono">{a.code}</td>
                       <td className="text-muted">{a.base_url || "—"}</td>
                       <td>
+                        <BoolBadge value={a.sso_enabled} trueLabel="Activé" falseLabel="—" />
+                      </td>
+                      <td>
                         <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
                       </td>
                       <RowActions>
-                        <PermissionGate permission="eticmembers.apps.manage">
-                          <Button
-                            size="sm"
-                            disabled={toggleActiveMutation.isPending}
-                            onClick={() =>
-                              toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
-                            }
-                          >
-                            {a.is_active ? "Révoquer" : "Réactiver"}
-                          </Button>
-                          <Button size="sm" variant="danger" onClick={() => setToDelete(a)}>
-                            Supprimer
-                          </Button>
-                        </PermissionGate>
+                        <Button
+                          size="sm"
+                          disabled={toggleActiveMutation.isPending}
+                          onClick={() =>
+                            toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
+                          }
+                        >
+                          {a.is_active ? "Révoquer" : "Réactiver"}
+                        </Button>
+                        <Button size="sm" variant="danger" onClick={() => setToDelete(a)}>
+                          Supprimer
+                        </Button>
                       </RowActions>
                     </tr>
                   ))}

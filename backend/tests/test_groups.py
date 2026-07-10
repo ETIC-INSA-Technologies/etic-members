@@ -53,7 +53,7 @@ def test_list_groups_requires_permission(client, make_member):
 
 
 def test_list_groups(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.access.read")
+    grant_permission("membre", "eticmembers.access.manage")
     m = make_member(groups=["membre"])
     resp = client.get("/api/v1/groups", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
@@ -124,7 +124,6 @@ def test_update_group_name(client, make_member, grant_permission):
 
 def test_update_group_code_is_rejected(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.access.manage")
-    grant_permission("membre", "eticmembers.access.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -320,7 +319,7 @@ def test_attach_system_permission_requires_special_authorization(
 
 
 def test_group_members_and_permissions_views(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.access.read")
+    grant_permission("membre", "eticmembers.access.manage")
     grant_permission("membre", "eticmembers.profile.read")
     actor = make_member(groups=["membre"])
     h = auth_headers(actor.google_sub, actor.email)

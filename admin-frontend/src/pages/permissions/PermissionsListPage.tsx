@@ -14,7 +14,6 @@ import { CriticalToggleButton } from "../../components/CriticalToggleButton";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { RowActions } from "../../components/RowActions";
 import { Pagination } from "../../components/Pagination";
-import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
@@ -26,7 +25,7 @@ import type { Permission } from "../../types/api";
 
 export function PermissionsListPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.access.read"]}>
+    <RequirePermission anyOf={["eticmembers.access.manage"]}>
       <PermissionsListPageContent />
     </RequirePermission>
   );
@@ -43,7 +42,7 @@ function PermissionsListPageContent() {
   });
   const prefixesQuery = usePermissionPrefixes();
   const queryClient = useQueryClient();
-  const { isSuperadmin, hasPermission } = useAuth();
+  const { isSuperadmin } = useAuth();
 
   // Show the application's display name (ex. "ETIC Members") for a prefix, not its raw code.
   const appLabel = useAppLabel();
@@ -54,9 +53,8 @@ function PermissionsListPageContent() {
   }
 
   // A row opens the edit modal, mirroring the "Modifier" button's own guard:
-  // needs manage rights, and a critique permission stays locked to super admins.
-  const canEdit = (p: Permission) =>
-    hasPermission("eticmembers.access.manage") && !(p.is_system && !isSuperadmin);
+  // a critique permission stays locked to super admins.
+  const canEdit = (p: Permission) => !(p.is_system && !isSuperadmin);
 
   function openEdit(e: MouseEvent<HTMLTableRowElement>, p: Permission) {
     if (!isRowActivation(e) || !canEdit(p)) return;
@@ -108,11 +106,9 @@ function PermissionsListPageContent() {
         title="Permissions"
         subtitle="Permissions disponibles dans le système RBAC."
         actions={
-          <PermissionGate permission="eticmembers.access.manage">
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
-              + Créer une permission
-            </Button>
-          </PermissionGate>
+          <Button variant="primary" onClick={() => setShowCreate(true)}>
+            + Créer une permission
+          </Button>
         }
       />
 
@@ -178,23 +174,21 @@ function PermissionsListPageContent() {
                             onToggle={() => criticalMutation.mutate(p)}
                           />
                         ) : null}
-                        <PermissionGate permission="eticmembers.access.manage">
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={p.is_system || p.is_core}
-                            title={
-                              p.is_core
-                                ? "Permission indispensable à l'application : suppression impossible"
-                                : p.is_system
-                                  ? "Permission critique : suppression bloquée"
-                                  : undefined
-                            }
-                            onClick={() => setToDelete(p)}
-                          >
-                            Supprimer
-                          </Button>
-                        </PermissionGate>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={p.is_system || p.is_core}
+                          title={
+                            p.is_core
+                              ? "Permission indispensable à l'application : suppression impossible"
+                              : p.is_system
+                                ? "Permission critique : suppression bloquée"
+                                : undefined
+                          }
+                          onClick={() => setToDelete(p)}
+                        >
+                          Supprimer
+                        </Button>
                       </RowActions>
                     </tr>
                   ))}

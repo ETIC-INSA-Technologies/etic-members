@@ -5,6 +5,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
+import { AuthorizePage } from "./pages/AuthorizePage";
 import { MembersListPage } from "./pages/members/MembersListPage";
 import { FunctionalAccountsPage } from "./pages/members/FunctionalAccountsPage";
 import { MemberDetailPage } from "./pages/members/MemberDetailPage";
@@ -50,6 +51,8 @@ function App() {
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            {/* SSO entry for satellite apps — handles the anonymous case itself. */}
+            <Route path="/authorize" element={<AuthorizePage />} />
 
             <Route element={<ProtectedRoute />}>
               <Route element={<Layout />}>

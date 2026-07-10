@@ -55,11 +55,23 @@ class Settings(BaseSettings):
     SESSION_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
     SESSION_REMEMBER_ME_TTL_SECONDS: int = 30 * 24 * 3600  # 30 days
 
+    # --- SSO (satellite applications) ------------------------------------------
+    # Lifetime of the one-time authorization codes minted by /auth/sso/authorize. They
+    # only need to survive one browser redirect, so keep this short.
+    SSO_CODE_TTL_SECONDS: int = 60
+    # Lifetime of the per-application user tokens minted at the code exchange
+    # (auth/app_tokens.py). Satellites re-check status/permissions at introspection, so
+    # this does not bound revocation — only how long a satellite session can go without
+    # a new SSO round-trip.
+    APP_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
+
     # --- Secrets --------------------------------------------------------------
     # Signs the ETIC session tokens (HS256, auth/session.py). Anyone holding it can forge
     # any member's session; rotating it invalidates every session in flight.
     SESSION_SECRET: str = ""
-    # Reserved for planned signed inter-service JWTs (see auth/satellite.py).
+    # Signs the per-application user tokens handed to satellites (auth/app_tokens.py).
+    # Kept distinct from SESSION_SECRET so neither token kind can ever verify as the
+    # other; rotating it invalidates every satellite session in flight.
     INTERNAL_JWT_SECRET: str = ""
 
     # --- Bootstrap / ops ------------------------------------------------------

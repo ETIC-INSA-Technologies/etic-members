@@ -15,14 +15,24 @@ Unauthenticated by design: this is the entry point that mints the first token.
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
 
+from app.auth.deps import get_current_member
 from app.auth.google import TokenVerificationError, verify_google_id_token
 from app.auth.session import SessionSecretUnavailable, mint_session_token
 from app.core.config import settings
+from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.schemas.auth import GoogleTokenRequest, SessionTokenResponse
+from app.models import Member
+from app.schemas.auth import (
+    GoogleTokenRequest,
+    SessionTokenResponse,
+    SsoAuthorizeRequest,
+    SsoAuthorizeResponse,
+)
+from app.services import sso as sso_service
 
 logger = get_logger("app.api.auth")
 
@@ -111,3 +121,28 @@ def exchange_google_code(body: GoogleTokenRequest) -> SessionTokenResponse:
 
     logger.info("Session minted for sub %s (remember_me=%s)", identity.sub, body.remember_me)
     return SessionTokenResponse(access_token=access_token, expires_in=expires_in)
+
+
+@router.post("/sso/authorize", response_model=SsoAuthorizeResponse)
+def sso_authorize(
+    body: SsoAuthorizeRequest,
+    request: Request,
+    current: Member = Depends(get_current_member),
+    db: Session = Depends(get_db),
+) -> SsoAuthorizeResponse:
+    """Mint a one-time SSO code for the connected member towards a satellite application.
+
+    Called by the admin frontend's ``/authorize`` page (session required, no permission —
+    being an active member IS the requirement; the satellite decides what the member may
+    do from the permissions it gets at introspection). The satellite backend then redeems
+    the code at ``POST /api/ext/v1/sso/token``.
+    """
+    app, redirect_url = sso_service.issue_authorization_code(
+        db,
+        current,
+        app_code=body.app_code,
+        redirect_uri=body.redirect_uri,
+        state=body.state,
+        request=request,
+    )
+    return SsoAuthorizeResponse(redirect_url=redirect_url, app_name=app.name)

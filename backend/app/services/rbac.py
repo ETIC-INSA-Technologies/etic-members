@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from app.core.constants import WILDCARD_PERMISSION
 from app.core.errors import forbidden
 from app.models import (
+    Application,
+    ApplicationPermission,
     Group,
     GroupPermission,
     Mandate,
@@ -84,6 +86,43 @@ def effective_permissions(db: Session, member_id: uuid.UUID) -> set[str]:
         .where(GroupPermission.group_id.in_(group_ids))
     )
     return {code for (code,) in db.execute(stmt).all()}
+
+
+def app_visible_permission_codes(db: Session, app: Application) -> set[str]:
+    """Permission codes application ``app`` is entitled to see (its "scopes").
+
+    Two sources: every code under the app's own ``{code}.`` prefix, plus the codes
+    explicitly attached through ``application_permissions`` — the only way an app sees a
+    code from another prefix (e.g. ``eticmembers.members.read``), declared and audited
+    from the admin. Codes of other applications never appear unless attached this way,
+    and the wildcard ``*`` is excluded outright: it must never leak to a satellite.
+    """
+    prefixed = select(Permission.code).where(Permission.code.like(f"{app.code}.%"))
+    attached = (
+        select(Permission.code)
+        .join(ApplicationPermission, ApplicationPermission.permission_id == Permission.id)
+        .where(ApplicationPermission.application_id == app.id)
+    )
+    codes = {code for (code,) in db.execute(prefixed).all()}
+    codes |= {code for (code,) in db.execute(attached).all()}
+    codes.discard(WILDCARD_PERMISSION)
+    return codes
+
+
+def effective_permissions_for_app(
+    db: Session, member_id: uuid.UUID, app: Application
+) -> tuple[set[str], bool]:
+    """The member's effective permissions restricted to what ``app`` may see.
+
+    Returns ``(codes, is_superadmin)``. A superadministrateur's wildcard is *expanded*
+    into the app-visible codes rather than exposed as ``*`` — the satellite receives the
+    concrete list it can act on, nothing about the member's rights elsewhere.
+    """
+    visible = app_visible_permission_codes(db, app)
+    held = effective_permissions(db, member_id)
+    if WILDCARD_PERMISSION in held:
+        return visible, True
+    return held & visible, False
 
 
 def has_permission(db: Session, member_id: uuid.UUID, code: str) -> bool:

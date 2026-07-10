@@ -32,7 +32,7 @@ router = APIRouter(prefix="/groups", tags=["groups"])
 @router.get(
     "",
     response_model=GroupListResponse,
-    dependencies=[Depends(require_permission("eticmembers.access.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.manage"))],
 )
 def list_groups(db: Session = Depends(get_db)) -> GroupListResponse:
     items = groups_service.list_groups(db)
@@ -53,7 +53,7 @@ def create_group(
 @router.get(
     "/{group_id}",
     response_model=GroupResponse,
-    dependencies=[Depends(require_permission("eticmembers.access.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.manage"))],
 )
 def get_group(group_id: uuid.UUID, db: Session = Depends(get_db)) -> GroupResponse:
     group = groups_service.get_group(db, group_id)
@@ -91,7 +91,7 @@ def delete_group(
 @router.get(
     "/{group_id}/members",
     response_model=GroupMembersResponse,
-    dependencies=[Depends(require_permission("eticmembers.access.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.manage"))],
 )
 def list_group_members(group_id: uuid.UUID, db: Session = Depends(get_db)) -> GroupMembersResponse:
     """Admin view (cahier §17.1: "afficher les membres d'un groupe")."""
@@ -103,7 +103,7 @@ def list_group_members(group_id: uuid.UUID, db: Session = Depends(get_db)) -> Gr
 @router.get(
     "/{group_id}/permissions",
     response_model=GroupPermissionsResponse,
-    dependencies=[Depends(require_permission("eticmembers.access.read"))],
+    dependencies=[Depends(require_permission("eticmembers.access.manage"))],
 )
 def list_group_permissions(
     group_id: uuid.UUID, db: Session = Depends(get_db)

@@ -116,33 +116,13 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
         "org",
         True,
     ),
-    # Droits d'accès : groupes + permissions, gérés par une seule paire.
-    (
-        "eticmembers.access.read",
-        "Lecture des droits d'accès",
-        "Consulter les groupes et les permissions.",
-        "access",
-        True,
-    ),
+    # Droits d'accès : une seule permission couvre la consultation et la gestion des
+    # groupes, des permissions et des applications satellites déclarées.
     (
         "eticmembers.access.manage",
         "Gestion des droits d'accès",
-        "Créer et modifier les groupes, les permissions et leurs attributions.",
+        "Consulter et gérer les groupes, les permissions et les applications satellites.",
         "access",
-        True,
-    ),
-    (
-        "eticmembers.apps.read",
-        "Lecture des applications",
-        "Consulter les applications satellites déclarées.",
-        "apps",
-        True,
-    ),
-    (
-        "eticmembers.apps.manage",
-        "Gestion des applications",
-        "Déclarer, modifier et supprimer les applications satellites et leurs jetons.",
-        "apps",
         True,
     ),
     # Réglages de la plateforme : une seule permission critique gère l'accès à la page

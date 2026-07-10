@@ -11,7 +11,6 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { CoreShield, CriticalLock } from "../../components/StatusBadge";
 import { CriticalToggleButton } from "../../components/CriticalToggleButton";
 import { RowActions } from "../../components/RowActions";
-import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
@@ -24,7 +23,7 @@ import type { Group } from "../../types/api";
 
 export function GroupsListPage() {
   return (
-    <RequirePermission anyOf={["eticmembers.access.read"]}>
+    <RequirePermission anyOf={["eticmembers.access.manage"]}>
       <GroupsListPageContent />
     </RequirePermission>
   );
@@ -88,11 +87,9 @@ function GroupsListPageContent() {
         title="Groupes"
         subtitle="Groupes de droits et rattachement des membres."
         actions={
-          <PermissionGate permission="eticmembers.access.manage">
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
-              + Créer un groupe
-            </Button>
-          </PermissionGate>
+          <Button variant="primary" onClick={() => setShowCreate(true)}>
+            + Créer un groupe
+          </Button>
         }
       />
 
@@ -134,23 +131,21 @@ function GroupsListPageContent() {
                             onToggle={() => criticalMutation.mutate(g)}
                           />
                         ) : null}
-                        <PermissionGate permission="eticmembers.access.manage">
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            disabled={g.is_system || g.is_core}
-                            title={
-                              g.is_core
-                                ? "Groupe indispensable à l'application : suppression impossible"
-                                : g.is_system
-                                  ? "Groupe critique : suppression bloquée"
-                                  : undefined
-                            }
-                            onClick={() => setToDelete(g)}
-                          >
-                            Supprimer
-                          </Button>
-                        </PermissionGate>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={g.is_system || g.is_core}
+                          title={
+                            g.is_core
+                              ? "Groupe indispensable à l'application : suppression impossible"
+                              : g.is_system
+                                ? "Groupe critique : suppression bloquée"
+                                : undefined
+                          }
+                          onClick={() => setToDelete(g)}
+                        >
+                          Supprimer
+                        </Button>
                       </RowActions>
                     </tr>
                   ))}

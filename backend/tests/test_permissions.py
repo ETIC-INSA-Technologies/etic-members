@@ -31,7 +31,6 @@ def _declare_application(code: str) -> None:
 
 
 def _manager(make_member, grant_permission, group_code="perm_admin"):
-    grant_permission(group_code, "eticmembers.access.read")
     grant_permission(group_code, "eticmembers.access.manage")
     return make_member(groups=[group_code])
 
@@ -60,10 +59,12 @@ def test_list_permissions(client, make_member, grant_permission):
 
 def test_list_permissions_pagination(client, make_member, grant_permission):
     admin = _manager(make_member, grant_permission)
+    # A second permission so there is something to paginate over.
+    grant_permission("figurants", "eticmembers.members.read")
     h = auth_headers(admin.google_sub, admin.email)
 
     full = client.get("/api/v1/permissions", headers=h).json()
-    assert full["total"] >= 2  # at least the seeded manager perms
+    assert full["total"] >= 2
 
     page = client.get("/api/v1/permissions", headers=h, params={"limit": 1, "offset": 0}).json()
     assert len(page["items"]) == 1
@@ -130,7 +131,8 @@ def test_create_permission(client, make_member, grant_permission):
 
 
 def test_create_permission_requires_manage(client, make_member, grant_permission):
-    grant_permission("reader", "eticmembers.access.read")
+    # An unrelated permission does not open the access area.
+    grant_permission("reader", "eticmembers.members.read")
     reader = make_member(groups=["reader"])
     resp = client.post(
         "/api/v1/permissions",
