@@ -19,6 +19,7 @@ import { usePagination } from "../../hooks/usePagination";
 import { useColumnPrefs } from "../../hooks/useColumnPrefs";
 import { ColumnPicker } from "../../components/ColumnPicker";
 import { SortableHeader } from "../../components/SortableHeader";
+import { NO_AUTOFILL } from "../../utils/noAutofill";
 import { PermissionGate } from "../../components/PermissionGate";
 import { MemberFormModal } from "./MemberFormModal";
 import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
@@ -195,8 +196,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
             <>
               <input
                 type="search"
-                autoComplete="off"
-                data-lpignore="true"
+                {...NO_AUTOFILL}
                 placeholder={
                   isFunctional ? "Rechercher rôle, e-mail…" : "Rechercher nom, prénom, e-mail…"
                 }

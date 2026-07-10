@@ -3,6 +3,8 @@ import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { FormSection } from "../../components/FormSection";
 import { Field } from "../../components/Field";
+import { PhoneField } from "../../components/PhoneField";
+import { NO_AUTOFILL } from "../../utils/noAutofill";
 import type { AccountType, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
@@ -142,10 +144,7 @@ export function MemberFormModal({
             value={email}
             onChange={(e) => handleEmailChange(e.target.value)}
             required
-            autoComplete="off"
-            data-1p-ignore
-            data-lpignore="true"
-            data-bwignore
+            {...NO_AUTOFILL}
           />
         </Field>
         <div className="field-row">
@@ -198,10 +197,7 @@ export function MemberFormModal({
                   setFirstNameTouched(true);
                   setFirstName(e.target.value);
                 }}
-                autoComplete="off"
-                data-1p-ignore
-                data-lpignore="true"
-                data-bwignore
+                {...NO_AUTOFILL}
               />
             </Field>
             <Field label="Nom" htmlFor="last_name">
@@ -213,10 +209,7 @@ export function MemberFormModal({
                   setLastNameTouched(true);
                   setLastName(e.target.value);
                 }}
-                autoComplete="off"
-                data-1p-ignore
-                data-lpignore="true"
-                data-bwignore
+                {...NO_AUTOFILL}
               />
             </Field>
           </div>
@@ -227,15 +220,7 @@ export function MemberFormModal({
         <>
           <FormSection title="Contact">
             <div className="field-row">
-              <Field label="Téléphone" htmlFor="phone">
-                <input
-                  id="phone"
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+33 6 12 34 56 78"
-                />
-              </Field>
+              <PhoneField id="phone" value={phone} onChange={setPhone} />
               <Field label="Date de naissance" htmlFor="birth_date">
                 <input
                   id="birth_date"
@@ -257,10 +242,7 @@ export function MemberFormModal({
                   value={hubspotId}
                   onChange={(e) => setHubspotId(e.target.value)}
                   placeholder="ex. 83871199"
-                  autoComplete="off"
-                  data-1p-ignore
-                  data-lpignore="true"
-                  data-bwignore
+                  {...NO_AUTOFILL}
                 />
               </Field>
               <Field label="Identifiant Slack" htmlFor="slack_id">
@@ -270,10 +252,7 @@ export function MemberFormModal({
                   value={slackId}
                   onChange={(e) => setSlackId(e.target.value)}
                   placeholder="ex. U09BG3TKT32"
-                  autoComplete="off"
-                  data-1p-ignore
-                  data-lpignore="true"
-                  data-bwignore
+                  {...NO_AUTOFILL}
                 />
               </Field>
             </div>

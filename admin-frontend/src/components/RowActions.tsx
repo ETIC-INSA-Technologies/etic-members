@@ -16,7 +16,7 @@ interface RowActionsProps {
 export function RowActions({ children }: RowActionsProps) {
   return (
     <td className="row-actions" onClick={(e) => e.stopPropagation()}>
-      {children}
+      <div className="row-actions-inner">{children}</div>
     </td>
   );
 }

@@ -1,17 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 
 import { meApi } from "../../api/me";
 import { filesApi } from "../../api/files";
 import { useAuth } from "../../auth/AuthContext";
-import { Avatar } from "../../components/Avatar";
-import { Badge } from "../../components/Badge";
+import { AvatarEditor } from "../../components/AvatarEditor";
 import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Field } from "../../components/Field";
 import { Loading } from "../../components/Loading";
 import { PageHeader } from "../../components/PageHeader";
-import { AccountTypeBadge, StatusBadge } from "../../components/StatusBadge";
+import { PermissionGroups } from "../../components/PermissionGroups";
+import { PhoneField } from "../../components/PhoneField";
+import { SectionCard } from "../../components/SectionCard";
+import { AccountTypeBadge, StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
 
 /**
@@ -30,11 +32,11 @@ export function ProfilePage() {
   const canEdit =
     hasPermission("eticmembers.profile.update") || hasPermission("eticmembers.members.manage");
 
-  const photoInputRef = useRef<HTMLInputElement>(null);
   // The photo URL is stable, so bump this to force the avatar to re-fetch after an upload.
   const [photoVersion, setPhotoVersion] = useState(0);
   const [phone, setPhone] = useState("");
   const [saved, setSaved] = useState(false);
+  const [confirmDeletePhoto, setConfirmDeletePhoto] = useState(false);
 
   // Seed the form once `me` has loaded (and re-seed if it changes underneath us).
   useEffect(() => {
@@ -60,6 +62,7 @@ export function ProfilePage() {
   const deletePhoto = useMutation({
     mutationFn: () => filesApi.deletePhoto(me!.member_id),
     onSuccess: async () => {
+      setConfirmDeletePhoto(false);
       setPhotoVersion((v) => v + 1);
       await refresh();
     },
@@ -72,7 +75,7 @@ export function ProfilePage() {
   const mutationError = savePhone.error ?? uploadPhoto.error ?? deletePhoto.error;
 
   return (
-    <div className="stack-gap">
+    <div className="page">
       <PageHeader title="Mon profil" subtitle="Les informations de votre compte ETIC." />
 
       {mutationError ? <ErrorBanner error={mutationError} /> : null}
@@ -80,58 +83,26 @@ export function ProfilePage() {
       <div className="card">
         <div className="card-body">
           <div className="profile-header">
-            {canEdit ? (
-              <div className="avatar-wrap">
-                <button
-                  type="button"
-                  className="avatar-edit"
-                  onClick={() => photoInputRef.current?.click()}
-                  disabled={uploadPhoto.isPending}
-                  title="Modifier ma photo de profil"
-                  aria-label="Modifier ma photo de profil"
-                >
-                  <Avatar
-                    src={me.profile_picture_url ? `/members/${me.member_id}/photo` : null}
-                    initials={memberInitials(me)}
-                    refreshKey={photoVersion}
-                  />
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) uploadPhoto.mutate(file);
-                      e.target.value = "";
-                    }}
-                  />
-                </button>
-                {me.profile_picture_url ? (
-                  <Button
-                    size="sm"
-                    onClick={() => deletePhoto.mutate()}
-                    disabled={deletePhoto.isPending}
-                  >
-                    Supprimer la photo
-                  </Button>
-                ) : null}
-              </div>
-            ) : (
-              <Avatar
-                src={me.profile_picture_url ? `/members/${me.member_id}/photo` : null}
-                initials={memberInitials(me)}
-                refreshKey={photoVersion}
-              />
-            )}
+            <AvatarEditor
+              src={me.profile_picture_url ? `/members/${me.member_id}/photo` : null}
+              initials={memberInitials(me)}
+              refreshKey={photoVersion}
+              canEdit={canEdit}
+              uploading={uploadPhoto.isPending}
+              deleting={deletePhoto.isPending}
+              onSelect={(file) => uploadPhoto.mutate(file)}
+              onDelete={() => setConfirmDeletePhoto(true)}
+              editLabel="Modifier ma photo de profil"
+              deleteLabel="Supprimer ma photo de profil"
+            />
             <div>
               <div className="inline-badges" style={{ marginBottom: 4 }}>
                 <AccountTypeBadge accountType={me.account_type} />
                 <StatusBadge status={me.status} />
-                {me.is_superadmin ? <Badge variant="danger">super administrateur</Badge> : null}
               </div>
               <h2 className="section-title" style={{ margin: 0 }}>
                 {memberDisplayName(me)}
+                {me.is_superadmin ? <SuperadminBadge /> : null}
               </h2>
               <div className="text-muted">{me.email}</div>
             </div>
@@ -139,66 +110,69 @@ export function ProfilePage() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-body">
-          <h3 className="section-title">Coordonnées</h3>
-          {!isPerson ? (
-            <div className="empty-state">
-              Un compte fonctionnel n'a pas de coordonnées personnelles.
-            </div>
-          ) : (
-            <>
-              <Field label="Téléphone" htmlFor="profile-phone" help="Format français ou international (ex. 06 12 34 56 78).">
-                <input
-                  id="profile-phone"
-                  type="tel"
-                  value={phone}
-                  disabled={!canEdit || savePhone.isPending}
-                  placeholder="Non renseigné"
-                  onChange={(e) => {
-                    setPhone(e.target.value);
-                    setSaved(false);
-                  }}
-                />
-              </Field>
-              {canEdit ? (
-                <div className="form-actions">
-                  <Button
-                    variant="primary"
-                    onClick={() => savePhone.mutate()}
-                    disabled={!phoneDirty || savePhone.isPending}
-                  >
-                    {savePhone.isPending ? "Enregistrement…" : "Enregistrer"}
-                  </Button>
-                  {saved && !phoneDirty ? (
-                    <span className="text-muted">✓ Enregistré</span>
-                  ) : null}
-                </div>
-              ) : (
-                <p className="help-text">
-                  Vous n'avez pas la permission de modifier votre profil.
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      </div>
+      <SectionCard title="Coordonnées">
+        {!isPerson ? (
+          <div className="empty-state">
+            Un compte fonctionnel n'a pas de coordonnées personnelles.
+          </div>
+        ) : (
+          <>
+            <PhoneField
+              id="profile-phone"
+              value={phone}
+              disabled={!canEdit || savePhone.isPending}
+              placeholder={canEdit ? undefined : "Non renseigné"}
+              onChange={(value) => {
+                setPhone(value);
+                setSaved(false);
+              }}
+            />
+            {canEdit ? (
+              <div className="form-actions">
+                <Button
+                  variant="primary"
+                  onClick={() => savePhone.mutate()}
+                  disabled={!phoneDirty || savePhone.isPending}
+                >
+                  {savePhone.isPending ? "Enregistrement…" : "Enregistrer"}
+                </Button>
+                {saved && !phoneDirty ? <span className="text-muted">✓ Enregistré</span> : null}
+              </div>
+            ) : (
+              <p className="help-text">Vous n'avez pas la permission de modifier votre profil.</p>
+            )}
+          </>
+        )}
+      </SectionCard>
 
-      <div className="card">
-        <div className="card-body">
-          <h3 className="section-title">Mes accès</h3>
-          <dl className="kv-list">
-            <dt>Groupes</dt>
-            <dd>{me.groups.length ? me.groups.join(", ") : "Aucun"}</dd>
-            <dt>Permissions effectives</dt>
-            <dd>{me.permissions.length}</dd>
-          </dl>
-          <p className="help-text">
-            Vos groupes et permissions sont gérés par les administrateurs de l'association.
-            Le bulletin d'adhésion, document administratif, n'est pas modifiable ici.
-          </p>
+      <SectionCard title="Groupes">
+        <div className="chip-list">
+          {me.groups.map((code) => (
+            <span className="chip" key={code}>
+              {code}
+            </span>
+          ))}
+          {me.groups.length === 0 ? <span className="text-muted">Aucun groupe.</span> : null}
         </div>
-      </div>
+      </SectionCard>
+
+      <SectionCard title="Permissions effectives">
+        <PermissionGroups permissions={me.permissions} />
+        <p className="help-text">
+          Vos groupes et permissions sont gérés par les administrateurs de l'association. Le
+          bulletin d'adhésion, document administratif, n'est pas modifiable ici.
+        </p>
+      </SectionCard>
+
+      {confirmDeletePhoto ? (
+        <ConfirmDialog
+          title="Supprimer la photo"
+          message="Supprimer votre photo de profil ? Vos initiales seront affichées à la place."
+          busy={deletePhoto.isPending}
+          onConfirm={() => deletePhoto.mutate()}
+          onCancel={() => setConfirmDeletePhoto(false)}
+        />
+      ) : null}
     </div>
   );
 }

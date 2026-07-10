@@ -389,6 +389,20 @@ a {
   white-space: nowrap;
 }
 
+/* As a table cell the element must keep `display: table-cell`, otherwise it
+   drops out of the row's layout and stops matching the height of a sibling cell
+   whose text wraps. The flex cluster lives on the inner wrapper instead. */
+td.row-actions {
+  display: table-cell;
+}
+
+.row-actions-inner {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  align-items: center;
+}
+
 /* A row of badges/labels sitting next to each other. */
 .inline-badges {
   display: flex;

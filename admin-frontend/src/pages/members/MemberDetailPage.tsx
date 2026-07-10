@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthContext";
@@ -16,7 +16,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
 import { FileUploadButton } from "../../components/FileUploadButton";
 import { BackButton } from "../../components/BackButton";
-import { Avatar } from "../../components/Avatar";
+import { AvatarEditor } from "../../components/AvatarEditor";
 import { SectionCard } from "../../components/SectionCard";
 import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
@@ -42,7 +42,6 @@ function MemberDetailPageContent() {
 
   const [showEdit, setShowEdit] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | "deletePhoto" | null>(null);
-  const photoInputRef = useRef<HTMLInputElement>(null);
   // Bumped after each photo upload to force AuthImage to re-fetch (the URL is stable).
   const [photoVersion, setPhotoVersion] = useState(0);
 
@@ -185,65 +184,18 @@ function MemberDetailPageContent() {
       <div className="card">
         <div className="card-body">
           <div className="profile-header">
-            {hasPermission("eticmembers.members.manage") ? (
-              <div className="avatar-wrap">
-                <button
-                  type="button"
-                  className="avatar-edit"
-                  onClick={() => photoInputRef.current?.click()}
-                  disabled={uploadPhotoMutation.isPending}
-                  title="Modifier la photo de profil"
-                  aria-label="Modifier la photo de profil"
-                >
-                  <Avatar
-                    src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
-                    initials={memberInitials(member)}
-                    refreshKey={photoVersion}
-                  />
-                  <span className="avatar-edit-overlay" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 20h9" />
-                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                    </svg>
-                  </span>
-                  <input
-                    ref={photoInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) uploadPhotoMutation.mutate(file);
-                      e.target.value = "";
-                    }}
-                  />
-                </button>
-                {member.profile_picture_url ? (
-                  <button
-                    type="button"
-                    className="avatar-delete"
-                    onClick={() => setConfirmAction("deletePhoto")}
-                    disabled={deletePhotoMutation.isPending}
-                    title="Supprimer la photo de profil"
-                    aria-label="Supprimer la photo de profil"
-                  >
-                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M3 6h18" />
-                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                      <path d="M10 11v6" />
-                      <path d="M14 11v6" />
-                    </svg>
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <Avatar
-                src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
-                initials={memberInitials(member)}
-                refreshKey={photoVersion}
-              />
-            )}
+            <AvatarEditor
+              src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
+              initials={memberInitials(member)}
+              refreshKey={photoVersion}
+              canEdit={hasPermission("eticmembers.members.manage")}
+              uploading={uploadPhotoMutation.isPending}
+              deleting={deletePhotoMutation.isPending}
+              onSelect={(file) => uploadPhotoMutation.mutate(file)}
+              onDelete={() => setConfirmAction("deletePhoto")}
+              editLabel="Modifier la photo de profil"
+              deleteLabel="Supprimer la photo de profil"
+            />
             <div>
               <div className="inline-badges" style={{ marginBottom: 4 }}>
                 <AccountTypeBadge accountType={member.account_type} />
