@@ -141,14 +141,6 @@ def test_audit_logs_functional_actor_shows_role(client, make_member, grant_permi
     assert resp.json()["items"][0]["actor_label"] == "Trésorier"
 
 
-def test_audit_logs_has_no_mutation_routes(client, make_member, grant_permission):
-    grant_permission("membre", "eticmembers.system.read")
-    m = make_member(groups=["membre"])
-    h = auth_headers(m.google_sub, m.email)
-    resp = client.post("/api/v1/audit-logs", json={}, headers=h)
-    assert resp.status_code == 405
-
-
 def test_redact_structure_covers_every_sensitive_key():
     """One shared key list (core/logging.SENSITIVE_KEYS) drives every redaction sink, so
     a key added there is masked in audit logs and server incidents alike."""

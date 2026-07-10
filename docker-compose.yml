@@ -101,6 +101,9 @@ services:
     volumes:
       - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
       - db_backups:/backups
+    # Starts as root only to adopt a possibly root-owned db_backups volume; the script
+    # drops to appuser (10001) before doing anything else. See scripts/backup.sh.
+    user: "0:0"
     entrypoint: ["/bin/sh", "/usr/local/bin/backup.sh"]
     networks:
       - backend
@@ -122,6 +125,8 @@ services:
       - ./scripts/media_backup.sh:/usr/local/bin/media_backup.sh:ro
       - media_data:/app/var/media
       - media_backups:/backups
+    # Same root-then-drop dance as `backup`, for the media_backups volume.
+    user: "0:0"
     entrypoint: ["/bin/sh", "/usr/local/bin/media_backup.sh"]
     networks:
       - backend

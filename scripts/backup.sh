@@ -23,11 +23,20 @@ SCHEDULE="python -m app.maintenance.schedule"
 # pg_dump reads the password from PGPASSWORD.
 export PGPASSWORD="${POSTGRES_PASSWORD:-etic}"
 
+# Docker only applies the image's ownership to a *fresh* named volume, so a db_backups
+# volume created back when this service ran as root (from the postgres image) stays
+# root-owned forever. Compose therefore starts us as uid 0 just long enough to adopt it,
+# and we drop back to appuser (10001) for everything else — including pg_dump.
+if [ "$(id -u)" = 0 ]; then
+  if [ "$(stat -c %u "$BACKUP_DIR")" != 10001 ]; then
+    echo "[backup] adopting root-owned ${BACKUP_DIR}"
+    chown -R 10001:10001 "$BACKUP_DIR"
+  fi
+  exec setpriv --reuid=10001 --regid=10001 --init-groups /bin/sh "$0" "$@"
+fi
+
 mkdir -p "$BACKUP_DIR"
 if [ ! -w "$BACKUP_DIR" ]; then
-  # The volume predates this image and is still root-owned (this service used to run
-  # as root, from the postgres image). Chown it once, from the host:
-  #   docker run --rm -v <project>_db_backups:/b alpine chown -R 10001:10001 /b
   echo "[backup] FATAL: ${BACKUP_DIR} is not writable by uid $(id -u)" >&2
   exit 1
 fi

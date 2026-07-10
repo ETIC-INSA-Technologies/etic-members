@@ -36,6 +36,22 @@ MIRROR_DIR="${BACKUP_DIR}/mirror"
 SNAP_DIR="${BACKUP_DIR}/snapshots"
 SCHEDULE="python -m app.maintenance.schedule"
 
+# Same volume adoption as scripts/backup.sh: an existing media_backups volume may still
+# be root-owned, and Docker never re-applies the image's ownership to it. Compose starts
+# us as uid 0 for this, and we immediately drop back to appuser (10001). MEDIA_ROOT is
+# left alone — it is shared read-write with the api, which already owns it.
+if [ "$(id -u)" = 0 ]; then
+  if [ "$(stat -c %u "$BACKUP_DIR")" != 10001 ]; then
+    echo "[media-backup] adopting root-owned ${BACKUP_DIR}"
+    chown -R 10001:10001 "$BACKUP_DIR"
+  fi
+  exec setpriv --reuid=10001 --regid=10001 --init-groups /bin/sh "$0" "$@"
+fi
+
+if [ ! -w "$BACKUP_DIR" ]; then
+  echo "[media-backup] FATAL: ${BACKUP_DIR} is not writable by uid $(id -u)" >&2
+  exit 1
+fi
 mkdir -p "$MIRROR_DIR" "$SNAP_DIR"
 
 run_cycle() {

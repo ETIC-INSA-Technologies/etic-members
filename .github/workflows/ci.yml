@@ -38,7 +38,9 @@ jobs:
         run: ruff format --check app tests seeds
 
       - name: Pytest
-        run: python -m pytest -q
+        # One worker per core. Tests are process-isolated (each worker builds its own
+        # in-memory SQLite schema), so -n only needs the runner's core count.
+        run: python -m pytest -q -n auto
 
   frontend:
     name: Frontend (oxlint + tsc)

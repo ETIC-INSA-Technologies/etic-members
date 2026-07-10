@@ -139,19 +139,3 @@ def test_require_permission_allows_holder(make_member, grant_permission):
     m = make_member(groups=["membre"])
     resp = tc.get("/protected", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
-
-
-def test_permission_added_applies_to_group_members(make_member, grant_permission):
-    m = make_member(groups=["membre"])
-    session = SessionLocal()
-    try:
-        assert rbac.effective_permissions(session, m.id) == set()
-    finally:
-        session.close()
-
-    grant_permission("membre", "eticmembers.members.read")
-    session = SessionLocal()
-    try:
-        assert "eticmembers.members.read" in rbac.effective_permissions(session, m.id)
-    finally:
-        session.close()

@@ -80,12 +80,19 @@ uvicorn app.main:app --reload
 
 ```bash
 cd backend
-pytest
+pytest                              # serial — use while iterating on a single file
+pytest -n auto --maxprocesses 8     # full suite in parallel (~3x faster)
 ```
 
 Tests use an in-memory SQLite DB and `AUTH_MODE=mock`, so **no PostgreSQL or network is
 required**. The real Google verification path is unit-tested with a locally-signed RS256
 token (JWKS injected, no network call).
+
+Each `pytest-xdist` worker is a separate process with its own in-memory schema, so the
+suite parallelises without extra fixtures. Parallelism is *not* enabled by default: it
+costs ~3s of worker startup, which is pure loss on a narrow selection like
+`pytest tests/test_seed.py`. Cap at 8 workers — beyond that, per-worker import overhead
+outweighs the gain (measured: 8 workers 4.3s, 16 workers 5.5s).
 
 ## Deploy (Dokploy)
 

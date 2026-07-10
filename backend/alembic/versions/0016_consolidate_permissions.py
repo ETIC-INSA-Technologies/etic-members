@@ -202,7 +202,8 @@ def _ensure_permission(bind: sa.Connection, code: str):
     if perm_id is not None:
         return perm_id
     name, scope = _CREATABLE[code]
-    perm_id = str(uuid.uuid4())
+    # A str here would be bound as VARCHAR and rejected against the uuid column.
+    perm_id = uuid.uuid4()
     bind.execute(
         sa.text(
             "INSERT INTO permissions (id, code, name, scope, is_system) "
