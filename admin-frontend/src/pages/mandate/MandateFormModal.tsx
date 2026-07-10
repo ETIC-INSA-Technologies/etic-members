@@ -2,11 +2,12 @@ import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
-import { useMembers } from "../../hooks/useMembers";
+import { MemberSearchSelect } from "../../components/MemberSearchSelect";
 import { usePoles } from "../../hooks/usePoles";
 import { usePositions } from "../../hooks/usePositions";
 import { useMandateYears } from "../../hooks/useMandate";
 import { getCurrentMandateYear, isValidMandateYear } from "../../utils/mandateYear";
+import type { Member } from "../../types/api";
 
 export interface MandateFormValues {
   member_id: string;
@@ -42,14 +43,15 @@ export function MandateFormModal({
   onSubmit,
   onClose,
 }: MandateFormModalProps) {
-  const membersQuery = useMembers({ status: "active", limit: 200, offset: 0 });
   const polesQuery = usePoles();
   const positionsQuery = usePositions();
   // Current mandate year computed server-side from the mandate changeover date
   // (usually already cached by the mandate page); local computation as fallback.
   const mandateYearsQuery = useMandateYears();
 
-  const [memberId, setMemberId] = useState(lockedMemberId ?? initial?.member_id ?? "");
+  // Editing always locks the member, so the picker is only ever used to choose a new one.
+  const [member, setMember] = useState<Member | null>(null);
+  const memberId = lockedMemberId ?? member?.id ?? "";
   const [positionId, setPositionId] = useState(initial?.position_id ?? "");
   const [mandateYear, setMandateYear] = useState(
     initial?.mandate_year ?? mandateYearsQuery.data?.current ?? getCurrentMandateYear(),
@@ -101,23 +103,16 @@ export function MandateFormModal({
       onSubmit={handleSubmit}
       onClose={onClose}
     >
-      <Field label="Membre" htmlFor="member" required>
+      <Field
+        label="Membre"
+        htmlFor="member"
+        required
+        help={memberFixed ? undefined : "Recherche par nom, prénom ou e-mail."}
+      >
         {memberFixed ? (
           <input id="member" value={lockedMemberLabel ?? ""} disabled />
         ) : (
-          <select
-            id="member"
-            value={memberId}
-            onChange={(e) => setMemberId(e.target.value)}
-            required
-          >
-            <option value="">Sélectionner…</option>
-            {membersQuery.data?.items.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.first_name} {m.last_name} ({m.email})
-              </option>
-            ))}
-          </select>
+          <MemberSearchSelect id="member" value={member} onChange={setMember} required />
         )}
       </Field>
       <div className="field-row">

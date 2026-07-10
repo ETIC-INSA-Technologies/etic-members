@@ -15,6 +15,10 @@
   --color-warning: #a6650a;
   --color-warning-bg: #fdf1e0;
   --color-neutral-bg: #eef0f3;
+  /* Reserved for "super administrateur": a violet neighbouring the primary blue, so it reads
+     as part of the palette, yet never collides with the blue of a functional-account badge. */
+  --color-accent: #6d3fc4;
+  --color-accent-bg: #f0eafc;
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
   --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08);
   --radius: 8px;
@@ -41,6 +45,8 @@
   --color-warning: #f0b25f;
   --color-warning-bg: #3a2c14;
   --color-neutral-bg: #262a32;
+  --color-accent: #b79bf0;
+  --color-accent-bg: #2a2140;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -60,6 +66,8 @@
     --color-warning: #f0b25f;
     --color-warning-bg: #3a2c14;
     --color-neutral-bg: #262a32;
+    --color-accent: #b79bf0;
+    --color-accent-bg: #2a2140;
   }
 }
 
@@ -83,8 +91,19 @@ body {
   cursor: default;
 }
 
+/* Colour carries the affordance at rest; the underline appears on hover, where it confirms
+   "this word is the target" — useful inside a `.clickable-row`, whose whole surface also
+   reacts to a click. Keyboard users get the same confirmation on focus. */
 a {
   color: var(--color-primary);
+  text-decoration: none;
+}
+
+/* Anchors that are chrome, not prose links — a link styled as a button, a sidebar entry —
+   keep their own look and must never sprout an underline. */
+a:hover:not(.btn, .sidebar-link, .sidebar-user),
+a:focus-visible:not(.btn, .sidebar-link, .sidebar-user) {
+  text-decoration: underline;
 }
 
 /* A <button> that looks like an inline text link (for auth-fetched actions that
@@ -882,10 +901,11 @@ tbody tr:hover {
   color: var(--color-primary-contrast);
 }
 
-/* Super administrateur — deliberately distinct from the RBAC/status badges. */
+/* Super administrateur — the one violet in the palette, so it stays distinct from the
+   status badges without being the solid, out-of-system block it used to be. */
 .badge-superadmin {
-  background: #4c1d95;
-  color: #f5f3ff;
+  background: var(--color-accent-bg);
+  color: var(--color-accent);
 }
 
 /* Top row above a paginated table: result count (left) + page size (right). */
@@ -1130,6 +1150,50 @@ tr.is-clickable:hover {
 
 .icon-btn:hover {
   color: var(--color-text);
+}
+
+/* --- Combobox (type-ahead picker, see <MemberSearchSelect>) --- */
+
+.combobox {
+  position: relative;
+}
+
+/* Floats over the following fields rather than pushing them down. */
+.combobox-list {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+}
+
+.combobox-option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* One highlight for both hover and keyboard navigation: the mouse moves the active index. */
+.combobox-option.is-active {
+  background: var(--color-neutral-bg);
+}
+
+.combobox-empty {
+  padding: 8px;
+  font-size: 13px;
 }
 
 .chip-list {

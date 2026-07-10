@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -12,6 +12,8 @@ import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RowActions } from "../../components/RowActions";
+import { SortableHeader } from "../../components/SortableHeader";
+import type { SortState } from "../../components/SortableHeader";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MandateFormModal } from "./MandateFormModal";
@@ -43,6 +45,9 @@ function OfficerCard({ title, officer }: { title: string; officer: Officer | nul
   );
 }
 
+/** Columns the mandates table can sort on. "Actions" holds buttons, not data. */
+type MandateSortKey = "name" | "position" | "pole";
+
 function MandatePageContent() {
   const officersQuery = useCurrentOfficers();
   const mandateYearsQuery = useMandateYears();
@@ -52,10 +57,23 @@ function MandatePageContent() {
   const canManage = hasPermission("eticmembers.org.manage");
 
   // Mandates store the pole *code*; show its human label (fall back to the code).
-  const poleLabel = (code: string) =>
-    polesQuery.data?.items.find((p) => p.code === code)?.name ?? code;
+  const poleNameByCode = useMemo(
+    () => new Map((polesQuery.data?.items ?? []).map((p) => [p.code, p.name])),
+    [polesQuery.data],
+  );
+  const poleLabel = (code: string) => poleNameByCode.get(code) ?? code;
 
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
+  const [sort, setSort] = useState<SortState<MandateSortKey>>({ by: "name", dir: "asc" });
+
+  function sortBy(key: MandateSortKey) {
+    setSort((prev) =>
+      prev.by === key
+        ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
+        : { by: key, dir: "asc" },
+    );
+  }
+
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<MandateListItem | null>(null);
   const [deleting, setDeleting] = useState<MandateListItem | null>(null);
@@ -70,6 +88,25 @@ function MandatePageContent() {
   }, [mandateYearsQuery.data, selectedYear]);
 
   const mandatesQuery = useMandatesByYear(selectedYear);
+
+  // One year's mandates arrive in a single response, so sorting is client-side. Compare the
+  // *displayed* values: the name column shows "Prénom Nom", the pole column its human label.
+  const sortedMandates = useMemo(() => {
+    const valueOf = (m: MandateListItem): string => {
+      switch (sort.by) {
+        case "name":
+          return `${m.first_name ?? ""} ${m.last_name ?? ""}`.trim();
+        case "position":
+          return m.position;
+        case "pole":
+          return poleNameByCode.get(m.pole) ?? m.pole;
+      }
+    };
+    const factor = sort.dir === "asc" ? 1 : -1;
+    return [...(mandatesQuery.data?.items ?? [])].sort(
+      (a, b) => factor * valueOf(a).localeCompare(valueOf(b), "fr"),
+    );
+  }, [mandatesQuery.data, sort, poleNameByCode]);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["current-officers"] });
@@ -173,21 +210,21 @@ function MandatePageContent() {
           </div>
         </div>
         <QueryBoundary query={mandatesQuery}>
-          {(data) => (
+          {() => (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Nom</th>
-                    <th>Poste</th>
-                    <th>Pôle</th>
+                    <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
+                    <SortableHeader label="Poste" sortKey="position" sort={sort} onSort={sortBy} />
+                    <SortableHeader label="Pôle" sortKey="pole" sort={sort} onSort={sortBy} />
                     <PermissionGate permission="eticmembers.org.manage">
                       <th style={{ width: 1 }}>Actions</th>
                     </PermissionGate>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((m) => (
+                  {sortedMandates.map((m) => (
                     <tr
                       key={m.id}
                       className={canManage ? "clickable-row" : undefined}
@@ -214,7 +251,7 @@ function MandatePageContent() {
                       </PermissionGate>
                     </tr>
                   ))}
-                  {data.items.length === 0 ? (
+                  {sortedMandates.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="text-muted">
                         Aucun mandat pour cette année de mandat.
