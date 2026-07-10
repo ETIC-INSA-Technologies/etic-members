@@ -16,7 +16,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import satellite
-from app.auth.google import GoogleIdentity, TokenVerificationError, verify_token
+from app.auth.google import GoogleIdentity, TokenVerificationError
+from app.auth.tokens import verify_token
 from app.core.config import settings
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.db import get_db
@@ -103,7 +104,7 @@ def _try_bootstrap_relink(db: Session, identity: GoogleIdentity) -> Member | Non
 
 
 def get_current_member(request: Request, db: Session = Depends(get_db)) -> Member:
-    """Validate the Google/mock token and resolve the active member.
+    """Validate the ETIC session / Google / mock token and resolve the active member.
 
     401 if the token is missing/invalid/expired/wrong-audience/email-unverified.
     404 if no member is linked to the Google ``sub``.

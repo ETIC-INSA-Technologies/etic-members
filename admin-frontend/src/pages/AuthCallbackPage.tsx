@@ -31,7 +31,7 @@ export function AuthCallbackPage() {
     }
 
     completeGoogleLogin(code, state)
-      .then((idToken) => loginWithToken(idToken))
+      .then(({ token, rememberMe }) => loginWithToken(token, rememberMe))
       .then(() => navigate("/members", { replace: true }))
       .catch((err) => setError(err));
   }, [loginWithToken, navigate]);

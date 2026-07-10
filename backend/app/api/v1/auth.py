@@ -3,8 +3,11 @@
 The admin frontend runs an Authorization Code + PKCE flow in the browser, but Google
 requires the confidential ``client_secret`` at the token endpoint even with PKCE — so
 the code→token exchange cannot happen in the browser. This router performs that exchange
-server-side (secret never leaves the backend) and returns the Google ID token, which the
-frontend then presents as ``Authorization: Bearer`` (verified by app.auth.google).
+server-side (the secret never leaves the backend).
+
+Google's ID token stops here: it is verified once and discarded. What goes back to the
+frontend is an ETIC session token (app.auth.session), because Google fixes its own tokens
+at a one-hour lifetime and "rester connecté" needs thirty days.
 
 Unauthenticated by design: this is the entry point that mints the first token.
 """
@@ -14,10 +17,12 @@ from __future__ import annotations
 import httpx
 from fastapi import APIRouter
 
+from app.auth.google import TokenVerificationError, verify_google_id_token
+from app.auth.session import SessionSecretUnavailable, mint_session_token
 from app.core.config import settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.schemas.auth import GoogleTokenRequest, GoogleTokenResponse
+from app.schemas.auth import GoogleTokenRequest, SessionTokenResponse
 
 logger = get_logger("app.api.auth")
 
@@ -26,9 +31,9 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-@router.post("/google/token", response_model=GoogleTokenResponse)
-def exchange_google_code(body: GoogleTokenRequest) -> GoogleTokenResponse:
-    """Exchange a Google authorization code (+ PKCE verifier) for an ID token."""
+@router.post("/google/token", response_model=SessionTokenResponse)
+def exchange_google_code(body: GoogleTokenRequest) -> SessionTokenResponse:
+    """Exchange a Google authorization code (+ PKCE verifier) for an ETIC session token."""
     if settings.AUTH_MODE != "google":
         raise AppError("bad_request", "L'échange OAuth Google est désactivé (mode mock).", 400)
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
@@ -84,4 +89,25 @@ def exchange_google_code(body: GoogleTokenRequest) -> GoogleTokenResponse:
             400,
         )
 
-    return GoogleTokenResponse(id_token=data["id_token"])
+    # Verify here, once, everything auth/deps.py used to re-verify on every request:
+    # signature, issuer, audience, expiry, verified email, allowed hosted domain.
+    try:
+        identity = verify_google_id_token(data["id_token"], settings)
+    except TokenVerificationError as exc:
+        logger.warning("Google returned an ID token we refuse: %s", exc.message)
+        raise AppError("oauth_exchange_failed", exc.message, 400) from exc
+
+    try:
+        access_token, expires_in = mint_session_token(
+            identity, settings, remember_me=body.remember_me
+        )
+    except SessionSecretUnavailable as exc:
+        logger.error("Cannot mint a session token: %s", exc)
+        raise AppError(
+            "server_misconfigured",
+            "Connexion indisponible (configuration serveur).",
+            500,
+        ) from exc
+
+    logger.info("Session minted for sub %s (remember_me=%s)", identity.sub, body.remember_me)
+    return SessionTokenResponse(access_token=access_token, expires_in=expires_in)

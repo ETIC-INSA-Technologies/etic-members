@@ -110,7 +110,9 @@ Ces signatures sont le contrat entre le socle (`core/`, `auth/`) et les features
 - Reject tokens: wrong audience, ambiguous type (access token instead of ID token), unknown OAuth client, token in URL, expired, email not verified.
 - Find `members.google_sub == sub`; reject unknown (auto-enrollment OFF by default; `AUTO_ENROLL=false`). Reject `status == disabled`.
 - **Dev mock** (`AUTH_MODE=mock`): accept a bearer token that is a plain JSON/JWT-like payload with `sub`/`email` for local dev & tests, bypassing Google network calls. `AUTH_MODE=google` (default in prod) uses real verification. Never enable mock when `APP_ENV=production`.
-- Session strategy: MVP = validate the Google ID token on each call (Option A). Keep a seam for internal sessions later; don't implement internal sessions now.
+- **Session strategy**: the Google ID token is verified **once, at login** (`POST /auth/google/token`) and discarded. The endpoint returns an **ETIC session token** — an HS256 JWT signed with `SESSION_SECRET` (`auth/session.py`) — and that is what the frontend carries as `Authorization: Bearer`. Google fixes its ID tokens at a 1-hour `exp` we cannot extend, which is why the "Rester connecté" checkbox needs a token of our own: `SESSION_TOKEN_TTL_SECONDS` (1 h) by default, `SESSION_REMEMBER_ME_TTL_SECONDS` (30 d) when ticked. The frontend stores it in `sessionStorage`, or in `localStorage` when the box is ticked.
+- Sessions are **stateless** (no session table). Disabling a member cuts access on their next request, since `get_current_member` re-reads `status` and RBAC groups from the DB on every call; revoking a single *device* is not supported, and `GOOGLE_ALLOWED_HOSTED_DOMAIN` is only enforced at login. Rotating `SESSION_SECRET` invalidates every session in flight.
+- `auth/tokens.py::verify_token` routes each bearer token to its verifier: session token (`iss: etic-members`) → `auth/session.py`; otherwise mock or Google ID token → `auth/google.py`. Session tokens are matched first, and a forged one is never rescued by the mock path.
 
 ## 7. Data model (cahier §8)
 

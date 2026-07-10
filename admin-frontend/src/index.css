@@ -1207,6 +1207,31 @@ tr.is-clickable:hover {
   background: var(--color-neutral-bg);
 }
 
+.login-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 4px;
+  font-size: 13px;
+  color: var(--color-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.login-remember input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.login-remember-hint {
+  margin: 0 0 4px 23px; /* aligns under the label, past the checkbox */
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
 /* Year picker sitting in the "Mandats" card header: no field margin so it stays
    vertically centred, with a stable width regardless of the selected year. */
 .mandate-year-select {

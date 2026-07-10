@@ -45,7 +45,6 @@ function GroupDetailPageContent() {
 
   const [showEdit, setShowEdit] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
-  const [permissionToAdd, setPermissionToAdd] = useState("");
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["groups"] });
@@ -69,10 +68,7 @@ function GroupDetailPageContent() {
 
   const assignPermissionMutation = useMutation({
     mutationFn: (code: string) => groupsApi.assignPermission(id as string, code),
-    onSuccess: () => {
-      setPermissionToAdd("");
-      invalidate();
-    },
+    onSuccess: invalidate,
   });
 
   const removePermissionMutation = useMutation({
@@ -181,20 +177,28 @@ function GroupDetailPageContent() {
               </div>
               <PermissionGate permission="eticmembers.permissions.manage">
                 <div className="tag-select-row" style={{ marginTop: 12 }}>
-                  <select value={permissionToAdd} onChange={(e) => setPermissionToAdd(e.target.value)}>
-                    <option value="">Associer une permission…</option>
+                  {/* Acts as an action menu: picking a permission associates it right away. The
+                      value stays "" so the placeholder returns after each association. */}
+                  <select
+                    value=""
+                    disabled={assignPermissionMutation.isPending || assignablePermissions.length === 0}
+                    onChange={(e) => {
+                      if (e.target.value) assignPermissionMutation.mutate(e.target.value);
+                    }}
+                  >
+                    <option value="">
+                      {assignablePermissions.length === 0
+                        ? "Aucune permission à associer"
+                        : assignPermissionMutation.isPending
+                          ? "Association en cours…"
+                          : "Associer une permission…"}
+                    </option>
                     {assignablePermissions.map((p) => (
                       <option key={p.id} value={p.code}>
                         {p.code} — {p.name}
                       </option>
                     ))}
                   </select>
-                  <Button
-                    disabled={!permissionToAdd || assignPermissionMutation.isPending}
-                    onClick={() => assignPermissionMutation.mutate(permissionToAdd)}
-                  >
-                    Associer
-                  </Button>
                 </div>
               </PermissionGate>
             </>

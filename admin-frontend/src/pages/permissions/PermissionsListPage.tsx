@@ -19,6 +19,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { PermissionFormModal } from "./PermissionFormModal";
 import { useAuth } from "../../auth/AuthContext";
+import { HOST_APP_CODE, HOST_APP_NAME } from "../../config";
 import { isRowActivation } from "../../utils/rowActivation";
 import type { Permission } from "../../types/api";
 
@@ -46,9 +47,10 @@ function PermissionsListPageContent() {
 
   // Show the application's display name (ex. "ETIC Members") for a prefix rather than
   // its raw code (ex. "eticmembers"); fall back to the code if no app matches.
-  const appNameByCode = new Map(
-    (applicationsQuery.data?.items ?? []).map((app) => [app.code, app.name]),
-  );
+  const appNameByCode = new Map<string, string>([
+    [HOST_APP_CODE, HOST_APP_NAME],
+    ...(applicationsQuery.data?.items ?? []).map((app): [string, string] => [app.code, app.name]),
+  ]);
   const appLabel = (prefix: string) => appNameByCode.get(prefix) ?? prefix;
 
   function changeAppFilter(value: string) {

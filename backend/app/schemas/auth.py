@@ -15,9 +15,20 @@ class GoogleTokenRequest(BaseModel):
     code: str = Field(min_length=1)
     code_verifier: str = Field(min_length=1)
     redirect_uri: str = Field(min_length=1)
+    # "Rester connecté" — stretches the session from SESSION_TOKEN_TTL_SECONDS to
+    # SESSION_REMEMBER_ME_TTL_SECONDS. The client only picks between the two durations;
+    # the server owns their values.
+    remember_me: bool = False
 
 
-class GoogleTokenResponse(BaseModel):
-    """The Google ID token the frontend then sends as ``Authorization: Bearer``."""
+class SessionTokenResponse(BaseModel):
+    """The ETIC session token the frontend then sends as ``Authorization: Bearer``.
 
-    id_token: str
+    Not Google's ID token: that one is verified server-side at login and discarded
+    (see auth/session.py for why).
+    """
+
+    access_token: str
+    token_type: str = "Bearer"
+    #: Seconds until ``access_token`` expires.
+    expires_in: int

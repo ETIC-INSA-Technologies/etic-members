@@ -48,10 +48,18 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed origins.
     ALLOWED_ORIGINS: str = ""
 
+    # --- Session tokens -------------------------------------------------------
+    # Lifetime of the ETIC session token minted at login (auth/session.py). The Google
+    # ID token it replaces always expires after one hour, which is why "rester connecté"
+    # needs a token of our own rather than a longer-lived Google one.
+    SESSION_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
+    SESSION_REMEMBER_ME_TTL_SECONDS: int = 30 * 24 * 3600  # 30 days
+
     # --- Secrets --------------------------------------------------------------
-    # Reserved for planned auth features (browser sessions / signed inter-service
-    # JWTs, see auth/satellite.py). Not wired to anything yet.
+    # Signs the ETIC session tokens (HS256, auth/session.py). Anyone holding it can forge
+    # any member's session; rotating it invalidates every session in flight.
     SESSION_SECRET: str = ""
+    # Reserved for planned signed inter-service JWTs (see auth/satellite.py).
     INTERNAL_JWT_SECRET: str = ""
 
     # --- Bootstrap / ops ------------------------------------------------------

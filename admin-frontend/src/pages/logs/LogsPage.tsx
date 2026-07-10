@@ -34,7 +34,7 @@ function LogsPageContent() {
 
   return (
     <div className="page">
-      <PageHeader title="Logs" subtitle="Actions sensibles journalisées (lecture seule)." />
+      <PageHeader title="Logs" subtitle="Actions sensibles dans ETIC Members journalisées (lecture seule)." />
 
       <PaginatedListControls
         data={logsQuery.data}

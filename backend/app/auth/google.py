@@ -8,6 +8,10 @@ Two paths:
 
 Both return a normalised :class:`GoogleIdentity`. Any failure raises
 :class:`TokenVerificationError`, which the deps layer turns into a 401 envelope.
+
+A Google ID token is what the login endpoint *consumes*; it is not what the frontend then
+carries. Its 1-hour ``exp`` belongs to Google, so login trades it for an ETIC session
+token (auth/session.py). Routing between the two lives in auth/tokens.py.
 """
 
 from __future__ import annotations
@@ -64,7 +68,7 @@ def _get_jwks() -> list[dict]:
     return _jwks_cache["keys"]  # type: ignore[return-value]
 
 
-def _identity_from_claims(claims: dict) -> GoogleIdentity:
+def identity_from_claims(claims: dict) -> GoogleIdentity:
     return GoogleIdentity(
         sub=claims["sub"],
         email=claims.get("email"),
@@ -125,7 +129,7 @@ def verify_google_id_token(token: str, settings: Settings) -> GoogleIdentity:
     if hd and claims.get("hd") != hd:
         raise TokenVerificationError("Domaine Google non autorisé.")
 
-    return _identity_from_claims(claims)
+    return identity_from_claims(claims)
 
 
 # --- Dev / test mock ---------------------------------------------------------
@@ -165,11 +169,4 @@ def verify_mock_token(token: str, settings: Settings) -> GoogleIdentity:
     if not claims.get("email_verified"):
         raise TokenVerificationError("Adresse e-mail non vérifiée.")
 
-    return _identity_from_claims(claims)
-
-
-def verify_token(token: str, settings: Settings) -> GoogleIdentity:
-    """Dispatch to the real or mock verifier based on ``AUTH_MODE`` / environment."""
-    if settings.mock_auth_enabled:
-        return verify_mock_token(token, settings)
-    return verify_google_id_token(token, settings)
+    return identity_from_claims(claims)

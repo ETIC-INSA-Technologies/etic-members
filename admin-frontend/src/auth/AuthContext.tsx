@@ -10,8 +10,9 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
   error: string | null;
-  /** Store a bearer token (Google ID token or mock token) and load /me. */
-  loginWithToken: (token: string) => Promise<void>;
+  /** Store the ETIC session token and load /me. `rememberMe` keeps the session across
+   * browser restarts (localStorage) rather than only across page refreshes. */
+  loginWithToken: (token: string, rememberMe?: boolean) => Promise<void>;
   logout: () => void;
   /** True when `me.permissions` includes the given code (or the wildcard `*`). Server
    * remains authoritative. */
@@ -72,8 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loginWithToken = useCallback(
-    async (token: string) => {
-      setToken(token);
+    async (token: string, rememberMe = false) => {
+      setToken(token, { persist: rememberMe });
       setIsLoading(true);
       await loadMe();
     },

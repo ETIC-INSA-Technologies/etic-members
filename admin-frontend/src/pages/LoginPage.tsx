@@ -4,13 +4,14 @@ import { ErrorBanner } from "../components/ErrorBanner";
 
 export function LoginPage() {
   const [busy, setBusy] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
   async function handleGoogleLogin() {
     setError(null);
     setBusy(true);
     try {
-      await startGoogleLogin();
+      await startGoogleLogin(rememberMe);
     } catch (err) {
       setError(err);
       setBusy(false);
@@ -29,6 +30,22 @@ export function LoginPage() {
           <GoogleIcon />
           Se connecter avec Google
         </button>
+
+        <label className="login-remember" htmlFor="remember-me">
+          <input
+            id="remember-me"
+            type="checkbox"
+            checked={rememberMe}
+            onChange={(event) => setRememberMe(event.target.checked)}
+            disabled={busy}
+            aria-describedby="remember-me-hint"
+          />
+          Rester connecté
+        </label>
+        <p className="login-remember-hint" id="remember-me-hint">
+          Garde la session ouverte 30 jours sur cet appareil, au lieu d'une heure. À éviter sur un
+          ordinateur partagé.
+        </p>
       </div>
     </div>
   );
