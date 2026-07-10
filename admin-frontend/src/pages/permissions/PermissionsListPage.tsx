@@ -9,7 +9,7 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CoreBadge, CritiqueBadge } from "../../components/StatusBadge";
+import { CoreLock, CritiqueBadge } from "../../components/StatusBadge";
 import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { RowActions } from "../../components/RowActions";
@@ -161,8 +161,8 @@ function PermissionsListPageContent() {
                       onClick={(e) => openEdit(e, p)}
                     >
                       <td className="mono">
-                        {p.code} {p.is_system ? <CritiqueBadge /> : null}{" "}
-                        {p.is_core ? <CoreBadge /> : null}
+                        {p.code} {p.is_core ? <CoreLock /> : null}{" "}
+                        {p.is_system ? <CritiqueBadge /> : null}
                       </td>
                       <td>{p.name}</td>
                       <td className="text-muted">{p.description || "—"}</td>

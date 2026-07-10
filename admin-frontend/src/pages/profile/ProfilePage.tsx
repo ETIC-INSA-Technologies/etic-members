@@ -9,7 +9,6 @@ import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
-import { PageHeader } from "../../components/PageHeader";
 import { PermissionGroups } from "../../components/PermissionGroups";
 import { PhoneField } from "../../components/PhoneField";
 import { SectionCard } from "../../components/SectionCard";
@@ -70,15 +69,15 @@ export function ProfilePage() {
 
   if (!me) return <Loading />;
 
-  const isPerson = me.account_type === "person";
+  const isFunctional = me.account_type === "functional";
   const phoneDirty = (me.phone ?? "") !== phone.trim();
-  const mutationError = savePhone.error ?? uploadPhoto.error ?? deletePhoto.error;
 
   return (
     <div className="page">
-      <PageHeader title="Mon profil" subtitle="Les informations de votre compte ETIC." />
-
-      {mutationError ? <ErrorBanner error={mutationError} /> : null}
+      <h1 className="detail-title">
+        {memberDisplayName(me)}
+        {me.is_superadmin ? <SuperadminBadge /> : null}
+      </h1>
 
       <div className="card">
         <div className="card-body">
@@ -100,18 +99,27 @@ export function ProfilePage() {
                 <AccountTypeBadge accountType={me.account_type} />
                 <StatusBadge status={me.status} />
               </div>
-              <h2 className="section-title" style={{ margin: 0 }}>
-                {memberDisplayName(me)}
-                {me.is_superadmin ? <SuperadminBadge /> : null}
-              </h2>
               <div className="text-muted">{me.email}</div>
+              {isFunctional ? <div style={{ marginTop: 4 }}>Rôle : {me.role || "—"}</div> : null}
             </div>
           </div>
+
+          {uploadPhoto.isError ? (
+            <div style={{ marginTop: 12 }}>
+              <ErrorBanner error={uploadPhoto.error} />
+            </div>
+          ) : null}
+
+          {deletePhoto.isError ? (
+            <div style={{ marginTop: 12 }}>
+              <ErrorBanner error={deletePhoto.error} />
+            </div>
+          ) : null}
         </div>
       </div>
 
       <SectionCard title="Coordonnées">
-        {!isPerson ? (
+        {isFunctional ? (
           <div className="empty-state">
             Un compte fonctionnel n'a pas de coordonnées personnelles.
           </div>
@@ -141,6 +149,7 @@ export function ProfilePage() {
             ) : (
               <p className="help-text">Vous n'avez pas la permission de modifier votre profil.</p>
             )}
+            {savePhone.isError ? <ErrorBanner error={savePhone.error} /> : null}
           </>
         )}
       </SectionCard>

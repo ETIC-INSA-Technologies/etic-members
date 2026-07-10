@@ -83,16 +83,38 @@ export function CritiqueBadge() {
   );
 }
 
-/** Tag marking a group or permission the application cannot function without (hardcoded
- * in its code): it can never be deleted and its critique tag can never be removed, even
- * by a superadministrateur. */
-export function CoreBadge() {
+/** Marks a group or permission the application cannot function without (hardcoded in its
+ * code): it can never be deleted and its critique tag can never be removed, even by a
+ * superadministrateur.
+ *
+ * An icon rather than a `<Badge>`: it usually sits next to the "critique" tag in the same
+ * cell, and a second pill pushed the row onto a new line. A padlock reads as "locked"
+ * without a word; the tooltip carries the full explanation. */
+export function CoreLock() {
   return (
-    <Badge
-      variant="primary"
+    <span
+      className="core-lock"
+      role="img"
+      aria-label="Élément indispensable au fonctionnement de l'application"
       title="Élément indispensable au fonctionnement de l'application — suppression et retrait du tag critique impossibles"
     >
-      indispensable
-    </Badge>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect
+          x="3.25"
+          y="6.75"
+          width="9.5"
+          height="7"
+          rx="1.5"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
+        <path
+          d="M5.75 6.75V4.75a2.25 2.25 0 0 1 4.5 0v2"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
   );
 }

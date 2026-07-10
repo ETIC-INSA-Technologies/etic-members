@@ -80,7 +80,7 @@ _CREATABLE: dict[str, tuple[str, str]] = {
 _METADATA: dict[str, tuple[str, str, str]] = {
     "*": (
         "Superadministrateur",
-        "Accès total à la plateforme : passe tous les contrôles de permission.",
+        "Accès total : passe tous les contrôles de permission.",
         "*",
     ),
     "eticmembers.critical.manage": (

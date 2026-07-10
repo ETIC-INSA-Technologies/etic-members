@@ -619,6 +619,14 @@ label {
   font-weight: 600;
 }
 
+/* Padlock marking an entry the application hardcodes and cannot lose. Muted and icon-sized
+   so it never competes with the "critique" tag it usually sits next to. */
+.core-lock {
+  display: inline-flex;
+  vertical-align: -2px;
+  color: var(--color-text-muted);
+}
+
 .field {
   margin-bottom: 14px;
 }

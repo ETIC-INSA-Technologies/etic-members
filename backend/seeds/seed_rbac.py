@@ -57,7 +57,7 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
     (
         WILDCARD_PERMISSION,
         "Superadministrateur",
-        "Accès total à la plateforme : passe tous les contrôles de permission.",
+        "Accès total : passe tous les contrôles de permission.",
         "*",
         True,
     ),

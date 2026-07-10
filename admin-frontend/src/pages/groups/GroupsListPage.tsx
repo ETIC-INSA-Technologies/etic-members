@@ -8,7 +8,7 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
-import { CoreBadge, CritiqueBadge } from "../../components/StatusBadge";
+import { CoreLock, CritiqueBadge } from "../../components/StatusBadge";
 import { CritiqueToggleButton } from "../../components/CritiqueToggleButton";
 import { RowActions } from "../../components/RowActions";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -95,8 +95,8 @@ function GroupsListPageContent() {
                   {data.items.map((g) => (
                     <tr key={g.id} className="clickable-row" onClick={(e) => openGroup(e, g.id)}>
                       <td>
-                        {g.name} {g.is_system ? <CritiqueBadge /> : null}{" "}
-                        {g.is_core ? <CoreBadge /> : null}
+                        {g.name} {g.is_core ? <CoreLock /> : null}{" "}
+                        {g.is_system ? <CritiqueBadge /> : null}
                       </td>
                       <td className="mono">{g.code}</td>
                       <td className="text-muted">{g.description || "—"}</td>
