@@ -707,6 +707,36 @@ def test_anti_escalation_self_system_group_refused(client, make_member, grant_pe
         json={"group_code": "critical_empty"},
         headers=auth_headers(actor.google_sub, actor.email),
     )
+    # Stopped by the target-independent authority gate, which runs before the self-escalation
+    # check: `groups.manage` alone never confers power over a critical group.
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["critical_groups"] == ["critical_empty"]
+
+
+def test_anti_escalation_self_system_group_refused_even_with_system_authority(
+    client, make_member, grant_permission
+):
+    """Holding the system authority lets you manage critical groups — for *others*, not to
+    hand one to yourself."""
+    from app.core.db import SessionLocal
+    from app.models import Group
+
+    grant_permission("manager", "eticmembers.groups.manage")
+    grant_permission("manager", "eticmembers.system.manage")
+    actor = make_member(groups=["manager"])
+
+    session = SessionLocal()
+    try:
+        session.add(Group(code="critical_empty", name="Critical Empty", is_system=True))
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.post(
+        f"/api/v1/members/{actor.id}/groups",
+        json={"group_code": "critical_empty"},
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
     assert resp.status_code == 403
     assert resp.json()["error"]["details"]["reason"] == "self_escalation"
 

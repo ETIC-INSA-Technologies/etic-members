@@ -13,6 +13,9 @@ Key design notes:
   date** (``mandate_changeover`` application setting, MM-DD, default 1st April): the mandate
   year ``YYYY-(YYYY+1)`` starts on the changeover day of year ``YYYY``. Example with the
   default: mandate 2026-2027 starts on 2026-04-01, preceded by mandate 2025-2026.
+* A mandate is an RBAC edge: holding a position grants its groups. Every mutation therefore
+  goes through :func:`_guard_position_holding`, which applies the same anti-escalation
+  invariants as the direct member↔group assignment (cahier §18.3).
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from app.core.constants import MANDATE_OFFICER_TYPES, MANDATE_TYPE_LABELS
 from app.core.errors import AppError, conflict, not_found
 from app.models import Mandate, Member, Position
 from app.services import app_settings, audit
+from app.services.rbac import require_authority_over_groups, require_no_self_escalation
 
 _MANDATE_YEAR_RE = re.compile(r"^(\d{4})-(\d{4})$")
 
@@ -73,6 +77,32 @@ def _resolve_position(db: Session, position_id: uuid.UUID) -> Position:
             {"field": "position_id", "position_id": str(position_id)},
         )
     return position
+
+
+def _guard_position_holding(
+    db: Session,
+    *,
+    actor_member_id: uuid.UUID,
+    member_id: uuid.UUID,
+    position: Position,
+    granting: bool,
+) -> None:
+    """Gate every creation, transfer or removal of a mandate on ``position``.
+
+    Granting a position hands its groups to the holder; revoking one takes them away. Both
+    directions are rights changes, so a critical position may only be handed out or taken
+    back by someone with the system-override authority — otherwise ``board.manage`` alone
+    would let an actor unseat the president, or seat themselves.
+
+    Anti-self-escalation only applies when ``granting``: taking a position *away* from
+    oneself lowers one's own rights, and is nobody's escalation path.
+
+    The check ignores ``mandate_year``: a mandate created for a future year becomes effective
+    on its own when the year rolls over, so a year-scoped check would only defer the escalation.
+    """
+    require_authority_over_groups(db, actor_member_id, position.groups)
+    if granting:
+        require_no_self_escalation(db, actor_member_id, member_id, position.groups, via="position")
 
 
 def current_mandate_year(db: Session, today: date | None = None) -> str:
@@ -262,6 +292,10 @@ def create_mandate(
             reason="functional_account",
         )
 
+    _guard_position_holding(
+        db, actor_member_id=actor_member_id, member_id=member_id, position=position, granting=True
+    )
+
     # Reject an exact duplicate (member / position / mandate_year) — cahier §15.3.
     duplicate = db.execute(
         select(Mandate).where(
@@ -329,6 +363,16 @@ def update_mandate(
     mandate = db.get(Mandate, mandate_id)
     if mandate is None:
         raise not_found("Mandat introuvable.", mandate_id=str(mandate_id))
+
+    # Both sides of the move: the position being vacated, then the one being taken.
+    for touched, granting in ((mandate.position, False), (position, True)):
+        _guard_position_holding(
+            db,
+            actor_member_id=actor_member_id,
+            member_id=mandate.member_id,
+            position=touched,
+            granting=granting,
+        )
 
     old_value: dict[str, Any] = {
         "member_id": str(mandate.member_id),
@@ -398,6 +442,14 @@ def delete_mandate(
     mandate = db.get(Mandate, mandate_id)
     if mandate is None:
         raise not_found("Mandat introuvable.", mandate_id=str(mandate_id))
+
+    _guard_position_holding(
+        db,
+        actor_member_id=actor_member_id,
+        member_id=mandate.member_id,
+        position=mandate.position,
+        granting=False,
+    )
 
     old_value: dict[str, Any] = {
         "member_id": str(mandate.member_id),

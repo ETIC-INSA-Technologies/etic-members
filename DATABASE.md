@@ -16,7 +16,9 @@ Conventions communes :
   `TimestampMixin` (`server_default now()`, `updated_at` rafraîchi à chaque `UPDATE`) ;
 - codes fonctionnels (`code`) en snake_case, uniques, indexés et **immuables** après
   création ;
-- `is_system = true` marque une ligne critique, non supprimable via l'API standard.
+- `is_system = true` marque une ligne critique, non supprimable via l'API standard ;
+- `positions` n'a **pas** de `is_system` : un poste est critique tant qu'il accorde au moins
+  un groupe critique (dérivé de `position_groups`, cf. §2.7).
 
 ## 1. Diagramme
 
@@ -118,7 +120,6 @@ erDiagram
         varchar category "50, indexé, liste contrôlée"
         uuid pole_id FK "-> poles.id, RESTRICT"
         boolean is_board "dérivé de category"
-        boolean is_system "défaut false"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -255,6 +256,15 @@ porteur de postes ne peut pas être supprimé (`ON DELETE RESTRICT`, garde dans
 
 ### 2.7 `positions` — postes officiels de l'association
 
+**Criticité dérivée.** Un poste ne porte pas de tag `is_system`. Il est *critique* si et
+seulement s'il accorde au moins un groupe critique (`position_groups` → `groups.is_system`).
+La propriété est calculée à la lecture (`Position.is_critical`, exposée en lecture seule par
+l'API), donc elle ne peut jamais diverger des droits réellement conférés : détacher le
+dernier groupe critique déclasse le poste dans la même transaction, et le rend supprimable.
+
+Ce détachement exige lui-même l'autorité `eticmembers.system.manage` : sans elle on ne peut
+ni déclasser un poste critique, ni — par conséquent — le supprimer.
+
 Un poste est une fonction organisationnelle contrôlée (Président, Responsable DSI,
 Chargé SI…). Il porte :
 
@@ -277,6 +287,10 @@ service).
 Clé primaire composée `(position_id, group_id)`. Les groupes listés ici sont accordés
 **dynamiquement** à qui détient le poste sur le mandat *courant* — ils ne sont jamais écrits
 dans `member_groups`. Voir `app.services.rbac.effective_group_ids`.
+
+Cette table est la source de la criticité d'un poste (§2.7). Attacher **ou détacher** un
+groupe critique exige l'autorité `eticmembers.system.manage` : ne garder que l'ensemble
+résultant laisserait déclasser un poste critique pour ensuite le supprimer.
 
 ### 2.9 `mandates` — prise de poste d'une personne sur une année
 

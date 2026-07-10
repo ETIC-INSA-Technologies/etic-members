@@ -41,7 +41,6 @@ class Position(Base, TimestampMixin):
     # Whether the holder sits on the board (Conseil d'administration). Persisted but derived
     # from ``category`` and never set directly by callers (see ``compute_is_board``).
     is_board: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     pole: Mapped[Pole] = relationship()  # noqa: F821
     group_links: Mapped[list[PositionGroup]] = relationship(  # noqa: F821
@@ -50,6 +49,18 @@ class Position(Base, TimestampMixin):
     groups: Mapped[list[Group]] = relationship(  # noqa: F821
         secondary="position_groups", viewonly=True
     )
+
+    @property
+    def is_critical(self) -> bool:
+        """A position is critical exactly while it grants at least one critical
+        (``groups.is_system``) group — never as a tag of its own.
+
+        Derived rather than persisted so the flag cannot drift from the rights the position
+        actually confers: detaching the last critical group declassifies the position in the
+        same transaction. Detaching it is itself privileged (see
+        ``rbac.require_authority_over_groups``), so declassifying a position — and thereby
+        unlocking its deletion — requires the system-override authority."""
+        return any(group.is_system for group in self.groups)
 
 
 def compute_is_board(category: str) -> bool:

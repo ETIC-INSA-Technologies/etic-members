@@ -17,7 +17,15 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import WILDCARD_PERMISSION
 from app.core.errors import forbidden
-from app.models import GroupPermission, Mandate, Member, MemberGroup, Permission, PositionGroup
+from app.models import (
+    Group,
+    GroupPermission,
+    Mandate,
+    Member,
+    MemberGroup,
+    Permission,
+    PositionGroup,
+)
 
 # Special authorization required to touch is_system groups/permissions. Not part of the
 # cahier's minimal permission list (§10.4) but required to satisfy §13.3/§14.3/§18.3
@@ -95,12 +103,65 @@ def has_permission(db: Session, member_id: uuid.UUID, code: str) -> bool:
     return db.execute(stmt).first() is not None
 
 
-def require_system_authority(db: Session, actor: Member) -> None:
+def _actor_id(actor: Member | uuid.UUID) -> uuid.UUID:
+    return actor if isinstance(actor, uuid.UUID) else actor.id
+
+
+def require_system_authority(db: Session, actor: Member | uuid.UUID, **details: object) -> None:
     """Raise 403 unless ``actor`` holds the special system-override permission."""
-    if not has_permission(db, actor.id, SYSTEM_OVERRIDE_PERMISSION):
+    if not has_permission(db, _actor_id(actor), SYSTEM_OVERRIDE_PERMISSION):
         raise forbidden(
             "Cette action nécessite une autorisation d'administration système.",
             required_permission=SYSTEM_OVERRIDE_PERMISSION,
+            **details,
+        )
+
+
+def require_authority_over_groups(
+    db: Session, actor: Member | uuid.UUID, groups: Iterable[Group]
+) -> None:
+    """Invariant 1 — *symmetric difference*: an RBAC edge whose endpoint is a critical group
+    may not be created **nor destroyed** without the system-override authority.
+
+    Callers must pass the groups on **both** sides of the change (added *and* removed), never
+    just the resulting set: revoking a critical group is as much a rights change as granting
+    it — it is how one strips an officer of their powers, and how one declassifies a critical
+    position to make it deletable."""
+    critical = sorted({g.code for g in groups if g.is_system})
+    if critical:
+        require_system_authority(db, actor, critical_groups=critical)
+
+
+def require_no_self_escalation(
+    db: Session,
+    actor: Member | uuid.UUID,
+    target_member_id: uuid.UUID,
+    groups: Iterable[Group],
+    *,
+    via: str,
+) -> None:
+    """Invariant 2 — *no self-escalation*: nobody grants themselves rights they lack.
+
+    A no-op when the actor is not the target. Otherwise the groups about to reach the actor
+    (directly, or inherited from a position they are being given) may neither be critical nor
+    carry a permission the actor does not already hold. ``via`` names the vector ("group",
+    "position") and lands in the error payload."""
+    if _actor_id(actor) != target_member_id:
+        return
+    # A superadministrateur holds the wildcard: no group can raise their effective rights,
+    # and ``granted <= {"*"}`` would spuriously fail below.
+    if is_superadmin(db, target_member_id):
+        return
+    groups = list(groups)
+    granted = {p.code for g in groups for p in g.permissions}
+    if any(g.is_system for g in groups) or not granted <= effective_permissions(
+        db, target_member_id
+    ):
+        raise forbidden(
+            "Vous ne pouvez pas vous attribuer un groupe qui augmenterait vos propres droits.",
+            reason="self_escalation",
+            via=via,
+            group_codes=sorted(g.code for g in groups),
         )
 
 

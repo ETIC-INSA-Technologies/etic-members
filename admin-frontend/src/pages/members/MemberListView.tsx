@@ -18,6 +18,7 @@ import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { useColumnPrefs } from "../../hooks/useColumnPrefs";
 import { ColumnPicker } from "../../components/ColumnPicker";
+import { SortableHeader } from "../../components/SortableHeader";
 import { PermissionGate } from "../../components/PermissionGate";
 import { MemberFormModal } from "./MemberFormModal";
 import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
@@ -86,33 +87,6 @@ function availableKeysFor(accountType: AccountType): Set<string> {
     return new Set(ALL_KEYS.filter((k) => !FUNCTIONAL_HIDDEN_KEYS.has(k)));
   }
   return new Set(ALL_KEYS);
-}
-
-interface SortableHeaderProps {
-  label: string;
-  sortKey: string;
-  sort: { by: string; dir: SortDir };
-  onSort: (key: string) => void;
-}
-
-/** Clickable column header: sorts by ``sortKey`` and shows the active direction arrow. */
-function SortableHeader({ label, sortKey, sort, onSort }: SortableHeaderProps) {
-  const active = sort.by === sortKey;
-  const arrow = active ? (sort.dir === "asc" ? "▲" : "▼") : "";
-  return (
-    <th aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-      <button
-        type="button"
-        className={`sort-header${active ? " is-active" : ""}`}
-        onClick={() => onSort(sortKey)}
-      >
-        {label}
-        <span className="sort-arrow" aria-hidden="true">
-          {arrow}
-        </span>
-      </button>
-    </th>
-  );
 }
 
 interface MemberListViewProps {

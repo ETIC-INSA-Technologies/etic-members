@@ -31,7 +31,7 @@ def _to_out(position: Position) -> PositionOut:
         category=position.category,
         pole=position.pole.code,
         is_board=position.is_board,
-        is_system=position.is_system,
+        is_critical=position.is_critical,
         groups=sorted(g.code for g in position.groups),
         created_at=position.created_at,
         updated_at=position.updated_at,

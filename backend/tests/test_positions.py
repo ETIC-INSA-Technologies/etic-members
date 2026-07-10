@@ -168,35 +168,74 @@ def test_delete_position_in_use_refused(client, make_member, grant_permission, m
     assert resp.status_code == 409
 
 
-def test_delete_system_position_refused(client, make_member, grant_permission, make_pole):
-    from app.models import Position
-    from app.models.position import compute_is_board
-
-    m = _manager(make_member, grant_permission)
-    pole = make_pole("si", "SI")
+def _critical_group(code: str = "critical") -> None:
+    from app.models import Group
 
     session = SessionLocal()
     try:
-        session.add(
-            Position(
-                code="president_sys",
-                name="Président (système)",
-                category="president",
-                pole_id=pole.id,
-                is_board=compute_is_board("president"),
-                is_system=True,
-            )
-        )
+        session.add(Group(code=code, name=code.title(), is_system=True))
         session.commit()
     finally:
         session.close()
 
+
+def test_delete_critical_position_refused(client, make_member, grant_permission, make_position):
+    """A position granting a critical group is critical and undeletable."""
+    m = _manager(make_member, grant_permission)
+    _critical_group()
+    make_position(code="president_crit", category="president", groups=["critical"])
+
     resp = client.delete(
-        "/api/v1/positions/president_sys", headers=auth_headers(m.google_sub, m.email)
+        "/api/v1/positions/president_crit", headers=auth_headers(m.google_sub, m.email)
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "forbidden"
-    assert resp.json()["error"]["details"]["reason"] == "is_system"
+    assert resp.json()["error"]["details"]["reason"] == "is_critical"
+
+
+def test_position_stops_being_critical_when_its_last_critical_group_is_detached(
+    client, make_member, grant_permission, make_position
+):
+    """The production bug: criticality follows the groups, and deletion unlocks with it.
+
+    Detaching the critical group needs the system authority; once detached, the position is
+    an ordinary one and any settings manager may delete it."""
+    m = _manager(make_member, grant_permission)
+    grant_permission("membre", "eticmembers.system.manage")
+    h = auth_headers(m.google_sub, m.email)
+    _critical_group()
+    make_position(code="legacy", name="Legacy", category="other", groups=["critical"])
+
+    assert client.get("/api/v1/positions", headers=h).json()["items"][0]["is_critical"] is True
+
+    detached = client.patch(
+        "/api/v1/positions/legacy",
+        json={"name": "Legacy", "category": "other", "pole": "si", "groups": []},
+        headers=h,
+    )
+    assert detached.status_code == 200
+    assert detached.json()["is_critical"] is False
+
+    assert client.delete("/api/v1/positions/legacy", headers=h).status_code == 200
+
+
+def test_detach_critical_group_from_position_requires_authority(
+    client, make_member, grant_permission, make_position
+):
+    """Without the system authority, a settings manager cannot strip the critical group —
+    so they cannot declassify the position to unlock its deletion."""
+    m = _manager(make_member, grant_permission)  # no eticmembers.system.manage
+    h = auth_headers(m.google_sub, m.email)
+    _critical_group()
+    make_position(code="legacy", name="Legacy", category="other", groups=["critical"])
+
+    stripped = client.patch(
+        "/api/v1/positions/legacy",
+        json={"name": "Legacy", "category": "other", "pole": "si", "groups": []},
+        headers=h,
+    )
+    assert stripped.status_code == 403
+    assert stripped.json()["error"]["details"]["critical_groups"] == ["critical"]
+    assert client.delete("/api/v1/positions/legacy", headers=h).status_code == 403
 
 
 # --------------------------------------------------------------------------- #
@@ -292,3 +331,98 @@ def test_member_detail_lists_inherited_groups(client, make_member, grant_permiss
     assert inherited[0]["code"] == "app_rights"
     assert inherited[0]["position_name"] == "Responsable DSI"
     assert "eticdocs.manage" in body["permissions"]
+
+
+# --------------------------------------------------------------------------- #
+# The mandate as an RBAC edge: anti-escalation (cahier §18.3)                  #
+# --------------------------------------------------------------------------- #
+
+
+def _board_manager(make_member, grant_permission, email="bm@etic-insa.com"):
+    grant_permission("membre", "eticmembers.board.manage")
+    return make_member(groups=["membre"], email=email)
+
+
+def test_cannot_seat_anyone_on_a_critical_position_without_system_authority(
+    client, make_member, grant_permission, make_position
+):
+    """`board.manage` alone must not hand out a critical position — its groups come with it."""
+    actor = _board_manager(make_member, grant_permission)
+    _critical_group()
+    pos = make_position(code="president_crit", category="president", groups=["critical"])
+    target = make_member(email="target@etic-insa.com")
+
+    resp = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "position_id": str(pos.id),
+            "mandate_year": "2026-2027",
+        },
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["critical_groups"] == ["critical"]
+
+
+def test_cannot_unseat_a_critical_position_holder_without_system_authority(
+    client, make_member, grant_permission, make_position
+):
+    """Nor take one away: that is how one strips an officer of their powers."""
+    actor = _board_manager(make_member, grant_permission)
+    _critical_group()
+    pos = make_position(code="president_crit", category="president", groups=["critical"])
+    holder = make_member(email="holder@etic-insa.com")
+    _add_mandate(holder.id, pos.id, "2026-2027")
+
+    session = SessionLocal()
+    try:
+        mandate_id = session.query(Mandate).filter_by(member_id=holder.id).one().id
+    finally:
+        session.close()
+
+    resp = client.delete(
+        f"/api/v1/mandate/mandates/{mandate_id}",
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_cannot_seat_self_on_a_position_granting_rights_one_lacks(
+    client, make_member, grant_permission, make_position
+):
+    """Self-escalation via the mandate: the position grants a group the actor does not hold."""
+    actor = _board_manager(make_member, grant_permission)
+    grant_permission("elevated", "eticmembers.members.delete")
+    pos = make_position(code="responsable_dsi", groups=["elevated"])
+
+    resp = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(actor.id),
+            "position_id": str(pos.id),
+            "mandate_year": "2026-2027",
+        },
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "self_escalation"
+
+
+def test_can_seat_self_on_a_position_granting_nothing_new(
+    client, make_member, grant_permission, make_position
+):
+    """The guard is about *rights gained*, not about self-assignment as such."""
+    actor = _board_manager(make_member, grant_permission)
+    pos = make_position(code="charge_si", groups=[])
+
+    resp = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(actor.id),
+            "position_id": str(pos.id),
+            "mandate_year": "2026-2027",
+        },
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 201

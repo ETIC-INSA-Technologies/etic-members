@@ -3,9 +3,10 @@
 A position is an official association function. It belongs to exactly one pole
 (``positions.pole_id``) and carries RBAC weight: the groups attached to it are granted to
 whoever holds it on the current mandate (see :func:`app.services.rbac.effective_group_ids`).
-Because attaching a *system* group to a position is a privilege-escalation vector, doing so
-requires the system-override authority — the same guard used when attaching a system
-permission to a group.
+A position is *critical* when — and only while — it grants at least one critical group
+(``Position.is_critical``, derived). Both attaching and detaching such a group are
+privilege-escalation vectors and require the system-override authority, the same guard used
+when attaching a system permission to a group.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from app.models.position import compute_is_board
 from app.services import audit
 from app.services.groups import get_group_by_code_or_404
 from app.services.poles import resolve_pole
-from app.services.rbac import require_system_authority
+from app.services.rbac import require_authority_over_groups
 
 _CODE_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -44,16 +45,23 @@ def _validate_category(category: str) -> str:
     return category
 
 
-def _resolve_groups(db: Session, actor: Member, group_codes: list[str]) -> list[Group]:
-    """Resolve group codes to groups, rejecting unknown ones. Attaching a system group needs
-    the system-override authority (anti-escalation, cahier §18.3)."""
-    groups: list[Group] = []
-    for code in dict.fromkeys(group_codes):  # de-dup, keep order
-        group = get_group_by_code_or_404(db, code)
-        if group.is_system:
-            require_system_authority(db, actor)
-        groups.append(group)
-    return groups
+def _resolve_groups(db: Session, group_codes: list[str]) -> list[Group]:
+    """Resolve group codes to groups, rejecting unknown ones."""
+    return [get_group_by_code_or_404(db, code) for code in dict.fromkeys(group_codes)]
+
+
+def _guard_group_change(
+    db: Session, actor: Member, before: list[Group], after: list[Group]
+) -> None:
+    """Attaching *or* detaching a critical group needs the system-override authority.
+
+    Guarding the symmetric difference — not just ``after`` — is what makes the derived
+    ``Position.is_critical`` sound: without it, an actor holding only ``settings.manage``
+    could strip a critical position of its groups (silently revoking the rights of whoever
+    holds it), watch the position declassify itself, then delete it."""
+    by_id = {g.id: g for g in before} | {g.id: g for g in after}
+    kept = {g.id for g in before} & {g.id for g in after}
+    require_authority_over_groups(db, actor, [g for gid, g in by_id.items() if gid not in kept])
 
 
 def _set_position_groups(
@@ -96,7 +104,8 @@ def create_position(
     if existing is not None:
         raise conflict("Un poste avec ce code existe déjà.", code=code)
 
-    groups = _resolve_groups(db, actor, group_codes)
+    groups = _resolve_groups(db, group_codes)
+    _guard_group_change(db, actor, before=[], after=groups)
 
     position = Position(
         code=code,
@@ -105,7 +114,6 @@ def create_position(
         category=category,
         pole_id=pole.id,
         is_board=compute_is_board(category),
-        is_system=False,
     )
     db.add(position)
     db.flush()
@@ -148,7 +156,8 @@ def update_position(
     _validate_category(category)
     pole = resolve_pole(db, pole_code)
 
-    groups = _resolve_groups(db, actor, group_codes)
+    groups = _resolve_groups(db, group_codes)
+    _guard_group_change(db, actor, before=list(position.groups), after=groups)
 
     old_value = {
         "name": position.name,
@@ -199,11 +208,15 @@ def delete_position(
     if position is None:
         raise not_found("Poste introuvable.", code=code)
 
-    if position.is_system:
+    # Criticality is derived: a position stops being critical as soon as its last critical
+    # group is detached. That detachment needs the system-override authority, so an actor who
+    # cannot manage critical rights cannot unlock this deletion either.
+    if position.is_critical:
         raise forbidden(
-            "Ce poste est un poste système et ne peut pas être supprimé.",
+            "Ce poste est critique (il accorde un groupe critique) et ne peut pas être supprimé.",
             code=code,
-            reason="is_system",
+            reason="is_critical",
+            critical_groups=sorted(g.code for g in position.groups if g.is_system),
         )
 
     # A mandate always references a valid position (FK, ON DELETE RESTRICT). Refuse the

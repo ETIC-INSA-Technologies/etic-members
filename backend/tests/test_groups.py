@@ -328,3 +328,44 @@ def session_get_group_by_code(code: str) -> Group:
         return group
     finally:
         session.close()
+
+
+def test_attach_permission_guards_inherited_group_membership(
+    client, make_member, grant_permission, make_position
+):
+    """Self-escalation must be blocked when the actor holds the group through their *mandate*.
+
+    `attach_permission` used to read ``member_groups`` directly, so a group inherited from a
+    position was invisible to the guard: the actor could attach a permission they lacked to a
+    group their own position grants them, and gain it."""
+    from app.models import Mandate
+    from app.services.mandates import current_mandate_year
+
+    grant_permission("managers", "eticmembers.groups.manage")
+    grant_permission("managers", "eticmembers.permissions.manage")
+    grant_permission("inherited_group", "eticmembers.profile.read")
+    position = make_position(code="chef", groups=["inherited_group"])
+    actor = make_member(groups=["managers"])
+
+    session = SessionLocal()
+    try:
+        session.add(Permission(code="eticdocs.manage", name="Secret", is_system=False))
+        session.add(
+            Mandate(
+                member_id=actor.id,
+                position_id=position.id,
+                mandate_year=current_mandate_year(session),
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    group = session_get_group_by_code("inherited_group")
+    resp = client.post(
+        f"/api/v1/groups/{group.id}/permissions",
+        json={"permission_code": "eticdocs.manage"},
+        headers=auth_headers(actor.google_sub, actor.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "self_escalation"

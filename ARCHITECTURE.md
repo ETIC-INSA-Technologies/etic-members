@@ -129,7 +129,9 @@ Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/
 - **`server_events`**: technical incidents (unhandled exceptions, failed backups, task failures), written on their own transaction so they survive a rolled-back request. Distinct from `logs`.
 - **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default".
 
-`is_system` groups/permissions/poles/positions are not deletable/modifiable via the standard API.
+`is_system` groups/permissions/poles are not deletable/modifiable via the standard API.
+
+A **position** carries no `is_system` column: it is *critical* exactly while it grants at least one `is_system` group (`Position.is_critical`, derived from `position_groups`). Detaching that last critical group declassifies the position — and is itself gated on the system-override authority, so the declassification cannot be used to unlock a deletion.
 
 ## 8. Standard error envelope (cahier §11.2)
 
@@ -172,7 +174,15 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 
-A member must not be able to grant themselves a critical group/permission or raise their own effective permissions. Enforce in `services` for member-group and group-permission mutations: reject if actor == target and the change would elevate the actor, and require the actor to already hold the managing permission. System groups/permissions require explicit authorization.
+A member must not be able to grant themselves a critical group/permission or raise their own effective permissions.
+
+Three invariants, implemented once in `services/rbac.py` and called from every service that mutates an RBAC edge (`member_groups`, `group_permissions`, `position_groups`, `mandates`):
+
+1. **Symmetric difference** (`require_authority_over_groups`). An edge whose endpoint is a critical group may be neither created **nor destroyed** without `eticmembers.system.manage`. Guarding only the resulting set is the classic hole: revoking a critical group is how one strips an officer of their powers, and how one would declassify a critical position to make it deletable.
+2. **No self-escalation** (`require_no_self_escalation`). When actor == target, the groups about to reach them may neither be critical nor carry a permission they do not already hold. Applies to the *granting* direction only — giving up one's own rights is nobody's escalation path.
+3. **Effective, not direct, membership.** Every "does the actor belong to this group / hold this permission" test must go through `rbac.effective_group_ids` / `rbac.effective_permissions`, never a raw `member_groups` lookup. A group inherited from the position held on the current mandate elevates its holder exactly as a directly assigned one does; reading `member_groups` alone leaves that inherited edge unguarded.
+
+The mandate is an RBAC edge, not just a record: holding a position grants its groups, so `create/update/delete_mandate` are gated by the same invariants. `board.manage` alone can neither seat anyone on a critical position nor unseat its holder.
 
 ## 11. Seed data (`seeds/seed_rbac.py`)
 

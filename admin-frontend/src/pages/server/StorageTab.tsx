@@ -15,6 +15,7 @@ import { ListControls } from "../../components/ListControls";
 import { RowActions } from "../../components/RowActions";
 import { BulkActionBar } from "../../components/BulkActionBar";
 import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
+import { SortableHeader } from "../../components/SortableHeader";
 import { Pagination } from "../../components/Pagination";
 import { usePagination } from "../../hooks/usePagination";
 import { useRowSelection } from "../../hooks/useRowSelection";
@@ -50,32 +51,6 @@ function compareFiles(a: StoredFile, b: StoredFile, key: SortKey): number {
     case "modified":
       return a.modified_at.localeCompare(b.modified_at);
   }
-}
-
-interface SortableHeaderProps {
-  label: string;
-  sortKey: SortKey;
-  sort: { by: SortKey; dir: SortDir };
-  onSort: (key: SortKey) => void;
-}
-
-function SortableHeader({ label, sortKey, sort, onSort }: SortableHeaderProps) {
-  const active = sort.by === sortKey;
-  const arrow = active ? (sort.dir === "asc" ? "▲" : "▼") : "";
-  return (
-    <th aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
-      <button
-        type="button"
-        className={`sort-header${active ? " is-active" : ""}`}
-        onClick={() => onSort(sortKey)}
-      >
-        {label}
-        <span className="sort-arrow" aria-hidden="true">
-          {arrow}
-        </span>
-      </button>
-    </th>
-  );
 }
 
 function StatusBadge({ status }: { status: StoredFileStatus }) {

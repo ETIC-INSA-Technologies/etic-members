@@ -12,6 +12,8 @@ import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ListControls } from "../../components/ListControls";
 import { ColumnPicker } from "../../components/ColumnPicker";
+import { SortableHeader } from "../../components/SortableHeader";
+import type { SortState } from "../../components/SortableHeader";
 import { Pagination } from "../../components/Pagination";
 import { useColumnPrefs } from "../../hooks/useColumnPrefs";
 import { usePagination } from "../../hooks/usePagination";
@@ -24,6 +26,10 @@ import type { Position } from "../../types/api";
 import { PositionFormModal } from "./PositionFormModal";
 import type { PositionFormValues } from "./PositionFormModal";
 
+/** Columns the table can sort on. The badge/aggregate/action columns are excluded:
+ * their headers are blank or hold a list, so there is nothing sensible to order by. */
+type PositionSortKey = "name" | "pole" | "category" | "created_at" | "updated_at";
+
 /** Optional columns next to the always-present "Nom". `blankHeader` keeps a column's
  * header cell empty (the badge/action columns read better without a title). */
 interface PositionColumn {
@@ -31,16 +37,17 @@ interface PositionColumn {
   label: string;
   blankHeader?: boolean;
   headerAriaLabel?: string;
+  sortKey?: PositionSortKey;
 }
 
 const POSITION_COLUMNS: PositionColumn[] = [
-  { key: "pole", label: "Pôle" },
-  { key: "category", label: "Catégorie" },
+  { key: "pole", label: "Pôle", sortKey: "pole" },
+  { key: "category", label: "Catégorie", sortKey: "category" },
   { key: "is_board", label: "Tag CA", blankHeader: true, headerAriaLabel: "Conseil d'administration" },
   { key: "groups", label: "Groupes obligatoires" },
   { key: "actions", label: "Actions", blankHeader: true, headerAriaLabel: "Actions" },
-  { key: "created_at", label: "Date de création" },
-  { key: "updated_at", label: "Date de modification" },
+  { key: "created_at", label: "Date de création", sortKey: "created_at" },
+  { key: "updated_at", label: "Date de modification", sortKey: "updated_at" },
 ];
 
 const ALL_KEYS = POSITION_COLUMNS.map((c) => c.key);
@@ -55,12 +62,25 @@ export function PositionsSection() {
   const canManage = hasPermission("eticmembers.settings.manage");
 
   const [poleFilter, setPoleFilter] = useState("");
+  const [sort, setSort] = useState<SortState<PositionSortKey>>({ by: "name", dir: "asc" });
   const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
   const { prefs, toggle, reorder } = useColumnPrefs("position-columns", ALL_KEYS, DEFAULT_VISIBLE);
 
+  function sortBy(key: PositionSortKey) {
+    setSort((prev) =>
+      prev.by === key
+        ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
+        : { by: key, dir: "asc" },
+    );
+    resetOffset();
+  }
+
   // Positions carry the pole *code*; show its human label (fall back to the code).
-  const poleLabel = (code: string) =>
-    polesQuery.data?.items.find((p) => p.code === code)?.name ?? code;
+  const poleNameByCode = useMemo(
+    () => new Map((polesQuery.data?.items ?? []).map((p) => [p.code, p.name])),
+    [polesQuery.data],
+  );
+  const poleLabel = (code: string) => poleNameByCode.get(code) ?? code;
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Position | null>(null);
@@ -107,12 +127,36 @@ export function PositionsSection() {
     },
   });
 
-  // The endpoint returns every position at once, so filtering and paging are client-side.
+  // The endpoint returns every position at once, so filtering, sorting and paging are
+  // all client-side — same list controls as the members table, fed from an in-memory slice.
   const allPositions = useMemo(() => positionsQuery.data?.items ?? [], [positionsQuery.data]);
-  const filtered = useMemo(
-    () => (poleFilter ? allPositions.filter((p) => p.pole === poleFilter) : allPositions),
-    [allPositions, poleFilter],
-  );
+  const filtered = useMemo(() => {
+    const base = poleFilter ? allPositions.filter((p) => p.pole === poleFilter) : allPositions;
+    const factor = sort.dir === "asc" ? 1 : -1;
+    const isDate = sort.by === "created_at" || sort.by === "updated_at";
+    // Compare the *displayed* values: pole and category render as human labels.
+    const valueOf = (p: Position): string => {
+      switch (sort.by) {
+        case "name":
+          return p.name;
+        case "pole":
+          return poleNameByCode.get(p.pole) ?? p.pole;
+        case "category":
+          return positionCategoryLabel(p.category);
+        case "created_at":
+          return p.created_at;
+        case "updated_at":
+          return p.updated_at;
+      }
+    };
+    return [...base].sort((a, b) => {
+      const va = valueOf(a);
+      const vb = valueOf(b);
+      // ISO timestamps order correctly as plain strings; labels need the fr collator.
+      const cmp = isDate ? (va < vb ? -1 : va > vb ? 1 : 0) : va.localeCompare(vb, "fr");
+      return factor * cmp;
+    });
+  }, [allPositions, poleFilter, sort, poleNameByCode]);
   const pagePositions = filtered.slice(offset, offset + pageSize);
 
   // The actions column exists only for managers: hiding its label removes it from the
@@ -163,8 +207,12 @@ export function PositionsSection() {
             <Button
               size="sm"
               variant="danger"
-              disabled={p.is_system}
-              title={p.is_system ? "Poste critique : suppression bloquée" : undefined}
+              disabled={p.is_critical}
+              title={
+                p.is_critical
+                  ? "Poste critique : retirez ses groupes critiques pour le supprimer"
+                  : undefined
+              }
               onClick={() => setToDelete(p)}
             >
               Supprimer
@@ -234,7 +282,7 @@ export function PositionsSection() {
                 <table>
                   <thead>
                     <tr>
-                      <th>Nom</th>
+                      <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
                       {visibleKeys.map((key) => {
                         const col = COLUMN_BY_KEY.get(key)!;
                         if (col.blankHeader) {
@@ -243,6 +291,17 @@ export function PositionsSection() {
                               key={key}
                               className={key === "actions" ? "col-actions" : undefined}
                               aria-label={col.headerAriaLabel}
+                            />
+                          );
+                        }
+                        if (col.sortKey) {
+                          return (
+                            <SortableHeader
+                              key={key}
+                              label={col.label}
+                              sortKey={col.sortKey}
+                              sort={sort}
+                              onSort={sortBy}
                             />
                           );
                         }
@@ -259,7 +318,7 @@ export function PositionsSection() {
                       >
                         <td>
                           {p.name}
-                          {p.is_system ? (
+                          {p.is_critical ? (
                             <span
                               className="critique-star"
                               aria-label="critique"
@@ -278,10 +337,10 @@ export function PositionsSection() {
               </div>
             )}
 
-            {filtered.some((p) => p.is_system) ? (
+            {filtered.some((p) => p.is_critical) ? (
               <p className="help-text" style={{ padding: "0 18px 14px" }}>
-                <span className="critique-star">*</span> poste critique : protégé contre la
-                suppression
+                <span className="critique-star">*</span> poste critique : il accorde un groupe
+                critique, et reste protégé contre la suppression tant que c'est le cas
               </p>
             ) : null}
 

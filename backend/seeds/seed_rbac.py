@@ -284,6 +284,9 @@ def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
     pole_ids = {pole.code: pole.id for pole in db.execute(select(Pole)).scalars().all()}
     for code, name, category, pole_code, group_codes in POSITIONS:
         position = db.execute(select(Position).where(Position.code == code)).scalar_one_or_none()
+        # No is_system tag: a position's criticality is derived from the groups reconciled
+        # below (``Position.is_critical``). A seeded position granting only ordinary groups
+        # is an ordinary, deletable position.
         if position is None:
             position = Position(
                 code=code,
@@ -291,7 +294,6 @@ def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
                 category=category,
                 pole_id=pole_ids[pole_code],
                 is_board=compute_is_board(category),
-                is_system=True,
             )
             db.add(position)
         else:
@@ -299,7 +301,6 @@ def _upsert_positions(db: Session, groups: dict[str, Group]) -> None:
             position.category = category
             position.pole_id = pole_ids[pole_code]
             position.is_board = compute_is_board(category)
-            position.is_system = True
         db.flush()
         # Reconcile the mandatory group links to the seed's set (idempotent).
         wanted = {groups[gc].id for gc in group_codes}

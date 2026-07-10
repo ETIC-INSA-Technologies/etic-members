@@ -4,9 +4,9 @@
   "settings": {
     "width": 3000,
     "height": 3000,
-    "scrollTop": -620,
-    "scrollLeft": -290.1103,
-    "zoomLevel": 0.73,
+    "scrollTop": -492.9804,
+    "scrollLeft": -391.0685,
+    "zoomLevel": 0.82,
     "show": 431,
     "database": 4,
     "databaseName": "ETIC Members DB",
@@ -315,7 +315,6 @@
           "97Quku5XTQ55JQVsasB0C",
           "n95EGXu8hatJ9s_wvdHW2",
           "teXELK81XeY8cMhNIda8W",
-          "gUErrE-n38veg7o7o38WX",
           "2tm6ve-Jf0QI1TYfgrZcv",
           "9WayXBpnRvQDonXStZ_Rb"
         ],
@@ -327,7 +326,6 @@
           "97Quku5XTQ55JQVsasB0C",
           "n95EGXu8hatJ9s_wvdHW2",
           "teXELK81XeY8cMhNIda8W",
-          "gUErrE-n38veg7o7o38WX",
           "2tm6ve-Jf0QI1TYfgrZcv",
           "9WayXBpnRvQDonXStZ_Rb"
         ],
@@ -368,14 +366,14 @@
         ],
         "ui": {
           "x": 2104.8743,
-          "y": 900.3151,
+          "y": 887.9859,
           "zIndex": 105,
           "widthName": 60,
           "widthComment": 60,
           "color": ""
         },
         "meta": {
-          "updateAt": 1783638521519,
+          "updateAt": 1783643232231,
           "createAt": 1783700005617
         }
       },
@@ -1879,26 +1877,6 @@
           "createAt": 1783700003973
         }
       },
-      "gUErrE-n38veg7o7o38WX": {
-        "id": "gUErrE-n38veg7o7o38WX",
-        "tableId": "fsQmSzdmTkq1Vh4SZnvl6",
-        "name": "is_system",
-        "comment": "",
-        "dataType": "BOOLEAN",
-        "default": "FALSE",
-        "options": 8,
-        "ui": {
-          "keys": 0,
-          "widthName": 60,
-          "widthComment": 60,
-          "widthDataType": 60,
-          "widthDefault": 60
-        },
-        "meta": {
-          "updateAt": 1783700004110,
-          "createAt": 1783700004110
-        }
-      },
       "2tm6ve-Jf0QI1TYfgrZcv": {
         "id": "2tm6ve-Jf0QI1TYfgrZcv",
         "tableId": "fsQmSzdmTkq1Vh4SZnvl6",
@@ -3180,7 +3158,7 @@
             "JN4_bFA9ksbhGk9No22tN"
           ],
           "x": 1810.5376,
-          "y": 1160.9078,
+          "y": 1136.9078,
           "direction": 8
         },
         "end": {
@@ -3208,7 +3186,7 @@
             "luTNM2t-WzGKn9G0TKFaJ"
           ],
           "x": 2104.8743,
-          "y": 1012.3151,
+          "y": 999.9859,
           "direction": 1
         },
         "end": {
@@ -3217,7 +3195,7 @@
             "n95EGXu8hatJ9s_wvdHW2"
           ],
           "x": 2020.0376,
-          "y": 1012.9078,
+          "y": 1000.9078,
           "direction": 2
         },
         "meta": {

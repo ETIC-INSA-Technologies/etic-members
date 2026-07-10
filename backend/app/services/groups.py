@@ -163,14 +163,11 @@ def attach_permission(
 
     # Anti-escalation (§18.3): an actor who belongs to this group cannot grant it a
     # permission they don't already hold — that would raise their own effective rights.
-    is_member_of_group = (
-        db.execute(
-            select(MemberGroup.member_id).where(
-                MemberGroup.member_id == actor.id, MemberGroup.group_id == group.id
-            )
-        ).first()
-        is not None
-    )
+    # Membership must be *effective* (direct assignment OR inherited from a position held
+    # on the current mandate), not just a row in ``member_groups``: an officer who holds
+    # the group only through their mandate would otherwise slip past this guard and grant
+    # themselves the permission via the inherited edge.
+    is_member_of_group = group.id in rbac.effective_group_ids(db, actor.id)
     if is_member_of_group:
         actor_permissions = rbac.effective_permissions(db, actor.id)
         if permission.code not in actor_permissions:
@@ -209,7 +206,9 @@ def detach_permission(
 ) -> None:
     permission = get_permission_by_code_or_404(db, permission_code)
 
-    if group.is_system:
+    # Symmetric with attach_permission: *revoking* a critical permission is as much a rights
+    # change as granting it, and must not be a way to quietly disarm a group.
+    if group.is_system or permission.is_system:
         require_system_authority(db, actor)
 
     link = db.execute(

@@ -31,7 +31,8 @@ class PositionOut(BaseModel):
     pole: str
     # Derived from ``category`` (hidden field, exposed read-only for the UI badge).
     is_board: bool
-    is_system: bool
+    # Derived, read-only: true while the position grants at least one critical group.
+    is_critical: bool
     # Codes of the groups this position mandatorily grants to its holder.
     groups: list[str] = Field(default_factory=list)
     created_at: datetime

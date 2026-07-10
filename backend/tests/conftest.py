@@ -187,7 +187,6 @@ def make_position():
                 category=category,
                 pole_id=ensure_pole(session, pole).id,
                 is_board=compute_is_board(category),
-                is_system=False,
             )
             session.add(position)
             session.flush()

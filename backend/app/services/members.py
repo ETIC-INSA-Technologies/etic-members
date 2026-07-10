@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
-from app.core.errors import AppError, conflict, forbidden, not_found
+from app.core.errors import AppError, conflict, not_found
 from app.models import Group, Member, MemberGroup
 from app.models.member import MEMBER_STATUSES
 from app.schemas.member import MemberCreate, MemberUpdate
@@ -364,9 +364,9 @@ def assign_group(
 ) -> Group:
     """``POST /members/{id}/groups`` (cahier §13.5).
 
-    Anti-privilege-escalation (ARCHITECTURE.md §10, cahier §18.3): a member acting on
-    themselves cannot be added to a system/critical group, nor to any group that would
-    raise their own effective permissions.
+    Anti-privilege-escalation (ARCHITECTURE.md §10, cahier §18.3): granting a critical group
+    to anyone needs the system-override authority, and a member acting on themselves may not
+    be added to any group that would raise their own effective permissions.
     """
     group = get_group_by_code_or_404(db, group_code)
 
@@ -378,16 +378,8 @@ def assign_group(
     if existing_link is not None:
         raise conflict("Le membre appartient déjà à ce groupe.", group_code=group_code)
 
-    if actor.id == member.id:
-        before = rbac.effective_permissions(db, member.id)
-        group_perm_codes = {p.code for p in group.permissions}
-        after = before | group_perm_codes
-        if group.is_system or after != before:
-            raise forbidden(
-                "Vous ne pouvez pas vous attribuer un groupe qui augmenterait vos propres droits.",
-                reason="self_escalation",
-                group_code=group_code,
-            )
+    rbac.require_authority_over_groups(db, actor, [group])
+    rbac.require_no_self_escalation(db, actor, member.id, [group], via="group")
 
     groups_before = sorted(g.code for g in member.groups)
     db.add(MemberGroup(member_id=member.id, group_id=group.id, created_by=actor.id))
@@ -416,8 +408,12 @@ def remove_group(
     actor: Member,
     request=None,
 ) -> None:
-    """``DELETE /members/{id}/groups/{group_code}`` (cahier §13.6)."""
+    """``DELETE /members/{id}/groups/{group_code}`` (cahier §13.6).
+
+    Symmetric with :func:`assign_group`: revoking a critical group is a rights change and
+    needs the system-override authority — it is how one would disarm an administrator."""
     group = get_group_by_code_or_404(db, group_code)
+    rbac.require_authority_over_groups(db, actor, [group])
 
     link = db.execute(
         select(MemberGroup).where(

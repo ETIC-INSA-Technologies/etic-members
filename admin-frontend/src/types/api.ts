@@ -491,7 +491,9 @@ export interface Position {
   category: MandateType;
   pole: string; // code of the pole this position belongs to
   is_board: boolean;
-  is_system: boolean;
+  // Derived server-side: true while the position grants at least one critical group.
+  // Not settable — it follows `groups`.
+  is_critical: boolean;
   groups: string[]; // group codes granted to whoever holds this position
   created_at: string; // ISO timestamp
   updated_at: string; // ISO timestamp
