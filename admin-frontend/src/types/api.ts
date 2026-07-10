@@ -93,6 +93,8 @@ export interface Member {
   created_at: string; // ISO timestamp, account creation
   last_login_at: string | null; // ISO timestamp of last authentication, null if never
   is_superadmin: boolean; // holds the wildcard permission "*"
+  // Positions held on the current mandate year; empty when the member holds none.
+  current_positions: string[];
 }
 
 export type MandateType =

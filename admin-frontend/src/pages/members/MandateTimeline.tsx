@@ -80,6 +80,9 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     byMandateYear.set(mandate.mandate_year, list);
   }
   const years = Array.from(byMandateYear.keys()).sort(compareMandateYearsDesc);
+  // One position per member and per year: a year already served is not offered again. When
+  // editing, the mandate's own year stays available — it is the one being moved.
+  const takenYears = mandates.map((m) => m.mandate_year);
 
   return (
     <div>
@@ -136,6 +139,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
           error={createMutation.error}
           lockedMemberId={memberId}
           lockedMemberLabel={memberLabel}
+          unavailableYears={takenYears}
           onClose={() => {
             setShowCreate(false);
             createMutation.reset();
@@ -151,6 +155,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
           error={updateMutation.error}
           lockedMemberId={memberId}
           lockedMemberLabel={memberLabel}
+          unavailableYears={takenYears.filter((y) => y !== editing.mandate_year)}
           initial={{
             member_id: memberId,
             position_id: editing.position_id,

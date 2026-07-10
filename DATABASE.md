@@ -303,9 +303,10 @@ fonction (catégorie, libellé, pôle, groupes obligatoires) vit sur `positions`
 duplique aucune métadonnée, il ne porte que la clé étrangère.
 
 - `mandate_year` : format `YYYY-YYYY` (ex. `2026-2027`), validé au niveau service.
-- Unicité `uq_mandate_member_position_year` sur `(member_id, position_id, mandate_year)` :
-  une personne tient un poste donné au plus une fois par année. Le pôle ne discrimine plus
-  un mandat, il est déduit du poste.
+- Unicité `uq_mandate_member_year` sur `(member_id, mandate_year)` : **pas de cumul des
+  mandats**, une personne n'occupe qu'un seul poste par année. Prendre une autre fonction est
+  une *modification* du mandat existant, jamais un second mandat. Ni le poste ni le pôle ne
+  discriminent un mandat (le pôle est déduit du poste).
 - `position_id` est en `ON DELETE RESTRICT` : un poste encore porteur de mandats ne peut pas
   être supprimé.
 - `Mandate.pole` est une **propriété Python en lecture seule** (`self.position.pole.code`),

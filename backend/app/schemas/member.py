@@ -70,6 +70,9 @@ class MemberListItem(BaseModel):
     last_login_at: datetime | None = None
     # True when the member holds the wildcard permission (super administrateur).
     is_superadmin: bool = False
+    # Positions held on the *current* mandate year, empty when the member holds none.
+    # Computed for the whole page, like ``is_superadmin`` — not an ORM attribute.
+    current_positions: list[str] = []
 
 
 class MandateBrief(BaseModel):

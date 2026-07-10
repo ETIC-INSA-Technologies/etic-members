@@ -28,7 +28,7 @@ from app.schemas.member import (
 )
 from app.services import members as members_service
 from app.services import rbac
-from app.services.mandates import current_mandate_year
+from app.services.mandates import current_mandate_year, current_positions_by_member
 from app.services.members import SORTABLE_FIELDS
 
 router = APIRouter(prefix="/members", tags=["members"])
@@ -147,12 +147,17 @@ def list_members(
         limit=limit,
         offset=offset,
     )
-    superadmin_ids = rbac.superadmin_member_ids(db, (m.id for m in items))
-    # ``is_superadmin`` is computed (wildcard permission), not an ORM attribute: validate the
-    # ORM row first, then overlay the computed flag.
+    member_ids = [m.id for m in items]
+    superadmin_ids = rbac.superadmin_member_ids(db, member_ids)
+    positions_by_member = current_positions_by_member(db, member_ids)
+    # ``is_superadmin`` and ``current_positions`` are computed, not ORM attributes, and each
+    # costs one query for the whole page: validate the ORM row, then overlay them.
     items_out = [
         MemberListItem.model_validate(m).model_copy(
-            update={"is_superadmin": m.id in superadmin_ids}
+            update={
+                "is_superadmin": m.id in superadmin_ids,
+                "current_positions": positions_by_member.get(m.id, []),
+            }
         )
         for m in items
     ]

@@ -7,8 +7,12 @@ Key design notes:
   and human label (once ``type``/``role``) and the pole (once ``pole``) — belongs to the
   position, reached via ``mandate.position``. The president, treasurer and secretary general
   are identified from the position's ``category`` — no text matching.
-* At most one holder per mandate year is allowed for each *officer* category (president,
-  treasurer, secretary general — ``MANDATE_OFFICER_TYPES``).
+* Two exclusivity rules bound who may hold what:
+  - **no cumul des mandats**: a member holds at most one position per mandate year
+    (``uq_mandate_member_year``, enforced in :func:`_member_year_conflict`). Moving someone
+    to another position is an *update* of their mandate, not a second one.
+  - at most one holder per mandate year for each *officer* category (president, treasurer,
+    secretary general — ``MANDATE_OFFICER_TYPES``).
 * The "current" mandate year is computed from today's date and the **mandate changeover
   date** (``mandate_changeover`` application setting, MM-DD, default 1st April): the mandate
   year ``YYYY-(YYYY+1)`` starts on the changeover day of year ``YYYY``. Example with the
@@ -23,6 +27,7 @@ from __future__ import annotations
 import calendar
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
@@ -118,6 +123,37 @@ def current_mandate_year(db: Session, today: date | None = None) -> str:
     today = today or date.today()
     start_year = today.year if (today.month, today.day) >= (month, day) else today.year - 1
     return f"{start_year}-{start_year + 1}"
+
+
+def current_positions_by_member(
+    db: Session, member_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, list[str]]:
+    """Names of the positions each given member holds on the *current* mandate year.
+
+    One query for the whole page instead of a per-row lookup. Members without a current
+    mandate are absent from the mapping. The list holds at most one name (one position per
+    member and per year); it stays a list so historical rows predating the constraint, and
+    the ``current_positions`` API field, keep rendering.
+    """
+    ids = list(member_ids)
+    if not ids:
+        return {}
+
+    rows = db.execute(
+        select(Mandate.member_id, Position.name)
+        .join(Position, Position.id == Mandate.position_id)
+        .where(
+            Mandate.member_id.in_(ids),
+            Mandate.mandate_year == current_mandate_year(db),
+        )
+    ).all()
+
+    by_member: dict[uuid.UUID, list[str]] = {}
+    for member_id, position_name in rows:
+        by_member.setdefault(member_id, []).append(position_name)
+    for names in by_member.values():
+        names.sort()
+    return by_member
 
 
 def list_mandate_years(db: Session) -> list[str]:
@@ -263,6 +299,39 @@ def _officer_conflict(
     return db.execute(stmt.limit(1)).first() is not None
 
 
+def _member_year_conflict(
+    db: Session,
+    *,
+    member_id: uuid.UUID,
+    mandate_year: str,
+    exclude_id: uuid.UUID | None = None,
+) -> Mandate | None:
+    """The mandate this member already holds on ``mandate_year``, if any (cahier §8.7).
+
+    One position per person and per year: a member taking a new function leaves the previous
+    one, which is an update of the existing mandate rather than a second row. Returned so the
+    caller can name the conflicting position in the error.
+    """
+    stmt = select(Mandate).where(
+        Mandate.member_id == member_id,
+        Mandate.mandate_year == mandate_year,
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Mandate.id != exclude_id)
+    return db.execute(stmt.options(selectinload(Mandate.position)).limit(1)).scalar_one_or_none()
+
+
+def _member_year_conflict_error(existing: Mandate, mandate_year: str) -> AppError:
+    return conflict(
+        f"Ce membre occupe déjà le poste « {existing.position.name} » pour l'année de mandat "
+        f"{mandate_year} : un membre ne peut occuper qu'un seul poste par année.",
+        mandate_year=mandate_year,
+        position_id=str(existing.position_id),
+        position=existing.position.name,
+        reason="member_already_has_mandate",
+    )
+
+
 def _officer_label(category: str) -> str:
     return MANDATE_TYPE_LABELS.get(category, category)
 
@@ -296,16 +365,11 @@ def create_mandate(
         db, actor_member_id=actor_member_id, member_id=member_id, position=position, granting=True
     )
 
-    # Reject an exact duplicate (member / position / mandate_year) — cahier §15.3.
-    duplicate = db.execute(
-        select(Mandate).where(
-            Mandate.member_id == member_id,
-            Mandate.position_id == position_id,
-            Mandate.mandate_year == mandate_year,
-        )
-    ).scalar_one_or_none()
-    if duplicate is not None:
-        raise conflict("Ce mandat existe déjà (même membre, poste et année de mandat).")
+    # One position per member and per mandate year — this also rejects the exact duplicate
+    # (same member, position and year) that §15.3 calls out.
+    existing = _member_year_conflict(db, member_id=member_id, mandate_year=mandate_year)
+    if existing is not None:
+        raise _member_year_conflict_error(existing, mandate_year)
 
     # Enforce a single holder per mandate year for officer roles (cahier §8.7, §22.6).
     if _officer_conflict(db, category=position.category, mandate_year=mandate_year):
@@ -383,16 +447,12 @@ def update_mandate(
         "mandate_year": mandate.mandate_year,
     }
 
-    duplicate = db.execute(
-        select(Mandate).where(
-            Mandate.member_id == mandate.member_id,
-            Mandate.position_id == position_id,
-            Mandate.mandate_year == mandate_year,
-            Mandate.id != mandate_id,
-        )
-    ).scalar_one_or_none()
-    if duplicate is not None:
-        raise conflict("Ce mandat existe déjà (même membre, poste et année de mandat).")
+    # Retargeting this mandate must not land the member on a year they already serve.
+    existing = _member_year_conflict(
+        db, member_id=mandate.member_id, mandate_year=mandate_year, exclude_id=mandate_id
+    )
+    if existing is not None:
+        raise _member_year_conflict_error(existing, mandate_year)
 
     if _officer_conflict(
         db, category=position.category, mandate_year=mandate_year, exclude_id=mandate_id

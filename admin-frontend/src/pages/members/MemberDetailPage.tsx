@@ -160,6 +160,12 @@ function MemberDetailPageContent() {
   const member = memberQuery.data;
   const isFunctional = member.account_type === "functional";
   const inheritedGroups = member.inherited_groups ?? [];
+  // A group both assigned directly and imposed by a current position shows a single,
+  // locked chip (the groups modal likewise keeps it checked and disabled): the direct
+  // edge only becomes removable once no current position imposes the group. The direct
+  // assignment itself is kept — it is what makes the group survive the end of the mandate.
+  const inheritedCodes = new Set(inheritedGroups.map((g) => g.code));
+  const directGroups = member.groups.filter((code) => !inheritedCodes.has(code));
 
   return (
     <div className="page">
@@ -312,7 +318,7 @@ function MemberDetailPageContent() {
           </div>
         </PermissionGate>
         <div className="chip-list">
-          {member.groups.map((code) => (
+          {directGroups.map((code) => (
             <span className="chip" key={code}>
               {code}
               <PermissionGate permission="eticmembers.access.manage">
@@ -330,7 +336,12 @@ function MemberDetailPageContent() {
             <span
               className="chip chip-inherited"
               key={`inherited-${g.code}`}
-              title={`Groupe imposé par le poste « ${g.position_name} » : il ne peut pas être retiré manuellement.`}
+              title={
+                member.groups.includes(g.code)
+                  ? `Groupe imposé par le poste « ${g.position_name} » et également assigné ` +
+                    "directement : il ne pourra être retiré qu'une fois le poste terminé."
+                  : `Groupe imposé par le poste « ${g.position_name} » : il ne peut pas être retiré manuellement.`
+              }
             >
               {g.code}
               <span className="chip-lock" aria-hidden="true">
@@ -338,7 +349,7 @@ function MemberDetailPageContent() {
               </span>
             </span>
           ))}
-          {member.groups.length === 0 && inheritedGroups.length === 0 ? (
+          {directGroups.length === 0 && inheritedGroups.length === 0 ? (
             <span className="text-muted">Aucun groupe.</span>
           ) : null}
         </div>

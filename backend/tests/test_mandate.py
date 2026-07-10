@@ -230,6 +230,118 @@ def test_create_mandate_rejects_exact_duplicate(
     assert second.json()["error"]["code"] == "conflict"
 
 
+def test_create_mandate_rejects_second_position_on_same_year(
+    client, make_member, grant_permission, make_position
+):
+    """No cumul des mandats: one position per member and per mandate year (cahier §8.7)."""
+    grant_permission("membre", "eticmembers.org.manage")
+    actor = make_member(groups=["membre"])
+    target = make_member(email="cumul@etic-insa.com")
+    held = make_position(name="Responsable commercial", category="member", pole="commercial")
+    other = make_position(name="Chargé SI", category="member", pole="si")
+
+    h = auth_headers(actor.google_sub, actor.email)
+    first = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "position_id": str(held.id),
+            "mandate_year": "2026-2027",
+        },
+        headers=h,
+    )
+    assert first.status_code == 201
+
+    second = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "position_id": str(other.id),
+            "mandate_year": "2026-2027",
+        },
+        headers=h,
+    )
+    assert second.status_code == 409
+    error = second.json()["error"]
+    assert error["code"] == "conflict"
+    # The refusal names the position that already occupies the year.
+    assert error["details"]["position"] == "Responsable commercial"
+    assert error["details"]["reason"] == "member_already_has_mandate"
+
+
+def test_create_mandate_allows_same_member_on_another_year(
+    client, make_member, grant_permission, make_position
+):
+    """The rule is per year: successive mandates on distinct years stay legal."""
+    grant_permission("membre", "eticmembers.org.manage")
+    actor = make_member(groups=["membre"])
+    target = make_member(email="successive@etic-insa.com")
+    pos = make_position(category="member")
+
+    h = auth_headers(actor.google_sub, actor.email)
+    for year in ("2025-2026", "2026-2027"):
+        resp = client.post(
+            "/api/v1/mandate/mandates",
+            json={
+                "member_id": str(target.id),
+                "position_id": str(pos.id),
+                "mandate_year": year,
+            },
+            headers=h,
+        )
+        assert resp.status_code == 201
+
+
+def test_update_mandate_rejects_year_already_served(
+    client, make_member, grant_permission, make_position
+):
+    """Moving a mandate onto a year the member already serves is refused."""
+    grant_permission("membre", "eticmembers.org.manage")
+    actor = make_member(groups=["membre"])
+    target = make_member(email="move@etic-insa.com")
+    pos_a = make_position(category="member")
+    pos_b = make_position(category="member")
+
+    h = auth_headers(actor.google_sub, actor.email)
+    old = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "position_id": str(pos_a.id),
+            "mandate_year": "2025-2026",
+        },
+        headers=h,
+    )
+    assert old.status_code == 201
+    recent = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": str(target.id),
+            "position_id": str(pos_b.id),
+            "mandate_year": "2026-2027",
+        },
+        headers=h,
+    )
+    assert recent.status_code == 201
+
+    # Dragging the 2025-2026 mandate onto 2026-2027 would give the member two positions there.
+    clash = client.patch(
+        f"/api/v1/mandate/mandates/{old.json()['id']}",
+        json={"position_id": str(pos_a.id), "mandate_year": "2026-2027"},
+        headers=h,
+    )
+    assert clash.status_code == 409
+    assert clash.json()["error"]["details"]["reason"] == "member_already_has_mandate"
+
+    # Changing only the position of an existing mandate is unaffected.
+    same_year = client.patch(
+        f"/api/v1/mandate/mandates/{old.json()['id']}",
+        json={"position_id": str(pos_b.id), "mandate_year": "2025-2026"},
+        headers=h,
+    )
+    assert same_year.status_code == 200
+
+
 def test_create_mandate_enforces_single_current_president(
     client, make_member, grant_permission, make_position
 ):

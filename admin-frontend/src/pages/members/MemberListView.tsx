@@ -6,7 +6,7 @@ import { useMembers } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { membersApi } from "../../api/members";
-import { StatusBadge, AccountTypeBadge, BoolBadge, SuperadminBadge } from "../../components/StatusBadge";
+import { StatusBadge, BoolBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { memberDisplayName } from "../../utils/memberName";
 import { formatDate, formatDateTime } from "../../utils/date";
 import { isRowActivation } from "../../utils/rowActivation";
@@ -29,6 +29,8 @@ interface OptionalColumn {
   key: string;
   label: string;
   render: (m: Member) => ReactNode;
+  /** Sorting is server-side: opt out when the backend has no such entry in `SORTABLE_FIELDS`. */
+  sortable?: boolean;
 }
 
 // Every column is optional and reorderable — only the name and the action link are fixed.
@@ -38,11 +40,6 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
   { key: "first_name", label: "Prénom", render: (m) => m.first_name || "—" },
   { key: "last_name", label: "Nom de famille", render: (m) => m.last_name || "—" },
   {
-    key: "account_type",
-    label: "Type de compte",
-    render: (m) => <AccountTypeBadge accountType={m.account_type} />,
-  },
-  {
     key: "email_verified",
     label: "E-mail vérifié",
     render: (m) => <BoolBadge value={m.email_verified} trueLabel="Vérifié" falseLabel="Non vérifié" />,
@@ -50,13 +47,22 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
   { key: "phone", label: "Téléphone", render: (m) => m.phone || "—" },
   { key: "birth_date", label: "Date de naissance", render: (m) => formatDate(m.birth_date) },
   {
+    key: "current_positions",
+    label: "Poste",
+    // Computed from the current mandate year, so there is nothing to sort on server-side.
+    sortable: false,
+    render: (m) => (m.current_positions.length > 0 ? m.current_positions.join(", ") : "—"),
+  },
+  {
     key: "hubspot_id",
     label: "ID HubSpot",
+    sortable: false,
     render: (m) => (m.hubspot_id ? <span className="mono">{m.hubspot_id}</span> : "—"),
   },
   {
     key: "slack_id",
     label: "ID Slack",
+    sortable: false,
     render: (m) => (m.slack_id ? <span className="mono">{m.slack_id}</span> : "—"),
   },
   { key: "created_at", label: "Création du compte", render: (m) => formatDateTime(m.created_at) },
@@ -79,6 +85,7 @@ const FUNCTIONAL_HIDDEN_KEYS = new Set([
   "last_name",
   "phone",
   "birth_date",
+  "current_positions",
   "hubspot_id",
   "slack_id",
 ]);
@@ -257,15 +264,19 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
                       sort={sort}
                       onSort={sortBy}
                     />
-                    {activeColumns.map((c) => (
-                      <SortableHeader
-                        key={c.key}
-                        label={c.label}
-                        sortKey={c.key}
-                        sort={sort}
-                        onSort={sortBy}
-                      />
-                    ))}
+                    {activeColumns.map((c) =>
+                      c.sortable === false ? (
+                        <th key={c.key}>{c.label}</th>
+                      ) : (
+                        <SortableHeader
+                          key={c.key}
+                          label={c.label}
+                          sortKey={c.key}
+                          sort={sort}
+                          onSort={sortBy}
+                        />
+                      ),
+                    )}
                   </tr>
                 </thead>
                 <tbody>

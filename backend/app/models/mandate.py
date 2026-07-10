@@ -1,9 +1,10 @@
 """``mandates`` table (cahier §8.7).
 
 A mandate links a member to a *position* (the official function they hold) for a mandate
-year. Everything that describes the function itself — the controlled category and human
-label (once ``type``/``role``), and the pole (once ``pole``) — belongs to the referenced
-:class:`Position`, so a mandate carries no duplicated function metadata, only the FK.
+year, at most one per member and per year. Everything that describes the function itself —
+the controlled category and human label (once ``type``/``role``), and the pole (once
+``pole``) — belongs to the referenced :class:`Position`, so a mandate carries no duplicated
+function metadata, only the FK.
 """
 
 from __future__ import annotations
@@ -19,14 +20,10 @@ from app.models.base import Base, TimestampMixin, uuid_pk
 class Mandate(Base, TimestampMixin):
     __tablename__ = "mandates"
     __table_args__ = (
-        # A given person can hold a given position for a mandate year once. The pole is no
-        # longer part of the key: it is now functionally determined by the position.
-        UniqueConstraint(
-            "member_id",
-            "position_id",
-            "mandate_year",
-            name="uq_mandate_member_position_year",
-        ),
+        # A person holds at most one position per mandate year: no cumul des mandats. The
+        # position is not part of the key, so taking a second one is refused rather than
+        # recorded as a distinct row.
+        UniqueConstraint("member_id", "mandate_year", name="uq_mandate_member_year"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()

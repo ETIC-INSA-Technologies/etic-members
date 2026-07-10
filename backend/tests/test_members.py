@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import uuid
 
+from app.core.db import SessionLocal
+from app.models import Mandate
+from app.services.mandates import current_mandate_year
 from tests.conftest import auth_headers
 
 
@@ -420,7 +423,43 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
         "created_at",
         "last_login_at",
         "is_superadmin",
+        "current_positions",
     }
+
+
+def test_list_members_exposes_current_positions(
+    client, make_member, make_position, grant_permission
+):
+    """A member's position shows up only for the mandate year we are currently in."""
+    admin = _admin(make_member, grant_permission)
+    holder = make_member(email="holder@etic-insa.com")
+    former = make_member(email="former@etic-insa.com")
+    position = make_position(code="resp_si", name="Responsable SI")
+
+    session = SessionLocal()
+    try:
+        current = current_mandate_year(session)
+        past_start = int(current.split("-")[0]) - 1
+        session.add(
+            Mandate(member_id=holder.id, position_id=position.id, mandate_year=current)
+        )
+        session.add(
+            Mandate(
+                member_id=former.id,
+                position_id=position.id,
+                mandate_year=f"{past_start}-{past_start + 1}",
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.get("/api/v1/members", headers=auth_headers(admin.google_sub, admin.email))
+    assert resp.status_code == 200
+    by_email = {item["email"]: item["current_positions"] for item in resp.json()["items"]}
+    assert by_email["holder@etic-insa.com"] == ["Responsable SI"]
+    assert by_email["former@etic-insa.com"] == []
+    assert by_email[admin.email] == []
 
 
 def test_list_members_filter_by_status(client, make_member, grant_permission):

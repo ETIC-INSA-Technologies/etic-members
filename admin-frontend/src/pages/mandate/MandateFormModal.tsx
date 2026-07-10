@@ -21,6 +21,11 @@ interface MandateFormModalProps {
   /** When set, the member is fixed (e.g. adding a mandate from a member page). */
   lockedMemberId?: string;
   lockedMemberLabel?: string;
+  /**
+   * Mandate years the locked member already serves: a member holds one position per year,
+   * so these are dropped from the dropdown rather than offered and refused with a 409.
+   */
+  unavailableYears?: string[];
   initial?: Partial<MandateFormValues>;
   onSubmit: (values: MandateFormValues) => void;
   onClose: () => void;
@@ -32,6 +37,7 @@ export function MandateFormModal({
   mode = "create",
   lockedMemberId,
   lockedMemberLabel,
+  unavailableYears,
   initial,
   onSubmit,
   onClose,
@@ -49,7 +55,6 @@ export function MandateFormModal({
     initial?.mandate_year ?? mandateYearsQuery.data?.current ?? getCurrentMandateYear(),
   );
 
-  const mandateYearValid = isValidMandateYear(mandateYear);
   const memberFixed = !!lockedMemberId;
 
   // The pole is carried by the position, not chosen on the mandate: show the selected
@@ -60,20 +65,29 @@ export function MandateFormModal({
       selectedPosition.pole)
     : "";
 
-  // Options come from the server (start year → current year, next year a month early).
-  // Always keep the selected value present, even when editing a historical mandate whose
-  // year falls outside the generated range.
+  // Options come from the server (start year → current year, next year a month early), minus
+  // the years the member already serves. Always keep the selected value present, even when
+  // editing a historical mandate whose year falls outside the generated range.
   const mandateYearOptions = useMemo(() => {
-    const options = mandateYearsQuery.data?.selectable ?? [];
-    if (mandateYear && !options.includes(mandateYear)) {
+    const taken = new Set(unavailableYears ?? []);
+    const options = (mandateYearsQuery.data?.selectable ?? []).filter((y) => !taken.has(y));
+    if (mandateYear && !taken.has(mandateYear) && !options.includes(mandateYear)) {
       return [mandateYear, ...options];
     }
     return options;
-  }, [mandateYearsQuery.data?.selectable, mandateYear]);
+  }, [mandateYearsQuery.data?.selectable, mandateYear, unavailableYears]);
+
+  // The default year (or the one left over from a previous pick) may be one of the member's
+  // taken years: fall back to the first year still open to them.
+  const selectedYear = mandateYearOptions.includes(mandateYear)
+    ? mandateYear
+    : (mandateYearOptions[0] ?? "");
+  const mandateYearValid = isValidMandateYear(selectedYear);
+  const noYearAvailable = !mandateYearsQuery.isLoading && mandateYearOptions.length === 0;
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ member_id: memberId, position_id: positionId, mandate_year: mandateYear });
+    onSubmit({ member_id: memberId, position_id: positionId, mandate_year: selectedYear });
   }
 
   return (
@@ -118,15 +132,23 @@ export function MandateFormModal({
             {positionsQuery.data?.items.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
-                {p.is_board ? " — CA" : ""}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="Année de mandat" htmlFor="mandate_year" required>
+        <Field
+          label="Année de mandat"
+          htmlFor="mandate_year"
+          required
+          help={
+            noYearAvailable
+              ? "Ce membre occupe déjà un poste sur chaque année disponible."
+              : undefined
+          }
+        >
           <select
             id="mandate_year"
-            value={mandateYear}
+            value={selectedYear}
             onChange={(e) => setMandateYear(e.target.value)}
             required
           >
