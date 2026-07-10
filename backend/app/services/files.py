@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.errors import AppError, conflict, not_found
 from app.models import Member
-from app.services import audit
+from app.services import app_settings, audit
 
 _PHOTO_SUBDIR = "photos"
 _FORM_SUBDIR = "membership_forms"
@@ -128,12 +128,13 @@ def validate_and_store_photo(
     in ``members.profile_picture_url``."""
     if len(content) == 0:
         raise AppError("validation_error", "Fichier vide.", 422)
-    if len(content) > settings.MAX_PHOTO_SIZE_BYTES:
+    max_bytes = app_settings.get_value(db, "max_photo_size_bytes")
+    if len(content) > max_bytes:
         raise AppError(
             "validation_error",
             "Photo trop volumineuse.",
             422,
-            {"max_bytes": settings.MAX_PHOTO_SIZE_BYTES},
+            {"max_bytes": max_bytes},
         )
 
     declared = (upload.content_type or "").lower()
@@ -205,12 +206,13 @@ def validate_and_store_membership_form(
         )
     if len(content) == 0:
         raise AppError("validation_error", "Fichier vide.", 422)
-    if len(content) > settings.MAX_MEMBERSHIP_FORM_SIZE_BYTES:
+    max_bytes = app_settings.get_value(db, "max_membership_form_size_bytes")
+    if len(content) > max_bytes:
         raise AppError(
             "validation_error",
             "Fichier trop volumineux.",
             422,
-            {"max_bytes": settings.MAX_MEMBERSHIP_FORM_SIZE_BYTES},
+            {"max_bytes": max_bytes},
         )
 
     declared = (upload.content_type or "").lower()

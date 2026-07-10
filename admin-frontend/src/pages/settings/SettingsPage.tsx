@@ -9,6 +9,7 @@ import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { RequirePermission } from "../../components/RequirePermission";
+import { formatBytes } from "../server/format";
 
 // Common cadence presets offered next to the free CRON field.
 const CRON_PRESETS: { label: string; value: string }[] = [
@@ -234,6 +235,44 @@ function SettingsPageContent() {
         </div>
       </SectionCard>
 
+      <SectionCard title="Fichiers — Taille maximale des envois">
+        <div className="field-row">
+          <SizeField
+            id="max-photo"
+            label="Photo de profil"
+            help="Taille maximale d'une photo de profil."
+            value={form.max_photo_size_bytes}
+            defaultValue={defaults.max_photo_size_bytes}
+            onChange={(v) => set("max_photo_size_bytes", v)}
+          />
+          <SizeField
+            id="max-form"
+            label="Bulletin d'adhésion (PDF)"
+            help="Taille maximale d'un bulletin d'adhésion."
+            value={form.max_membership_form_size_bytes}
+            defaultValue={defaults.max_membership_form_size_bytes}
+            onChange={(v) => set("max_membership_form_size_bytes", v)}
+          />
+        </div>
+        <Field
+          label="Plafond global d'une requête"
+          htmlFor="max-body"
+          help={
+            <>
+              S'applique à tout corps de requête, avant même la vérification par fichier : il doit
+              donc rester supérieur ou égal aux deux plafonds ci-dessus.{" "}
+              <DefaultHint>{formatBytes(defaults.max_request_body_bytes)}</DefaultHint>
+            </>
+          }
+        >
+          <MegabyteInput
+            id="max-body"
+            value={form.max_request_body_bytes}
+            onChange={(v) => set("max_request_body_bytes", v)}
+          />
+        </Field>
+      </SectionCard>
+
       <div className="form-actions-bar">
         {saved && !dirty ? <span className="settings-saved">✓ Enregistré</span> : null}
         <Button type="submit" variant="primary" disabled={!dirty || updateMutation.isPending}>
@@ -241,6 +280,67 @@ function SettingsPageContent() {
         </Button>
       </div>
     </form>
+  );
+}
+
+const BYTES_PER_MB = 1024 * 1024;
+
+/** Sizes are stored in bytes but edited in MiB — the unit admins actually think in. */
+function bytesToMb(bytes: number): number {
+  // Trim floating-point noise so 5242880 renders as "5", not "4.999999".
+  return Math.round((bytes / BYTES_PER_MB) * 100) / 100;
+}
+
+function mbToBytes(mb: number): number {
+  return Math.round(mb * BYTES_PER_MB);
+}
+
+interface MegabyteInputProps {
+  id: string;
+  value: number; // bytes
+  onChange: (bytes: number) => void;
+}
+
+/** Number input expressed in MiB, with the unit as a suffix; emits bytes. */
+function MegabyteInput({ id, value, onChange }: MegabyteInputProps) {
+  return (
+    <div className="control-row">
+      <input
+        id={id}
+        className="input-count"
+        type="number"
+        min={0.1}
+        step={0.5}
+        value={bytesToMb(value)}
+        onChange={(e) => onChange(mbToBytes(Number(e.target.value)))}
+      />
+      <span className="input-suffix">Mo</span>
+    </div>
+  );
+}
+
+interface SizeFieldProps {
+  id: string;
+  label: string;
+  help: string;
+  value: number; // bytes
+  defaultValue: number; // bytes
+  onChange: (bytes: number) => void;
+}
+
+function SizeField({ id, label, help, value, defaultValue, onChange }: SizeFieldProps) {
+  return (
+    <Field
+      label={label}
+      htmlFor={id}
+      help={
+        <>
+          {help} <DefaultHint>{formatBytes(defaultValue)}</DefaultHint>
+        </>
+      }
+    >
+      <MegabyteInput id={id} value={value} onChange={onChange} />
+    </Field>
   );
 }
 

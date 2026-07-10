@@ -1632,11 +1632,17 @@ tr.is-clickable:hover {
   width: 72px;
 }
 
-/* A control cluster (e.g. day + month) sitting on one line. */
+/* A control cluster (e.g. day + month, or a number + its unit) on one line. */
 .control-row {
   display: flex;
   gap: 8px;
   align-items: center;
+}
+
+/* Unit label rendered after a numeric input (e.g. "Mo"). */
+.input-suffix {
+  font-size: 13px;
+  color: var(--color-text-muted);
 }
 
 /* CRON cadence presets: a wrapping row of small toggle buttons above the input. */

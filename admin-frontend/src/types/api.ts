@@ -784,6 +784,12 @@ export interface AppSettingsValues {
   mandate_changeover: string;
   /** First mandate year offered in the dropdown, as its starting year (e.g. 2010). */
   mandate_start_year: number;
+  /** Max profile-photo upload size, in bytes. */
+  max_photo_size_bytes: number;
+  /** Max membership-form (PDF) upload size, in bytes. */
+  max_membership_form_size_bytes: number;
+  /** Global cap on any request body, in bytes. Must be >= both per-file caps above. */
+  max_request_body_bytes: number;
 }
 
 export interface AppSettings extends AppSettingsValues {

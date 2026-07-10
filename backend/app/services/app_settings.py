@@ -14,6 +14,7 @@ values through here, so the set of settings and their validation live in one pla
 from __future__ import annotations
 
 import re
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -112,6 +113,22 @@ def _coerce_mmdd(key: str, raw: Any) -> str:
     )
 
 
+_MIN_BYTE_SIZE = 1024  # 1 KiB — below this every upload would fail, so refuse it.
+
+
+def _coerce_byte_size(key: str, raw: Any) -> int:
+    """A size in bytes: a positive integer of at least 1 KiB."""
+    value = _coerce_positive_int(key, raw)
+    if value < _MIN_BYTE_SIZE:
+        raise AppError(
+            "validation_error",
+            "La taille maximale doit valoir au moins 1 Kio (1024 octets).",
+            422,
+            {"field": key, "min_bytes": _MIN_BYTE_SIZE},
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class _Setting:
     key: str
@@ -130,9 +147,30 @@ REGISTRY: tuple[_Setting, ...] = (
     _Setting("media_backup_cron", "BACKUP_MEDIA_CRON", _coerce_cron),
     _Setting("mandate_changeover", "MANDATE_CHANGEOVER", _coerce_mmdd),
     _Setting("mandate_start_year", "MANDATE_START_YEAR", _coerce_year),
+    _Setting("max_photo_size_bytes", "MAX_PHOTO_SIZE_BYTES", _coerce_byte_size),
+    _Setting("max_membership_form_size_bytes", "MAX_MEMBERSHIP_FORM_SIZE_BYTES", _coerce_byte_size),
+    _Setting("max_request_body_bytes", "MAX_REQUEST_BODY_BYTES", _coerce_byte_size),
 )
 
 _BY_KEY: dict[str, _Setting] = {s.key: s for s in REGISTRY}
+
+# Per-file caps that can never exceed the global request-body cap: the body limit is
+# enforced by the ASGI middleware *before* the per-file check runs, so a per-file cap
+# above it would silently make every such upload fail with a 413.
+_FILE_SIZE_KEYS = ("max_photo_size_bytes", "max_membership_form_size_bytes")
+
+
+def _validate_consistency(values: dict[str, Any]) -> None:
+    body_cap = values["max_request_body_bytes"]
+    for key in _FILE_SIZE_KEYS:
+        if values[key] > body_cap:
+            raise AppError(
+                "validation_error",
+                "Le plafond global du corps de requête doit être supérieur ou égal à chaque "
+                "plafond de fichier, sinon aucun envoi ne peut aboutir.",
+                422,
+                {"field": key, "max_request_body_bytes": body_cap, key: values[key]},
+            )
 
 
 # --- Reads ------------------------------------------------------------------------
@@ -185,6 +223,45 @@ def get_value(db: Session, key: str) -> Any:
         return setting.default()
 
 
+# --- Cached read (for hot paths without a DB session) -------------------------------
+
+# The ASGI body-size middleware runs on *every* request and has no DB session, so it
+# cannot call ``get_value``. Cache the effective values for a short while instead: an
+# admin change takes effect within the TTL (immediately in the process that wrote it,
+# which invalidates the cache).
+_CACHE_TTL_SECONDS = 30.0
+_cached_values: dict[str, Any] | None = None
+_cached_at: float = 0.0
+
+
+def invalidate_cache() -> None:
+    global _cached_values
+    _cached_values = None
+
+
+def get_all_cached() -> dict[str, Any]:
+    """Effective values, memoised for ``_CACHE_TTL_SECONDS``.
+
+    Opens its own session. Degrades to the ``.env`` defaults if the database is
+    unreachable — a transient DB outage must not turn every request into a 500.
+    """
+    global _cached_values, _cached_at
+    now = time.monotonic()
+    if _cached_values is not None and now - _cached_at < _CACHE_TTL_SECONDS:
+        return _cached_values
+
+    from app.core.db import SessionLocal
+
+    try:
+        with SessionLocal() as db:
+            values = get_all(db)
+    except Exception:  # noqa: BLE001 — never fail a request on a settings read
+        values = get_defaults()
+    _cached_values = values
+    _cached_at = now
+    return values
+
+
 # --- Writes -----------------------------------------------------------------------
 
 
@@ -202,6 +279,7 @@ def ensure_defaults(db: Session) -> None:
             added = True
     if added:
         db.commit()
+        invalidate_cache()
 
 
 def update(
@@ -222,11 +300,15 @@ def update(
         )
 
     before = get_all(db)
+
+    # Validate + coerce every incoming value first, then check the cross-field rules on
+    # the resulting state, so a partial update can never leave an inconsistent set.
+    coerced_changes = {key: _BY_KEY[key].coerce(key, raw) for key, raw in changes.items()}
+    _validate_consistency({**before, **coerced_changes})
+
     old_value: dict[str, Any] = {}
     new_value: dict[str, Any] = {}
-    for key, raw in changes.items():
-        setting = _BY_KEY[key]
-        coerced = setting.coerce(key, raw)  # validates; raises 422 on bad input
+    for key, coerced in coerced_changes.items():
         if coerced == before[key]:
             continue  # no-op change, skip
         row = db.get(AppSetting, key)
@@ -248,5 +330,6 @@ def update(
             new_value=new_value,
             request=request,
         )
+        invalidate_cache()
 
     return get_all(db)

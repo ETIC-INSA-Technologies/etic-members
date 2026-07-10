@@ -19,6 +19,11 @@ class SettingsValues(BaseModel):
     mandate_changeover: str
     # First mandate year offered in the dropdown, as its starting year (e.g. 2010).
     mandate_start_year: int = Field(..., ge=1900, le=2999)
+    # Upload caps, in bytes. The per-file caps must stay <= max_request_body_bytes,
+    # which the ASGI middleware enforces before any per-file check runs.
+    max_photo_size_bytes: int = Field(..., ge=1024)
+    max_membership_form_size_bytes: int = Field(..., ge=1024)
+    max_request_body_bytes: int = Field(..., ge=1024)
 
 
 class SettingsOut(SettingsValues):
@@ -33,3 +38,6 @@ class SettingsUpdate(BaseModel):
     media_backup_cron: str | None = None
     mandate_changeover: str | None = None
     mandate_start_year: int | None = Field(None, ge=1900, le=2999)
+    max_photo_size_bytes: int | None = Field(None, ge=1024)
+    max_membership_form_size_bytes: int | None = Field(None, ge=1024)
+    max_request_body_bytes: int | None = Field(None, ge=1024)

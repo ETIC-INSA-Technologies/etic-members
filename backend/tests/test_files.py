@@ -488,3 +488,33 @@ def test_chunked_body_over_global_cap_rejected_413(client, make_member, grant_pe
     )
     assert resp.status_code == 413
     assert resp.json()["error"]["code"] == "payload_too_large"
+
+
+def test_photo_cap_honours_admin_setting(client, make_member, grant_permission, db):
+    """Lowering max_photo_size_bytes in app_settings takes effect immediately."""
+    from app.services import app_settings
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    photo = PNG_MAGIC + b"\x00" * 4096  # ~4 KiB, well under the 5 MB default
+
+    # Accepted under the default cap.
+    ok = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", photo, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert ok.status_code == 200
+
+    # Drop the cap below the file size: the very next upload is refused (422), proving
+    # the service reads the live DB value rather than the .env default.
+    app_settings.update(db, changes={"max_photo_size_bytes": 1024}, actor_member_id=admin.id)
+    db.commit()
+
+    refused = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", photo, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert refused.status_code == 422
+    assert refused.json()["error"]["details"]["max_bytes"] == 1024

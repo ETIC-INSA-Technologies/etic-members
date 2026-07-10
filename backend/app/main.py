@@ -18,6 +18,7 @@ from app.api.v1.health import router as health_router
 from app.core.config import settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.services import app_settings
 
 logger = get_logger("app.main")
 
@@ -31,7 +32,7 @@ _SECURITY_HEADERS = {
 
 
 class BodySizeLimitMiddleware:
-    """Reject any request body over ``settings.MAX_REQUEST_BODY_BYTES`` (413).
+    """Reject any request body over the ``max_request_body_bytes`` setting (413).
 
     Default safety net so no endpoint accepts unbounded uploads: per-file rules
     (photo/BA, see ``services/files.py``) still apply their own smaller caps, but they
@@ -41,28 +42,37 @@ class BodySizeLimitMiddleware:
     mid-stream as soon as the counted bytes exceed the cap.
     """
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self.max_bytes = max_bytes
+
+    @staticmethod
+    def _max_bytes() -> int:
+        """The live cap: admin-overridable (app_settings), .env default as fallback."""
+        try:
+            return app_settings.get_all_cached()["max_request_body_bytes"]
+        except Exception:  # noqa: BLE001 — a settings read must never 500 a request
+            return settings.MAX_REQUEST_BODY_BYTES
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        max_bytes = self._max_bytes()
+
         declared = next(
             (v for k, v in scope.get("headers", []) if k == b"content-length"), None
         )
         if declared is not None:
             try:
-                if int(declared) > self.max_bytes:
+                if int(declared) > max_bytes:
                     response = JSONResponse(
                         status_code=413,
                         content={
                             "error": {
                                 "code": "payload_too_large",
                                 "message": "Fichier ou requête trop volumineux.",
-                                "details": {"max_bytes": self.max_bytes},
+                                "details": {"max_bytes": max_bytes},
                             }
                         },
                     )
@@ -78,7 +88,7 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     # Must be an HTTPException: FastAPI re-raises those from body
                     # parsing (anything else is swallowed into a generic 400). The
                     # registered handler maps 413 to the payload_too_large envelope.
@@ -141,7 +151,7 @@ def create_app() -> FastAPI:
 
     # Innermost of the custom middleware so its 413 responses still get CORS +
     # security headers from the layers added below.
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.MAX_REQUEST_BODY_BYTES)
+    app.add_middleware(BodySizeLimitMiddleware)
     # CORS — cahier §16.1.1: never the sole security mechanism.
     app.add_middleware(
         CORSMiddleware,

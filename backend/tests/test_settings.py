@@ -99,3 +99,75 @@ def test_update_rejects_invalid_boundary_and_count(client, make_member, grant_pe
     assert bad_boundary.status_code == 422
     bad_count = client.patch("/api/v1/settings", json={"media_backup_max_count": 0}, headers=h)
     assert bad_count.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Upload size caps                                                            #
+# --------------------------------------------------------------------------- #
+
+
+def test_file_size_settings_exposed_with_defaults(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+
+    body = client.get("/api/v1/settings", headers=auth_headers(m.google_sub, m.email)).json()
+    for key in ("max_photo_size_bytes", "max_membership_form_size_bytes", "max_request_body_bytes"):
+        assert body[key] == body["defaults"][key]
+    # The .env defaults the user asked for.
+    assert body["defaults"]["max_photo_size_bytes"] == 5242880
+    assert body["defaults"]["max_membership_form_size_bytes"] == 5242880
+    assert body["defaults"]["max_request_body_bytes"] == 8388608
+
+
+def test_update_file_size_settings_persists(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    # Body cap stays >= the untouched membership-form cap (5 MB default).
+    resp = client.patch(
+        "/api/v1/settings",
+        json={"max_photo_size_bytes": 2 * 1024 * 1024, "max_request_body_bytes": 6 * 1024 * 1024},
+        headers=h,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["max_photo_size_bytes"] == 2 * 1024 * 1024
+    assert client.get("/api/v1/settings", headers=h).json()["max_request_body_bytes"] == 6291456
+
+
+def test_per_file_cap_above_body_cap_rejected(client, make_member, grant_permission):
+    """A per-file cap above the global body cap would 413 every upload — refuse it."""
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    # Photo cap (16 MB) > body cap (8 MB default).
+    resp = client.patch(
+        "/api/v1/settings", json={"max_photo_size_bytes": 16 * 1024 * 1024}, headers=h
+    )
+    assert resp.status_code == 422
+
+    # Symmetrically: lowering the body cap below an existing per-file cap is refused.
+    resp = client.patch(
+        "/api/v1/settings", json={"max_request_body_bytes": 1024 * 1024}, headers=h
+    )
+    assert resp.status_code == 422
+
+    # Raising both together, consistently, is accepted.
+    resp = client.patch(
+        "/api/v1/settings",
+        json={"max_photo_size_bytes": 16 * 1024 * 1024, "max_request_body_bytes": 32 * 1024 * 1024},
+        headers=h,
+    )
+    assert resp.status_code == 200
+
+
+def test_byte_size_below_minimum_rejected(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    resp = client.patch(
+        "/api/v1/settings",
+        json={"max_photo_size_bytes": 10},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 422

@@ -35,6 +35,7 @@ from app.models import (  # noqa: E402
     PositionGroup,
 )
 from app.models.position import compute_is_board  # noqa: E402
+from app.services import app_settings  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -64,6 +65,10 @@ def _clean_tables():
         session.commit()
     finally:
         session.close()
+    # The effective-settings cache is process-global (app_settings.get_all_cached, used
+    # by the body-size middleware): drop it too, or an override written by one test
+    # would leak into the next after its app_settings rows are gone.
+    app_settings.invalidate_cache()
 
 
 @pytest.fixture()
