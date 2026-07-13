@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useBlocker, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { Button } from "../components/Button";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Modal } from "../components/Modal";
 import { useDraftAutosave } from "./useDraftAutosave";
@@ -21,7 +22,8 @@ import type { DraftConflictDetails } from "../types/api";
  * - reprise ou départ de zéro à l'ouverture (`resumePrompt`, `resume`, `restart`) ;
  * - autosauvegarde sérialisée et versionnée ({@link useDraftAutosave}) ;
  * - sortie de l'utilitaire qui attend l'écriture (`quit`), commit qui attend l'écriture
- *   (`flushBeforeCommit`) ;
+ *   (`flushBeforeCommit`), et **toute autre navigation** retenue le temps de l'écrire
+ *   (`useBlocker`) — le bouton « Quitter » n'est pas le seul chemin hors de la page ;
  * - conflit d'écriture : le brouillon est **partagé**, deux admins peuvent le modifier en même
  *   temps. Le serveur refuse (409) une écriture fondée sur une version périmée plutôt que de
  *   laisser l'un écraser l'autre en silence ; c'est ici qu'on le dit à l'admin et qu'on lui
@@ -128,6 +130,16 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
     [applyDraft],
   );
 
+  // Bump après un DELETE : l'effet ci-dessous déclare *l'état remis à zéro* comme étant ce que
+  // le serveur détient (c'est-à-dire rien). Il faut attendre un rendu pour cela — `markSaved`
+  // fige le payload du rendu courant, qui est encore l'ancien au moment du `onSuccess`.
+  const [resetCount, setResetCount] = useState(0);
+  useEffect(() => {
+    if (resetCount === 0) return;
+    autosave.markSaved();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resetCount]);
+
   const restart = useMutation<void, unknown, void>({
     mutationFn: async () => {
       // Couper l'écriture débouncée d'abord : partie après le DELETE, elle recréerait le
@@ -138,7 +150,7 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
     onSuccess: () => {
       resetState();
       autosave.setVersion(0); // plus aucun brouillon côté serveur
-      autosave.markUnsaved();
+      setResetCount((n) => n + 1); // page vide == serveur vide : plus rien à écrire
       setResumePrompt(null);
       setConflict(null);
       setInitialized(true);
@@ -153,6 +165,46 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
     mutationFn: () => autosave.flush(),
     onSuccess: () => navigate(exitTo),
   });
+
+  // --- Toute autre sortie de la page ---------------------------------------------------------
+  //
+  // « Quitter » n'est pas le seul chemin : un lien de la barre latérale, le bouton « précédent »
+  // du navigateur, un lien dans le tableau… démontent la page. Et au démontage, le nettoyage de
+  // l'effet de debounce annule le timer en attente **sans rien écrire** : jusqu'à 1,2 s de
+  // frappes disparaissaient en silence — sur les deux pages où l'admin passe une heure, et pour
+  // lesquelles le brouillon serveur existe précisément.
+  //
+  // On retient donc la navigation, mais on ne *demande* rien : à la différence d'un formulaire
+  // ordinaire, ici l'écriture est possible sans rien exiger de l'admin. On écrit, puis on laisse
+  // passer — il ne voit rien, et son travail est sur le serveur. La confirmation est réservée au
+  // seul cas où elle a un sens : l'écriture a échoué, et il faut prévenir avant de perdre.
+  const blocker = useBlocker(
+    useCallback(
+      ({ currentLocation, nextLocation }) =>
+        autosave.isDirty() && currentLocation.pathname !== nextLocation.pathname,
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [autosave.isDirty],
+    ),
+  );
+  const [blockedSaveFailed, setBlockedSaveFailed] = useState<unknown>(null);
+
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    let abandoned = false;
+    autosave
+      .flush()
+      .then(() => {
+        if (!abandoned) blocker.proceed();
+      })
+      .catch((err: unknown) => {
+        // On reste bloqué : l'admin décide en connaissance de cause (le dialogue ci-dessous).
+        if (!abandoned) setBlockedSaveFailed(err);
+      });
+    return () => {
+      abandoned = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blocker.state]);
 
   // --- Conflit d'écriture (409) -------------------------------------------------------------
   const autosaveError = autosave.error;
@@ -219,6 +271,37 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
             Réessayer
           </Button>
         </div>
+      ) : null}
+
+      {/* La navigation est retenue, l'écriture a échoué : c'est le seul cas où l'on demande.
+          Un conflit, lui, a son propre dialogue — on ne les empile pas. */}
+      {blocker.state === "blocked" && blockedSaveFailed !== null && conflict === null ? (
+        <ConfirmDialog
+          title="Brouillon non enregistré"
+          confirmLabel="Quitter sans enregistrer"
+          message={
+            <>
+              <p>
+                Vos dernières modifications n'ont pas pu être enregistrées sur le serveur :{" "}
+                {blockedSaveFailed instanceof Error
+                  ? blockedSaveFailed.message
+                  : String(blockedSaveFailed)}
+              </p>
+              <p>
+                Si vous quittez la page maintenant, elles seront perdues. Restez ici pour
+                réessayer — le brouillon déjà enregistré, lui, reste intact.
+              </p>
+            </>
+          }
+          onConfirm={() => {
+            setBlockedSaveFailed(null);
+            blocker.proceed?.();
+          }}
+          onCancel={() => {
+            setBlockedSaveFailed(null);
+            blocker.reset?.();
+          }}
+        />
       ) : null}
 
       {conflict ? (

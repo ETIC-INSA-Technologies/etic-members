@@ -36,6 +36,8 @@ export interface DraftAutosave {
   /** Write the last edits now if they are not on the server yet; awaits the write **and** any
    *  write already in flight — sans quoi le commit émettrait une seconde écriture concurrente. */
   flush: () => Promise<void>;
+  /** Des frappes ne sont pas encore sur le serveur (debounce en attente, ou écriture échouée). */
+  isDirty: () => boolean;
   /** Drop the debounced save — before a DELETE, which it would otherwise undo. */
   cancel: () => void;
   /** Declare the current payload as being what the server holds (after a commit). */
@@ -117,6 +119,11 @@ export function useDraftAutosave<T>({
     return run;
   }, []);
 
+  const isDirty = useCallback(
+    () => hasPayload && payloadJson !== lastSavedRef.current,
+    [hasPayload, payloadJson],
+  );
+
   const flush = useCallback(async () => {
     cancel();
     if (!hasPayload) {
@@ -145,14 +152,15 @@ export function useDraftAutosave<T>({
 
   useEffect(() => {
     function beforeUnload(e: BeforeUnloadEvent) {
-      if (hasPayload && payloadJson !== lastSavedRef.current) e.preventDefault();
+      if (isDirty()) e.preventDefault();
     }
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [payloadJson, hasPayload]);
+  }, [isDirty]);
 
   return {
     flush,
+    isDirty,
     cancel,
     error,
     retry,

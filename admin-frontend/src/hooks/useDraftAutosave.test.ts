@@ -301,6 +301,28 @@ describe("useDraftAutosave", () => {
     expect(server.payload).toEqual({ text: "B" });
   });
 
+  it("isDirty() dit ce qui n'est pas encore sur le serveur (c'est ce qui retient la navigation)", async () => {
+    const { save, calls } = createServer();
+    const { result, rerender } = renderAutosave(save);
+
+    expect(result.current.isDirty()).toBe(false); // pas de payload : rien à écrire
+
+    rerender({ payload: { text: "A" } });
+    expect(result.current.isDirty()).toBe(true); // frappé, encore dans la fenêtre de debounce
+
+    await tick();
+    calls[0].settle();
+    await settleMicrotasks();
+    expect(result.current.isDirty()).toBe(false);
+
+    // Une écriture échouée laisse la page « sale » : rien ne doit laisser croire au contraire.
+    rerender({ payload: { text: "B" } });
+    await tick();
+    calls[1].fail(new Error("401"));
+    await settleMicrotasks();
+    expect(result.current.isDirty()).toBe(true);
+  });
+
   it("prévient à la fermeture de l'onglet tant que des modifications ne sont pas écrites", async () => {
     const { save, calls } = createServer();
     const { rerender } = renderAutosave(save);
