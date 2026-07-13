@@ -313,6 +313,66 @@ def test_attach_system_permission_requires_special_authorization(
     assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.critical.manage"
 
 
+def test_delete_group_carrying_critical_permissions_requires_system_authority(
+    client, make_member, grant_permission
+):
+    """T5 — ``delete_group`` looked only at the group's own tags, never at the criticality of
+    the permissions it carries: deleting the group detached them all at once, disarming every
+    member of the group — precisely what ``detach_permission`` refuses one by one."""
+    grant_permission("managers", "eticmembers.access.manage")
+    actor = make_member(groups=["managers"])
+    h = auth_headers(actor.google_sub, actor.email)
+
+    _make_permission("eticmembers.members.manage", is_system=True)
+    created = client.post(
+        "/api/v1/groups", json={"code": "officiers", "name": "Officiers"}, headers=h
+    ).json()
+    session = SessionLocal()
+    try:
+        from app.models import GroupPermission
+
+        perm = session.query(Permission).filter_by(code="eticmembers.members.manage").one()
+        session.add(GroupPermission(group_id=uuid.UUID(created["id"]), permission_id=perm.id))
+        session.commit()
+    finally:
+        session.close()
+
+    # One-by-one detach is refused…
+    detach = client.delete(
+        f"/api/v1/groups/{created['id']}/permissions/eticmembers.members.manage", headers=h
+    )
+    assert detach.status_code == 403
+
+    # …and so, now, is the bulk delete that would have done the same thing.
+    resp = client.delete(f"/api/v1/groups/{created['id']}", headers=h)
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["critical_permissions"] == ["eticmembers.members.manage"]
+
+    grant_permission("managers", "eticmembers.critical.manage")
+    allowed = client.delete(f"/api/v1/groups/{created['id']}", headers=h)
+    assert allowed.status_code == 200
+
+
+def test_superadmin_can_attach_a_permission_to_their_own_group(
+    client, make_member, grant_permission
+):
+    """T6 — the wildcard means « holds everything », not « holds the code ``*`` ». Comparing the
+    permission code literally against ``effective_permissions`` (which returns the raw ``{"*"}``)
+    locked a superadministrateur out of every group they belong to."""
+    grant_permission("superadministrateur", "*")
+    sa = make_member(groups=["superadministrateur"])
+    _make_permission("events.manage")
+
+    group = session_get_group_by_code("superadministrateur")
+    resp = client.post(
+        f"/api/v1/groups/{group.id}/permissions",
+        json={"permission_code": "events.manage"},
+        headers=auth_headers(sa.google_sub, sa.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["assigned"] is True
+
+
 # --------------------------------------------------------------------------- #
 # GET /groups/{id}/members, /groups/{id}/permissions                          #
 # --------------------------------------------------------------------------- #

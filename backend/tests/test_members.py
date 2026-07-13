@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 from app.core.db import SessionLocal
-from app.models import Mandate
+from app.models import Group, GroupPermission, Mandate, Member, MemberGroup, Permission
 from app.services.mandates import current_mandate_year
 from tests.conftest import auth_headers
 
@@ -440,9 +440,7 @@ def test_list_members_exposes_current_positions(
     try:
         current = current_mandate_year(session)
         past_start = int(current.split("-")[0]) - 1
-        session.add(
-            Mandate(member_id=holder.id, position_id=position.id, mandate_year=current)
-        )
+        session.add(Mandate(member_id=holder.id, position_id=position.id, mandate_year=current))
         session.add(
             Mandate(
                 member_id=former.id,
@@ -930,8 +928,10 @@ def test_anti_escalation_self_permission_gain_refused(client, make_member, grant
 
 
 def test_non_self_group_assignment_by_manager_allowed(client, make_member, grant_permission):
-    """The same elevation is fine when applied to someone else by an authorized manager."""
+    """The same elevation is fine when applied to someone else — provided the manager holds
+    the granted rights themselves (nemo dat quod non habet)."""
     grant_permission("manager", "eticmembers.access.manage")
+    grant_permission("manager", "eticmembers.members.manage")
     grant_permission("elevated", "eticmembers.members.manage")
     actor = make_member(groups=["manager"])
     target = make_member()
@@ -942,6 +942,42 @@ def test_non_self_group_assignment_by_manager_allowed(client, make_member, grant
         headers=auth_headers(actor.google_sub, actor.email),
     )
     assert resp.status_code == 200
+
+
+def test_anti_escalation_granting_rights_one_lacks_to_a_third_party_refused(
+    client, make_member, grant_permission
+):
+    """T2 — escalation by identity fabrication: the id comparison of the old self-escalation
+    guard is defeated by simply creating the "someone else" at one's own Gmail address.
+
+    The actor holds ``access.manage`` (and ``members.manage``, to create the decoy) but not
+    ``system.manage``: they must not be able to hand ``system.manage`` to *any* member, and
+    certainly not to the second account they just created for themselves."""
+    grant_permission("manager", "eticmembers.access.manage")
+    grant_permission("manager", "eticmembers.members.manage")
+    grant_permission("puissant", "eticmembers.system.manage")  # non-system group, powerful perm
+    actor = make_member(groups=["manager"])
+    h = auth_headers(actor.google_sub, actor.email)
+
+    # 1. The attacker creates a member at an e-mail *they* control (no google_sub: bootstrap).
+    created = client.post(
+        "/api/v1/members",
+        json={"email": "attacker.perso@gmail.com", "first_name": "A", "last_name": "B"},
+        headers=h,
+    )
+    assert created.status_code == 201
+    decoy_id = created.json()["id"]
+
+    # 2. …and tries to hand it a group carrying rights they do not hold.
+    resp = client.post(
+        f"/api/v1/members/{decoy_id}/groups",
+        json={"group_code": "puissant"},
+        headers=h,
+    )
+    assert resp.status_code == 403
+    details = resp.json()["error"]["details"]
+    assert details["reason"] == "grant_escalation"
+    assert details["missing_permissions"] == ["eticmembers.system.manage"]
 
 
 def test_self_assignment_without_escalation_allowed(client, make_member, grant_permission):
@@ -957,6 +993,207 @@ def test_self_assignment_without_escalation_allowed(client, make_member, grant_p
         headers=auth_headers(actor.google_sub, actor.email),
     )
     assert resp.status_code == 200
+
+
+# --- authority over a protected member (T1/T3/T4) -------------------------------
+
+
+def _superadmin_via_group(make_member, grant_permission, email):
+    grant_permission("superadministrateur", "*")
+    return make_member(groups=["superadministrateur"], email=email)
+
+
+def _bootstrap_superadmin(email="superadmin@etic-insa.com"):
+    """The seed's superadministrateur: wildcard group, never logged in (bootstrap google_sub)."""
+    session = SessionLocal()
+    try:
+        group = Group(code="superadministrateur", name="Super administrateur", is_system=True)
+        perm = Permission(code="*", name="Superadministrateur", is_system=True)
+        session.add_all([group, perm])
+        session.flush()
+        session.add(GroupPermission(group_id=group.id, permission_id=perm.id))
+        member = Member(
+            google_sub=f"bootstrap:{email}",
+            email=email,
+            email_verified=False,
+            first_name="Super",
+            last_name="Admin",
+            status="active",
+        )
+        session.add(member)
+        session.flush()
+        session.add(MemberGroup(member_id=member.id, group_id=group.id))
+        session.commit()
+        session.refresh(member)
+        session.expunge(member)
+        return member
+    finally:
+        session.close()
+
+
+def test_bootstrap_relink_hijack_by_email_change_refused(client, make_member, grant_permission):
+    """T1 — the identity anchor of an unclaimed superadmin row must not be movable.
+
+    Full abuse path: ``members.manage`` re-points the seed superadmin's e-mail at the
+    attacker's Gmail, then logs in with that Google account — ``_try_bootstrap_relink`` hands
+    them the row, wildcard included. The e-mail is the anchor: it cannot be mutable by the very
+    people it is supposed to keep out."""
+    admin = _admin(make_member, grant_permission)  # members.manage + access.manage, no wildcard
+    victim = _bootstrap_superadmin()
+
+    resp = client.patch(
+        f"/api/v1/members/{victim.id}",
+        json={"email": "attacker.perso@gmail.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "protected_member"
+
+    # …and the takeover login therefore finds nothing to claim.
+    hijack = client.get(
+        "/api/v1/me", headers=auth_headers("attacker-sub", "attacker.perso@gmail.com")
+    )
+    assert hijack.status_code == 404
+
+
+def test_email_change_on_unclaimed_row_requires_holding_its_rights(
+    client, make_member, grant_permission
+):
+    """T1 (general case) — any *unclaimed* row is claimable by whoever controls its e-mail, so
+    re-pointing it is a grant of everything it holds: only an actor already holding those rights
+    may do it."""
+    admin = _admin(make_member, grant_permission)
+    grant_permission("puissant", "eticmembers.system.manage")
+    created = client.post(
+        "/api/v1/members",
+        json={"email": "invite@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    target_id = created.json()["id"]
+    # Granted out of band: the point here is the *e-mail* of a row that already carries rights
+    # (a legitimately-invited officer, say), not how it got them.
+    session = SessionLocal()
+    try:
+        group = session.query(Group).filter_by(code="puissant").one()
+        session.add(MemberGroup(member_id=uuid.UUID(target_id), group_id=group.id))
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.patch(
+        f"/api/v1/members/{target_id}",
+        json={"email": "attacker.perso@gmail.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 403
+    details = resp.json()["error"]["details"]
+    assert details["reason"] == "identity_anchor_escalation"
+    assert details["missing_permissions"] == ["eticmembers.system.manage"]
+
+
+def test_email_change_on_harmless_unclaimed_row_moves_the_anchor(
+    client, make_member, grant_permission
+):
+    """Fixing a typo on an invitation stays possible — and the ``bootstrap:`` anchor follows the
+    new e-mail, so the old address can no longer claim the row."""
+    admin = _admin(make_member, grant_permission)
+    created = client.post(
+        "/api/v1/members",
+        json={"email": "typo@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    target_id = created.json()["id"]
+
+    resp = client.patch(
+        f"/api/v1/members/{target_id}",
+        json={"email": "fixed@etic-insa.com"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["google_sub"] == "bootstrap:fixed@etic-insa.com"
+
+    # The stale address claims nothing; the corrected one claims the row.
+    assert (
+        client.get("/api/v1/me", headers=auth_headers("s1", "typo@etic-insa.com")).status_code
+        == 404
+    )
+    assert (
+        client.get("/api/v1/me", headers=auth_headers("s2", "fixed@etic-insa.com")).status_code
+        == 200
+    )
+
+
+def test_members_manage_cannot_disable_a_superadmin(client, make_member, grant_permission):
+    """T3 — decapitation: ``members.manage`` must not be able to disable the holders of the
+    wildcard (the listing even points them out with ``is_superadmin``)."""
+    admin = _admin(make_member, grant_permission)
+    _bootstrap_superadmin()
+    other = _superadmin_via_group(make_member, grant_permission, "sa2@etic-insa.com")
+    h = auth_headers(admin.google_sub, admin.email)
+
+    for path, payload in (
+        (f"/api/v1/members/{other.id}/disable", None),
+        (f"/api/v1/members/{other.id}", {"status": "disabled"}),
+    ):
+        resp = (
+            client.post(path, headers=h)
+            if payload is None
+            else client.patch(path, json=payload, headers=h)
+        )
+        assert resp.status_code == 403
+        assert resp.json()["error"]["details"]["reason"] == "protected_member"
+
+    deleted = client.delete(f"/api/v1/members/{other.id}", headers=h)
+    assert deleted.status_code == 403
+    assert deleted.json()["error"]["details"]["reason"] == "protected_member"
+
+
+def test_last_superadmin_cannot_be_disabled_nor_demoted(client, make_member, grant_permission):
+    """T4 — no « dernier superadministrateur » guard: the sole holder of the wildcard could
+    remove their own group (or be disabled) and lock the instance for good."""
+    sa = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+    h = auth_headers(sa.google_sub, sa.email)
+
+    # Self-demotion: the member↔group edge was unprotected even though the group is.
+    demote = client.delete(f"/api/v1/members/{sa.id}/groups/superadministrateur", headers=h)
+    assert demote.status_code == 403
+    assert demote.json()["error"]["details"]["reason"] == "last_superadmin"
+
+    disable = client.post(f"/api/v1/members/{sa.id}/disable", headers=h)
+    assert disable.status_code == 403
+    assert disable.json()["error"]["details"]["reason"] == "last_superadmin"
+
+    delete = client.delete(f"/api/v1/members/{sa.id}", headers=h)
+    assert delete.status_code == 403
+    assert delete.json()["error"]["details"]["reason"] == "last_superadmin"
+
+
+def test_superadmin_demotable_once_a_second_one_exists(client, make_member, grant_permission):
+    """The guard is about the *last* one: with a spare superadmin, demotion is allowed again."""
+    sa = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+    _superadmin_via_group(make_member, grant_permission, "sa2@etic-insa.com")
+    h = auth_headers(sa.google_sub, sa.email)
+
+    resp = client.delete(f"/api/v1/members/{sa.id}/groups/superadministrateur", headers=h)
+    assert resp.status_code == 200
+
+
+def test_disabled_superadmin_does_not_count_as_a_spare(client, make_member, grant_permission):
+    """A disabled superadmin cannot log in, so they cannot rescue anything: they do not count."""
+    sa = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+    ghost = _superadmin_via_group(make_member, grant_permission, "ghost@etic-insa.com")
+    session = SessionLocal()
+    try:
+        session.query(Member).filter_by(id=ghost.id).update({"status": "disabled"})
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.post(
+        f"/api/v1/members/{sa.id}/disable", headers=auth_headers(sa.google_sub, sa.email)
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "last_superadmin"
 
 
 # --- sorting & last login ------------------------------------------------------
@@ -1007,4 +1244,3 @@ def test_last_login_recorded_on_authenticated_request(client, make_member, grant
         f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
     ).json()
     assert detail["last_login_at"] is not None
-

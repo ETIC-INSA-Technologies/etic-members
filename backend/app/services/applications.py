@@ -22,6 +22,7 @@ from app.models import Application, ApplicationPermission, Member, Permission
 from app.schemas.application import ApplicationCreate, ApplicationUpdate
 from app.services import audit
 from app.services.permissions import get_permission_by_code_or_404
+from app.services.rbac import require_authority_over_permissions
 
 
 def _serialize_redirect_uris(uris: list[str]) -> str | None:
@@ -210,6 +211,12 @@ def attach_permission(
     db: Session, actor: Member, request: Request | None, app: Application, permission_code: str
 ) -> Permission:
     permission = get_permission_by_code_or_404(db, permission_code)
+
+    # Symmetric with ``groups.attach_permission``: widening a satellite's scope to a critical
+    # permission is a critical RBAC edge — the app then sees (and acts on) that code for every
+    # member holding it. Guarded by the same authority, or the application route would be the
+    # unguarded way to expose what the group route protects.
+    require_authority_over_permissions(db, actor, [permission])
 
     existing = db.execute(
         select(ApplicationPermission).where(

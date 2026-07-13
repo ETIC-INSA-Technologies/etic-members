@@ -21,7 +21,7 @@ from app.models import Group, GroupPermission, Member, MemberGroup, Permission
 from app.schemas.group import GroupCreate, GroupUpdate
 from app.services import audit, rbac
 from app.services.permissions import get_permission_by_code_or_404
-from app.services.rbac import require_system_authority
+from app.services.rbac import require_authority_over_permissions, require_system_authority
 
 
 def list_groups(db: Session) -> list[Group]:
@@ -124,6 +124,12 @@ def delete_group(
     if group.is_system:
         raise forbidden("Les groupes système ne sont pas supprimables.", reason="is_system")
 
+    # Deleting a group destroys every one of its permission edges at once. ``detach_permission``
+    # requires the system-override authority to remove a *single* critical permission from a
+    # group; deleting the group must not be the way around that guard — it is how one would
+    # disarm, in one call, every administrator holding the group.
+    require_authority_over_permissions(db, actor, group.permissions)
+
     member_count = db.execute(
         select(func.count()).select_from(MemberGroup).where(MemberGroup.group_id == group.id)
     ).scalar_one()
@@ -184,16 +190,23 @@ def attach_permission(
     # on the current mandate), not just a row in ``member_groups``: an officer who holds
     # the group only through their mandate would otherwise slip past this guard and grant
     # themselves the permission via the inherited edge.
+    # ``require_permissions_held`` compares permission *sets* and returns early for a
+    # superadministrateur: ``effective_permissions`` hands back the raw ``{"*"}``, so a literal
+    # ``code in actor_permissions`` test made a superadmin unable to add *any* permission to a
+    # group they belong to — the wildcard means "holds everything", not "holds the code '*'".
     is_member_of_group = group.id in rbac.effective_group_ids(db, actor.id)
     if is_member_of_group:
-        actor_permissions = rbac.effective_permissions(db, actor.id)
-        if permission.code not in actor_permissions:
-            raise forbidden(
+        rbac.require_permissions_held(
+            db,
+            actor,
+            [permission.code],
+            message=(
                 "Vous ne pouvez pas accorder à votre propre groupe une permission que "
-                "vous ne détenez pas déjà.",
-                reason="self_escalation",
-                permission_code=permission.code,
-            )
+                "vous ne détenez pas déjà."
+            ),
+            reason="self_escalation",
+            permission_code=permission.code,
+        )
 
     existing_link = db.execute(
         select(GroupPermission).where(

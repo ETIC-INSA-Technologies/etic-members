@@ -35,7 +35,7 @@ from app.core.constants import MANDATE_TYPE_LABELS
 from app.core.errors import conflict
 from app.models import HandoverDraft, Mandate, Member, Position, ScheduledStatusChange
 from app.models.member import MEMBER_STATUSES
-from app.services import audit, drafts
+from app.services import audit, drafts, rbac
 from app.services import mandates as mandates_service
 from app.services import members as members_service
 
@@ -80,23 +80,6 @@ def pending_status_changes(db: Session) -> list[ScheduledStatusChange]:
 def get_draft(db: Session) -> HandoverDraft | None:
     """The single stored draft, or ``None`` (see :mod:`app.services.drafts`)."""
     return drafts.get_single(db, HandoverDraft)
-
-
-def save_draft(
-    db: Session,
-    *,
-    actor_member_id: uuid.UUID,
-    target_year: str,
-    payload: dict[str, Any],
-) -> HandoverDraft:
-    """Store the in-progress preparation (single-draft rules in :mod:`app.services.drafts`)."""
-    return drafts.save_single(
-        db,
-        HandoverDraft,
-        actor_member_id=actor_member_id,
-        payload=payload,
-        fields={"target_year": mandates_service.validate_mandate_year(target_year)},
-    )
 
 
 def delete_draft(
@@ -465,6 +448,20 @@ def _sync_status_changes(db: Session, *, plan: _Plan, actor_member_id: uuid.UUID
 
     Returns the number of members with a scheduled change after the sync.
     """
+    # The status changes are *deferred*: the sweeper (``apply_due_status_changes``) applies them
+    # months later with no actor at all, so nothing there can check who is allowed to disable
+    # whom. The authorization is therefore anchored where an actor exists — here, at commit —
+    # exactly as if the handover disabled the member on the spot: a protected member's status
+    # takes the system-override authority, and no plan may disable the last superadministrateur.
+    for item in plan.items:
+        if item.planned_status == item.member.status:
+            continue
+        rbac.require_authority_over_member(
+            db, actor_member_id, item.member, action="handover.status_scheduled"
+        )
+        if item.planned_status == "disabled":
+            rbac.require_not_last_superadmin(db, item.member, action="handover.status_scheduled")
+
     pending = {row.member_id: row for row in pending_status_changes(db)}
     planned_members = {item.member.id for item in plan.items}
     for member_id, row in pending.items():
