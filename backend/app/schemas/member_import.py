@@ -47,12 +47,20 @@ class MemberImportFieldSpec(BaseModel):
 
 
 class MemberImportSchemaResponse(BaseModel):
+    """The two downloadable samples are deliberately different files.
+
+    ``sample_*`` is the Google bulk-upload template verbatim, so the very same file creates
+    the Google accounts *and* imports into ETIC Members — at the price of the fields Google
+    has no column for. ``etic_sample_*`` covers every importable field, with explicit
+    headers, but is for ETIC Members only.
+    """
+
     fields: list[MemberImportFieldSpec]
     max_rows: int
-    # Exact header row of the downloadable sample file: the Google bulk-upload template,
-    # so the very same file can be uploaded to Google Workspace and to ETIC Members.
     sample_headers: list[str]
     sample_rows: list[list[str]]
+    etic_sample_headers: list[str]
+    etic_sample_rows: list[list[str]]
 
 
 # --- Draft (single shared row) --------------------------------------------------------

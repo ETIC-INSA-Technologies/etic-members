@@ -971,12 +971,18 @@ export interface MemberImportFieldSpec {
   csv_headers: string[];
 }
 
+/**
+ * The two downloadable samples are different files on purpose: the Google one is the bulk-upload
+ * template verbatim (so one file feeds Google *and* ETIC Members, minus the fields Google has no
+ * column for), the ETIC one covers every importable field but is for ETIC Members only.
+ */
 export interface MemberImportSchemaResponse {
   fields: MemberImportFieldSpec[];
   max_rows: number;
-  /** Header row of the sample file: the Google bulk-upload template, verbatim. */
   sample_headers: string[];
   sample_rows: string[][];
+  etic_sample_headers: string[];
+  etic_sample_rows: string[][];
 }
 
 /** UI state persisted server-side as the single shared draft (opaque for the API). */

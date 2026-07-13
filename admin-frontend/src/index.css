@@ -581,7 +581,10 @@ textarea {
   border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 8px 10px;
-  user-select: none;
+  /* Never `none`: WebKit honours it inside editing hosts, which would kill double-click-to-
+     select-a-word and drag-select in every field — and break <CopyButton>'s fallback, which
+     calls .select() on a hidden <textarea> appended to the body. */
+  user-select: text;
 }
 
 /* The exceptions to `body { cursor: default }`: fields you actually type into get the caret,
@@ -828,6 +831,32 @@ th {
   text-transform: uppercase;
   letter-spacing: 0.02em;
   /* Column labels are chrome, not data to copy. */
+  user-select: none;
+}
+
+/* Chrome: labels, controls and decorative tags. None of it is data anyone copies, and a stray
+   drag across the UI should not highlight it. The counterpart of `td { user-select: text }`
+   above — the data stays copy-pasteable, the scaffolding around it does not.
+   Deliberately absent: `.chip`, `.mono`, `.alert`, `.help-text`, `.text-muted`, `.modal-body`
+   and `.detail-item .value` — those carry permission codes, IDs, error payloads and user
+   agents, i.e. exactly the text people need to paste into a ticket. */
+.sidebar-link,
+.sidebar-user-name,
+.column-picker > summary,
+.form-section-title,
+.section-title,
+.sort-header,
+.page-size,
+.pagination-page,
+.pagination-ellipsis,
+.tab,
+.seg-btn,
+.icon-btn,
+.chip button,
+.detail-item .label,
+.stat-tile .stat-label,
+.kv-list dt,
+.empty-state {
   user-select: none;
 }
 
@@ -2070,6 +2099,15 @@ td.num {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* The two downloadable models, secondary to the "Choisir un fichier" call to action. */
+.import-samples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 /* Recognised / ignored / unfilled columns, shown once the file is read. */

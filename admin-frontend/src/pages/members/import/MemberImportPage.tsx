@@ -121,7 +121,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   }, [initialized, draftQuery.data]);
 
   const lastSavedRef = useRef<string | null>(null);
-  const [saveState, setSaveState] = useState<"idle" | "pending" | "saved" | "error">("idle");
+  const saveTimerRef = useRef<number | null>(null);
 
   function resumeDraft(draft: MemberImportDraft) {
     setRows(
@@ -140,7 +140,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   }
 
   const restartMutation = useMutation({
-    mutationFn: () => membersApi.deleteImportDraft(),
+    mutationFn: () => {
+      // Drop the debounced save first: firing after the DELETE, it would recreate the
+      // very draft we are deleting.
+      cancelPendingSave();
+      return membersApi.deleteImportDraft();
+    },
     onSuccess: () => {
       setRows([]);
       setFileName(null);
@@ -153,45 +158,64 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   });
 
   // --- Draft autosave (debounced) --------------------------------------------------------
-  const saveDraftMutation = useMutation({
-    mutationFn: (payload: MemberImportDraftPayload) =>
-      membersApi.saveImportDraft(fileName, payload),
-  });
+  // The draft is saved in the background as the table is corrected. There is no status
+  // indicator: the actions that end the import (quitter, enregistrer) wait for the save to
+  // land instead, so the user never has to watch it.
 
+  const hasRows = rows.length > 0;
   const payloadJson = JSON.stringify(
-    initialized
-      ? ({ rows, mapped_columns: mappedColumns, ignored_columns: ignoredColumns } satisfies
-          MemberImportDraftPayload)
+    initialized && hasRows
+      ? ({
+          rows,
+          mapped_columns: mappedColumns,
+          ignored_columns: ignoredColumns,
+        } satisfies MemberImportDraftPayload)
       : null,
   );
 
-  useEffect(() => {
-    if (!initialized) return;
-    // Nothing loaded yet: an empty table is not a draft worth storing.
-    if (rows.length === 0 && lastSavedRef.current === null) return;
+  function cancelPendingSave() {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }
+
+  /** Save the draft now if the last edits are not on the server yet; awaits the write. */
+  async function flushDraft(): Promise<void> {
+    if (!initialized || !hasRows) return;
     if (payloadJson === lastSavedRef.current) return;
-    setSaveState("pending");
-    const timer = window.setTimeout(() => {
-      saveDraftMutation.mutate(JSON.parse(payloadJson) as MemberImportDraftPayload, {
-        onSuccess: () => {
+    cancelPendingSave();
+    await membersApi.saveImportDraft(fileName, JSON.parse(payloadJson) as MemberImportDraftPayload);
+    lastSavedRef.current = payloadJson;
+  }
+
+  useEffect(() => {
+    // An empty table is not a draft worth storing: nothing to save before a file is read.
+    if (!initialized || !hasRows) return;
+    if (payloadJson === lastSavedRef.current) return;
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      membersApi
+        .saveImportDraft(fileName, JSON.parse(payloadJson) as MemberImportDraftPayload)
+        .then(() => {
           lastSavedRef.current = payloadJson;
-          setSaveState("saved");
-        },
-        onError: () => setSaveState("error"),
-      });
+        })
+        // A failed autosave is not surfaced: the retry happens on the next edit, and the
+        // actions that leave the page save again and do report an error.
+        .catch(() => undefined);
     }, 1200);
-    return () => window.clearTimeout(timer);
+    return cancelPendingSave;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payloadJson, initialized]);
 
   // A tab close / hard reload with a save still in flight would lose the last edits.
   useEffect(() => {
     function beforeUnload(e: BeforeUnloadEvent) {
-      if (initialized && rows.length > 0 && payloadJson !== lastSavedRef.current) e.preventDefault();
+      if (initialized && hasRows && payloadJson !== lastSavedRef.current) e.preventDefault();
     }
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [initialized, payloadJson, rows.length]);
+  }, [initialized, payloadJson, hasRows]);
 
   // --- Column preferences (show/hide, like the members list) ------------------------------
   // The e-mail is the key of every line: it is always shown and never offered in the picker.
@@ -259,14 +283,25 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     }
   }
 
-  function downloadSample() {
-    const csv = toCsv([schema.sample_headers, ...schema.sample_rows]);
+  /**
+   * The two models are different files on purpose (see the API's schema response): the
+   * Google one is the bulk-upload template verbatim, so the same file creates the Google
+   * accounts *and* imports here — but Google has no column for a birth date, a status or
+   * the external ids. The ETIC one covers every importable field, and is for us only.
+   */
+  function downloadSample(kind: "google" | "etic") {
+    const google = kind === "google";
+    const csv = google
+      ? toCsv([schema.sample_headers, ...schema.sample_rows])
+      : toCsv([schema.etic_sample_headers, ...schema.etic_sample_rows]);
     // The BOM is what makes Excel open the accented names correctly.
     const blob = new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "modele-import-membres.csv";
+    link.download = google
+      ? "modele-import-membres-google.csv"
+      : "modele-import-membres-etic.csv";
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -417,7 +452,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   });
 
   const commitMutation = useMutation({
-    mutationFn: (request: MemberImportPlanRequest) => membersApi.commitImport(request),
+    mutationFn: async (request: MemberImportPlanRequest) => {
+      // Save the draft first: the commit flags the *stored* draft as completed, so a stale
+      // one would be the version offered on a later "reprendre".
+      await flushDraft();
+      return membersApi.commitImport(request);
+    },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["members"] });
       queryClient.invalidateQueries({ queryKey: ["member-import-draft"] });
@@ -440,16 +480,13 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     previewMutation.mutate(planRequest);
   }
 
-  const saveIndicator =
-    saveState === "pending"
-      ? "Brouillon : enregistrement…"
-      : saveState === "saved"
-        ? "Brouillon enregistré"
-        : saveState === "error"
-          ? "Brouillon : échec de l'enregistrement"
-          : null;
-
-  const hasFile = rows.length > 0;
+  // Leaving the utility waits for the draft to be on the server: the last edits may still be
+  // sitting in the debounce window, and losing them silently is the one thing the stored
+  // draft exists to prevent. On failure the dialog stays open with the error.
+  const quitMutation = useMutation({
+    mutationFn: () => flushDraft(),
+    onSuccess: () => navigate("/members"),
+  });
 
   return (
     <div className="page">
@@ -458,15 +495,14 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
         subtitle={
           fileName
             ? `Fichier « ${fileName} » — rien n'est enregistré avant votre confirmation.`
-            : "Ajouter plusieurs membres à partir d'un fichier CSV au format Google Workspace."
+            : "Ajouter plusieurs membres à partir d'un fichier CSV."
         }
         actions={
           <>
-            {saveIndicator ? <span className="text-muted">{saveIndicator}</span> : null}
-            <Button onClick={() => (hasFile ? setConfirmQuit(true) : navigate("/members"))}>
+            <Button onClick={() => (hasRows ? setConfirmQuit(true) : navigate("/members"))}>
               Quitter
             </Button>
-            {hasFile ? (
+            {hasRows ? (
               <Button variant="danger" onClick={() => setConfirmCancel(true)}>
                 Annuler
               </Button>
@@ -474,7 +510,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
             <Button
               variant="primary"
               onClick={openSummary}
-              disabled={!hasFile || previewMutation.isPending || !initialized}
+              disabled={!hasRows || previewMutation.isPending || !initialized}
             >
               {previewMutation.isPending ? "Validation…" : "Enregistrer"}
             </Button>
@@ -485,7 +521,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       {fileError ? <div className="alert alert-error">{fileError}</div> : null}
       {previewMutation.error ? <ErrorBanner error={previewMutation.error} /> : null}
 
-      {!hasFile ? (
+      {!hasRows ? (
         <div className="card">
           <DropZone onFile={handleFile} onDownloadSample={downloadSample} fields={fields} />
         </div>
@@ -750,8 +786,13 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
           danger={false}
           confirmLabel="Quitter"
           message="Le brouillon reste enregistré : vous pourrez reprendre l'import au même point en rouvrant l'utilitaire. Aucun membre n'a été créé."
-          onConfirm={() => navigate("/members")}
-          onCancel={() => setConfirmQuit(false)}
+          busy={quitMutation.isPending}
+          error={quitMutation.error}
+          onConfirm={() => quitMutation.mutate()}
+          onCancel={() => {
+            setConfirmQuit(false);
+            quitMutation.reset();
+          }}
         />
       ) : null}
 
@@ -900,14 +941,14 @@ function ColumnsPanel({
   );
 }
 
-/** Step 1: drop the file, or fetch a model that is valid for Google *and* for ETIC Members. */
+/** Step 1: drop the file, or fetch one of the two models. */
 function DropZone({
   onFile,
   onDownloadSample,
   fields,
 }: {
   onFile: (file: File) => void;
-  onDownloadSample: () => void;
+  onDownloadSample: (kind: "google" | "etic") => void;
   fields: MemberImportFieldSpec[];
 }) {
   const [over, setOver] = useState(false);
@@ -936,17 +977,32 @@ function DropZone({
         </span>
         <h3>Glissez votre fichier CSV ici</h3>
         <p>
-          Format attendu : celui de l'import en masse d'utilisateurs Google Workspace. Les colonnes
-          inconnues sont ignorées, jamais bloquantes.
+          Deux formats sont acceptés : celui de l'import en masse d'utilisateurs Google Workspace,
+          et le format complet propre à ETIC Members. Les colonnes inconnues sont ignorées, jamais
+          bloquantes.
         </p>
         <div className="import-actions">
           <Button variant="primary" className="btn-icon" onClick={() => inputRef.current?.click()}>
             <FileIcon />
             Choisir un fichier
           </Button>
-          <Button className="btn-icon" onClick={onDownloadSample}>
+        </div>
+        <div className="import-samples">
+          <Button
+            className="btn-icon"
+            onClick={() => onDownloadSample("etic")}
+            title="Toutes les informations d'un membre, avec des colonnes explicites. Pour ETIC Members uniquement."
+          >
             <DownloadIcon />
-            Télécharger le fichier d'exemple
+            Exemple ETIC Members (tous les champs)
+          </Button>
+          <Button
+            className="btn-icon"
+            onClick={() => onDownloadSample("google")}
+            title="Le modèle Google Workspace, importable tel quel dans la console Google comme dans ETIC Members."
+          >
+            <DownloadIcon />
+            Exemple Google Workspace
           </Button>
         </div>
         <input
@@ -980,10 +1036,16 @@ function DropZone({
             ))}
           </ul>
           <p className="help-text">
-            Le fichier d'exemple n'utilise que les colonnes du modèle Google : il s'importe tel quel
-            dans la console Google Workspace comme dans ETIC Members. La date de naissance, le
-            statut et les identifiants HubSpot / Slack n'existent pas chez Google — ajoutez ces
-            colonnes vous-même si vous voulez les renseigner, ou saisissez-les dans le tableau.
+            <strong>Exemple ETIC Members</strong> : une colonne par champ ci-dessus, avec des
+            en-têtes explicites. C'est le seul modèle qui couvre tout — la date de naissance, le
+            statut et les identifiants HubSpot / Slack n'existent pas chez Google.
+          </p>
+          <p className="help-text">
+            <strong>Exemple Google Workspace</strong> : le modèle de l'import en masse, à la colonne
+            près. Le même fichier crée les comptes Google des nouvelles recrues <em>et</em> les
+            importe ici — mais il ne peut pas porter les champs que Google ne connaît pas
+            (saisissez-les dans le tableau après l'analyse). N'y ajoutez pas de colonne : Google
+            refuse un fichier dont il ne reconnaît pas les en-têtes.
           </p>
         </section>
       </div>

@@ -129,7 +129,7 @@ FIELD_SPECS: list[MemberImportFieldSpec] = [
         kind="text",
         max_length=64,
         help="Colonne propre à ETIC Members.",
-        csv_headers=["HubSpot ID", "Hubspot Id"],
+        csv_headers=["ID HubSpot", "HubSpot ID", "Hubspot Id"],
     ),
     MemberImportFieldSpec(
         key="slack_id",
@@ -138,7 +138,7 @@ FIELD_SPECS: list[MemberImportFieldSpec] = [
         kind="text",
         max_length=64,
         help="Colonne propre à ETIC Members.",
-        csv_headers=["Slack ID", "Slack Id"],
+        csv_headers=["ID Slack", "Slack ID", "Slack Id"],
     ),
 ]
 
@@ -203,6 +203,51 @@ SAMPLE_ROWS: list[list[str]] = [
     ),
     _sample_row("Noé", "Lefèvre", "noe.lefevre@etic-insa.com", "06 98 76 54 32", "Membre", "ETIC"),
     _sample_row("Inès", "Bernard", "ines.bernard@etic-insa.com", "", "Membre", "ETIC"),
+]
+
+
+# --- ETIC Members sample (the complete one) --------------------------------------------
+# The Google template cannot express a birth date, a status or the external ids: it has no
+# such column, and adding one would make the file unusable in the Google admin console. So
+# a second sample exists, for ETIC Members only, covering *every* importable field. Its
+# headers are simply the fields' own labels — each one is an accepted header (asserted by
+# ``tests/test_member_import.py``), so the file maps onto itself with nothing left over.
+ETIC_SAMPLE_HEADERS: list[str] = [spec.label for spec in FIELD_SPECS]
+
+ETIC_SAMPLE_ROWS: list[list[str]] = [
+    # A complete member.
+    [
+        "camille.durand@etic-insa.com",
+        "Camille",
+        "Durand",
+        "+33612345678",
+        "1999-05-04",
+        "active",
+        "83871199",
+        "U09BG3TKT32",
+    ],
+    # Only what a recruitment form actually collects: everything else may stay empty.
+    [
+        "noe.lefevre@etic-insa.com",
+        "Noé",
+        "Lefèvre",
+        "06 98 76 54 32",
+        "14/02/2003",
+        "active",
+        "",
+        "",
+    ],
+    # An alumnus re-imported: the status column is what makes the difference.
+    [
+        "ines.bernard@etic-insa.com",
+        "Inès",
+        "Bernard",
+        "",
+        "",
+        "alumni",
+        "",
+        "",
+    ],
 ]
 
 

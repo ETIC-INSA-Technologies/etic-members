@@ -113,6 +113,46 @@ def test_schema_exposes_fields_and_google_sample(client, make_member, grant_perm
     for row in body["sample_rows"]:
         # Google refuses a new account without these two.
         assert row[password_col] and row[org_unit_col]
+    # Google has no column for these, so its template can never carry them.
+    google_fields = {
+        f["key"]
+        for f in body["fields"]
+        if any(h in body["sample_headers"] for h in f["csv_headers"])
+    }
+    assert "birth_date" not in google_fields and "status" not in google_fields
+
+
+def test_etic_sample_covers_every_importable_field(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.get(
+        "/api/v1/members/import/schema", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    body = resp.json()
+    headers = body["etic_sample_headers"]
+
+    # One explicit column per importable field, and no column the mapping would not
+    # recognise: dropping this file back on the utility must map it onto itself.
+    assert headers == [f["label"] for f in body["fields"]]
+    for field in body["fields"]:
+        assert field["label"] in field["csv_headers"], field["key"]
+
+    rows = body["etic_sample_rows"]
+    assert rows and all(len(row) == len(headers) for row in rows)
+
+    # The whole point of this second sample: the fields Google cannot express are filled.
+    by_header = dict(zip(headers, rows[0], strict=True))
+    assert by_header["Date de naissance"] and by_header["Statut"]
+    assert by_header["ID HubSpot"] and by_header["ID Slack"]
+
+    # And it must import: the rows are valid members.
+    keys = [f["key"] for f in body["fields"]]
+    plan = [
+        {"key": f"r{i}", "mode": "create", "values": dict(zip(keys, row, strict=True))}
+        for i, row in enumerate(rows)
+    ]
+    preview = _validate(client, admin, plan)
+    assert preview["can_commit"] is True, preview
+    assert preview["counts"]["to_create"] == len(rows)
 
 
 # --------------------------------------------------------------------------- #

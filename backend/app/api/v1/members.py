@@ -277,16 +277,18 @@ def remove_group(
 def get_import_schema(
     current: Member = Depends(require_permission("eticmembers.members.manage")),
 ) -> MemberImportSchemaResponse:
-    """The importable fields and their rules, plus the sample file's content.
+    """The importable fields and their rules, plus both sample files' content.
 
     Served rather than duplicated client-side so the CSV column mapping, the in-table
-    validation and the sample file all derive from the one spec the server enforces.
+    validation and the sample files all derive from the one spec the server enforces.
     """
     return MemberImportSchemaResponse(
         fields=member_import_service.FIELD_SPECS,
         max_rows=member_import_service.MAX_IMPORT_ROWS,
         sample_headers=member_import_service.GOOGLE_TEMPLATE_HEADERS,
         sample_rows=member_import_service.SAMPLE_ROWS,
+        etic_sample_headers=member_import_service.ETIC_SAMPLE_HEADERS,
+        etic_sample_rows=member_import_service.ETIC_SAMPLE_ROWS,
     )
 
 

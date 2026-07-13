@@ -720,7 +720,6 @@ function HandoverPageContent() {
                             trailing RowActions cell that every reference row would carry empty. */}
                         <td className="handover-split">
                           <span className="inline-flex">
-                            <Badge variant="primary">Nouveau</Badge>
                             <Button
                               size="sm"
                               variant="danger"
@@ -732,6 +731,7 @@ function HandoverPageContent() {
                             >
                               Supprimer
                             </Button>
+                            <Badge variant="primary">Nouveau</Badge>
                           </span>
                         </td>
                         <td>
