@@ -64,6 +64,18 @@ services:
       - media_data:/app/var/media
       - db_backups:/app/var/backups/db:ro
       - media_backups:/app/var/backups/media:ro
+    # Plafond mémoire : les envois de fichiers sont lus EN RAM avant d'être écrits sur
+    # disque (services/files.py) — plusieurs envois simultanés au plafond de 8 Mo, plus
+    # l'inventaire du stockage, peuvent faire gonfler le process. Sans limite, un pic fait
+    # intervenir l'OOM-killer du NOYAU, qui tue le plus gros consommateur de l'hôte : ce
+    # peut être postgres. Avec une limite, c'est le conteneur api qui meurt, seul, et que
+    # `restart: unless-stopped` relève — la base ne bouge pas. `mem_limit` (Compose) et
+    # `deploy.resources` (Swarm) : l'un est ignoré par l'autre, on met les deux.
+    mem_limit: 1g
+    deploy:
+      resources:
+        limits:
+          memory: 1g
     # Routing/TLS handled by Dokploy — add a Domain in the UI (service: api, port: 8000).
     # On `backend` to reach postgres, on `dokploy-network` to be reachable by Traefik.
     networks:
@@ -89,10 +101,14 @@ services:
     networks:
       - dokploy-network
 
-  # Periodic pg_dump with retention. Built from the api image (`pgclient` stage: same
-  # app + pg_dump 16) because the cadence and retention count are admin-editable and
-  # live in the app_settings table — the script reads them through the app's ORM before
-  # every cycle. See scripts/backup.sh.
+  # pg_dump périodique VÉRIFIÉ, avec rétention. Construit depuis l'image api (étage
+  # `pgclient` : même app + pg_dump/psql 16) parce que la cadence et la rétention sont
+  # éditables par l'admin et vivent dans app_settings — le script les lit via l'ORM de
+  # l'app avant chaque cycle. Voir scripts/backup.sh.
+  #
+  # C'est aussi le conteneur d'où l'on RESTAURE (scripts/restore.sh) : c'est le seul qui
+  # réunit psql, rsync, les dumps, les snapshots média et MEDIA_ROOT. D'où les montages
+  # supplémentaires ci-dessous.
   backup:
     build:
       context: ./backend
@@ -105,11 +121,30 @@ services:
         condition: service_healthy
     volumes:
       - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
+      - ./scripts/restore.sh:/usr/local/bin/restore.sh:ro
+      # Écriture des dumps.
       - db_backups:/backups
+      # Les MÊMES volumes, montés en lecture seule aux chemins canoniques (DB_BACKUPS_DIR /
+      # MEDIA_BACKUPS_DIR du .env) : c'est ce que lit le chien de garde embarqué dans la
+      # boucle d'attente (`app.maintenance.schedule`), qui surveille les DEUX cibles. Ainsi
+      # un conteneur `media-backup` mort est signalé par celui-ci, et réciproquement — sans
+      # qu'aucun administrateur n'ait à ouvrir la page. C'est aussi ce que lit restore.sh.
+      - db_backups:/app/var/backups/db:ro
+      - media_backups:/app/var/backups/media:ro
+      # Cible de la restauration des médias (restore.sh) — en écriture, donc.
+      - media_data:/app/var/media
     # Starts as root only to adopt a possibly root-owned db_backups volume; the script
     # drops to appuser (10001) before doing anything else. See scripts/backup.sh.
     user: "0:0"
-    entrypoint: ["/bin/sh", "/usr/local/bin/backup.sh"]
+    # bash, PAS sh : /bin/sh est dash dans python:3.12-slim et ne connaît pas `pipefail` —
+    # sans lui, `pg_dump | gzip` rapporte le succès de gzip et un dump tronqué passe pour
+    # une sauvegarde réussie. Voir l'en-tête de scripts/backup.sh.
+    entrypoint: ["/bin/bash", "/usr/local/bin/backup.sh"]
+    mem_limit: 512m
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     networks:
       - backend
 
@@ -130,9 +165,20 @@ services:
       - ./scripts/media_backup.sh:/usr/local/bin/media_backup.sh:ro
       - media_data:/app/var/media
       - media_backups:/backups
+      # Chemins canoniques en lecture seule, pour le chien de garde (voir le service backup) :
+      # ce conteneur surveille aussi la fraîcheur et l'INTÉGRITÉ des dumps de base.
+      - db_backups:/app/var/backups/db:ro
+      - media_backups:/app/var/backups/media:ro
     # Same root-then-drop dance as `backup`, for the media_backups volume.
     user: "0:0"
-    entrypoint: ["/bin/sh", "/usr/local/bin/media_backup.sh"]
+    # bash : `set -e` ne rattrapait rien dans ce script (corps de fonction appelé depuis un
+    # `if`), et le rsync du snapshot n'était pas testé. Voir l'en-tête de media_backup.sh.
+    entrypoint: ["/bin/bash", "/usr/local/bin/media_backup.sh"]
+    mem_limit: 512m
+    deploy:
+      resources:
+        limits:
+          memory: 512m
     networks:
       - backend
 

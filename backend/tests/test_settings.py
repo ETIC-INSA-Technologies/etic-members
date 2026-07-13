@@ -78,6 +78,29 @@ def test_update_rejects_invalid_cron(client, make_member, grant_permission):
         assert resp.status_code == 422, bad
 
 
+def test_update_rejects_a_cron_that_never_fires(client, make_member, grant_permission):
+    """M3 — une expression aux cinq champs valides mais IMPOSSIBLE désactive les sauvegardes
+    pour toujours : la boucle d'attente des services tourne sans jamais rien déclencher.
+
+    « 0 0 30 2 * » (30 février) était accepté en 200. Il faut un 422.
+    """
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    for impossible in ("0 0 30 2 *", "0 0 31 2 *", "0 0 31 4 *", "0 0 31 2,4,6 *"):
+        resp = client.patch("/api/v1/settings", json={"db_backup_cron": impossible}, headers=h)
+        assert resp.status_code == 422, impossible
+        assert "jamais" in resp.json()["error"]["message"], impossible
+
+    # Le cas limite qui doit RESTER accepté : le 29 février existe (années bissextiles).
+    ok = client.patch("/api/v1/settings", json={"db_backup_cron": "0 3 29 2 *"}, headers=h)
+    assert ok.status_code == 200
+    # Et « 31 février OU un vendredi » se déclenche bien (règle POSIX du OU jour/semaine).
+    ok = client.patch("/api/v1/settings", json={"db_backup_cron": "0 3 31 2 5"}, headers=h)
+    assert ok.status_code == 200
+
+
 def test_update_accepts_and_normalises_a_valid_cron(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.settings.manage")
     m = make_member(groups=["membre"])
@@ -148,9 +171,7 @@ def test_per_file_cap_above_body_cap_rejected(client, make_member, grant_permiss
     assert resp.status_code == 422
 
     # Symmetrically: lowering the body cap below an existing per-file cap is refused.
-    resp = client.patch(
-        "/api/v1/settings", json={"max_request_body_bytes": 1024 * 1024}, headers=h
-    )
+    resp = client.patch("/api/v1/settings", json={"max_request_body_bytes": 1024 * 1024}, headers=h)
     assert resp.status_code == 422
 
     # Raising both together, consistently, is accepted.

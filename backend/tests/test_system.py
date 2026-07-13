@@ -5,11 +5,39 @@ from __future__ import annotations
 
 import gzip
 import os
+import shutil
+import subprocess
 import time
 import uuid
+from pathlib import Path
+
+import pytest
 
 from app.services import server_events
 from tests.conftest import auth_headers
+
+# --- Faux dumps ------------------------------------------------------------------
+#
+# Un `pg_dump` COMPLET se termine par un marqueur ; un dump interrompu (connexion perdue,
+# OOM, disque plein) reste une archive gzip parfaitement valide, non vide, d'horodatage
+# frais — mais ne le porte pas. Toute la détection de « sauvegarde en retard » repose sur
+# cette distinction : les fixtures doivent donc produire de vrais faux dumps.
+
+
+def _valid_dump(payload: bytes = b"CREATE TABLE members (id uuid);\n") -> bytes:
+    return gzip.compress(
+        b"--\n-- PostgreSQL database dump\n--\n"
+        + payload
+        + b"\n--\n-- PostgreSQL database dump complete\n--\n"
+    )
+
+
+def _truncated_dump() -> bytes:
+    """Ce que laisse derrière lui un pg_dump mort en cours de route : gzip valide, non vide,
+    sans marqueur de fin. C'est le fichier que l'ancienne implémentation comptait comme une
+    sauvegarde réussie."""
+    return gzip.compress(b"--\n-- PostgreSQL database dump\n--\nCREATE TABLE mem")
+
 
 # --- Error events (server_events service + /system/events) ---------------------
 
@@ -227,8 +255,8 @@ def test_backups_inventory(client, make_member, grant_permission, monkeypatch, t
     db_dir.mkdir()
     old = db_dir / "etic-20260601-030000.sql.gz"
     new = db_dir / "etic-20260707-030000.sql.gz"
-    old.write_bytes(gzip.compress(b"old dump"))
-    new.write_bytes(gzip.compress(b"new dump" * 10))
+    old.write_bytes(_valid_dump(b"old dump"))
+    new.write_bytes(_valid_dump(b"new dump" * 10))
     # Make "old" actually older than "new".
     past = time.time() - 3 * 86400
     os.utime(old, (past, past))
@@ -291,7 +319,7 @@ def test_backups_inventory_reflects_admin_settings(
 
     db_dir = tmp_path / "db"
     db_dir.mkdir()
-    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(gzip.compress(b"dump"))
+    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(_valid_dump())
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
 
@@ -333,7 +361,7 @@ def test_backup_is_overdue_against_the_run_its_cadence_expected(
     db_dir = tmp_path / "db"
     db_dir.mkdir()
     dump = db_dir / "etic-20260601-030000.sql.gz"
-    dump.write_bytes(gzip.compress(b"dump"))
+    dump.write_bytes(_valid_dump())
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
 
@@ -729,3 +757,437 @@ def test_a_run_no_service_ever_claims_times_out_instead_of_blocking_the_button(
         client.post("/api/v1/system/backups/run", json={"target": "media"}, headers=h).status_code
         == 202
     )
+
+
+def test_stale_delay_tolerates_a_long_media_cycle(client, make_member, grant_permission):
+    """m1 — un cycle média forcé qui dure 20 min tourne encore : ne pas le déclarer échoué.
+
+    Quinze minutes ne suffisaient pas (reap + miroir + snapshot rsync sur un volume chargé),
+    et l'UI affichait « échec » d'une sauvegarde qui allait aboutir.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.db import SessionLocal
+    from app.models import BackupRun
+    from app.services import backup_runs
+
+    assert backup_runs._STALE_AFTER >= timedelta(minutes=60)
+
+    h = _system_admin(make_member, grant_permission)
+    run_id = client.post("/api/v1/system/backups/run", json={"target": "media"}, headers=h).json()[
+        "id"
+    ]
+    session = SessionLocal()
+    run = session.get(BackupRun, uuid.UUID(run_id))
+    run.created_at = datetime.now(UTC) - timedelta(minutes=20)
+    run.status = "running"
+    session.commit()
+    session.close()
+
+    last_run = client.get("/api/v1/system/backups", headers=h).json()["media"]["last_run"]
+    assert last_run["status"] == "running"
+
+
+# --- C1/M1 — intégrité des dumps et pannes silencieuses -----------------------------
+#
+# Le cœur du lot : un pg_dump tronqué laisse un .sql.gz gzip-valide, non vide, d'horodatage
+# FRAIS. La page le voyait « à jour » (badge vert), et la rétention élaguait un vrai dump
+# derrière lui. Ces tests interdisent le retour de ce comportement.
+
+
+def _backup_dirs(monkeypatch, tmp_path):
+    from app.core.config import settings
+    from app.services import system as system_service
+
+    db_dir = tmp_path / "db"
+    media_dir = tmp_path / "media"
+    (media_dir / "snapshots").mkdir(parents=True)
+    db_dir.mkdir()
+    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
+    monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(media_dir))
+    # Le chien de garde est bridé à un passage/10 min : le réarmer pour chaque test.
+    monkeypatch.setattr(system_service, "_last_health_check", 0.0)
+    system_service._dump_validity_cache.clear()
+    return db_dir, media_dir
+
+
+def test_a_truncated_dump_is_not_a_backup(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """C1/M1(b) — un dump tronqué au mtime frais ne doit PAS faire un badge vert."""
+    db_dir, _ = _backup_dirs(monkeypatch, tmp_path)
+    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(_truncated_dump())
+
+    h = _system_admin(make_member, grant_permission)
+    db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
+
+    # Le fichier est bien là, et bien frais…
+    assert db_info["count"] == 1
+    assert db_info["backups"][0]["size_bytes"] > 0
+    # …mais ce n'est pas une sauvegarde : aucune date de dernière sauvegarde valide.
+    assert db_info["last_backup_at"] is None
+    assert db_info["overdue"] is None  # rien de valide à comparer — surtout pas « à jour »
+
+    # Et l'incident est levé sans qu'on ait rien demandé.
+    events = client.get(
+        "/api/v1/system/events", headers=h, params={"source": "backup", "resolved": "false"}
+    ).json()["items"]
+    assert any("inexploitable" in e["message"] for e in events), events
+
+
+def test_a_valid_dump_next_to_a_truncated_one_still_counts(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """Le dump valide plus ancien reste la dernière sauvegarde réelle."""
+    from datetime import UTC, datetime
+
+    db_dir, _ = _backup_dirs(monkeypatch, tmp_path)
+    good = db_dir / "etic-20260706-030000.sql.gz"
+    good.write_bytes(_valid_dump())
+    past = time.time() - 3600
+    os.utime(good, (past, past))
+    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(_truncated_dump())  # plus récent, cassé
+
+    h = _system_admin(make_member, grant_permission)
+    db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
+    assert db_info["count"] == 2  # les deux fichiers sont bien listés
+    # …mais la fraîcheur se mesure sur le dernier dump VALIDE, pas sur le dernier fichier.
+    reported = datetime.fromisoformat(db_info["last_backup_at"])
+    assert abs((reported - datetime.fromtimestamp(past, tz=UTC)).total_seconds()) < 2
+
+
+def test_an_overdue_backup_raises_an_incident_on_its_own(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """M1(c) — un retard doit produire un ServerEvent, pas seulement un badge."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.db import SessionLocal
+    from app.services import system as system_service
+
+    db_dir, _ = _backup_dirs(monkeypatch, tmp_path)
+    dump = db_dir / "etic-20260101-030000.sql.gz"
+    dump.write_bytes(_valid_dump())
+    old = (datetime.now(UTC) - timedelta(days=30)).timestamp()
+    os.utime(dump, (old, old))
+
+    session = SessionLocal()
+    emitted = system_service.check_backup_health(session, force=True)
+    session.close()
+    assert any("en retard" in m for m in emitted), emitted
+
+    # Idempotent : tant que l'incident est ouvert, il n'en crée pas un second.
+    session = SessionLocal()
+    assert system_service.check_backup_health(session, force=True) == []
+    session.close()
+
+
+def test_scheduled_backup_failure_is_recorded_like_a_forced_one(
+    client, make_member, grant_permission
+):
+    """M1(a) — un tick CRON qui échoue laisse une ligne backup_runs ET un incident critique.
+
+    Avant : RUN_ID vide sur un tick CRON -> `finish` jamais appelé -> aucune trace du tout.
+    C'est le chemin qu'emprunte scripts/backup.sh (`schedule record database failed …`).
+    """
+    from app.core.db import SessionLocal
+    from app.maintenance import schedule
+
+    h = _system_admin(make_member, grant_permission)
+
+    schedule.record("database", "failed", "Le dump produit est tronqué ou corrompu.")
+
+    last_run = client.get("/api/v1/system/backups", headers=h).json()["database"]["last_run"]
+    assert last_run["status"] == "failed"
+    assert last_run["message"] == "Le dump produit est tronqué ou corrompu."
+    assert last_run["finished_at"] is not None
+
+    events = client.get("/api/v1/system/events", headers=h, params={"source": "backup"}).json()
+    assert any(
+        e["level"] == "critical" and "base de données" in e["message"] for e in events["items"]
+    ), events
+
+    # Une réussite planifiée est tracée aussi, et ne lève aucun incident.
+    session = SessionLocal()
+    session.close()
+    schedule.record("media", "success")
+    media_run = client.get("/api/v1/system/backups", headers=h).json()["media"]["last_run"]
+    assert media_run["status"] == "success"
+
+
+def test_an_impossible_cron_is_an_alarm_not_an_unknown(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """M3 — « 0 0 30 2 * » : une cadence qui ne se déclenche jamais.
+
+    L'API la refuse maintenant en 422 (cf. test_settings.py). Restait le seul chemin par
+    lequel elle peut encore arriver : une ligne écrite à la main en base (ou un .env). Elle
+    ne doit alors ni faire boucler la boucle d'attente à l'infini, ni passer inaperçue.
+    """
+    from app.core.db import SessionLocal
+    from app.models import AppSetting
+    from app.services import app_settings
+    from app.services import system as system_service
+
+    _backup_dirs(monkeypatch, tmp_path)
+
+    session = SessionLocal()
+    session.add(AppSetting(key="db_backup_cron", value="0 0 30 2 *"))
+    session.commit()
+    app_settings.invalidate_cache()
+
+    # 1. Elle est DITE : incident critique, sans qu'un admin ait ouvert quoi que ce soit.
+    emitted = system_service.check_backup_health(session, force=True)
+    assert any("impossible" in m for m in emitted), emitted
+
+    # 2. Elle ne désactive PAS les sauvegardes : la cadence effective retombe sur un repli
+    #    calculable, donc la boucle d'attente a toujours une occurrence à atteindre.
+    effective = app_settings.get_value(session, "db_backup_cron")
+    from app.core import cron
+
+    assert cron.is_reachable(effective)
+    session.close()
+
+    h = _system_admin(make_member, grant_permission)
+    db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
+    assert db_info["cron"] == effective
+    assert db_info["next_run_at"] is not None  # une occurrence existe bel et bien
+
+    # 3. Et l'incident est lisible depuis la page « Gestion serveur ».
+    events = client.get(
+        "/api/v1/system/events", headers=h, params={"source": "backup", "resolved": "false"}
+    ).json()["items"]
+    assert any("0 0 30 2 *" in (e["detail"] or "") for e in events), events
+
+
+# --- T7 — un bulletin d'adhésion n'est pas une métrique système ----------------------
+
+
+def test_system_manage_alone_cannot_read_a_membership_form(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """Le bulletin d'adhésion est un document nominatif signé (adresse, date de naissance,
+    signature). ``system.manage`` est un droit d'infrastructure : il ne l'ouvre pas."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+
+    grant_permission("membre", "eticmembers.system.manage")
+    grant_permission("uploader", "eticmembers.members.read")
+    grant_permission("uploader", "eticmembers.members.manage")
+    owner = make_member(groups=["membre", "uploader"])
+    oh = auth_headers(owner.google_sub, owner.email)
+
+    pdf = b"%PDF-1.4\n%test\n" + b"0" * 64
+    assert (
+        client.post(
+            f"/api/v1/members/{owner.id}/membership-form",
+            files={"file": ("ba.pdf", pdf, "application/pdf")},
+            headers=oh,
+        ).status_code
+        == 200
+    )
+
+    # Un administrateur « serveur » (infra) : system.manage, rien d'autre.
+    grant_permission("infra", "eticmembers.system.manage")
+    infra = make_member(groups=["infra"])
+    ih = auth_headers(infra.google_sub, infra.email)
+
+    resp = client.get(
+        f"/api/v1/system/storage/file?kind=membership_form&member_id={owner.id}", headers=ih
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.manage"
+
+    # La photo, elle, reste servie (elle n'est pas une pièce nominative signée).
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+    client.post(
+        f"/api/v1/members/{owner.id}/photo",
+        files={"file": ("p.png", png, "image/png")},
+        headers=oh,
+    )
+    assert (
+        client.get(
+            f"/api/v1/system/storage/file?kind=photo&member_id={owner.id}", headers=ih
+        ).status_code
+        == 200
+    )
+
+    # Avec les deux droits, le bulletin est servi.
+    assert (
+        client.get(
+            f"/api/v1/system/storage/file?kind=membership_form&member_id={owner.id}", headers=oh
+        ).status_code
+        == 200
+    )
+
+
+# --- C3 — la restauration (scripts/restore.sh) --------------------------------------
+#
+# « Restore-test backups periodically » était une ligne de TODO dans le README : ni script,
+# ni doc, ni test. Une sauvegarde qu'on ne sait pas restaurer n'est pas une sauvegarde.
+# Ces deux tests exercent le script réel :
+#   - le premier, partout : vérification d'intégrité + APPARIEMENT dump ↔ snapshot ;
+#   - le second, dès qu'un PostgreSQL est joignable : un aller-retour COMPLET (dump, base
+#     détruite, restauration, contrôle du contenu) sur une base jetable.
+
+RESTORE_SH = Path(__file__).resolve().parents[2] / "scripts" / "restore.sh"
+
+
+def _make_backup_tree(
+    root: Path, *, dumps: dict[str, bytes], snapshots: dict[str, dict[str, bytes]]
+):
+    """Reproduit la disposition des volumes : dumps d'un côté, mirror/snapshots de l'autre."""
+    db_dir = root / "db"
+    media_bk = root / "media_backups"
+    db_dir.mkdir(parents=True)
+    (media_bk / "mirror").mkdir(parents=True)
+    (media_bk / "snapshots").mkdir(parents=True)
+    for name, blob in dumps.items():
+        (db_dir / name).write_bytes(blob)
+    for ts, files in snapshots.items():
+        photos = media_bk / "snapshots" / ts / "photos"
+        photos.mkdir(parents=True)
+        for fname, blob in files.items():
+            (photos / fname).write_bytes(blob)
+    return db_dir, media_bk
+
+
+def _run_restore(*args: str, db_dir: Path, media_bk: Path, media_root: Path, **extra: str):
+    env = {
+        **os.environ,
+        "DB_BACKUPS_DIR": str(db_dir),
+        "MEDIA_BACKUPS_DIR": str(media_bk),
+        "MEDIA_ROOT": str(media_root),
+        **extra,
+    }
+    return subprocess.run(
+        ["bash", str(RESTORE_SH), *args], capture_output=True, text=True, env=env, timeout=120
+    )
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash requis")
+def test_restore_refuses_a_truncated_dump_and_pairs_the_closest_snapshot(tmp_path):
+    """C1 + M2, côté restauration.
+
+    Le dump le plus RÉCENT est tronqué : restore.sh doit l'écarter et redescendre sur le
+    dernier dump valide — jamais proposer à l'opérateur, un jour de sinistre, un fichier qui
+    ne contient rien. Et il doit apparier ce dump avec le snapshot média le plus proche dans
+    le temps, pas avec le plus récent.
+    """
+    db_dir, media_bk = _make_backup_tree(
+        tmp_path,
+        dumps={
+            "etic-20260705-030000.sql.gz": _valid_dump(),  # valide, plus ancien
+            "etic-20260707-030000.sql.gz": _truncated_dump(),  # TRONQUÉ, plus récent
+        },
+        snapshots={
+            "20260705-031000": {"a.bin": b"BON"},  # 10 min après le dump valide
+            "20260707-030500": {"a.bin": b"TROP-RECENT"},  # 2 jours plus tard
+        },
+    )
+    # Le script trie par mtime : le dump tronqué doit vraiment être le plus RÉCENT, sinon on
+    # ne teste pas le cas qui compte (celui où le fichier « le plus frais » est une coquille).
+    past = time.time() - 86400
+    os.utime(db_dir / "etic-20260705-030000.sql.gz", (past, past))
+
+    res = _run_restore("--dry-run", db_dir=db_dir, media_bk=media_bk, media_root=tmp_path / "media")
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+
+    # Le dump tronqué est écarté, le dump valide est retenu.
+    assert "etic-20260707-030000.sql.gz" in out and "invalide" in out
+    assert "dump           : etic-20260705-030000.sql.gz" in out
+    # …et apparié au snapshot le PLUS PROCHE (10 min), pas au plus récent.
+    assert "snapshot média : 20260705-031000" in out
+    assert "0h10m après le dump" in out
+
+    # --list dit à l'opérateur, noir sur blanc, lequel est inutilisable.
+    listing = _run_restore(
+        "--list", db_dir=db_dir, media_bk=media_bk, media_root=tmp_path / "media"
+    )
+    assert "INUTILISABLE" in listing.stdout
+    # Et rappelle qu'on ne restaure jamais depuis le miroir.
+    assert "miroir" in listing.stdout and "SNAPSHOT" in listing.stdout
+
+
+@pytest.mark.skipif(
+    shutil.which("psql") is None or shutil.which("pg_dump") is None or not os.environ.get("PGHOST"),
+    reason="PostgreSQL joignable requis (PGHOST + client psql/pg_dump)",
+)
+def test_restore_really_replays_on_a_throwaway_database(tmp_path):
+    """C3 — l'aller-retour COMPLET, sur une vraie base jetable : dump -> destruction ->
+    restauration -> contrôle du contenu ET des médias appariés."""
+    import secrets
+
+    db_name = f"etic_restore_test_{secrets.token_hex(4)}"
+    admin = {**os.environ, "PGPASSWORD": os.environ.get("POSTGRES_PASSWORD", "etic")}
+    user = os.environ.get("POSTGRES_USER", "etic")
+    host = os.environ["PGHOST"]
+
+    def psql(dbname: str, sql: str) -> str:
+        cmd = ["psql", "-h", host, "-U", user, "-d", dbname, "-qAt", "-v", "ON_ERROR_STOP=1"]
+        res = subprocess.run(
+            [*cmd, "-c", sql], capture_output=True, text=True, env=admin, timeout=60
+        )
+        assert res.returncode == 0, res.stderr
+        return res.stdout.strip()
+
+    psql("postgres", f'CREATE DATABASE "{db_name}";')
+    try:
+        psql(
+            db_name,
+            "CREATE TABLE members (id uuid PRIMARY KEY, first_name text, "
+            "profile_picture_url text);",
+        )
+        mid = "11111111-1111-1111-1111-111111111111"
+        psql(db_name, f"INSERT INTO members VALUES ('{mid}', 'Alice', '/photo');")
+
+        db_dir = tmp_path / "db"
+        media_bk = tmp_path / "media_backups"
+        media_root = tmp_path / "media"
+        snap = media_bk / "snapshots" / "20260707-030000" / "photos"
+        snap.mkdir(parents=True)
+        (snap / f"{mid}.bin").write_bytes(b"PHOTO-V1")
+        db_dir.mkdir(parents=True)
+        (media_root / "photos").mkdir(parents=True)
+
+        # Un vrai dump, produit exactement comme scripts/backup.sh le produit.
+        dump = db_dir / f"{db_name}-20260707-030000.sql.gz"
+        with open(dump, "wb") as fh:
+            dumped = subprocess.run(
+                ["pg_dump", "-h", host, "-U", user, db_name],
+                capture_output=True,
+                env=admin,
+                timeout=120,
+            )
+            assert dumped.returncode == 0, dumped.stderr
+            fh.write(gzip.compress(dumped.stdout))
+
+        # LE SINISTRE : la base est perdue, les médias avec.
+        psql(db_name, "DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        remaining = psql(
+            db_name,
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';",
+        )
+        assert remaining == "0"
+
+        res = _run_restore(
+            "--yes",
+            db_dir=db_dir,
+            media_bk=media_bk,
+            media_root=media_root,
+            PGHOST=host,
+            POSTGRES_USER=user,
+            POSTGRES_DB=db_name,
+            POSTGRES_PASSWORD=admin["PGPASSWORD"],
+        )
+        assert res.returncode == 0, res.stdout + res.stderr
+
+        # La base est revenue…
+        assert psql(db_name, "SELECT first_name FROM members;") == "Alice"
+        # …et son média apparié aussi, restauré depuis le SNAPSHOT (jamais depuis le miroir).
+        assert (media_root / "photos" / f"{mid}.bin").read_bytes() == b"PHOTO-V1"
+        assert "cohérence OK" in res.stdout
+    finally:
+        psql("postgres", f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE);')

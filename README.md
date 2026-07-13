@@ -126,18 +126,25 @@ The stack brings up:
 - **admin-frontend** — React admin UI (nginx); its browser-facing config
   (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
 - **backup** — `pg_dump` on the `db_backup_cron` schedule, keeping the `db_backup_max_count` most
-  recent dumps on the `db_backups` volume.
+  recent dumps on the `db_backups` volume. **Every dump is verified before being kept** (gzip
+  integrity + pg_dump's end-of-dump marker) and gets a `.manifest` (sha256). A dump that fails
+  verification is deleted and the run is a **failure** — and nothing is ever pruned on the strength
+  of an unverified dump. This is also the container you **restore** from (`scripts/restore.sh`).
 - **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on the
   persistent `media_data` volume so they survive redeploys.
 - **media-backup** — on the `media_backup_cron` schedule: (1) reaps media no longer
   referenced by the DB so nothing unused accumulates, (2) refreshes a full redundant `mirror`, and
   (3) takes a hardlinked dated snapshot (keeps `media_backup_max_count`) — cheap point-in-time
-  history — into the `media_backups` volume.
+  history — into the `media_backups` volume, with a `.manifest` next to it.
+  If the reaper **refuses to act** (exit code 2: it detected an anomaly and deleted nothing), the
+  cycle fails and the `rsync --delete` is **skipped entirely** — that is the lock that stops a
+  destruction from propagating into the backup mirror.
 
 Both backup services read their cadence and retention from the `app_settings` table before every
 cycle, so the "Paramètres" admin page changes them with no redeploy; `BACKUP_DB_CRON`,
 `BACKUP_MEDIA_CRON`, `BACKUP_MAX_COUNT` and `MEDIA_BACKUP_SNAPSHOTS` are only the defaults used on
-a fresh database. CRON expressions are interpreted in **UTC**.
+a fresh database. CRON expressions are interpreted in **UTC**, and one that never fires (`0 0 30 2 *`)
+is rejected with a 422 rather than silently disabling backups forever.
 
 The same poll doubles as the "backup now" channel: the **Sauvegarder maintenant** button (page
 Gestion serveur → Sauvegardes) cannot dump anything itself — the api container mounts the backup
@@ -145,8 +152,49 @@ volumes read-only — so it queues a row in `backup_runs`, which the service cla
 runs, and reports back (`success`/`failed`, shown under the button). One run at a time per target;
 a run no service ever claims expires so the button cannot stay stuck.
 
+**Scheduled runs leave the same trace as forced ones**: a CRON tick writes its own `backup_runs`
+row and, on failure, a **critical `ServerEvent`**. The wait loop of each backup service also acts as
+a watchdog every 10 min — it checks *both* targets (freshness **and** dump integrity), so a dead
+`backup` container is reported by `media-backup` and vice-versa, without anyone opening a page.
+
 > Local run: `docker compose up -d --build` still works if you `docker network create dokploy-network`
 > first (or run Dokploy locally). Without Dokploy's Traefik nothing is published on 80/443.
+
+### Restauration après sinistre
+
+**On ne restaure JAMAIS depuis le miroir** (`media_backups/mirror`). Le miroir suit les médias
+*vivants* : il a déjà perdu les fichiers purgés depuis le dump et porte la version *actuelle* des
+photos remplacées depuis. Le restaurer avec un dump plus ancien ressuscite des membres dont la photo
+n'existe plus → références cassées, systématiquement. Le miroir est une **redondance**, pas un point
+de restauration. `restore.sh` restaure depuis le **snapshot le plus proche du dump**, et le dit.
+
+Les quatre commandes, dans cet ordre :
+
+```bash
+docker compose stop api                                          # 1. plus personne n'écrit
+docker compose exec backup /usr/local/bin/restore.sh --list      # 2. que puis-je restaurer ?
+docker compose exec backup /usr/local/bin/restore.sh --dry-run   # 3. ce qui serait fait
+docker compose exec backup /usr/local/bin/restore.sh             # 4. le faire
+docker compose start api                                         # 5. et on repart
+```
+
+L'étape 4 demande de **taper le nom de la base** pour confirmer (l'opération est destructive). Le
+script :
+
+1. **vérifie** le dump avant tout (gzip + marqueur de fin + sha256 du manifeste) et **écarte** les
+   dumps tronqués — il ne vous proposera jamais, un jour de sinistre, un fichier qui ne contient rien ;
+2. **apparie** le dump au snapshot média le plus proche dans le temps et **affiche l'écart** ;
+3. restaure la base en **une seule transaction** (`--single-transaction`, `ON_ERROR_STOP`) : à la
+   moindre erreur, tout est annulé et la base reste vide plutôt qu'à moitié restaurée ;
+4. restaure les médias depuis le snapshot ;
+5. **liste les références média pendantes** qui subsistent (conséquence de l'écart dump ↔ snapshot).
+   `--clear-dangling` les efface pour que la base redevienne cohérente.
+
+Options utiles : `--dump <fichier>` / `--snapshot <horodatage>` (forcer un couple), `--db-only`,
+`--media-only`, `--yes` (sans confirmation, pour un script).
+
+Le test `backend/tests/test_system.py::test_restore_really_replays_on_a_throwaway_database` rejoue
+l'aller-retour complet sur une base jetable dès qu'un PostgreSQL est joignable (`PGHOST`).
 
 ### Production notes
 
@@ -156,7 +204,11 @@ a run no service ever claims expires so the button cannot stay stuck.
 - Secrets come only from the environment; never commit `.env`. Rotate on leak/departure.
 - TLS, HSTS and HTTP→HTTPS redirect are handled by Dokploy's Traefik; the app also sets
   `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
-- Restore-test backups periodically.
+- **Rejouez une restauration pour de vrai, périodiquement** (`restore.sh --dry-run` au minimum).
+  C'est la seule preuve qu'une sauvegarde en est une.
+- ⚠️ **Les quatre volumes (base, médias, dumps, miroir/snapshots) sont sur le MÊME hôte Docker.**
+  Perdre l'hôte, c'est tout perdre, sauvegardes comprises. Risque **accepté** — voir
+  ARCHITECTURE.md §3.1.
 
 ## Key API surface (foundation)
 

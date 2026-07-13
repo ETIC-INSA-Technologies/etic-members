@@ -86,8 +86,13 @@ class RedactionFilter(logging.Filter):
 
 
 def configure_logging() -> None:
+    # stderr, PAS stdout : `app.maintenance.schedule` est un CLI dont les scripts shell
+    # capturent la sortie standard (`MAX_COUNT="$($SCHEDULE get …)"`, `RUN_ID="$($SCHEDULE
+    # wait …)"`). Une ligne de log sur stdout se retrouverait dans ces variables et ferait
+    # exploser le calcul de rétention. La sortie applicative va sur stdout, la journalisation
+    # sur stderr : les deux canaux restent lisibles dans `docker logs`.
     level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     handler.addFilter(RedactionFilter())
 
