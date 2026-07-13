@@ -18,6 +18,12 @@ MEMBER_STATUSES = ("active", "alumni", "disabled")
 # membership form (bulletin d'adhésion).
 MEMBER_ACCOUNT_TYPES = ("person", "functional")
 
+# Civility of a person. Stored as a technical code (like ``status`` / ``account_type``) and
+# displayed as "M" / "Mme" by the frontend (``GENDER_LABELS``). NULL when not provided: the
+# column is nullable for the members already in base, the obligation is carried by the UI
+# (profile-completion prompt + « Ajouter un membre » form), not by the schema.
+MEMBER_GENDERS = ("male", "female")
+
 
 class Member(Base, TimestampMixin):
     __tablename__ = "members"
@@ -30,6 +36,10 @@ class Member(Base, TimestampMixin):
             "account_type IN ('person', 'functional')",
             name="ck_members_account_type",
         ),
+        CheckConstraint(
+            "gender IS NULL OR gender IN ('male', 'female')",
+            name="ck_members_gender",
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -37,6 +47,7 @@ class Member(Base, TimestampMixin):
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Person-only identity fields (NULL on a functional account).
+    gender: Mapped[str | None] = mapped_column(String(10))
     first_name: Mapped[str | None] = mapped_column(String(255))
     last_name: Mapped[str | None] = mapped_column(String(255))
     phone: Mapped[str | None] = mapped_column(String(30))
@@ -98,6 +109,7 @@ class Member(Base, TimestampMixin):
 
     # Fields that belong to exactly one account type; the other type keeps them NULL.
     PERSON_ONLY_FIELDS = (
+        "gender",
         "first_name",
         "last_name",
         "phone",

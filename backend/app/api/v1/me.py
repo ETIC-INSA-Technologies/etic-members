@@ -28,6 +28,7 @@ def _me_response(db: Session, member: Member) -> MeResponse:
         member_id=member.id,
         google_sub=member.google_sub,
         email=member.email,
+        gender=member.gender,
         first_name=member.first_name,
         last_name=member.last_name,
         role=member.role,

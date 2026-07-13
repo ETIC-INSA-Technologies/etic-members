@@ -94,6 +94,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         google_sub=member.google_sub,
         email=member.email,
         email_verified=member.email_verified,
+        gender=member.gender,
         first_name=member.first_name,
         last_name=member.last_name,
         phone=member.phone,

@@ -99,7 +99,7 @@ MEMBERS_MANAGE_PERMISSION = "eticmembers.members.manage"
 # admin-only: allowing self-edits there would be a privilege-escalation or identity-spoofing
 # vector. Fields of the *other* account type sent in the payload are ignored, mirroring the
 # person/functional invariant enforced by ``_clear_foreign_type_fields``.
-SELF_EDITABLE_FIELDS = ("first_name", "last_name", "phone", "birth_date")
+SELF_EDITABLE_FIELDS = ("gender", "first_name", "last_name", "phone", "birth_date")
 FUNCTIONAL_SELF_EDITABLE_FIELDS = ("role",)
 
 
@@ -293,6 +293,7 @@ def create_member(
         google_sub=google_sub,
         email=data.email,
         email_verified=False,
+        gender=data.gender,
         first_name=data.first_name,
         last_name=data.last_name,
         phone=data.phone,
@@ -405,6 +406,11 @@ def update_member(
         old_value["email"] = member.email
         new_value["email"] = data.email
         member.email = data.email
+
+    if "gender" in provided and data.gender != member.gender:
+        old_value["gender"] = member.gender
+        new_value["gender"] = data.gender
+        member.gender = data.gender
 
     if "first_name" in provided and data.first_name != member.first_name:
         old_value["first_name"] = member.first_name

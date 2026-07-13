@@ -8,6 +8,7 @@ function me(overrides: Partial<MeResponse>): MeResponse {
     member_id: "11111111-1111-1111-1111-111111111111",
     google_sub: "sub",
     email: "alice@etic-insa.com",
+    gender: "female",
     first_name: "Alice",
     last_name: "Durand",
     role: null,
@@ -27,11 +28,12 @@ const hasProfileUpdate = (p: string) => p === "eticmembers.profile.update";
 const hasNothing = () => false;
 
 describe("isProfileComplete", () => {
-  it("is complete for a person with name, phone and birth date", () => {
+  it("is complete for a person with civility, name, phone and birth date", () => {
     expect(isProfileComplete(me({}))).toBe(true);
   });
 
   it("flags each missing person field (the photo stays optional)", () => {
+    expect(isProfileComplete(me({ gender: null }))).toBe(false);
     expect(isProfileComplete(me({ first_name: null }))).toBe(false);
     expect(isProfileComplete(me({ last_name: "  " }))).toBe(false);
     expect(isProfileComplete(me({ phone: null }))).toBe(false);
@@ -42,6 +44,7 @@ describe("isProfileComplete", () => {
   it("only requires the role on a functional account", () => {
     const base = {
       account_type: "functional" as const,
+      gender: null,
       first_name: null,
       last_name: null,
       phone: null,

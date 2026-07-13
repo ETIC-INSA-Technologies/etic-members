@@ -509,6 +509,31 @@ def test_commit_creates_members_exactly_like_the_form(client, make_member, grant
     assert "member.import_committed" in actions
 
 
+def test_an_imported_civility_is_normalised(client, make_member, grant_permission):
+    """A spreadsheet cell says « Mme » or « M », never « female » : the import runs the same
+    validator as the form (``schemas.member.validate_gender``), which normalises both to the
+    code the column stores."""
+    admin = _admin(make_member, grant_permission)
+    rows = [
+        _row("r1", "ada@etic-insa.com", first_name="Ada", gender="Mme"),
+        _row("r2", "alan@etic-insa.com", first_name="Alan", gender="M"),
+    ]
+
+    resp = _commit(client, admin, rows)
+    assert resp.status_code == 200, resp.text
+    assert _member("ada@etic-insa.com").gender == "female"
+    assert _member("alan@etic-insa.com").gender == "male"
+
+
+def test_an_imported_civility_must_be_a_known_value(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    rows = [_row("r1", "ada@etic-insa.com", gender="Docteur")]
+
+    resp = _commit(client, admin, rows)
+    assert resp.status_code == 409, resp.text
+    assert _member("ada@etic-insa.com") is None
+
+
 def test_an_imported_email_is_stored_lower_case(client, make_member, grant_permission):
     """A capitalised address in the CSV must not create a member nobody can ever log in as.
 

@@ -2204,6 +2204,26 @@ td.num {
   }
 }
 
+/* Pendant du couvercle de la corbeille, sur les boutons d'ajout : la croix pivote d'un quart de
+   tour au survol. Elle reste une croix à l'arrivée — le mouvement anime le bouton sans changer
+   ce qu'il annonce. Rien ne bouge sur un bouton désactivé : l'action n'est pas offerte. */
+.plus-icon {
+  transform-box: view-box;
+  transform-origin: center;
+  transition: transform 180ms ease-out;
+}
+
+.btn:not(:disabled):hover .plus-icon,
+.btn:not(:disabled):focus-visible .plus-icon {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plus-icon {
+    transition: none;
+  }
+}
+
 /* Envoi d'un fichier en cours (<FileUploadButton>) : la flèche du plateau monte en boucle.
    Un va-et-vient, pas une rotation — c'est la direction qui porte le sens (« ça part »), et
    la faire tourner la viderait de ce qu'elle dit. */
@@ -2243,6 +2263,32 @@ td.num {
 
 .btn-critical[aria-pressed="false"]:hover:not(:disabled) {
   color: var(--color-warning);
+}
+
+/* L'anse du cadenas joue au survol le geste que le clic va accomplir — comme le couvercle de la
+   corbeille. Le sens dépend donc de l'état : tag posé, elle se soulève (le clic va déverrouiller) ;
+   tag absent, elle claque vers le corps (le clic va verrouiller). Pivot sur le pied droit de
+   l'anse, dans le repère du viewBox de <LockIcon>, d'où `transform-box: view-box`. */
+.btn-critical .lock-icon-shackle {
+  transform-box: view-box;
+  transform-origin: 10.25px 6.75px;
+  transition: transform 160ms ease-out;
+}
+
+.btn-critical[aria-pressed="true"]:not(:disabled):hover .lock-icon-shackle,
+.btn-critical[aria-pressed="true"]:not(:disabled):focus-visible .lock-icon-shackle {
+  transform: rotate(-16deg) translateY(-0.5px);
+}
+
+.btn-critical[aria-pressed="false"]:not(:disabled):hover .lock-icon-shackle,
+.btn-critical[aria-pressed="false"]:not(:disabled):focus-visible .lock-icon-shackle {
+  transform: translateY(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-critical .lock-icon-shackle {
+    transition: none;
+  }
 }
 
 /* The two downloadable models, secondary to the "Choisir un fichier" call to action. */

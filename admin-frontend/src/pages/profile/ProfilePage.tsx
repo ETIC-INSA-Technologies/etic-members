@@ -8,12 +8,15 @@ import { AvatarEditor } from "../../components/AvatarEditor";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { Field } from "../../components/Field";
 import { Loading } from "../../components/Loading";
 import { PermissionGroups } from "../../components/PermissionGroups";
 import { PhoneField } from "../../components/PhoneField";
 import { SectionCard } from "../../components/SectionCard";
 import { AccountTypeBadge, StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
+import { GENDER_OPTIONS } from "../../types/api";
+import type { Gender } from "../../types/api";
 
 /**
  * "Mon profil" — the page every authenticated member can open, whatever their permissions.
@@ -33,6 +36,7 @@ export function ProfilePage() {
 
   // The photo URL is stable, so bump this to force the avatar to re-fetch after an upload.
   const [photoVersion, setPhotoVersion] = useState(0);
+  const [gender, setGender] = useState<Gender | "">("");
   const [phone, setPhone] = useState("");
   const [saved, setSaved] = useState(false);
   const [confirmDeletePhoto, setConfirmDeletePhoto] = useState(false);
@@ -42,8 +46,12 @@ export function ProfilePage() {
     setPhone(me?.phone ?? "");
   }, [me?.phone]);
 
-  const savePhone = useMutation({
-    mutationFn: () => meApi.update({ phone: phone.trim() || null }),
+  useEffect(() => {
+    setGender(me?.gender ?? "");
+  }, [me?.gender]);
+
+  const saveProfile = useMutation({
+    mutationFn: () => meApi.update({ gender: gender || null, phone: phone.trim() || null }),
     onSuccess: async () => {
       setSaved(true);
       await refresh();
@@ -70,7 +78,7 @@ export function ProfilePage() {
   if (!me) return <Loading />;
 
   const isFunctional = me.account_type === "functional";
-  const phoneDirty = (me.phone ?? "") !== phone.trim();
+  const dirty = (me.phone ?? "") !== phone.trim() || (me.gender ?? "") !== gender;
 
   return (
     <div className="page">
@@ -118,38 +126,58 @@ export function ProfilePage() {
         </div>
       </div>
 
-      <SectionCard title="Coordonnées">
+      <SectionCard title="Informations personnelles">
         {isFunctional ? (
           <div className="empty-state">
-            Un compte fonctionnel n'a pas de coordonnées personnelles.
+            Un compte fonctionnel n'a pas d'informations personnelles.
           </div>
         ) : (
           <>
-            <PhoneField
-              id="profile-phone"
-              value={phone}
-              disabled={!canEdit || savePhone.isPending}
-              placeholder={canEdit ? undefined : "Non renseigné"}
-              onChange={(value) => {
-                setPhone(value);
-                setSaved(false);
-              }}
-            />
+            <div className="field-row">
+              <Field label="Civilité" htmlFor="profile-gender">
+                <select
+                  id="profile-gender"
+                  value={gender}
+                  disabled={!canEdit || saveProfile.isPending}
+                  onChange={(e) => {
+                    setGender(e.target.value as Gender | "");
+                    setSaved(false);
+                  }}
+                >
+                  <option value="">—</option>
+                  {GENDER_OPTIONS.map((g) => (
+                    <option key={g.value} value={g.value}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <PhoneField
+                id="profile-phone"
+                value={phone}
+                disabled={!canEdit || saveProfile.isPending}
+                placeholder={canEdit ? undefined : "Non renseigné"}
+                onChange={(value) => {
+                  setPhone(value);
+                  setSaved(false);
+                }}
+              />
+            </div>
             {canEdit ? (
               <div className="form-actions">
                 <Button
                   variant="primary"
-                  onClick={() => savePhone.mutate()}
-                  disabled={!phoneDirty || savePhone.isPending}
+                  onClick={() => saveProfile.mutate()}
+                  disabled={!dirty || saveProfile.isPending}
                 >
-                  {savePhone.isPending ? "Enregistrement…" : "Enregistrer"}
+                  {saveProfile.isPending ? "Enregistrement…" : "Enregistrer"}
                 </Button>
-                {saved && !phoneDirty ? <span className="text-muted">✓ Enregistré</span> : null}
+                {saved && !dirty ? <span className="text-muted">✓ Enregistré</span> : null}
               </div>
             ) : (
               <p className="help-text">Vous n'avez pas la permission de modifier votre profil.</p>
             )}
-            {savePhone.isError ? <ErrorBanner error={savePhone.error} /> : null}
+            {saveProfile.isError ? <ErrorBanner error={saveProfile.error} /> : null}
           </>
         )}
       </SectionCard>

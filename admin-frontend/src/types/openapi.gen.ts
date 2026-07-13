@@ -2428,6 +2428,8 @@ export interface components {
             account_type: string;
             /** Status */
             status: string;
+            /** Gender */
+            gender?: string | null;
             /** Phone */
             phone?: string | null;
             /** Birth Date */
@@ -2453,6 +2455,8 @@ export interface components {
          *     silent no-op.
          */
         MeUpdate: {
+            /** Gender */
+            gender?: string | null;
             /** First Name */
             first_name?: string | null;
             /** Last Name */
@@ -2536,6 +2540,8 @@ export interface components {
             google_sub?: string | null;
             /** Email */
             email: string;
+            /** Gender */
+            gender?: string | null;
             /** First Name */
             first_name?: string | null;
             /** Last Name */
@@ -2571,6 +2577,8 @@ export interface components {
             email: string;
             /** Email Verified */
             email_verified: boolean;
+            /** Gender */
+            gender?: string | null;
             /** First Name */
             first_name?: string | null;
             /** Last Name */
@@ -2911,6 +2919,8 @@ export interface components {
         MemberUpdate: {
             /** Email */
             email?: string | null;
+            /** Gender */
+            gender?: string | null;
             /** First Name */
             first_name?: string | null;
             /** Last Name */

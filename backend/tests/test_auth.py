@@ -101,6 +101,7 @@ def test_me_shape(client, make_member, grant_permission):
         "member_id",
         "google_sub",
         "email",
+        "gender",
         "first_name",
         "last_name",
         "role",
@@ -535,13 +536,15 @@ def test_patch_me_requires_profile_update(client, make_member):
 
 
 def test_patch_me_person_fills_profile_fields(client, make_member, grant_permission):
-    """A person completes their own name, phone and birth date (profile-completion dialog)."""
+    """A person completes their own civility, name, phone and birth date — the exact payload
+    the profile-completion dialog sends."""
     grant_permission("membre", "eticmembers.profile.update")
     m = make_member(groups=["membre"])
 
     resp = client.patch(
         "/api/v1/me",
         json={
+            "gender": "female",
             "first_name": "Ada",
             "last_name": "Lovelace",
             "phone": "06 12 34 56 78",
@@ -551,6 +554,7 @@ def test_patch_me_person_fills_profile_fields(client, make_member, grant_permiss
     )
     assert resp.status_code == 200
     body = resp.json()
+    assert body["gender"] == "female"
     assert body["first_name"] == "Ada"
     assert body["last_name"] == "Lovelace"
     assert body["phone"] == "+33612345678"
@@ -633,6 +637,22 @@ def test_patch_me_rejects_invalid_phone(client, make_member, grant_permission):
         "/api/v1/me", json={"phone": "not-a-phone"}, headers=auth_headers(m.google_sub, m.email)
     )
     assert resp.status_code == 422
+
+
+def test_patch_me_rejects_an_empty_gender(client, make_member, grant_permission):
+    """An empty string is not a civility, and must not slip through unvalidated: it would
+    reach the column's CHECK constraint and surface as a 500. Clearing the field is done
+    with an explicit null (below), never with ""."""
+    grant_permission("membre", "eticmembers.profile.update")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    assert client.patch("/api/v1/me", json={"gender": ""}, headers=h).status_code == 422
+    assert client.patch("/api/v1/me", json={"gender": "licorne"}, headers=h).status_code == 422
+
+    resp = client.patch("/api/v1/me", json={"gender": None}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["gender"] is None
 
 
 # --------------------------------------------------------------------------- #

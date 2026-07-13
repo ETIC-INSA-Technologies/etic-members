@@ -7,7 +7,7 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.member import validate_phone
+from app.schemas.member import validate_gender, validate_phone
 
 
 class MeResponse(BaseModel):
@@ -23,6 +23,7 @@ class MeResponse(BaseModel):
     account_type: str
     status: str
     # Person-only, self-editable (see MeUpdate).
+    gender: str | None = None
     phone: str | None = None
     birth_date: date | None = None
     profile_picture_url: str | None = None
@@ -41,12 +42,23 @@ class MeUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    gender: str | None = None
     first_name: str | None = None
     last_name: str | None = None
     phone: str | None = None
     birth_date: date | None = None
     # Functional accounts only — their display label.
     role: str | None = None
+
+    @field_validator("gender")
+    @classmethod
+    def _check_gender(cls, value: str | None) -> str | None:
+        # `is None` and not a falsy test: `null` clears the field (explicitly allowed), but
+        # `""` is not a civility — left unvalidated it would reach the column's CHECK and
+        # surface as a 500 instead of a 422.
+        if value is None:
+            return None
+        return validate_gender(value)
 
     @field_validator("phone")
     @classmethod

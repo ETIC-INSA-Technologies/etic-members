@@ -108,6 +108,7 @@ def make_member():
         groups: list[str] | None = None,
         first_name: str = "Test",
         last_name: str = "Member",
+        gender: str | None = None,
         account_type: str = "person",
     ) -> Member:
         session = SessionLocal()
@@ -118,6 +119,7 @@ def make_member():
                 google_sub=sub,
                 email=email,
                 email_verified=True,
+                gender=gender,
                 first_name=first_name,
                 last_name=last_name,
                 status=status,

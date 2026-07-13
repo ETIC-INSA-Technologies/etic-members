@@ -22,7 +22,7 @@ import { QueryBoundary } from "../../../components/QueryBoundary";
 import { RequiredMark } from "../../../components/RequiredMark";
 import { NO_AUTOFILL } from "../../../utils/noAutofill";
 import { MAX_FILE_BYTES, mapColumns, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
-import { duplicateKeys, validateRow } from "./validate";
+import { duplicateKeys, duplicateSignature, rowSignature, validateRow } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
 import { PLAN_CHANGED } from "../../../types/api";
 import type {
@@ -47,11 +47,17 @@ import type {
  * `ready` and `update` are not a choice the admin makes: the e-mail is the member's unique
  * identifier, so a line whose address is already in base updates that member and any other
  * creates one. The state only *reports* which of the two the commit will do.
+ *
+ * Which is precisely why `pending` exists. Only the server can tell the two apart — it alone knows
+ * who is already in base — so until its verdict lands, the line does not know what it will do, and
+ * must not pretend otherwise. Falling back to `ready` (green, « Création ») was a lie: a line about
+ * to complete Camille Durand's record announced that it would create a new member.
  */
-type RowState = "ready" | "update" | "duplicate" | "invalid" | "skipped";
+type RowState = "pending" | "ready" | "update" | "duplicate" | "invalid" | "skipped";
 
 /** Spelled out in the « état » filter, where there is room and the wording must be unambiguous. */
 const STATE_LABEL: Record<RowState, string> = {
+  pending: "En cours de vérification",
   ready: "Nouveau membre à créer",
   update: "Mise à jour d'un membre existant",
   duplicate: "Doublon dans le fichier",
@@ -64,6 +70,7 @@ const STATE_LABEL: Record<RowState, string> = {
  * title) and in the filter, and the row's colour carries the meaning anyway.
  */
 const STATE_BADGE_LABEL: Record<RowState, string> = {
+  pending: "Vérification…",
   ready: "Création",
   update: "Mise à jour",
   duplicate: "Doublon",
@@ -120,7 +127,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const [fileError, setFileError] = useState<string | null>(null);
 
   const filledByFile = useMemo(() => new Set(Object.values(mappedColumns)), [mappedColumns]);
-  const missingFields = fields.filter((f) => !filledByFile.has(f.key));
+  const missingFields = useMemo(
+    () => fields.filter((f) => !filledByFile.has(f.key)),
+    [fields, filledByFile],
+  );
 
   // --- Brouillon serveur ------------------------------------------------------------------
   // Reprise à l'ouverture, autosauvegarde (débouncée, dédupliquée, sérialisée, versionnée),
@@ -324,7 +334,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     () => ({ rows, file_name: fileName }),
     [rows, fileName],
   );
-  const rowsJson = JSON.stringify(rows);
+  // Mémoïsé : sans cela, taper un caractère dans le champ de recherche re-sérialisait les
+  // cinq cents lignes du tableau, qui n'ont pourtant pas bougé.
+  const rowsJson = useMemo(() => JSON.stringify(rows), [rows]);
   const debouncedRowsJson = useDebouncedValue(rowsJson, 700);
 
   /**
@@ -349,28 +361,52 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     staleTime: Infinity,
   });
 
-  // Le verdict ne pilote le tableau que s'il porte bien sur les lignes affichées — « met à jour
-  // Camille Durand », répondu pour une adresse depuis modifiée, serait un mensonge.
-  const validated = debouncedRowsJson === rowsJson ? validationQuery.data : undefined;
-  const isStale = hasRows && validated === undefined;
+  // « Vérification… » : une réponse est en route, ou la dernière ne porte pas sur le tableau
+  // affiché. C'est un état de la *page*, pas des lignes — voir juste en dessous.
+  const isStale = hasRows && (debouncedRowsJson !== rowsJson || validationQuery.data === undefined);
 
-  const serverRows = useMemo(() => {
-    const map = new Map<string, MemberImportRowOut>();
-    for (const row of validated?.rows ?? []) map.set(row.key, row);
-    return map;
-  }, [validated]);
+  /**
+   * Le verdict est périmé **ligne par ligne**, pas en bloc.
+   *
+   * Jeter tout le verdict parce qu'une cellule a changé faisait mentir le tableau pendant les
+   * 700 ms du debounce : chaque ligne « Mise à jour » repassait à « Création », le membre existant
+   * qu'elle complète disparaissait, et les 500 lignes se re-rendaient deux fois par salve de
+   * frappe. Or ce que le serveur dit d'une ligne ne dépend que d'elle — sauf les doublons, qui
+   * dépendent des e-mails et des modes du fichier. D'où les deux signatures (voir `validate.ts`) :
+   * corriger un téléphone ne périme que cette ligne-là.
+   */
+  const validated = useMemo(() => {
+    const plan = validationQuery.data;
+    if (plan === undefined) return null;
+    const sent = JSON.parse(debouncedRowsJson) as MemberImportRowIn[];
+    return {
+      rows: new Map(plan.rows.map((row) => [row.key, row])),
+      signatures: new Map(sent.map((row) => [row.key, rowSignature(row)])),
+      duplicates: duplicateSignature(sent),
+    };
+  }, [validationQuery.data, debouncedRowsJson]);
 
-  function serverRow(key: string): MemberImportRowOut | undefined {
-    return serverRows.get(key);
-  }
+  const currentDuplicateSignature = useMemo(() => duplicateSignature(rows), [rows]);
+
+  const serverRow = useCallback(
+    (row: MemberImportRowIn): MemberImportRowOut | undefined => {
+      if (validated === null || validated.duplicates !== currentDuplicateSignature) return undefined;
+      if (validated.signatures.get(row.key) !== rowSignature(row)) return undefined;
+      return validated.rows.get(row.key);
+    },
+    [validated, currentDuplicateSignature],
+  );
 
   function rowState(row: MemberImportRowIn): RowState {
     if (row.mode === "skip") return "skipped";
     if (Object.keys(clientErrors.get(row.key) ?? {}).length > 0) return "invalid";
     if (duplicates.has(row.key)) return "duplicate";
 
-    const server = serverRow(row.key);
-    if (!server) return "ready";
+    const server = serverRow(row);
+    // No verdict for this line yet: it cannot be announced as a creation — only the server knows
+    // whether the address is already in base, and answering « Création » before it has spoken is
+    // the one thing this state exists to avoid.
+    if (!server) return "pending";
     if (Object.keys(server.field_errors).length > 0 || server.errors.length > 0) return "invalid";
     // The server matched the e-mail against the database: it, not the admin, decides.
     return server.existing ? "update" : "ready";
@@ -381,16 +417,19 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     for (const row of rows) map.set(row.key, rowState(row));
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, clientErrors, duplicates, serverRows]);
+  }, [rows, clientErrors, duplicates, serverRow]);
 
   const counts = useMemo(() => {
-    const tally = { ready: 0, update: 0, duplicate: 0, invalid: 0, skipped: 0 };
+    const tally = { pending: 0, ready: 0, update: 0, duplicate: 0, invalid: 0, skipped: 0 };
     for (const state of states.values()) tally[state] += 1;
     return tally;
   }, [states]);
 
   const blocking = counts.duplicate + counts.invalid;
-  const importable = counts.ready + counts.update;
+  // A line still being checked counts as importable: it is not *known* to be a problem, and the
+  // « Enregistrer » button revalidates the whole table against the database anyway — the server,
+  // not this tally, is what decides whether the import may run.
+  const importable = counts.ready + counts.update + counts.pending;
   const readyToSave = rows.length > 0 && blocking === 0 && importable > 0;
 
   // --- Filters --------------------------------------------------------------------------------
@@ -603,7 +642,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                     key={row.key}
                     row={row}
                     state={states.get(row.key) ?? "ready"}
-                    server={serverRow(row.key)}
+                    server={serverRow(row)}
                     fields={fields}
                     visibleFields={visibleFields}
                     onValue={setValue}
@@ -735,6 +774,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 }
 
 const BADGE_VARIANT: Record<RowState, "success" | "primary" | "warning" | "danger" | "neutral"> = {
+  pending: "neutral",
   ready: "success",
   update: "primary",
   duplicate: "warning",

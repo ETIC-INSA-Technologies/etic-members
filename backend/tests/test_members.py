@@ -211,6 +211,70 @@ def test_create_member_rejects_invalid_phone(client, make_member, grant_permissi
     assert resp.status_code == 422
 
 
+def test_create_member_with_gender(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={
+            "google_sub": "sub-gender",
+            "email": "ada@etic-insa.com",
+            "gender": "female",
+            "first_name": "Ada",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    assert resp.json()["gender"] == "female"
+
+
+def test_create_member_normalises_written_civility(client, make_member, grant_permission):
+    """"Mme" is what a human writes; "female" is what the column stores. Both are accepted —
+    the CSV import relies on the same validator."""
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={"google_sub": "sub-mme", "email": "mme@etic-insa.com", "gender": "Mme"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 201
+    assert resp.json()["gender"] == "female"
+
+
+def test_create_member_rejects_invalid_gender(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/members",
+        json={"google_sub": "sub-bad-gender", "email": "badgender@etic-insa.com", "gender": "X"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_update_member_gender(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member(email="civility@etic-insa.com", first_name="Camille")
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"gender": "male"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["gender"] == "male"
+
+
+def test_convert_to_functional_clears_gender(client, make_member, grant_permission):
+    """The civility belongs to a person: a functional account (a role mailbox) has none."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member(email="tofunc@etic-insa.com", gender="female", first_name="Camille")
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"account_type": "functional", "role": "Responsable DSI"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["gender"] is None
+
+
 def test_create_member_rejects_invalid_account_type(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     resp = client.post(
@@ -596,6 +660,7 @@ def test_get_member_detail(client, make_member, grant_permission):
         "google_sub",
         "email",
         "email_verified",
+        "gender",
         "first_name",
         "last_name",
         "phone",

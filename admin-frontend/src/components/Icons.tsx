@@ -20,7 +20,16 @@ interface IconProps {
  * rather than the icon set. */
 export function PlusIcon({ size = 16 }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      className="plus-icon"
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      {/* Le CSS fait pivoter la croix d'un quart de tour au survol du bouton. Elle tourne sur
+          son centre : les deux barres sont posées symétriquement autour de 8,8. */}
       <path
         d="M8 3.25v9.5M3.25 8h9.5"
         stroke="currentColor"
@@ -177,7 +186,11 @@ export function LockIcon({ size = 12 }: IconProps) {
         stroke="currentColor"
         strokeWidth="1.5"
       />
+      {/* Anse isolée du corps : sur le bouton de bascule (<CriticalToggleButton>), le CSS la
+          soulève ou la referme au survol. Ailleurs — le cadenas d'un tag, d'une puce héritée —
+          elle ne bouge pas : rien à cliquer, donc rien à animer. */}
       <path
+        className="lock-icon-shackle"
         d="M5.75 6.75V4.75a2.25 2.25 0 0 1 4.5 0v2"
         stroke="currentColor"
         strokeWidth="1.5"

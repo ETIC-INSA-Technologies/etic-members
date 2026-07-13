@@ -9,7 +9,7 @@ from datetime import date, datetime
 import phonenumbers
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from app.models.member import MEMBER_ACCOUNT_TYPES, MEMBER_STATUSES
+from app.models.member import MEMBER_ACCOUNT_TYPES, MEMBER_GENDERS, MEMBER_STATUSES
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -39,6 +39,30 @@ def validate_status(value: str) -> str:
     if value not in MEMBER_STATUSES:
         raise ValueError(f"Statut invalide. Valeurs autorisées: {', '.join(MEMBER_STATUSES)}.")
     return value
+
+
+# What a human writes for a civility, mapped to the code the column stores. The CSV import
+# runs through this validator too (a cell typed by hand says "Mme", never "female"), and the
+# form sends the code straight — both land on the same two values.
+_GENDER_ALIASES = {
+    "male": "male",
+    "m": "male",
+    "h": "male",
+    "monsieur": "male",
+    "homme": "male",
+    "female": "female",
+    "mme": "female",
+    "f": "female",
+    "madame": "female",
+    "femme": "female",
+}
+
+
+def validate_gender(value: str) -> str:
+    normalised = _GENDER_ALIASES.get(value.strip().lower())
+    if normalised is None:
+        raise ValueError(f"Civilité invalide. Valeurs autorisées: {', '.join(MEMBER_GENDERS)}.")
+    return normalised
 
 
 def _validate_account_type(value: str) -> str:
@@ -107,6 +131,7 @@ class MemberDetail(BaseModel):
     google_sub: str
     email: str
     email_verified: bool
+    gender: str | None = None
     first_name: str | None = None
     last_name: str | None = None
     phone: str | None = None
@@ -142,6 +167,7 @@ class MemberCreate(BaseModel):
     # app.services.members.create_member and app.auth.deps._try_bootstrap_relink).
     google_sub: str | None = None
     email: str
+    gender: str | None = None
     first_name: str | None = None
     last_name: str | None = None
     phone: str | None = None
@@ -163,6 +189,13 @@ class MemberCreate(BaseModel):
         if v is None:
             return v
         return validate_phone(v)
+
+    @field_validator("gender")
+    @classmethod
+    def _check_gender(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return validate_gender(v)
 
     @field_validator("status")
     @classmethod
@@ -189,6 +222,7 @@ class MemberUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: str | None = None
+    gender: str | None = None
     first_name: str | None = None
     last_name: str | None = None
     phone: str | None = None
@@ -212,6 +246,13 @@ class MemberUpdate(BaseModel):
         if v is None:
             return v
         return validate_phone(v)
+
+    @field_validator("gender")
+    @classmethod
+    def _check_gender(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return validate_gender(v)
 
     @field_validator("status")
     @classmethod

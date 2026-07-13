@@ -14,6 +14,8 @@ import { PhoneField } from "./PhoneField";
 import { NO_AUTOFILL } from "../utils/noAutofill";
 import { dismissProfilePrompt } from "../utils/profileCompletion";
 import { memberInitials } from "../utils/memberName";
+import { GENDER_OPTIONS } from "../types/api";
+import type { Gender } from "../types/api";
 
 interface ProfileCompletionDialogProps {
   /** Called once the prompt is resolved (profile saved or ignored) — not on logout. */
@@ -37,6 +39,7 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
   const { me, refresh, logout } = useAuth();
 
   const isFunctional = me?.account_type === "functional";
+  const [gender, setGender] = useState<Gender | "">(me?.gender ?? "");
   const [firstName, setFirstName] = useState(me?.first_name ?? "");
   const [lastName, setLastName] = useState(me?.last_name ?? "");
   const [phone, setPhone] = useState(me?.phone ?? "");
@@ -52,6 +55,7 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
         isFunctional
           ? { role: nullify(role) }
           : {
+              gender: gender || null,
               first_name: nullify(firstName),
               last_name: nullify(lastName),
               phone: nullify(phone),
@@ -135,6 +139,21 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
         ) : (
           <>
             <div className="field-row">
+              <Field label="Civilité" htmlFor="completion-gender" required>
+                <select
+                  id="completion-gender"
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value as Gender | "")}
+                  required
+                >
+                  <option value="">—</option>
+                  {GENDER_OPTIONS.map((g) => (
+                    <option key={g.value} value={g.value}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
               <Field label="Prénom" htmlFor="completion-first-name" required>
                 <input
                   id="completion-first-name"

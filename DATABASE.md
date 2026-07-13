@@ -57,6 +57,7 @@ erDiagram
         varchar google_sub UK "255, indexé"
         varchar email UK "320, indexé"
         boolean email_verified "défaut false"
+        varchar gender "10, CHECK male|female, personne uniquement"
         varchar first_name "255, personne uniquement"
         varchar last_name "255, personne uniquement"
         varchar phone "30, personne uniquement"
@@ -269,8 +270,11 @@ erDiagram
 
 Deux types de comptes, discriminés par `account_type` (`CHECK person|functional`) :
 
-- **`person`** : une personne physique. Porte `first_name`, `last_name`, `phone`,
-  `birth_date`, `hubspot_id`, `slack_id` ; `role` reste `NULL`.
+- **`person`** : une personne physique. Porte `gender` (civilité, `male|female`, affichée
+  « M » / « Mme »), `first_name`, `last_name`, `phone`, `birth_date`, `hubspot_id`,
+  `slack_id` ; `role` reste `NULL`. `gender` est nullable en base — les membres antérieurs
+  à son introduction n'en ont pas — mais l'interface l'exige d'une personne : le dialogue de
+  complétion de profil s'ouvre à la connexion tant qu'il manque.
 - **`functional`** : un compte de fonction (ex. `responsable.dsi@…`). Porte `role` (le
   libellé affiché) ; les champs « personne » ci-dessus restent `NULL`. Un compte
   fonctionnel n'a ni mandat ni bulletin d'adhésion.

@@ -23,6 +23,7 @@ import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
 import { MemberGroupsModal } from "./MemberGroupsModal";
 import { MandateTimeline } from "./MandateTimeline";
+import { GENDER_LABELS } from "../../types/api";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
 import { formatDate, formatDateTimeLong } from "../../utils/date";
 import { isBootstrapSub } from "../../utils/googleSub";
@@ -246,6 +247,9 @@ function MemberDetailPageContent() {
 
           {!isFunctional ? (
             <div className="detail-grid" style={{ marginTop: 20 }}>
+              <DetailItem label="Civilité">
+                {member.gender ? GENDER_LABELS[member.gender] : null}
+              </DetailItem>
               <DetailItem label="Téléphone">
                 {member.phone ? <a href={`tel:${member.phone}`}>{member.phone}</a> : null}
               </DetailItem>
@@ -405,6 +409,7 @@ function MemberDetailPageContent() {
           onSubmit={(values) =>
             updateMutation.mutate({
               email: values.email,
+              gender: values.gender,
               first_name: values.first_name,
               last_name: values.last_name,
               phone: values.phone,

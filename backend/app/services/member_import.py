@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -42,11 +43,12 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, conflict
 from app.models import Member, MemberImportDraft
-from app.models.member import MEMBER_STATUSES
+from app.models.member import MEMBER_GENDERS, MEMBER_STATUSES
 from app.schemas.member import (
     MemberCreate,
     MemberUpdate,
     validate_email,
+    validate_gender,
     validate_phone,
     validate_status,
 )
@@ -98,6 +100,18 @@ FIELD_SPECS: list[MemberImportFieldSpec] = [
         max_length=320,
         help="Identifiant unique du membre. Le compte Google est lié à la première connexion.",
         csv_headers=["Email Address", "Email", "E-mail", "Adresse e-mail"],
+    ),
+    MemberImportFieldSpec(
+        key="gender",
+        label="Civilité",
+        required=False,
+        kind="enum",
+        options=list(MEMBER_GENDERS),
+        # Not required, unlike what the UI asks of a member on themselves: a recruitment file
+        # rarely carries the civility, and the profile-completion prompt collects it at the
+        # recruit's first login anyway. Failing the import over it would help nobody.
+        help="Colonne propre à ETIC Members. « M » / « Mme » sont acceptés.",
+        csv_headers=["Civilité", "Civilite", "Genre", "Gender"],
     ),
     MemberImportFieldSpec(
         key="first_name",
@@ -246,6 +260,7 @@ ETIC_SAMPLE_ROWS: list[list[str]] = [
     # A complete member.
     [
         "camille.durand@etic-insa.com",
+        "Mme",
         "Camille",
         "Durand",
         "+33612345678",
@@ -257,6 +272,7 @@ ETIC_SAMPLE_ROWS: list[list[str]] = [
     # Only what a recruitment form actually collects: everything else may stay empty.
     [
         "noe.lefevre@etic-insa.com",
+        "M",
         "Noé",
         "Lefèvre",
         "06 98 76 54 32",
@@ -268,6 +284,7 @@ ETIC_SAMPLE_ROWS: list[list[str]] = [
     # An alumnus re-imported: the status column is what makes the difference.
     [
         "ines.bernard@etic-insa.com",
+        "",
         "Inès",
         "Bernard",
         "",
@@ -391,6 +408,16 @@ def _clean(value: str | None) -> str | None:
     return trimmed or None
 
 
+# The validator of every ``kind="enum"`` field, keyed by field. Each one is the very function
+# a manual creation goes through (``schemas.member``), so the file and the form accept exactly
+# the same values — and both normalise what an admin typed by hand ("Mme") to what the column
+# stores ("female").
+_ENUM_VALIDATORS: dict[str, Callable[[str], str]] = {
+    "status": validate_status,
+    "gender": validate_gender,
+}
+
+
 def _parse_date(value: str) -> str:
     """Accept the ISO form and the French one; return ISO (what the DB column stores)."""
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"):
@@ -435,7 +462,7 @@ def _validate_values(values: dict[str, str | None]) -> tuple[dict[str, str | Non
             elif spec.kind == "date":
                 clean[key] = _parse_date(value)
             elif spec.kind == "enum":
-                clean[key] = validate_status(value)
+                clean[key] = _ENUM_VALIDATORS[key](value)
         except ValueError as exc:
             errors[key] = str(exc)
 

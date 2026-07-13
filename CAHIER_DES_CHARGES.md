@@ -281,8 +281,9 @@ Tables principales :
 ### Rôle
 
 Stocker les membres connus de l’association : identité Google (`google_sub`, `email`,
-`email_verified`), profil métier (nom, téléphone, date de naissance, identifiants HubSpot/Slack),
-fichiers (`profile_picture_url`, `membership_form_url`), statut et dates de vie du compte.
+`email_verified`), profil métier (civilité, nom, téléphone, date de naissance, identifiants
+HubSpot/Slack), fichiers (`profile_picture_url`, `membership_form_url`), statut et dates de vie
+du compte.
 
 ### Types de compte (liste contrôlée)
 
@@ -294,7 +295,15 @@ fichiers (`profile_picture_url`, `membership_form_url`), statut et dates de vie 
 ### Contraintes
 
 * unicité : `google_sub` ; unicité : `email` ;
-* `status` et `account_type` appartiennent à des listes contrôlées (`CHECK`).
+* `status`, `account_type` et `gender` appartiennent à des listes contrôlées (`CHECK`).
+
+### Civilité (liste contrôlée)
+
+`gender` vaut `male` ou `female` (affichés « M » et « Mme »), et n’existe que pour une personne.
+La colonne accepte `NULL` — les membres antérieurs à son introduction n’en ont pas — mais
+l’interface l’exige d’une personne : le dialogue de complétion de profil s’ouvre à la connexion
+tant qu’elle manque, et l’enregistre par `PATCH /me` (§11.3). L’import CSV, lui, ne l’exige pas : un fichier de recrutement la
+porte rarement, et le membre la renseigne à sa première connexion.
 
 ### Statuts (liste contrôlée)
 
@@ -2015,6 +2024,7 @@ formulaire, et l’import réutilise le même service de création.
 | Champ | Obligatoire | Règles |
 | ----- | ----------- | ------ |
 | `email` | **oui** | Identifiant unique du membre. Unicité vérifiée en base ; le compte Google est lié à la première connexion. |
+| `gender` | non | Civilité. Liste contrôlée (`male`, `female`) ; « M » / « Mme » sont acceptés dans le fichier et normalisés. |
 | `first_name` | non | 255 caractères max. |
 | `last_name` | non | 255 caractères max. |
 | `phone` | non | Normalisé en E.164 (`+33…`). |

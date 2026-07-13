@@ -212,7 +212,7 @@ Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`
 
 Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value` and `server_events.context`, `INET` for `ip_address`. (`app_settings` is the one exception: its PK is the `key` string.)
 
-- **`members`**: controlled `status` values `active|alumni|disabled`; `account_type` is `person|functional`. A functional account (ex. `responsable.dsi@…`) carries `role` and no mandate; a person carries `first_name`/`last_name`/`phone`/`birth_date`/`hubspot_id`/`slack_id`. The other type's fields stay NULL.
+- **`members`**: controlled `status` values `active|alumni|disabled`; `account_type` is `person|functional`. A functional account (ex. `responsable.dsi@…`) carries `role` and no mandate; a person carries `gender`/`first_name`/`last_name`/`phone`/`birth_date`/`hubspot_id`/`slack_id`. The other type's fields stay NULL. `gender` is `male|female` (CHECK, nullable — displayed "M"/"Mme"): the column allows NULL for the members predating it, but the UI requires it of a person (profile-completion prompt).
 - **`positions`** ("postes", cahier §17): the official functions. A position carries the controlled `category` (`president|secretary_general|treasurer|board|member|other`), its `pole_id` (exactly one pole per position — a function held in several poles is one position per pole), the derived `is_board` flag (never set directly, see `compute_is_board`), and the groups it mandatorily grants via `position_groups`. Officer categories (`president`, `secretary_general`, `treasurer`) are limited to one holder per mandate year.
 - **`mandates`**: link a member to a *position* for a `mandate_year` (format `YYYY-YYYY`). All function metadata lives on the position — the mandate holds no duplicated `type`/`role`/`pole` column. Unique on `(member_id, position_id, mandate_year)`.
 - **`position_groups`**: groups granted dynamically to whoever holds the position on the *current* mandate (never written into `member_groups`, see `services/rbac.py`).
@@ -254,7 +254,7 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `POST /members`, `PATCH /members/{id}`, `DELETE /members/{id}` (logical: status→disabled), `POST /members/{id}/disable` | `eticmembers.members.manage` |
 | `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.access.manage` |
 | `GET /me`, `GET /me/groups`, `GET /me/permissions` | authenticated only — **no permission**: a member must be able to discover their own permissions before any can be checked |
-| `PATCH /me` (self-editable fields only — person: first_name, last_name, phone, birth_date ; functional: role) | `eticmembers.profile.update` |
+| `PATCH /me` (self-editable fields only — person: gender, first_name, last_name, phone, birth_date ; functional: role) | `eticmembers.profile.update` |
 | profile photo | read: `eticmembers.profile.read` (own) / `eticmembers.members.read` (others) · write: `eticmembers.profile.update` (own) / `eticmembers.members.manage` (others) |
 | membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.manage` **always**, even on one's own record |
 

@@ -99,6 +99,13 @@ export type MemberImportAction = Schemas["MemberImportRowOut"]["action"];
  */
 export type AccountType = "person" | "functional";
 
+/**
+ * NON déclaré par l'OpenAPI (`gender: str` côté Pydantic) : liste contrôlée par le
+ * service et la base. Codes techniques en base, « M » / « Mme » à l'affichage
+ * (`GENDER_LABELS`). Propre aux personnes : NULL sur un compte fonctionnel.
+ */
+export type Gender = "male" | "female";
+
 /** NON déclaré par l'OpenAPI (`category: str` côté Pydantic). */
 export type MandateType =
   | "president"
@@ -127,6 +134,15 @@ export type StoredFileStatus = "referenced" | "orphan" | "temp";
 /** Sens de tri : simple `str` côté serveur, jamais énuméré. */
 export type SortDir = "asc" | "desc";
 
+export const GENDER_LABELS: Record<Gender, string> = {
+  male: "M",
+  female: "Mme",
+};
+
+export const GENDER_OPTIONS: { value: Gender; label: string }[] = (
+  Object.keys(GENDER_LABELS) as Gender[]
+).map((value) => ({ value, label: GENDER_LABELS[value] }));
+
 export const MANDATE_TYPE_LABELS: Record<MandateType, string> = {
   president: "Président",
   secretary_general: "Secrétaire général",
@@ -153,7 +169,7 @@ export const positionCategoryLabel = mandateTypeLabel;
 
 export type MeResponse = NarrowFields<
   Res<Schemas["MeResponse"]>,
-  { account_type: AccountType; status: MemberStatus }
+  { account_type: AccountType; status: MemberStatus; gender: Gender | null }
 >;
 
 /**
@@ -161,7 +177,7 @@ export type MeResponse = NarrowFields<
  * modifier que ces champs sur lui-même (`services.members.SELF_EDITABLE_FIELDS`).
  * La photo passe par les endpoints fichiers dédiés, pas par ici.
  */
-export type MeUpdateRequest = Schemas["MeUpdate"];
+export type MeUpdateRequest = NarrowFields<Schemas["MeUpdate"], { gender?: Gender | null }>;
 
 export type GroupBrief = Res<Schemas["GroupBrief"]>;
 export type MeGroupsResponse = Res<Schemas["MeGroupsResponse"]>;
@@ -190,6 +206,7 @@ export type MemberDetail = NarrowFields<
   {
     status: MemberStatus;
     account_type: AccountType;
+    gender: Gender | null;
     inherited_groups: InheritedGroup[];
     mandates: Mandate[];
   }
@@ -202,12 +219,12 @@ export type PaginatedMembers = NarrowFields<
 
 export type MemberCreateRequest = NarrowFields<
   Schemas["MemberCreate"],
-  { status?: MemberStatus | null; account_type?: AccountType | null }
+  { status?: MemberStatus | null; account_type?: AccountType | null; gender?: Gender | null }
 >;
 
 export type MemberUpdateRequest = NarrowFields<
   Schemas["MemberUpdate"],
-  { status?: MemberStatus | null; account_type?: AccountType | null }
+  { status?: MemberStatus | null; account_type?: AccountType | null; gender?: Gender | null }
 >;
 
 export type MemberDisableResponse = NarrowFields<

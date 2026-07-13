@@ -5,10 +5,12 @@ import { FormSection } from "../../components/FormSection";
 import { Field } from "../../components/Field";
 import { PhoneField } from "../../components/PhoneField";
 import { NO_AUTOFILL } from "../../utils/noAutofill";
-import type { AccountType, MemberDetail, MemberStatus } from "../../types/api";
+import { GENDER_OPTIONS } from "../../types/api";
+import type { AccountType, Gender, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
   email: string;
+  gender: Gender | null;
   first_name: string | null;
   last_name: string | null;
   phone: string | null;
@@ -75,6 +77,8 @@ export function MemberFormModal({
   onClose,
 }: MemberFormModalProps) {
   const [email, setEmail] = useState(initial?.email ?? "");
+  // "" = pas encore choisie : le <select required> bloque alors la soumission d'une personne.
+  const [gender, setGender] = useState<Gender | "">(initial?.gender ?? "");
   const [firstName, setFirstName] = useState(initial?.first_name ?? "");
   const [lastName, setLastName] = useState(initial?.last_name ?? "");
   // Track hand edits so the e-mail auto-fill never overwrites a name typed by the user.
@@ -109,6 +113,7 @@ export function MemberFormModal({
       email,
       status,
       account_type: accountType,
+      gender: isFunctional ? null : gender || null,
       first_name: isFunctional ? null : nullify(firstName),
       last_name: isFunctional ? null : nullify(lastName),
       phone: isFunctional ? null : nullify(phone),
@@ -188,6 +193,21 @@ export function MemberFormModal({
           </Field>
         ) : (
           <div className="field-row">
+            <Field label="Civilité" htmlFor="gender" required>
+              <select
+                id="gender"
+                value={gender}
+                onChange={(e) => setGender(e.target.value as Gender | "")}
+                required
+              >
+                <option value="">—</option>
+                {GENDER_OPTIONS.map((g) => (
+                  <option key={g.value} value={g.value}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Prénom" htmlFor="first_name">
               <input
                 id="first_name"

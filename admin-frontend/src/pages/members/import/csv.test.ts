@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mapColumns, normaliseHeader, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
-import { duplicateKeys, validateRow } from "./validate";
+import { duplicateKeys, duplicateSignature, rowSignature, validateRow } from "./validate";
 import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
 
 /** The subset of the served schema these tests exercise (same shape as /members/import/schema). */
@@ -181,6 +181,62 @@ describe("duplicateKeys", () => {
       row("b", "dup@etic-insa.com", "skip"),
     ]);
     expect(keys.size).toBe(0);
+  });
+});
+
+/**
+ * These two signatures decide how much of a server verdict survives an edit. Get them wrong in one
+ * direction and the table keeps showing a verdict that no longer applies (it would announce
+ * « Mise à jour de Camille Durand » for an address since retyped); get them wrong in the other and
+ * every line loses its verdict on every keystroke, which is what used to make the whole table
+ * briefly claim « Création » on lines that were about to update an existing member.
+ */
+describe("verdict freshness signatures", () => {
+  const row = (
+    key: string,
+    values: Record<string, string | null>,
+    mode: MemberImportRowIn["mode"] = "import",
+  ) => ({ key, mode, values });
+
+  it("rowSignature changes when the line's own content changes", () => {
+    const before = row("a", { email: "c@etic-insa.com", phone: "0612345678" });
+    const sameContent = row("a", { email: "c@etic-insa.com", phone: "0612345678" });
+    const edited = row("a", { email: "c@etic-insa.com", phone: "0698765432" });
+    const ignored = row("a", { email: "c@etic-insa.com", phone: "0612345678" }, "skip");
+
+    expect(rowSignature(before)).toBe(rowSignature(sameContent));
+    expect(rowSignature(before)).not.toBe(rowSignature(edited));
+    // Ignoring a line changes what the server would say about it.
+    expect(rowSignature(before)).not.toBe(rowSignature(ignored));
+  });
+
+  it("duplicateSignature only tracks the e-mails that sit on more than one line", () => {
+    const rows = [
+      row("a", { email: "a@etic-insa.com", first_name: "Camille" }),
+      row("b", { email: "b@etic-insa.com" }),
+    ];
+    // Nothing here is duplicated, so nothing about these lines constrains the others: renaming,
+    // ignoring or even deleting a line that duplicates nobody must leave every verdict standing.
+    expect(duplicateSignature(rows)).toBe("");
+    expect(
+      duplicateSignature([row("a", { email: "a@etic-insa.com", first_name: "Camille-Rose" })]),
+    ).toBe("");
+    expect(duplicateSignature([row("a", { email: "a@etic-insa.com" }, "skip")])).toBe("");
+  });
+
+  it("a duplicate appearing or disappearing does change it", () => {
+    const one = [row("a", { email: "dup@etic-insa.com" })];
+    const two = [...one, row("b", { email: "DUP@etic-insa.com" })];
+
+    // Line "a" is untouched, yet it has just become a duplicate: its verdict cannot be kept.
+    expect(rowSignature(one[0])).toBe(rowSignature(two[0]));
+    expect(duplicateSignature(one)).not.toBe(duplicateSignature(two));
+    // Case-insensitive, exactly like the server's own duplicate hunt.
+    expect(duplicateSignature(two)).toBe("dup@etic-insa.com");
+
+    // And ignoring one of the two resolves the duplicate, which again concerns both lines.
+    const resolved = [one[0], row("b", { email: "DUP@etic-insa.com" }, "skip")];
+    expect(duplicateSignature(resolved)).toBe("");
   });
 });
 
