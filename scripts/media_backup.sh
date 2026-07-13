@@ -1,131 +1,225 @@
-#!/bin/sh
-# Periodic media backup with reaping + space-efficient hardlinked snapshots.
+#!/bin/bash
+# Sauvegarde média périodique : purge + miroir redondant + snapshots hardlinkés.
 #
-# Member photos and membership-form PDFs live on the filesystem (MEDIA_ROOT), on a
-# persistent Docker volume shared with the api service. Because Postgres dumps don't
-# capture them (cahier §21.4), they need their own backup — otherwise they are lost
-# on every redeploy and have no redundant copy.
+# Les photos de profil et les bulletins d'adhésion vivent sur le disque (MEDIA_ROOT), sur un
+# volume Docker partagé avec le service api. Les dumps Postgres ne les capturent pas (cahier
+# §21.4) : sans sauvegarde propre, ils disparaissent à chaque redéploiement.
 #
-# The cadence (`media_backup_cron`) and the number of snapshots to keep
-# (`media_backup_max_count`) come from the `app_settings` table, edited in the admin
-# "Paramètres" page: this script reads the effective value before every cycle rather
-# than from its environment, so a change in the UI applies with no redeploy. The .env
-# values are the defaults used when the row is absent or the database is unreachable.
+# La cadence (`media_backup_cron`) et le nombre de snapshots conservés
+# (`media_backup_max_count`) viennent de la table `app_settings`, éditable depuis la page
+# « Paramètres » : ce script les relit avant chaque cycle, sans redéploiement.
 #
-# Each cycle:
-#   1. REAP  — delete media no longer referenced by the DB (replaced photos of a
-#              purged member, cleared references...) so nothing useless accumulates
-#              on the live volume or in the backups.
-#   2. MIRROR — rsync the live media into /backups/mirror. This is the always-present
-#              redundant copy: it exists in full at all times (redundancy) and mirrors
-#              deletions (--delete), so it never grows beyond what is actually in use.
-#   3. SNAPSHOT — take a dated snapshot with --link-dest=mirror. Unchanged files are
-#              hardlinked to the mirror, so a snapshot of unchanged media costs ~0
-#              extra bytes; only changed/new files consume space. This gives
-#              point-in-time recovery (protection against accidental deletion) at a
-#              fraction of the storage of full copies.
-#   4. PRUNE — keep only the newest `media_backup_max_count` snapshots.
+# Chaque cycle :
+#   1. PURGE    — supprime les médias que la base ne référence plus (photo remplacée d'un
+#                 membre supprimé, référence effacée…). Voir `app.maintenance.media`.
+#   2. MIROIR   — rsync des médias vivants vers /backups/mirror. C'est la copie redondante
+#                 toujours présente : complète en permanence, et qui répercute les
+#                 suppressions (--delete) pour ne pas grossir indéfiniment.
+#   3. SNAPSHOT — copie datée avec --link-dest=mirror. Les fichiers inchangés sont des liens
+#                 durs vers le miroir : un snapshot sans changement coûte ~0 octet.
+#                 C'est lui, et lui seul, qui donne la récupération à un instant T.
+#   4. ÉLAGAGE  — ne garder que les `media_backup_max_count` snapshots les plus récents.
 #
-# The mirror guarantees "at least one backup at all times"; the hardlinked snapshots
-# add cheap history. Storage stays proportional to the media actually in use.
-set -eu
+# ── ON NE RESTAURE JAMAIS DEPUIS LE MIROIR ────────────────────────────────────────────
+# Le miroir suit les médias VIVANTS. Restaurer un dump de dimanche avec le miroir
+# d'aujourd'hui ressuscite les membres supprimés depuis dimanche, avec des
+# `profile_picture_url` pointant vers des fichiers que la purge a retirés du miroir entre
+# temps : référence cassée, systématiquement. Et toute photo remplacée depuis revient dans
+# sa version ACTUELLE (le chemin est `<member_id>.bin`), pas celle du dump.
+# Le miroir est une REDONDANCE, pas un point de restauration. `scripts/restore.sh` restaure
+# depuis le SNAPSHOT le plus proche du dump, et refuse de faire autrement.
+#
+# ── bash, pas sh ──────────────────────────────────────────────────────────────────────
+# Même raison que scripts/backup.sh : /bin/sh est dash dans python:3.12-slim. Et surtout,
+# `set -e` ne rattrapait RIEN ici : `run_cycle` était appelé depuis `if run_cycle;`, ce qui
+# désactive errexit dans TOUT le corps de la fonction. Le rsync du snapshot n'était pas
+# testé : disque plein → pas de snapshot → « snapshot ok » → succès affiché dans l'UI. Ce
+# script ne s'appuie donc plus du tout sur errexit : chaque commande dont le résultat compte
+# est testée explicitement, et `fail` porte la cause jusqu'à l'UI.
+set -euo pipefail
 
 MEDIA_ROOT="${MEDIA_ROOT:-/app/var/media}"
 BACKUP_DIR="/backups"
 MIRROR_DIR="${BACKUP_DIR}/mirror"
 SNAP_DIR="${BACKUP_DIR}/snapshots"
-SCHEDULE="python -m app.maintenance.schedule"
+SCHEDULE=(python -m app.maintenance.schedule)
 
-# Same volume adoption as scripts/backup.sh: an existing media_backups volume may still
-# be root-owned, and Docker never re-applies the image's ownership to it. Compose starts
-# us as uid 0 for this, and we immediately drop back to appuser (10001). MEDIA_ROOT is
-# left alone — it is shared read-write with the api, which already owns it.
+# Contrat avec le « reaper » (app/maintenance/media.py) :
+#   0            = ok
+#   2            = REFUS d'agir : anomalie détectée (base vide alors que le stock est plein,
+#                  plafond de suppression dépassé…). RIEN n'a été supprimé.
+#   autre non-nul = erreur d'exécution.
+# Le code 2 est le verrou qui empêche une destruction de se propager au miroir : on saute
+# ENTIÈREMENT le `rsync --delete` (donc aussi le snapshot) et le cycle est un ÉCHEC.
+REAP_REFUSED=2
+
+log()  { echo "[media-backup] $*"; }
+warn() { echo "[media-backup] $*" >&2; }
+
+FAILURE=""
+fail() { FAILURE="$1"; warn "ÉCHEC: $1"; return 1; }
+
+# Adoption de volume identique à scripts/backup.sh : un volume media_backups existant peut
+# encore appartenir à root, et Docker ne réapplique jamais la propriété de l'image dessus.
+# Compose nous démarre en uid 0 pour cela, puis on redescend en appuser (10001). MEDIA_ROOT
+# n'est pas touché : il est partagé en lecture-écriture avec l'api, qui le possède déjà.
 if [ "$(id -u)" = 0 ]; then
   if [ "$(stat -c %u "$BACKUP_DIR")" != 10001 ]; then
-    echo "[media-backup] adopting root-owned ${BACKUP_DIR}"
+    log "adoption du volume ${BACKUP_DIR} appartenant à root"
     chown -R 10001:10001 "$BACKUP_DIR"
   fi
-  exec setpriv --reuid=10001 --regid=10001 --init-groups /bin/sh "$0" "$@"
+  exec setpriv --reuid=10001 --regid=10001 --init-groups /bin/bash "$0" "$@"
 fi
 
 if [ ! -w "$BACKUP_DIR" ]; then
-  echo "[media-backup] FATAL: ${BACKUP_DIR} is not writable by uid $(id -u)" >&2
+  warn "FATAL: ${BACKUP_DIR} n'est pas accessible en écriture pour l'uid $(id -u)"
   exit 1
 fi
 mkdir -p "$MIRROR_DIR" "$SNAP_DIR"
 
-run_cycle() {
-  SNAPSHOTS="$($SCHEDULE get media_backup_max_count)"
-
-  # 1. Reap orphaned media (uses the app ORM + DATABASE_URL from .env).
-  echo "[media-backup] reaping orphaned media"
-  python -m app.maintenance.media || echo "[media-backup] reap FAILED (continuing)" >&2
-
-  mkdir -p "$MEDIA_ROOT"
-  TS="$(date -u +%Y%m%d-%H%M%S)"
-
-  # Safety guard: `rsync --delete` mirrors deletions, so a source that is empty
-  # because the media volume failed to mount would WIPE the whole backup. Refuse to
-  # mirror when the live media is empty but the mirror still holds files — this keeps
-  # the redundant copy intact and turns a mount failure into a loud, recoverable
-  # error instead of silent data loss. (A genuinely empty media dir on a fresh
-  # install has an empty mirror too, so normal startup is unaffected.)
-  SRC_FILES="$(find "$MEDIA_ROOT" -type f 2>/dev/null | wc -l)"
-  MIRROR_FILES="$(find "$MIRROR_DIR" -type f 2>/dev/null | wc -l)"
-  if [ "$SRC_FILES" -eq 0 ] && [ "$MIRROR_FILES" -gt 0 ]; then
-    echo "[media-backup] ABORT: live media is empty but mirror holds ${MIRROR_FILES} file(s) — refusing to wipe the backup (volume not mounted?)" >&2
-    return 1
-  fi
-
-  # 2. Refresh the always-present redundant mirror.
-  echo "[media-backup] mirroring ${MEDIA_ROOT} -> ${MIRROR_DIR}"
-  if rsync -a --delete "${MEDIA_ROOT}/" "${MIRROR_DIR}/"; then
-    # 3. Dated snapshot, hardlinked against the mirror (near-zero cost if unchanged).
-    rsync -a --delete --link-dest="$MIRROR_DIR" "${MEDIA_ROOT}/" "${SNAP_DIR}/${TS}/"
-    # `rsync -a` copies the *source* directory's mtime onto its destination, so both the
-    # mirror and the fresh snapshot would claim to date from the last media change (weeks
-    # ago) instead of from now. Stamp them with the instant of the cycle: that is what the
-    # "Sauvegardes" page reports as their age. (Snapshots also carry the date in their name,
-    # which the page trusts first; the mirror has nothing but this mtime.)
-    touch "$MIRROR_DIR" "${SNAP_DIR}/${TS}"
-    echo "[media-backup] snapshot ${TS} ok"
-  else
-    echo "[media-backup] mirror FAILED — skipping snapshot" >&2
-    return 1
-  fi
-
-  # 4. Prune old snapshots, keeping the newest ${SNAPSHOTS}.
-  ls -1d "${SNAP_DIR}"/*/ 2>/dev/null | sort | head -n "-${SNAPSHOTS}" | while read -r old; do
-    echo "[media-backup] pruning old snapshot ${old}"
-    rm -rf "$old"
-  done
+# Manifeste du snapshot, écrit à côté (et non dedans : le contenu du snapshot doit rester
+# une image fidèle de MEDIA_ROOT, restaurable telle quelle). Il porte l'horodatage et une
+# empreinte du contenu, ce qui permet à restore.sh d'APPARIER un snapshot avec un dump et de
+# contrôler qu'il n'a pas été altéré. `ls -1d */` et `p.is_dir()` (services/system.py)
+# ignorent ces fichiers : ils ne sont jamais pris pour des snapshots.
+write_manifest() {
+  local snap="$1" ts="$2"
+  {
+    echo "kind=media_snapshot"
+    echo "taken_at_utc=${ts}"
+    echo "snapshot=${ts}"
+    echo "media_root=${MEDIA_ROOT}"
+    echo "file_count=$(find "$snap" -type f | wc -l)"
+    echo "total_bytes=$(du -sb "$snap" 2>/dev/null | cut -f1)"
+    # Empreinte du contenu (chemin + sha256 de chaque fichier), triée pour être stable.
+    echo "content_sha256=$( (cd "$snap" && find . -type f -print0 | sort -z |
+        xargs -0 -r sha256sum) | sha256sum | cut -d' ' -f1)"
+  } > "${SNAP_DIR}/${ts}.manifest"
 }
 
-echo "[media-backup] service started; cron=$($SCHEDULE get media_backup_cron) media=${MEDIA_ROOT}"
+prune() {
+  local keep="$1" old ts
+  if ! [[ "$keep" =~ ^[0-9]+$ ]] || [ "$keep" -lt 1 ]; then
+    warn "rétention illisible (« ${keep} ») — élagage annulé par précaution"
+    return 0
+  fi
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    ts="$(basename "$old")"
+    log "élagage du snapshot ${ts}"
+    rm -rf "$old" "${SNAP_DIR}/${ts}.manifest"
+  done < <(ls -1d "${SNAP_DIR}"/*/ 2>/dev/null | sort | head -n "-${keep}" || true)
+}
 
-# The mirror is the redundancy guarantee, so a fresh deployment builds it immediately
-# instead of waiting for the first tick.
-if [ -z "$(ls -1d "${SNAP_DIR}"/*/ 2>/dev/null)" ]; then
-  echo "[media-backup] no snapshot on the volume yet — running a cycle now"
+run_cycle() {
+  FAILURE=""
+  local snapshots ts src_files mirror_files reap_status snap
+  snapshots="$("${SCHEDULE[@]}" get media_backup_max_count)"
+
+  # 1. Purge des médias orphelins (ORM de l'app + DATABASE_URL du .env).
+  log "purge des médias orphelins"
+  reap_status=0
+  python -m app.maintenance.media || reap_status=$?
+  if [ "$reap_status" -eq "$REAP_REFUSED" ]; then
+    # C'EST LE VERROU. Le reaper a détecté une anomalie et n'a RIEN supprimé. Si l'on
+    # mirroir-ait quand même, `rsync --delete` propagerait au miroir une destruction que le
+    # reaper vient précisément de refuser de faire. On saute donc tout : ni miroir, ni
+    # snapshot. Le miroir de la veille reste intact — c'est tout l'intérêt.
+    fail "Le nettoyage des médias a REFUSÉ d'agir (anomalie détectée, code ${REAP_REFUSED}) : le miroir et le snapshot sont sautés pour ne pas propager une destruction. Voir les journaux du service media-backup."
+    return 1
+  fi
+  if [ "$reap_status" -ne 0 ]; then
+    # Erreur d'exécution du reaper : rien n'a été détruit à tort, la source est intacte.
+    # Mirrorer reste sûr et vaut mieux que ne pas sauvegarder ; on crie, et on continue.
+    warn "la purge a échoué (code ${reap_status}) — on continue: la source est intacte, la sauvegarde prime"
+  fi
+
+  mkdir -p "$MEDIA_ROOT" || { fail "MEDIA_ROOT (${MEDIA_ROOT}) est inaccessible."; return 1; }
+  ts="$(date -u +%Y%m%d-%H%M%S)"
+
+  # Garde-fou : `rsync --delete` répercute les suppressions ; une source vide parce que le
+  # volume média n'est pas monté EFFACERAIT toute la sauvegarde. On refuse de mirrorer quand
+  # les médias vivants sont vides mais que le miroir contient encore des fichiers : la copie
+  # redondante reste intacte et une erreur de montage devient une panne bruyante et
+  # rattrapable au lieu d'une perte de données silencieuse. (Sur une installation neuve,
+  # média vide ⇒ miroir vide : le démarrage normal n'est pas affecté.)
+  src_files="$(find "$MEDIA_ROOT" -type f 2>/dev/null | wc -l)"
+  mirror_files="$(find "$MIRROR_DIR" -type f 2>/dev/null | wc -l)"
+  if [ "$src_files" -eq 0 ] && [ "$mirror_files" -gt 0 ]; then
+    fail "ABANDON : les médias vivants sont vides alors que le miroir contient ${mirror_files} fichier(s) — refus d'effacer la sauvegarde (volume non monté ?)."
+    return 1
+  fi
+
+  # 2. Rafraîchissement du miroir redondant, toujours présent.
+  #    --checksum : les photos sont écrasées EN PLACE (`<member_id>.bin`). Une photo
+  #    remplacée par une autre de même taille dans la même seconde est invisible pour
+  #    l'heuristique taille+mtime de rsync — reproduit — et la sauvegarde garderait
+  #    silencieusement l'ancienne image. Le volume média est petit (photos + PDF) : le coût
+  #    du checksum est négligeable devant une sauvegarde fausse.
+  log "miroir ${MEDIA_ROOT} -> ${MIRROR_DIR}"
+  if ! rsync -a --checksum --delete "${MEDIA_ROOT}/" "${MIRROR_DIR}/"; then
+    fail "Le rsync du miroir a échoué (disque plein ? volume en lecture seule ?) — snapshot sauté."
+    return 1
+  fi
+
+  # 3. Snapshot daté, hardlinké contre le miroir (coût ~nul si rien n'a changé).
+  #    CE rsync N'ÉTAIT PAS TESTÉ : disque plein → pas de snapshot → « snapshot ok » →
+  #    succès affiché dans l'UI. Il l'est maintenant, et son échec fait échouer le cycle.
+  snap="${SNAP_DIR}/${ts}"
+  log "snapshot ${ts}"
+  if ! rsync -a --checksum --delete --link-dest="$MIRROR_DIR" "${MEDIA_ROOT}/" "${snap}/"; then
+    fail "Le rsync du snapshot ${ts} a échoué (disque plein ?) — aucun point de restauration n'a été créé pour ce cycle."
+    rm -rf "$snap"
+    return 1
+  fi
+  if ! write_manifest "$snap" "$ts"; then
+    fail "Le manifeste du snapshot ${ts} n'a pas pu être écrit — snapshot supprimé (un snapshot sans manifeste n'est pas appariable à un dump)."
+    rm -rf "$snap" "${SNAP_DIR}/${ts}.manifest"
+    return 1
+  fi
+
+  # `rsync -a` recopie la mtime du répertoire SOURCE sur la destination : le miroir et le
+  # snapshot tout frais prétendraient donc dater de la dernière modification des médias
+  # (des semaines plus tôt) au lieu de maintenant. On les horodate à l'instant du cycle,
+  # car c'est cette mtime que la page « Sauvegardes » présente comme leur âge — sans quoi
+  # la détection de retard se remettrait à mentir. Le snapshot porte aussi la date dans son
+  # nom (ce que _snapshot_created_at lit en premier) ; le miroir, lui, n'a que sa mtime.
+  touch "$MIRROR_DIR" "$snap"
+
+  log "snapshot ${ts} ok"
+
+  # 4. Élagage : ne garder que les ${snapshots} plus récents. Après le snapshot, jamais avant.
+  prune "$snapshots"
+  return 0
+}
+
+log "service démarré; cron=$("${SCHEDULE[@]}" get media_backup_cron) media=${MEDIA_ROOT}"
+
+# Le miroir est la garantie de redondance : un déploiement neuf le construit tout de suite
+# plutôt que d'attendre le premier tick.
+if [ -z "$(ls -1d "${SNAP_DIR}"/*/ 2>/dev/null || true)" ]; then
+  log "aucun snapshot sur le volume — cycle immédiat"
   run_cycle || true
 fi
 
 while true; do
-  # Blocks until the current minute matches the CRON stored in app_settings, which it
-  # re-reads while waiting: shortening the cadence from the UI takes effect right away.
-  # It also returns when an admin forces a backup from the "Sauvegardes" page — the queued
-  # run is claimed here and its id printed, so we can report the outcome back to the UI.
-  RUN_ID="$($SCHEDULE wait media_backup_cron media)"
+  # Bloque jusqu'au tick CRON (relu en base pendant l'attente) ou jusqu'à une sauvegarde
+  # forcée depuis la page « Sauvegardes ».
+  RUN_ID="$("${SCHEDULE[@]}" wait media_backup_cron media)"
+
   if run_cycle; then
     STATUS=success
+    MESSAGE=""
   else
     STATUS=failed
+    MESSAGE="${FAILURE:-Le cycle média a échoué — voir les journaux du service media-backup.}"
   fi
+
+  # Planifiée comme forcée : même ligne `backup_runs`, même `ServerEvent` critique en cas
+  # d'échec. Un tick CRON ne disparaît plus dans stderr.
   if [ -n "$RUN_ID" ]; then
-    if [ "$STATUS" = failed ]; then
-      $SCHEDULE finish "$RUN_ID" failed "Le cycle media (miroir + snapshot) a échoué — voir les journaux du service media-backup." || true
-    else
-      $SCHEDULE finish "$RUN_ID" success || true
-    fi
+    "${SCHEDULE[@]}" finish "$RUN_ID" "$STATUS" ${MESSAGE:+"$MESSAGE"} || true
+  else
+    "${SCHEDULE[@]}" record media "$STATUS" ${MESSAGE:+"$MESSAGE"} || true
   fi
 done

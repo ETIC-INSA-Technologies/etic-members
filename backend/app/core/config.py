@@ -158,7 +158,10 @@ class Settings(BaseSettings):
     # "Gestion serveur" page, which flags a backup as overdue when the newest one
     # predates the run this schedule expected — usually a silently failing service.
     BACKUP_DB_CRON: str = "0 3 * * 0"  # Sunday 03:00
-    BACKUP_MEDIA_CRON: str = "0 3 * * *"  # every day 03:00
+    # Dimanche 03:00 — aligné sur .env.example, qui est la valeur réellement déployée.
+    # Un défaut qui contredit la valeur déployée est un piège : il ne se manifeste que le
+    # jour où quelqu'un déploie sans .env complet, et alors la cadence change en silence.
+    BACKUP_MEDIA_CRON: str = "0 3 * * 0"
     # Mandate changeover day (MM-DD): the date a new mandate year STARTS. With the
     # default 1st April, mandate 2026-2027 starts on 2026-04-01 (preceded by mandate
     # 2025-2026). Drives the computation of the current mandate year (services/mandates).
@@ -178,7 +181,7 @@ class Settings(BaseSettings):
     MEDIA_BACKUPS_DIR: str = "./var/backups/media"
     # Number of media snapshots to keep (see scripts/media_backup.sh). Default for the
     # admin-overridable `media_backup_max_count` setting, like BACKUP_MAX_COUNT above.
-    MEDIA_BACKUP_SNAPSHOTS: int = 14
+    MEDIA_BACKUP_SNAPSHOTS: int = 4  # aligné sur .env.example (valeur déployée)
     # Grace period for the media reaper: a file younger than this is NEVER deleted,
     # even if it currently looks unreferenced. An upload writes the file to disk
     # *before* its DB reference is committed, and the reaper runs in a separate

@@ -9,20 +9,29 @@ are defensive — a missing mount (local dev, misconfigured compose) degrades to
 
 Backup layout (see docker-compose.yml + scripts/):
 - DB dumps:   ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz`` (pruned)
+              ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz.manifest`` (empreinte + appairage)
 - Media:      ``MEDIA_BACKUPS_DIR/mirror/`` (full copy, always current)
               ``MEDIA_BACKUPS_DIR/snapshots/YYYYMMDD-HHMMSS/`` (hardlinked)
 
 Cadences and retention counts are read from ``app_settings`` — the same rows the backup
 services obey — so the page always describes the schedule that is actually in force.
+
+**La fraîcheur n'est pas la validité.** Un `pg_dump` interrompu laissait derrière lui un
+`.sql.gz` gzip-valide, non vide et d'horodatage frais : la page le voyait « à jour »
+(badge vert) alors qu'il ne contenait rien. Toute décision de fraîcheur passe donc
+maintenant par ``_dump_is_valid`` — intégrité gzip **et** marqueur de fin de pg_dump — et
+un dump qui ne passe pas la vérification n'est PAS une sauvegarde.
 """
 
 from __future__ import annotations
 
+import gzip
 import os
 import platform
 import shutil
 import time
 import uuid
+import zlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,7 +45,7 @@ from app.core.config import settings
 from app.core.errors import forbidden, not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
-from app.services import app_settings, audit, backup_runs, rbac
+from app.services import app_settings, audit, backup_runs, rbac, server_events
 from app.services.files import (
     _FORM_SUBDIR,
     _PHOTO_SUBDIR,
@@ -52,6 +61,15 @@ _PROCESS_STARTED = time.time()
 # Slack between a scheduled instant and the moment we call the backup late: it covers
 # the job's own runtime plus clock skew, so a dump still in flight never raises an alarm.
 _OVERDUE_GRACE = timedelta(hours=2)
+
+# Marqueur écrit par pg_dump sur la toute dernière ligne d'un dump COMPLET. Son absence
+# signe une troncature (connexion perdue, OOM, disque plein, conteneur tué en cours).
+_DUMP_END_MARKER = b"-- PostgreSQL database dump complete"
+
+# Un dump tronqué reste souvent gzip-valide : il faut décompresser pour trancher. C'est le
+# seul contrôle un peu coûteux de la page, d'où le cache — clé (chemin, taille, mtime), donc
+# un fichier réécrit est revérifié, et une vérification n'a lieu qu'une fois par dump.
+_dump_validity_cache: dict[tuple[str, int, float], bool] = {}
 
 
 def _mtime_dt(path: Path) -> datetime:
@@ -74,18 +92,53 @@ def _snapshot_created_at(path: Path) -> datetime:
         return _mtime_dt(path)
 
 
-def _is_overdue(last: datetime | None, cron_expr: str) -> bool | None:
-    """Whether the last backup predates the run the schedule expected by now.
+def _verify_dump(path: Path) -> bool:
+    """Décompresse intégralement le dump et vérifie le marqueur de fin de pg_dump."""
+    tail = b""
+    try:
+        with gzip.open(path, "rb") as fh:
+            while chunk := fh.read(1 << 20):
+                # Seule la fin nous intéresse, mais tout doit se décompresser sans erreur
+                # (c'est l'équivalent de `gzip -t`).
+                tail = (tail + chunk)[-4096:]
+    except (OSError, EOFError, zlib.error):  # BadGzipFile dérive d'OSError
+        return False
+    return _DUMP_END_MARKER in tail
 
-    None = unknown: either no backup was found yet (shown as such, not as an alarm) or
-    the admin stored a CRON we cannot parse — in both cases we have nothing to compare.
+
+def _dump_is_valid(path: Path) -> bool:
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    key = (str(path), st.st_size, st.st_mtime)
+    cached = _dump_validity_cache.get(key)
+    if cached is None:
+        cached = _verify_dump(path)
+        if len(_dump_validity_cache) > 256:  # borne mémoire ; la rétention est de ~8 dumps
+            _dump_validity_cache.clear()
+        _dump_validity_cache[key] = cached
+    return cached
+
+
+def _is_overdue(last: datetime | None, cron_expr: str) -> bool | None:
+    """Whether the last *valid* backup predates the run the schedule expected by now.
+
+    - ``True``  : la cadence attendait une sauvegarde plus récente — ou l'expression CRON
+      est impossible / illisible, auquel cas plus AUCUNE sauvegarde ne partira jamais.
+      Une expression qui ne se déclenche jamais est une alarme, pas une inconnue.
+    - ``None``  : aucune sauvegarde valide trouvée pour l'instant (installation neuve) —
+      affiché comme tel, sans alarme.
+    - ``False`` : à jour.
     """
+    if not cron.is_reachable(cron_expr):
+        return True
     if last is None:
         return None
     try:
         expected = cron.previous_occurrence(cron_expr, datetime.now(UTC) - _OVERDUE_GRACE)
-    except cron.CronError:
-        return None
+    except cron.CronError:  # pragma: no cover - déjà couvert par is_reachable
+        return True
     return last < expected
 
 
@@ -145,11 +198,18 @@ def _db_metrics(db: Session) -> dict[str, Any]:
     return info
 
 
-def _last_db_backup_at() -> datetime | None:
+def _dump_files() -> list[Path]:
     d = Path(settings.DB_BACKUPS_DIR)
     try:
-        dumps = list(d.glob("*.sql.gz"))
-        return max((_mtime_dt(p) for p in dumps), default=None)
+        return sorted(d.glob("*.sql.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+
+
+def _last_db_backup_at() -> datetime | None:
+    """Horodatage du dump **valide** le plus récent (les dumps tronqués ne comptent pas)."""
+    try:
+        return max((_mtime_dt(p) for p in _dump_files() if _dump_is_valid(p)), default=None)
     except OSError:
         return None
 
@@ -165,6 +225,10 @@ def _last_media_snapshot_at() -> datetime | None:
 
 def collect_metrics(db: Session) -> dict[str, Any]:
     """One readable snapshot: app, system, database, incidents, backup freshness."""
+    # Avant de compter les incidents ouverts : une panne de sauvegarde silencieuse doit en
+    # devenir un, et être comptée dans le même instantané.
+    check_backup_health(db)
+
     load: tuple[float, float, float] | None
     try:
         load = os.getloadavg()
@@ -292,20 +356,26 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
         return info
 
     dumps = []
+    last_valid_at: datetime | None = None
     for p in sorted(root.glob("*.sql.gz"), key=lambda p: p.stat().st_mtime, reverse=True):
         st = p.stat()
+        created_at = datetime.fromtimestamp(st.st_mtime, tz=UTC)
+        if _dump_is_valid(p) and last_valid_at is None:
+            last_valid_at = created_at
         dumps.append(
             {
                 "filename": p.name,
                 "size_bytes": st.st_size,
-                "created_at": datetime.fromtimestamp(st.st_mtime, tz=UTC),
+                "created_at": created_at,
             }
         )
     info["backups"] = dumps
     info["count"] = len(dumps)
     info["total_size_bytes"] = sum(d["size_bytes"] for d in dumps)
-    info["last_backup_at"] = dumps[0]["created_at"] if dumps else None
-    info["overdue"] = _is_overdue(info["last_backup_at"], cron_expr)
+    # La fraîcheur se mesure sur le dernier dump VALIDE : un dump tronqué a un mtime frais
+    # et ferait passer le badge au vert alors qu'il n'y a rien à restaurer.
+    info["last_backup_at"] = last_valid_at
+    info["overdue"] = _is_overdue(last_valid_at, cron_expr)
     return info
 
 
@@ -361,10 +431,110 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
     return info
 
 
+# --- Surveillance des sauvegardes (indépendante de la page) -------------------------
+#
+# Une sauvegarde en retard, un dump tronqué ou une cadence impossible ne doivent PAS
+# attendre qu'un administrateur ouvre la page pour exister : ils deviennent des
+# ``ServerEvent`` critiques, qui remontent dans « Gestion serveur » et dans le compteur
+# d'incidents ouverts. Ce contrôle est appelé :
+#   - par la page (metrics + overview) — un admin qui regarde matérialise l'incident ;
+#   - par la boucle d'attente des DEUX services de sauvegarde
+#     (``app.maintenance.schedule wait``, toutes les 10 min) : chacun surveille aussi la
+#     cible de l'autre, donc un conteneur `backup` mort est signalé par `media-backup`,
+#     et réciproquement. Voir la note du rapport pour l'ajout au sweeper horaire de l'API.
+_HEALTH_CHECK_MIN_INTERVAL = 600.0  # s — ne pas réécrire le même incident à chaque poll
+_last_health_check: float = 0.0
+
+
+def _has_open_backup_event(db: Session, message: str) -> bool:
+    return (
+        db.execute(
+            select(ServerEvent.id)
+            .where(ServerEvent.source == "backup")
+            .where(ServerEvent.message == message)
+            .where(ServerEvent.resolved.is_(False))
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
+    """Détecte les pannes silencieuses de la sauvegarde et les transforme en incidents.
+
+    Trois anomalies, toutes invisibles avant : (1) une expression CRON impossible — plus
+    aucune sauvegarde ne partira jamais ; (2) le dump le plus récent est tronqué — le badge
+    était vert parce que son mtime était frais ; (3) la dernière sauvegarde valide est plus
+    ancienne que ce que la cadence exigeait.
+
+    Idempotent : tant qu'un incident identique est ouvert, il n'en crée pas un second.
+    Retourne les messages émis (pour les tests).
+    """
+    global _last_health_check
+    now = time.monotonic()
+    if not force and now - _last_health_check < _HEALTH_CHECK_MIN_INTERVAL:
+        return []
+    _last_health_check = now
+
+    live = app_settings.get_all(db)
+    emitted: list[str] = []
+
+    def raise_incident(message: str, detail: str) -> None:
+        if _has_open_backup_event(db, message):
+            return
+        server_events.record(level="critical", source="backup", message=message, detail=detail)
+        emitted.append(message)
+
+    targets = (
+        ("db_backup_cron", "base de données", Path(settings.DB_BACKUPS_DIR), _last_db_backup_at),
+        (
+            "media_backup_cron",
+            "médias",
+            Path(settings.MEDIA_BACKUPS_DIR),
+            _last_media_snapshot_at,
+        ),
+    )
+    for key, label, directory, last_at in targets:
+        # La valeur BRUTE (ligne app_settings, sinon .env), pas la valeur effective :
+        # ``get_all`` masque silencieusement une cadence illisible en retombant sur le
+        # défaut. Ce repli protège le service — mais personne n'en est averti, et la page
+        # affiche une cadence que l'exploitant n'a jamais saisie. C'est ici qu'on le dit.
+        raw = str(app_settings.raw_value(db, key))
+        expr = str(live[key])
+        if not cron.is_reachable(raw):
+            raise_incident(
+                f"Cadence de sauvegarde impossible ({label})",
+                f"L'expression CRON configurée, « {raw} », est syntaxiquement correcte mais "
+                "ne se déclenche JAMAIS (par ex. le 30 février) : telle quelle, plus aucune "
+                f"sauvegarde ne partirait. La cadence de repli « {expr} » s'applique en "
+                "attendant. Corrigez la valeur dans « Paramètres ».",
+            )
+            continue  # inutile de crier « en retard » par-dessus : la cause est identifiée
+        if not directory.is_dir():
+            continue  # volume non monté (dev/tests) : rien à dire
+        if _is_overdue(last_at(), expr) is True:
+            raise_incident(
+                f"Sauvegarde en retard ({label})",
+                f"Aucune sauvegarde valide plus récente que l'occurrence attendue par la "
+                f"cadence « {expr} ». Service de sauvegarde arrêté, ou dumps inexploitables.",
+            )
+
+    dumps = _dump_files()
+    if dumps and not _dump_is_valid(dumps[0]):
+        raise_incident(
+            "Dernier dump de base inexploitable",
+            f"« {dumps[0].name} » ne passe pas la vérification d'intégrité (archive gzip "
+            "corrompue et/ou marqueur de fin de pg_dump absent) : le fichier existe, sa date "
+            "est fraîche, mais il n'est PAS restaurable.",
+        )
+    return emitted
+
+
 def backups_overview(db: Session) -> dict[str, Any]:
     # A forced run whose service never answered would otherwise stay "en cours" forever
     # (and keep the button disabled): time it out before reporting it.
     backup_runs.sweep_stale(db)
+    check_backup_health(db)
     disk = shutil.disk_usage("/")
     return {
         "generated_at": datetime.now(UTC),
@@ -518,11 +688,30 @@ def storage_file(
     those whose owning member row is gone — in which case the raw on-disk name is used.
     Journalised like the member-facing document endpoints (files.py): documents yes, photos
     no, and deduped — see ``files.get_photo_file``.
+
+    **Un bulletin d'adhésion exige AUSSI ``members.manage``.** ``system.manage`` est un rôle
+    d'infrastructure (metrics, volumes, incidents) ; il ne donne aucun droit sur les données
+    nominatives. Or le bulletin d'adhésion est une pièce signée qui porte adresse, date de
+    naissance et signature : servir ce document sur la seule foi de ``system.manage``
+    laissait un administrateur « serveur » aspirer les pièces de tous les membres depuis
+    l'onglet « Stockage », sans passer par le contrôle d'accès des documents. Le chemin de
+    suppression exigeait déjà les deux droits (``delete_storage_file``) : la lecture
+    s'aligne dessus. Les photos, elles, restent accessibles (elles sont déjà servies
+    largement).
     """
     subdirs = dict(_STORAGE_KINDS)
     subdir = subdirs.get(kind)
     if subdir is None:
         raise not_found("Type de fichier inconnu.")
+
+    if kind == "membership_form" and not rbac.has_permission(
+        db, actor.id, "eticmembers.members.manage"
+    ):
+        raise forbidden(
+            "Permission insuffisante pour consulter un bulletin d'adhésion "
+            "(document nominatif signé).",
+            required_permission="eticmembers.members.manage",
+        )
 
     root = Path(settings.MEDIA_ROOT)
     if kind == "photo":

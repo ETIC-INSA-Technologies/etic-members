@@ -107,10 +107,44 @@ def _compile(expr: str) -> _Schedule:
     return _Schedule(expr)
 
 
+# Point de départ fixe (et donc mémoïsable) de la preuve d'atteignabilité ci-dessous.
+# Une année bissextile, pour qu'un « 29 février » soit trouvé sans dépendre de la date du
+# jour : la validation doit être déterministe, sinon la même expression pourrait être
+# acceptée aujourd'hui et refusée demain.
+_REACHABILITY_PROBE = datetime(2000, 1, 1, tzinfo=UTC)
+
+
+@lru_cache(maxsize=32)
+def _assert_reachable(expr: str) -> None:
+    """Lève :class:`CronError` si l'expression, bien que syntaxiquement correcte, ne peut
+    JAMAIS se déclencher (« 0 0 30 2 * » : le 30 février n'existe pas).
+
+    Les champs sont validés indépendamment les uns des autres ; seul un calcul d'occurrence
+    réelle révèle une combinaison jour/mois impossible. Sans ce garde-fou, une telle
+    expression est acceptée par l'API puis fait boucler la boucle d'attente des services de
+    sauvegarde à l'infini — plus aucune sauvegarde, définitivement.
+    """
+    next_occurrence(expr, _REACHABILITY_PROBE)
+
+
+def is_reachable(expr: str) -> bool:
+    """Whether ``expr`` is well-formed AND actually fires at least once."""
+    try:
+        _assert_reachable(" ".join(expr.split()))
+    except CronError:
+        return False
+    return True
+
+
 def validate(expr: str) -> str:
-    """Return the normalised expression, or raise :class:`CronError`."""
+    """Return the normalised expression, or raise :class:`CronError`.
+
+    Validates the *shape* of each field AND that the expression is reachable — a CRON that
+    never fires is not a schedule, it is a disabled backup.
+    """
     normalised = " ".join(expr.split())
     _compile(normalised)
+    _assert_reachable(normalised)
     return normalised
 
 

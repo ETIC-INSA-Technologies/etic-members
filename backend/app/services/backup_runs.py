@@ -1,4 +1,4 @@
-"""Forced backups (« Sauvegarder maintenant ») — the request queue and its lifecycle.
+"""Historique des sauvegardes (forcées ET planifiées) — file d'attente et cycle de vie.
 
 The API cannot take a backup itself: pg_dump and the media rsync run in the ``backup`` /
 ``media-backup`` containers, and the API mounts the backup volumes read-only. So the
@@ -16,6 +16,12 @@ Consequences of that design, all handled here:
   such rows past ``_STALE_AFTER`` on every read and every new request;
 - two admins clicking at once must not queue two dumps: a target with an active run
   refuses a new one (409).
+
+Les sauvegardes **planifiées** (tick CRON) laissent désormais la MÊME trace que les
+forcées : ``record_scheduled`` écrit une ligne terminale (``requested_by`` NULL = pas
+d'humain derrière) et tout échec, forcé ou planifié, produit un ``ServerEvent`` critique.
+Avant, un tick CRON qui échouait n'écrivait rien du tout : ni ligne, ni incident — la
+sauvegarde planifiée pouvait tomber en panne des semaines sans que l'UI ne l'apprenne.
 """
 
 from __future__ import annotations
@@ -30,7 +36,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import conflict
 from app.models import BackupRun, Member
-from app.services import audit
+from app.services import audit, server_events
 
 # The two things the "Sauvegardes" page can force, mapped to the setting key holding the
 # cadence of the service that performs them (also the CLI's `wait` argument).
@@ -39,11 +45,34 @@ TARGETS: dict[str, str] = {
     "media": "media_backup_cron",
 }
 
+_TARGET_LABELS: dict[str, str] = {
+    "database": "base de données",
+    "media": "médias",
+}
+
 # A run that has not reached a terminal state within this delay is considered lost: the
 # backup service never claimed it (container down), or died while running it.
-_STALE_AFTER = timedelta(minutes=15)
+#
+# Une heure, pas quinze minutes : un cycle média forcé (reap + miroir + snapshot rsync sur
+# un volume chargé) dépasse facilement le quart d'heure, et le marquer « échoué » pendant
+# qu'il tourne encore est un faux négatif qui décrédibilise toute la page. Le seul coût
+# d'un délai plus long est un bouton désactivé plus longtemps quand le service est mort.
+_STALE_AFTER = timedelta(minutes=60)
 
 _ACTIVE = ("pending", "running")
+
+
+def _record_failure_event(target: str, message: str) -> None:
+    """Un échec de sauvegarde est un incident critique — visible dans « Gestion serveur »
+    sans que quiconque ait à ouvrir l'onglet « Sauvegardes »."""
+    label = _TARGET_LABELS.get(target, target)
+    server_events.record(
+        level="critical",
+        source="backup",
+        message=f"Échec de la sauvegarde ({label})",
+        detail=message,
+        context={"target": target},
+    )
 
 
 def sweep_stale(db: Session) -> None:
@@ -62,15 +91,18 @@ def sweep_stale(db: Session) -> None:
         .scalars()
         .all()
     )
+    message = (
+        "Aucune réponse du service de sauvegarde dans le délai imparti "
+        "(service arrêté ou interrompu)."
+    )
     for run in stale:
         run.status = "failed"
         run.finished_at = datetime.now(UTC)
-        run.message = (
-            "Aucune réponse du service de sauvegarde dans le délai imparti "
-            "(service arrêté ou interrompu)."
-        )
+        run.message = message
     if stale:
         db.flush()
+        for run in stale:
+            _record_failure_event(run.target, message)
 
 
 def latest_run(db: Session, target: str) -> BackupRun | None:
@@ -153,7 +185,7 @@ def claim_pending(db: Session, target: str) -> BackupRun | None:
 
 
 def finish(db: Session, *, run_id: uuid.UUID, status: str, message: str | None = None) -> None:
-    """Record the outcome reported by the backup service."""
+    """Record the outcome reported by the backup service (forced run)."""
     if status not in ("success", "failed"):
         raise ValueError(f"statut inconnu : {status}")
     run = db.get(BackupRun, run_id)
@@ -163,6 +195,40 @@ def finish(db: Session, *, run_id: uuid.UUID, status: str, message: str | None =
     run.finished_at = datetime.now(UTC)
     run.message = message
     db.commit()
+    if status == "failed":
+        _record_failure_event(run.target, message or "Cause inconnue.")
+
+
+def record_scheduled(
+    db: Session, *, target: str, status: str, message: str | None = None
+) -> BackupRun:
+    """Enregistre l'issue d'une sauvegarde **planifiée** (tick CRON, sans demandeur humain).
+
+    Sans cela, un tick CRON ne laissait AUCUNE trace : la page « Sauvegardes » n'affichait
+    que les sauvegardes forcées, et une sauvegarde planifiée qui échouait ne produisait ni
+    ligne, ni incident, ni alerte — seulement une ligne sur stderr que personne ne lit.
+    La ligne est écrite déjà terminale (le run n'a jamais été « en attente ») et
+    ``requested_by`` reste NULL, ce qui distingue une planifiée d'une forcée.
+    """
+    if target not in TARGETS:
+        raise ValueError(f"cible inconnue : {target}")
+    if status not in ("success", "failed"):
+        raise ValueError(f"statut inconnu : {status}")
+
+    now = datetime.now(UTC)
+    run = BackupRun(
+        target=target,
+        status=status,
+        requested_by=None,
+        started_at=now,
+        finished_at=now,
+        message=message,
+    )
+    db.add(run)
+    db.commit()
+    if status == "failed":
+        _record_failure_event(target, message or "Cause inconnue.")
+    return run
 
 
 def run_summary(run: BackupRun | None) -> dict[str, Any] | None:

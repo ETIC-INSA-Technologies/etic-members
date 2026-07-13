@@ -82,7 +82,13 @@ def _coerce_cron(key: str, raw: Any) -> str:
     """Validate a standard 5-field CRON expression (minute hour dom month dow).
 
     Parsed by the very module that schedules the backup services (``core.cron``), so a
-    value accepted here is guaranteed to be one they can act on.
+    value accepted here is guaranteed to be one they can act on — y compris le fait qu'elle
+    se déclenche AU MOINS UNE FOIS. Valider les cinq champs indépendamment ne suffit pas :
+    « 0 0 30 2 * » (30 février) a cinq champs parfaitement valides et ne se produit jamais.
+    Acceptée, elle faisait tourner la boucle d'attente des services de sauvegarde à l'infini
+    — plus aucune sauvegarde, définitivement, sans le moindre message d'erreur.
+    ``cron.validate`` calcule donc une occurrence réelle et refuse (422) une expression
+    inatteignable.
     """
     value = str(raw).strip()
     try:
@@ -177,14 +183,50 @@ def _validate_consistency(values: dict[str, Any]) -> None:
 # --- Reads ------------------------------------------------------------------------
 
 
+# Ultime filet de sécurité : si le ``.env`` LUI-MÊME porte une cadence impossible (« 0 0 30
+# 2 * »), ``default()`` lèverait, et la voie de repli de ``get_all``/``get_value`` — qui
+# appelle justement ``default()`` — lèverait à son tour : plus de page « Paramètres », plus
+# de service de sauvegarde, un 500 partout. On retombe alors sur une cadence sûre, et
+# ``services/system.check_backup_health`` en fait un incident critique explicite. Une
+# mauvaise configuration doit dégrader le service, pas l'abattre.
+_SAFE_CRON_FALLBACK = "0 3 * * 0"  # dimanche 03:00 UTC
+
+
+def _safe_default(s: _Setting) -> Any:
+    try:
+        return s.default()
+    except AppError:
+        if s.coerce is _coerce_cron:
+            return _SAFE_CRON_FALLBACK
+        raise
+
+
 def get_defaults() -> dict[str, Any]:
     """The ``.env`` default (typed) for every setting."""
-    return {s.key: s.default() for s in REGISTRY}
+    return {s.key: _safe_default(s) for s in REGISTRY}
 
 
 def _stored_values(db: Session) -> dict[str, str]:
     rows = db.execute(select(AppSetting.key, AppSetting.value)).all()
     return {key: value for key, value in rows}
+
+
+def raw_value(db: Session, key: str) -> str:
+    """La valeur BRUTE telle qu'elle est configurée : la ligne ``app_settings`` si elle
+    existe, sinon la chaîne du ``.env``.
+
+    ``get_value`` masque volontairement une valeur illisible en retombant sur le défaut —
+    c'est ce qui empêche une ligne éditée à la main de faire tomber un lecteur. Mais ce
+    masquage est SILENCIEUX : la surveillance (``system.check_backup_health``) a besoin de
+    voir la valeur réellement configurée pour pouvoir dire « votre cadence est impossible,
+    c'est la cadence de repli qui s'applique ».
+    """
+    if key not in _BY_KEY:
+        raise KeyError(key)
+    row = db.get(AppSetting, key)
+    if row is not None:
+        return row.value
+    return str(getattr(settings, _BY_KEY[key].config_attr))
 
 
 def get_all(db: Session) -> dict[str, Any]:
@@ -198,9 +240,9 @@ def get_all(db: Session) -> dict[str, Any]:
             try:
                 result[s.key] = s.coerce(s.key, stored[s.key])
             except AppError:
-                result[s.key] = s.default()
+                result[s.key] = _safe_default(s)
         else:
-            result[s.key] = s.default()
+            result[s.key] = _safe_default(s)
     return result
 
 
@@ -215,13 +257,13 @@ def get_value(db: Session, key: str) -> Any:
     setting = _BY_KEY[key]
     row = db.get(AppSetting, key)
     if row is None:
-        return setting.default()
+        return _safe_default(setting)
     # Same defensive semantics as ``get_all``: a manually-edited row never crashes a
     # reader — fall back to the .env default when coercion fails.
     try:
         return setting.coerce(key, row.value)
     except AppError:
-        return setting.default()
+        return _safe_default(setting)
 
 
 # --- Cached read (for hot paths without a DB session) -------------------------------

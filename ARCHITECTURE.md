@@ -26,8 +26,9 @@ etic_members/
   docker-compose.yml         # api, postgres, admin-frontend, backup, media-backup — proxied by Dokploy's Traefik
   .env.example               # all env vars documented
   scripts/
-    backup.sh                # dump Postgres (service `backup`, cadence CRON lue en base + sauvegardes forcées)
+    backup.sh                # dump Postgres VÉRIFIÉ (service `backup`, cadence CRON lue en base + sauvegardes forcées)
     media_backup.sh          # archivage des médias (service `media-backup`, idem)
+    restore.sh               # RESTAURATION : base + snapshot média apparié (§3.1)
   backend/
     pyproject.toml           # deps
     alembic.ini
@@ -99,6 +100,81 @@ propriété par fichier (échafaudage de la phase de construction initiale). La 
 couches — routeurs minces dans `api/v1/`, logique métier dans `services/`, schémas Pydantic
 dans `schemas/` — fait foi ; voir les conventions (§12).
 
+## 3.1 Sauvegarde et restauration (cahier §21.4)
+
+### Ce qui est sauvegardé, et où
+
+Quatre volumes Docker, deux services :
+
+| Volume | Contenu | Écrit par |
+|---|---|---|
+| `postgres_data` | la base | postgres |
+| `media_data` | photos + bulletins d'adhésion (`MEDIA_ROOT`) | api |
+| `db_backups` | `<db>-YYYYMMDD-HHMMSS.sql.gz` + `.manifest` | `backup` (scripts/backup.sh) |
+| `media_backups` | `mirror/` + `snapshots/YYYYMMDD-HHMMSS/` + `.manifest` | `media-backup` (scripts/media_backup.sh) |
+
+Les cadences (`db_backup_cron`, `media_backup_cron`) et les rétentions vivent dans `app_settings` :
+les scripts les relisent avant chaque cycle, donc la page « Paramètres » les change sans
+redéploiement. Tout est en **UTC**.
+
+### ⚠️ Risque accepté : aucune copie hors-site, aucun chiffrement des dumps
+
+**Les quatre volumes sont sur le même hôte Docker.** Perdre l'hôte (disque mort, hébergeur qui
+disparaît, suppression accidentelle du serveur, rançongiciel sur la machine) = **perte totale, les
+sauvegardes comprises**. Les dumps sont en clair sur ce même hôte : quiconque obtient un accès
+disque obtient toute la base nominative.
+
+C'est une **décision**, pas un oubli : le stockage hors-site et le chiffrement des dumps sont
+hors cahier des charges pour l'instant. Ce qui est couvert aujourd'hui : la corruption logique
+(suppression accidentelle, purge trop zélée, migration ratée), pas le sinistre matériel.
+Le jour où ce risque n'est plus acceptable, la brique à ajouter est une copie chiffrée des volumes
+`db_backups` et `media_backups` vers un stockage tiers — le reste de la chaîne est déjà en place.
+
+### Trois règles, apprises à la dure
+
+1. **La fraîcheur n'est pas la validité.** Un `pg_dump` interrompu laisse un `.sql.gz`
+   *gzip-valide, non vide, d'horodatage frais*. Tout dump est donc **vérifié** (intégrité gzip +
+   marqueur `-- PostgreSQL database dump complete`) **avant d'être conservé et avant tout élagage** ;
+   un dump qui échoue est supprimé et le cycle est un échec. `services/system.py` applique le même
+   test pour décider si une sauvegarde est « à jour » : un dump tronqué n'est pas une sauvegarde.
+   Sans cela, chaque faux succès **détruisait un vrai dump** en respectant la rétention.
+
+2. **On ne restaure JAMAIS depuis le miroir.** Le miroir suit les médias *vivants* : le reaper le
+   purge des fichiers que la base vivante ne référence plus, et `rsync --delete` propage. Restaurer
+   un dump de dimanche avec le miroir d'aujourd'hui ⇒ les membres supprimés depuis ressuscitent avec
+   un `profile_picture_url` pointant vers un fichier déjà purgé, et les photos remplacées reviennent
+   dans leur version *actuelle* (même chemin `<member_id>.bin`). **Références cassées, systématiquement.**
+   Le miroir est une redondance (« au moins une copie complète à tout instant »), pas un point de
+   restauration. Les **snapshots** (hardlinkés, donc quasi gratuits) sont les points de restauration.
+
+3. **Base et médias sont deux sauvegardes indépendantes** : elles ne sont jamais parfaitement
+   cohérentes entre elles. `restore.sh` **apparie** un dump avec le snapshot dont l'horodatage est le
+   plus proche — ce qui minimise la fenêtre pendant laquelle un média a pu naître ou être purgé sans
+   que l'autre côté le sache — **affiche l'écart**, et **liste les références pendantes** qui
+   subsistent après restauration (`--clear-dangling` les efface).
+
+### Contrat avec le reaper (`maintenance/media.py`)
+
+Le reaper sort en **0** (ok), **2** (REFUS d'agir : anomalie détectée, *rien n'a été supprimé*) ou
+autre code non nul (erreur). `media_backup.sh` traite le **code 2 comme un échec de cycle** et
+**saute entièrement le `rsync --delete`** : c'est le verrou qui empêche une destruction de se
+propager au miroir de sauvegarde. Une erreur d'exécution (autre code) est bruyante mais n'empêche
+pas la sauvegarde — la source est intacte, et ne pas sauvegarder serait pire.
+
+### Surveillance
+
+Un échec de sauvegarde — **planifiée comme forcée** — écrit une ligne `backup_runs` et un
+`ServerEvent` **critique**. La boucle d'attente de chaque service de sauvegarde sert en outre de
+chien de garde (toutes les 10 min) et surveille les **deux** cibles : un conteneur `backup` mort est
+signalé par `media-backup`, et réciproquement. Trois anomalies sont détectées sans qu'un
+administrateur ait à ouvrir la page : cadence CRON impossible, dump le plus récent tronqué,
+sauvegarde en retard.
+
+### Restaurer
+
+Procédure exacte, commandes comprises : **README.md → « Restauration après sinistre »**.
+Rejouée automatiquement par `backend/tests/test_system.py` sur une base jetable.
+
 ## 4. Router convention
 
 Chaque feature a son routeur dans `app/api/v1/` (un fichier par feature, avec son propre
@@ -147,7 +223,7 @@ Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/
 - **`scheduled_status_changes`** / **`handover_drafts`**: annual mandate handover (« passation », page Mandat). Statuses decided during the handover are deferred: one pending row per member, applied on the changeover day by an hourly background task started in the API lifespan (`services/handover.apply_due_status_changes`). The draft is the single shared in-progress preparation (JSONB payload, replaced on save; `completed_at` marks a committed run so it can be resumed or restarted).
 - **`member_import_drafts`**: CSV member import (« Importer un CSV », page Membres — several dozen members added at once after a recruitment, from a file in the Google Workspace bulk-upload format). Same shape as the handover draft: a single shared row holding the edited table (JSONB), resumable from any browser, `completed_at` marking a committed run. Nothing reaches `members` before the explicit commit, which re-validates the whole plan server-side and goes through `services/members.create_member`/`update_member` so an imported member is identical to a hand-created one (`services/member_import.py`). A row matching an existing e-mail is a conflict: it blocks the import until the admin explicitly chooses to update or skip that line — an existing member is never silently overwritten.
 
-- **`backup_runs`**: forced backups (« Sauvegarder maintenant », page Gestion serveur → Sauvegardes). The API cannot take a backup itself — `pg_dump` and the media rsync run in the `backup`/`media-backup` containers and the API mounts their volumes read-only — so the button queues a `pending` row and the backup service claims it on its next poll of `app.maintenance.schedule wait` (the same loop that waits for the CRON tick), then writes back `success`/`failed`. Hence: one active run per target (409 otherwise), the page polls the overview until the run is terminal, and a run nobody claims is failed after 15 min so a dead service cannot disable the button for good (`services/backup_runs.py`).
+- **`backup_runs`**: sauvegardes (forcées ET planifiées) (« Sauvegarder maintenant », page Gestion serveur → Sauvegardes). The API cannot take a backup itself — `pg_dump` and the media rsync run in the `backup`/`media-backup` containers and the API mounts their volumes read-only — so the button queues a `pending` row and the backup service claims it on its next poll of `app.maintenance.schedule wait` (the same loop that waits for the CRON tick), then writes back `success`/`failed`. Hence: one active run per target (409 otherwise), the page polls the overview until the run is terminal, and a run nobody claims is failed after 60 min so a dead service cannot disable the button for good (`services/backup_runs.py`). Les sauvegardes **planifiées** (tick CRON) écrivent la même trace (`requested_by` NULL les distingue), et **tout échec — planifié comme forcé — produit un `ServerEvent` critique** : une sauvegarde planifiée en panne ne peut plus passer inaperçue (§3.1).
 
 `is_system` groups/permissions/poles are not deletable/modifiable via the standard API.
 
@@ -188,6 +264,7 @@ Self-access is an explicit permission (`profile.*`), never a hardcoded `current.
 | `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.org.manage` |
 | `GET/PATCH /settings` | `eticmembers.settings.manage` |
 | `GET /audit-logs`, `GET /audit-logs/facets`, `/system/*` (lecture des metrics/backups/storage/events **et** écriture : résolution d'événements, suppression de fichiers stockés, sauvegarde forcée) | `eticmembers.system.manage` |
+| `GET`/`DELETE /system/storage/file?kind=membership_form` — le **bulletin d'adhésion** est une pièce nominative signée (adresse, date de naissance, signature) : `system.manage` est un droit d'**infrastructure** et ne l'ouvre pas | `eticmembers.system.manage` **ET** `eticmembers.members.manage` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 

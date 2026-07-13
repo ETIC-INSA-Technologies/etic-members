@@ -5,6 +5,12 @@ Every endpoint requires ``eticmembers.system.manage`` — deliberately the same 
 as the audit-log page, so a single right governs the whole system area (consultation and
 actions alike; there is no separate ``system.read``).
 
+Deux exceptions, appliquées dans le service (``services/system.py``) parce qu'elles
+dépendent du fichier visé, pas de la route : lire OU supprimer un **bulletin d'adhésion**
+depuis l'onglet « Stockage » exige EN PLUS ``eticmembers.members.manage``.
+``system.manage`` est un droit d'infrastructure — il ne doit pas ouvrir l'accès à des
+documents nominatifs signés.
+
 The network prefix is "/system" (rather than "/errors"/"/logs") to avoid
 ad-blocker / privacy filters that block those path substrings.
 """
@@ -93,7 +99,10 @@ def get_storage_file(
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.system.manage")),
 ) -> FileResponse:
-    """Stream a stored media file for inline preview in the storage tab."""
+    """Stream a stored media file for inline preview in the storage tab.
+
+    Un ``membership_form`` exige en plus ``eticmembers.members.manage`` (403 sinon).
+    """
     path, content_type, filename = system_service.storage_file(
         db, kind=kind, member_id=member_id, actor=current, request=request
     )

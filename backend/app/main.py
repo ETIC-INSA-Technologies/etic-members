@@ -273,9 +273,16 @@ _STATUS_SWEEP_SECONDS = 3600.0
 def _apply_due_status_changes_once() -> None:
     from app.core.db import SessionLocal
     from app.services import handover
+    from app.services import system as system_service
 
     with SessionLocal() as db:
         applied = handover.apply_due_status_changes(db)
+        # Surveillance des sauvegardes depuis l'API, et non depuis les conteneurs de
+        # sauvegarde : ceux-ci se surveillent mutuellement, mais si les DEUX sont morts,
+        # plus personne ne signale le retard. L'API, elle, est vivante par définition —
+        # si elle ne l'est pas, l'absence de sauvegarde n'est plus le problème du jour.
+        # Idempotent : ne crée pas de doublon tant qu'un incident identique est ouvert.
+        system_service.check_backup_health(db)
         db.commit()
     if applied:
         logger.info("Applied %d scheduled member status change(s)", applied)
