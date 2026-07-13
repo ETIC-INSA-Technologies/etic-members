@@ -36,8 +36,6 @@ import type {
   Position,
 } from "../../../types/api";
 
-// --- Local state shapes ----------------------------------------------------------
-
 /** Per-current-mandate working state; `decision === null` means "not treated yet". */
 interface RowDecision {
   decision: HandoverDecisionKind | null;
@@ -101,8 +99,6 @@ function nextAdditionKey(): string {
   return `add-${Date.now()}-${additionSeq}`;
 }
 
-// --- Page ------------------------------------------------------------------------
-
 export function HandoverPage() {
   const { hasPermission } = useAuth();
   const allowed =
@@ -144,11 +140,8 @@ function HandoverPageContent() {
     [ctx],
   );
 
-  // --- Working state ---------------------------------------------------------------
   const [decisions, setDecisions] = useState<Record<string, RowDecision>>({});
   const [additions, setAdditions] = useState<AdditionRow[]>([]);
-
-  // --- Draft <-> state -------------------------------------------------------------
 
   const applyDraft = useCallback(
     (stored: HandoverDraft) => {
@@ -182,7 +175,6 @@ function HandoverPageContent() {
     setAdditions([]);
   }, []);
 
-  // --- Brouillon serveur ---------------------------------------------------------------
   // Reprise à l'ouverture, autosauvegarde (débouncée, dédupliquée, sérialisée, versionnée),
   // sortie qui attend l'écriture, conflit d'écriture : tout est dans useDraftUtility, partagé
   // mot pour mot avec l'import de membres.
@@ -199,7 +191,6 @@ function HandoverPageContent() {
   });
   const initialized = draft.initialized;
 
-  // --- Row mutations -----------------------------------------------------------------
   // Ces quatre-là sont des props de lignes mémoïsées : leur identité doit être stable, sans quoi
   // toute la table se re-rendrait à chaque frappe — exactement ce que la mémoïsation évite (voir
   // le commentaire de HandoverRowLine). D'où `useCallback` + les `set…` fonctionnels, qui n'ont
@@ -249,8 +240,6 @@ function HandoverPageContent() {
     setAdditions((prev) => prev.filter((a) => a.key !== key));
   }, []);
 
-  // --- Derived row states ---------------------------------------------------------------
-
   const memberIdUses = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of ctx?.rows ?? []) counts.set(row.member_id, 1);
@@ -273,8 +262,6 @@ function HandoverPageContent() {
     if (!addition.member_id || !addition.position_id) return "untreated";
     return "new";
   }
-
-  // --- Filters ---------------------------------------------------------------------------
 
   const [search, setSearch] = useState("");
   const [poleFilter, setPoleFilter] = useState("");
@@ -306,7 +293,6 @@ function HandoverPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [additions, search, poleFilter, stateFilter, memberIdUses, positionById]);
 
-  // --- Optional columns (show/hide, like the members list) --------------------------------
   // All but `future_pole` describe the current mandate and are rendered, in the picker's
   // order, on the left side of the table; `future_pole` belongs to the future mandate and
   // keeps its fixed place there — the picker only decides whether it shows at all.
@@ -334,8 +320,6 @@ function HandoverPageContent() {
   );
   const showFuturePole = prefs.visible.includes("future_pole");
 
-  // --- Counters & validation --------------------------------------------------------------
-
   const totalCount = (ctx?.rows.length ?? 0) + additions.length;
   const treatedCount =
     (ctx?.rows ?? []).filter((r) => decisions[r.mandate_id]?.decision).length +
@@ -349,8 +333,6 @@ function HandoverPageContent() {
       additions.every((a) => a.member_id && a.position_id)
     : false;
   const readyToSave = allTreated && invalidCount === 0 && totalCount >= 0;
-
-  // --- Preview / commit -------------------------------------------------------------------
 
   const [plan, setPlan] = useState<HandoverPreviewResponse | null>(null);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
@@ -702,8 +684,6 @@ function HandoverPageContent() {
     </div>
   );
 }
-
-// --- Lignes du tableau ------------------------------------------------------------------
 
 function poleLabelOf(poleNameByCode: Map<string, string>, code: string | null | undefined): string {
   return code ? (poleNameByCode.get(code) ?? code) : "—";

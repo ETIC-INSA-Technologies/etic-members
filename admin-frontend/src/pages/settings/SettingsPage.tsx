@@ -60,7 +60,6 @@ function mbToBytes(mb: number): number {
   return Math.round(mb * BYTES_PER_MB);
 }
 
-// --- Numeric fields: typed, never stepped -------------------------------------------
 //
 // Every numeric setting is a free-text field (`type="text"`), so nothing can nudge a
 // value: no spinner buttons, no mouse wheel, no arrow keys. In exchange the browser
@@ -238,7 +237,6 @@ function SettingsPageContent() {
   );
   const hasErrors = Object.values(errors).some(Boolean);
 
-  // --- Garde des modifications non enregistrées ------------------------------------------
   // Le formulaire savait déjà qu'il était modifié — il pilote le bouton « Enregistrer » — mais
   // ne le disait à personne : quitter la page ou fermer l'onglet emportait la saisie sans un mot.
   const dirty = serverValues !== null && JSON.stringify(form) !== JSON.stringify(serverValues);

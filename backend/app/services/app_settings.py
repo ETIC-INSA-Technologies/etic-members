@@ -32,7 +32,6 @@ from app.core.errors import AppError
 from app.models import AppSetting
 from app.services import audit
 
-# --- Value validators / coercers --------------------------------------------------
 # Each returns the parsed Python value or raises AppError(422). They accept ``str``
 # (from the DB / API payload) as well as the already-typed default from config.
 
@@ -180,9 +179,6 @@ def _validate_consistency(values: dict[str, Any]) -> None:
             )
 
 
-# --- Reads ------------------------------------------------------------------------
-
-
 # Ultime filet de sécurité : si le ``.env`` LUI-MÊME porte une cadence impossible (« 0 0 30
 # 2 * »), ``default()`` lèverait, et la voie de repli de ``get_all``/``get_value`` — qui
 # appelle justement ``default()`` — lèverait à son tour : plus de page « Paramètres », plus
@@ -266,8 +262,6 @@ def get_value(db: Session, key: str) -> Any:
         return _safe_default(setting)
 
 
-# --- Cached read (for hot paths without a DB session) -------------------------------
-
 # The ASGI body-size middleware runs on *every* request and has no DB session, so it
 # cannot call ``get_value``. Cache the effective values for a short while instead: an
 # admin change takes effect within the TTL (immediately in the process that wrote it,
@@ -303,9 +297,6 @@ def get_all_cached() -> dict[str, Any]:
     _cached_values = values
     _cached_at = now
     return values
-
-
-# --- Writes -----------------------------------------------------------------------
 
 
 def ensure_defaults(db: Session) -> None:

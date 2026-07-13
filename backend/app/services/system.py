@@ -437,17 +437,11 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
     return info
 
 
-# --- Surveillance des sauvegardes (indépendante de la page) -------------------------
-#
-# Une sauvegarde en retard, un dump tronqué ou une cadence impossible ne doivent PAS
-# attendre qu'un administrateur ouvre la page pour exister : ils deviennent des
-# ``ServerEvent`` critiques, qui remontent dans « Gestion serveur » et dans le compteur
-# d'incidents ouverts. Ce contrôle est appelé :
-#   - par la page (metrics + overview) — un admin qui regarde matérialise l'incident ;
-#   - par la boucle d'attente des DEUX services de sauvegarde
-#     (``app.maintenance.schedule wait``, toutes les 10 min) : chacun surveille aussi la
-#     cible de l'autre, donc un conteneur `backup` mort est signalé par `media-backup`,
-#     et réciproquement. Voir la note du rapport pour l'ajout au sweeper horaire de l'API.
+# Surveillance des sauvegardes, indépendante de la page : une sauvegarde en retard, un dump
+# tronqué ou une cadence impossible deviennent des ``ServerEvent`` critiques dès leur
+# détection, sans attendre qu'un admin ouvre la page. Appelé par la page (metrics + overview)
+# et par la boucle d'attente des deux services de sauvegarde (toutes les 10 min) — chacun
+# surveille aussi la cible de l'autre, donc un conteneur mort est signalé par son pair.
 _HEALTH_CHECK_MIN_INTERVAL = 600.0  # s — ne pas réécrire le même incident à chaque poll
 _last_health_check: float = 0.0
 
@@ -553,8 +547,6 @@ def backups_overview(db: Session) -> dict[str, Any]:
         },
     }
 
-
-# --- Internal media storage -------------------------------------------------------
 
 # On-disk layout (services/files.py): MEDIA_ROOT/photos/<member_id>.bin and
 # MEDIA_ROOT/membership_forms/<member_id>.pdf. New media kinds must be added here.

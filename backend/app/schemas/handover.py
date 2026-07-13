@@ -18,9 +18,6 @@ MemberStatus = Literal["active", "alumni", "disabled"]
 HandoverDecisionKind = Literal["keep", "change", "leave"]
 
 
-# --- Context -----------------------------------------------------------------------
-
-
 class HandoverRow(BaseModel):
     """A current-year mandate, the reference (read-only) half of the utility's table."""
 
@@ -63,9 +60,6 @@ class HandoverContextResponse(BaseModel):
     # Members having ever held a board position: they leave as alumni, others disabled.
     board_member_ids: list[uuid.UUID]
     pending_status_changes: list[PendingStatusChangeOut]
-
-
-# --- Draft -------------------------------------------------------------------------
 
 
 class HandoverDraftOut(BaseModel):
@@ -113,9 +107,6 @@ class HandoverDraftPut(BaseModel):
         if isinstance(additions, list) and len(additions) > HARD_ADDITION_CAP:
             raise ValueError(f"Brouillon trop volumineux : maximum {HARD_ADDITION_CAP} ajouts.")
         return value
-
-
-# --- Plan (preview + commit) ---------------------------------------------------------
 
 
 class HandoverDecisionIn(BaseModel):

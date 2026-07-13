@@ -88,9 +88,6 @@ def _envelope(code: str, message: str, details: dict[str, Any] | None = None) ->
     return body
 
 
-# --- Common ready-made errors (convenience for feature agents) ---------------
-
-
 def unauthenticated(message: str = "Authentification requise.", **details: Any) -> AppError:
     return AppError("unauthenticated", message, 401, details or None)
 

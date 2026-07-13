@@ -54,7 +54,6 @@ class GoogleIdentity:
     picture: str | None = None
 
 
-# --- JWKS cache --------------------------------------------------------------
 _jwks_cache: dict[str, object] = {"keys": None, "fetched_at": 0.0}
 
 
@@ -79,7 +78,6 @@ def identity_from_claims(claims: dict) -> GoogleIdentity:
     )
 
 
-# --- Real Google verification ------------------------------------------------
 def verify_google_id_token(token: str, settings: Settings) -> GoogleIdentity:
     if not settings.GOOGLE_CLIENT_ID:
         raise TokenVerificationError("Configuration OAuth manquante.")
@@ -132,7 +130,6 @@ def verify_google_id_token(token: str, settings: Settings) -> GoogleIdentity:
     return identity_from_claims(claims)
 
 
-# --- Dev / test mock ---------------------------------------------------------
 def _decode_mock_payload(token: str) -> dict:
     """Accept either raw JSON or base64(JSON)."""
     for decoder in (lambda t: t, _b64decode):

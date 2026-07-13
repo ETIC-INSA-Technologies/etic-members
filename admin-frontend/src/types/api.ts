@@ -71,14 +71,12 @@ type NarrowFields<T, N extends { [K in keyof N]: K extends keyof T ? T[K] : neve
 > &
   N;
 
-// ---------------------------------------------------------------------------
 // Listes contrôlées
 //
 // Celles que le backend déclare vraiment (Literal Pydantic → enum OpenAPI) sont
 // DÉRIVÉES : elles suivront automatiquement toute valeur ajoutée côté serveur.
 // Celles qu'il sérialise en `str` nu sont écrites à la main, et signalées comme
 // telles : l'OpenAPI ne les contraint pas, seul le service/la base le fait.
-// ---------------------------------------------------------------------------
 
 /** Dérivé : le backend déclare bien `Literal["active", "alumni", "disabled"]`. */
 export type MemberStatus = Schemas["HandoverDecisionIn"]["planned_status"];
@@ -163,9 +161,7 @@ export function mandateTypeLabel(type: string): string {
 /** Libellé humain d'une catégorie de poste (alias du libellé de type de mandat). */
 export const positionCategoryLabel = mandateTypeLabel;
 
-// ---------------------------------------------------------------------------
 // /me
-// ---------------------------------------------------------------------------
 
 export type MeResponse = NarrowFields<
   Res<Schemas["MeResponse"]>,
@@ -186,9 +182,7 @@ export type MePermissionsResponse = Res<Schemas["MePermissionsResponse"]>;
 export type AuthzCheckRequest = Schemas["AuthzCheckRequest"];
 export type AuthzCheckResponse = Res<Schemas["AuthzCheckResponse"]>;
 
-// ---------------------------------------------------------------------------
 // Membres
-// ---------------------------------------------------------------------------
 
 /** Ligne de la liste des membres (`MemberListItem` côté serveur). */
 export type Member = NarrowFields<
@@ -253,16 +247,12 @@ export type MembersListParams = NarrowFields<
   }
 >;
 
-// ---------------------------------------------------------------------------
 // Fichiers membres (photo, bulletin d'adhésion)
-// ---------------------------------------------------------------------------
 
 export type FileUploadResponse = Res<Schemas["FileUploadResponse"]>;
 export type OkResponse = Res<Schemas["OkResponse"]>;
 
-// ---------------------------------------------------------------------------
 // Groupes
-// ---------------------------------------------------------------------------
 
 export type Group = Res<Schemas["GroupResponse"]>;
 export type GroupsListResponse = Res<Schemas["GroupListResponse"]>;
@@ -270,9 +260,7 @@ export type GroupCreateRequest = Schemas["GroupCreate"];
 export type GroupUpdateRequest = Schemas["GroupUpdate"];
 export type GroupDeleteResponse = Res<Schemas["GroupDeleteResponse"]>;
 
-// ---------------------------------------------------------------------------
 // Permissions
-// ---------------------------------------------------------------------------
 
 export type Permission = Res<Schemas["PermissionResponse"]>;
 /** Permission en bref : ce que rend `GET /groups/{id}/permissions` (id/code/nom seulement). */
@@ -293,9 +281,7 @@ export type GroupPermissionAssignResponse = Res<Schemas["GroupPermissionAssignRe
 export type GroupPermissionRemoveResponse = Res<Schemas["GroupPermissionRemoveResponse"]>;
 export type GroupPermissionsResponse = Res<Schemas["GroupPermissionsResponse"]>;
 
-// ---------------------------------------------------------------------------
 // Applications satellites
-// ---------------------------------------------------------------------------
 
 export type Application = Res<Schemas["ApplicationResponse"]>;
 export type ApplicationsListResponse = Res<Schemas["ApplicationListResponse"]>;
@@ -305,16 +291,12 @@ export type ApplicationUpdateRequest = Schemas["ApplicationUpdate"];
 export type ApplicationCreatedResponse = Res<Schemas["ApplicationCreatedResponse"]>;
 export type ApplicationDeleteResponse = Res<Schemas["ApplicationDeleteResponse"]>;
 
-// ---------------------------------------------------------------------------
 // SSO (connexion d'une application satellite via ETIC Members)
-// ---------------------------------------------------------------------------
 
 export type SsoAuthorizeRequest = Schemas["SsoAuthorizeRequest"];
 export type SsoAuthorizeResponse = Res<Schemas["SsoAuthorizeResponse"]>;
 
-// ---------------------------------------------------------------------------
 // Mandat
-// ---------------------------------------------------------------------------
 
 export type CurrentPresidentResponse = Res<Schemas["CurrentPresidentResponse"]>;
 
@@ -351,18 +333,14 @@ export type MandateYearsResponse = Res<Schemas["MandateYearsResponse"]>;
 export type MandateCreateRequest = Schemas["MandateCreate"];
 export type MandateUpdateRequest = Schemas["MandateUpdate"];
 
-// ---------------------------------------------------------------------------
 // Pôles
-// ---------------------------------------------------------------------------
 
 export type Pole = Res<Schemas["PoleOut"]>;
 export type PolesListResponse = Res<Schemas["PoleListResponse"]>;
 export type PoleCreateRequest = Schemas["PoleCreate"];
 export type PoleUpdateRequest = Schemas["PoleUpdate"];
 
-// ---------------------------------------------------------------------------
 // Postes
-// ---------------------------------------------------------------------------
 
 export type Position = NarrowFields<Res<Schemas["PositionOut"]>, { category: MandateType }>;
 export type PositionsListResponse = NarrowFields<
@@ -378,18 +356,14 @@ export type PositionUpdateRequest = NarrowFields<
   { category: MandateType }
 >;
 
-// ---------------------------------------------------------------------------
 // Logs d'audit
-// ---------------------------------------------------------------------------
 
 export type LogEntry = Res<Schemas["LogOut"]>;
 export type PaginatedLogs = Res<Schemas["Paginated_LogOut_"]>;
 export type LogFacets = Res<Schemas["LogFacets"]>;
 export type LogsListParams = Query<"list_logs_api_v1_audit_logs_get">;
 
-// ---------------------------------------------------------------------------
 // Gestion serveur : incidents
-// ---------------------------------------------------------------------------
 
 export type ServerEvent = NarrowFields<Res<Schemas["ServerEventOut"]>, { level: ServerEventLevel }>;
 export type PaginatedServerEvents = NarrowFields<
@@ -402,16 +376,12 @@ export type ServerEventsListParams = NarrowFields<
 >;
 export type ServerEventBulkResolveOut = Res<Schemas["ServerEventBulkResolveOut"]>;
 
-// ---------------------------------------------------------------------------
 // Gestion serveur : métriques
-// ---------------------------------------------------------------------------
 
 export type DiskMetrics = Res<Schemas["DiskMetrics"]>;
 export type SystemMetrics = Res<Schemas["SystemMetricsOut"]>;
 
-// ---------------------------------------------------------------------------
 // Gestion serveur : inventaire des sauvegardes
-// ---------------------------------------------------------------------------
 
 export type BackupFile = Res<Schemas["BackupFileOut"]>;
 
@@ -439,9 +409,7 @@ export type BackupsOverview = NarrowFields<
   { database: DbBackupsInfo; media: MediaBackupsInfo }
 >;
 
-// ---------------------------------------------------------------------------
 // Gestion serveur : stockage média interne
-// ---------------------------------------------------------------------------
 
 export type StoredFile = NarrowFields<
   Res<Schemas["StoredFileOut"]>,
@@ -460,18 +428,14 @@ export type StorageBulkDeleteOut = Res<Schemas["StorageBulkDeleteOut"]>;
 /** Désignation d'un fichier stocké dans un envoi de suppression groupée. */
 export type StorageFileRef = NarrowFields<Schemas["StorageFileRef"], { kind: StoredFileKind }>;
 
-// ---------------------------------------------------------------------------
 // Paramètres de l'application
-// ---------------------------------------------------------------------------
 
 export type AppSettingsValues = Res<Schemas["SettingsValues"]>;
 /** Les valeurs vives + les défauts du .env pour les mêmes champs, affichés en indice. */
 export type AppSettings = Res<Schemas["SettingsOut"]>;
 export type AppSettingsUpdate = Schemas["SettingsUpdate"];
 
-// ---------------------------------------------------------------------------
 // Passation annuelle de mandat
-// ---------------------------------------------------------------------------
 
 /** Un mandat de l'année courante : la moitié « référence », en lecture seule, du tableau. */
 export type HandoverRow = NarrowFields<Res<Schemas["HandoverRow"]>, { category: MandateType }>;
@@ -504,9 +468,7 @@ export type HandoverCounts = Res<Schemas["HandoverCounts"]>;
 export type HandoverPreviewResponse = Res<Schemas["HandoverPreviewResponse"]>;
 export type HandoverCommitResponse = Res<Schemas["HandoverCommitResponse"]>;
 
-// ---------------------------------------------------------------------------
 // Import CSV de membres
-// ---------------------------------------------------------------------------
 
 /** Un champ ETIC qu'une ligne importée peut remplir. Servi par l'API pour que le mapping
  *  CSV, la validation dans le tableau et le fichier d'exemple dérivent tous de la spec

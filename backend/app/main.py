@@ -29,12 +29,11 @@ logger = get_logger("app.main")
 
 # Security headers applied to every response (reverse proxy handles TLS/HSTS in prod).
 #
-# La CSP d'une API : elle ne rend aucun document, donc rien ne doit jamais être chargé ni
-# exécuté depuis une de ses réponses. ``default-src 'none'`` couvre tout d'un coup ; les
-# trois autres directives ferment ce que ``default-src`` ne couvre pas (``frame-ancestors``,
-# ``base-uri``, ``form-action`` n'ont pas de repli sur ``default-src``). Utile malgré le
-# ``nosniff`` : neutralise un JSON réfléchi qu'un navigateur serait amené à interpréter, et
-# double ``X-Frame-Options``. La CSP du SPA, elle, vit dans admin-frontend/nginx.conf.
+# La CSP d'une API : rien ne doit jamais être chargé ni exécuté depuis une de ses réponses.
+# ``default-src 'none'`` couvre tout d'un coup ; les trois autres directives ferment ce qu'il
+# ne couvre pas (pas de repli sur ``default-src``). Utile malgré le ``nosniff`` : neutralise un
+# JSON réfléchi qu'un navigateur interpréterait, et double ``X-Frame-Options``. La CSP du SPA
+# vit dans admin-frontend/nginx.conf.
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 _SECURITY_HEADERS = {
@@ -141,18 +140,16 @@ class RateLimitRule:
     window_seconds: float = 60.0
 
 
-# Chemins limités. On ne limite QUE ce qui est à la fois joignable sans compte (ou avec un
-# secret devinable) et coûteux — un endpoint authentifié et rapide n'a rien à gagner ici et
-# tout à perdre en faux positifs.
+# Chemins limités : uniquement ce qui est joignable sans compte (ou avec un secret devinable)
+# et coûteux.
 #
-# /api/v1/auth/google/token : non authentifié, synchrone, fait un appel HTTP sortant
-#   bloquant vers Google (voir api/v1/auth.py). 60 req/min x 5 s de timeout = au pire ~5
-#   des 40 workers du threadpool occupés simultanément. Épuise aussi le quota OAuth Google
-#   de l'association si on le laisse marteler.
-# /api/ext/v1/sso/token : échange SSO. Authentifié par un secret d'application, mais
-#   n'importe qui peut PRÉSENTER un secret : chaque tentative déclenche un hachage et des
-#   requêtes SQL. Plafond par IP plus large — un satellite légitime appelle depuis une seule
-#   IP, pour tous ses utilisateurs.
+# /api/v1/auth/google/token : non authentifié, synchrone, appel HTTP sortant bloquant vers
+#   Google (api/v1/auth.py). 60 req/min x 5 s de timeout = au pire ~5 des 40 workers du
+#   threadpool occupés. Épuise aussi le quota OAuth Google de l'association si on le laisse
+#   marteler.
+# /api/ext/v1/sso/token : échange SSO. Authentifié par un secret d'application, mais chaque
+#   tentative déclenche un hachage et des requêtes SQL. Plafond par IP plus large — un
+#   satellite légitime appelle depuis une seule IP, pour tous ses utilisateurs.
 _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/v1/auth/google/token": RateLimitRule(per_ip=10, per_endpoint=60),
     "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200),
@@ -167,19 +164,15 @@ _MAX_TRACKED_KEYS = 10_000
 class RateLimitMiddleware:
     """Limiteur de débit en mémoire, fenêtre glissante, sur quelques chemins sensibles.
 
-    HYPOTHÈSE EXPLICITE : **un seul processus API**. Le compteur vit dans la mémoire de ce
-    processus. En multi-worker (uvicorn --workers N, réplicas Dokploy), chaque processus a
-    son propre compteur et les plafonds effectifs sont multipliés par N — la protection
-    existe encore, mais elle est N fois plus lâche que ce qui est écrit ci-dessus. Le jour
-    où l'API passe en multi-process, il faut déplacer le compteur dans un magasin partagé
-    (Redis, ou une table Postgres) : c'est le seul changement à faire, la logique de décision
-    est isolée dans :meth:`_check`.
+    HYPOTHÈSE EXPLICITE : un seul processus API. Le compteur vit en mémoire ; en multi-worker
+    (uvicorn --workers N, réplicas Dokploy), chaque processus a le sien et les plafonds
+    effectifs sont multipliés par N. Le jour où l'API passe en multi-process, déplacer le
+    compteur dans un magasin partagé (Redis, ou Postgres) est le seul changement à faire — la
+    logique de décision est isolée dans :meth:`_check`.
 
-    Ce compromis est délibéré : l'alternative (dépendance à Redis) coûte une brique
-    d'infrastructure pour une association, alors que le déni de service qu'on ferme est,
-    lui, exploitable *sans compte*. Un limiteur imparfait mono-process ferme la porte ;
-    l'absence totale de limiteur — l'état antérieur, où le code d'erreur 429 existait dans
-    core/errors.py sans que rien ne le lève jamais — la laisse grande ouverte.
+    Compromis délibéré face au coût d'une dépendance Redis pour une association : un limiteur
+    imparfait mono-process ferme la porte au déni de service exploitable sans compte ; l'absence
+    totale de limiteur (l'état antérieur) la laisse grande ouverte.
 
     Pas de verrou : la boucle d'événements est mono-thread et ``_check`` ne fait aucun
     ``await``, donc elle s'exécute atomiquement vis-à-vis des autres requêtes.
@@ -277,11 +270,10 @@ def _apply_due_status_changes_once() -> None:
 
     with SessionLocal() as db:
         applied = handover.apply_due_status_changes(db)
-        # Surveillance des sauvegardes depuis l'API, et non depuis les conteneurs de
-        # sauvegarde : ceux-ci se surveillent mutuellement, mais si les DEUX sont morts,
-        # plus personne ne signale le retard. L'API, elle, est vivante par définition —
-        # si elle ne l'est pas, l'absence de sauvegarde n'est plus le problème du jour.
-        # Idempotent : ne crée pas de doublon tant qu'un incident identique est ouvert.
+        # Surveillance des sauvegardes depuis l'API plutôt que depuis les conteneurs de
+        # sauvegarde : ceux-ci se surveillent mutuellement, mais si les deux sont morts,
+        # plus personne ne signale le retard. Idempotent (pas de doublon tant qu'un incident
+        # identique est ouvert).
         system_service.check_backup_health(db)
         db.commit()
     if applied:
@@ -302,10 +294,8 @@ async def _status_change_sweeper() -> None:
     """Boucle du balayage horaire.
 
     ``asyncio.to_thread`` n'est pas cosmétique : ``_apply_due_status_changes_once`` (et
-    ``server_events.record`` dans le chemin d'erreur) font du SQLAlchemy SYNCHRONE. Appelés
-    directement, ils bloquent la boucle d'événements — donc TOUTES les requêtes en cours —
-    le temps de leur I/O base de données. Une fois par heure et sur une requête vide, l'effet
-    était minime ; le jour où la base répond en 5 s, l'API entière se fige 5 s.
+    ``server_events.record`` en cas d'erreur) font du SQLAlchemy synchrone, qui bloquerait la
+    boucle d'événements — donc toutes les requêtes en cours — le temps de l'I/O base de données.
     """
     while True:
         try:
@@ -325,20 +315,17 @@ async def _status_change_sweeper() -> None:
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    # Garde de démarrage — la première chose qui s'exécute, avant toute connexion à la base.
-    # Une exception ici fait échouer le démarrage d'uvicorn : c'est le but. Sans elle, une
-    # API configurée avec un secret vide démarrait, répondait « healthy » sur /health, et
-    # personne ne pouvait se connecter — on le découvrait au premier login (500). Pire : avec
-    # le secret placeholder du dépôt, elle démarrait et acceptait des sessions FORGEABLES.
-    # Voir core/config.check_startup_configuration pour le détail des contrôles et le
-    # raisonnement (notamment : les contrôles de secret ne dépendent PAS de APP_ENV).
+    # Garde de démarrage, avant toute connexion à la base : une exception ici fait échouer le
+    # démarrage d'uvicorn. Sans elle, une API configurée avec un secret vide démarrait,
+    # répondait « healthy », et personne ne pouvait se connecter — découvert au premier login
+    # (500). Pire : avec le secret placeholder du dépôt, elle acceptait des sessions
+    # forgeables. Voir core/config.check_startup_configuration pour le détail.
     for warning in check_startup_configuration(settings):
         logger.warning("Configuration: %s", warning)
 
-    # Stock média : posé/vérifié AVANT de servir la moindre requête. En mode strict, une
-    # sentinelle absente fait échouer le démarrage — un volume non monté doit se voir au
-    # déploiement, pas au premier téléversement de photo (trop tard, et par quelqu'un qui n'y
-    # peut rien). Voir services/files.bootstrap_media_root.
+    # Stock média posé/vérifié avant de servir la moindre requête : un volume non monté doit
+    # se voir au déploiement, pas au premier téléversement de photo. Voir
+    # services/files.bootstrap_media_root.
     from app.services.files import bootstrap_media_root
 
     bootstrap_media_root()

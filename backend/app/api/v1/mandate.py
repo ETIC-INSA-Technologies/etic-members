@@ -217,9 +217,6 @@ def delete_mandate(
     )
 
 
-# --- Annual handover utility ---------------------------------------------------------
-
-
 @router.get(
     "/handover/context", response_model=HandoverContextResponse, dependencies=_HANDOVER_GUARDS
 )

@@ -247,13 +247,9 @@ SAMPLE_ROWS: list[list[str]] = [
     _sample_row("Inès", "Bernard", "ines.bernard@etic-insa.com", "", "Membre", "ETIC"),
 ]
 
-
-# --- ETIC Members sample (the complete one) --------------------------------------------
-# The Google template cannot express a birth date, a status or the external ids: it has no
-# such column, and adding one would make the file unusable in the Google admin console. So
-# a second sample exists, for ETIC Members only, covering *every* importable field. Its
-# headers are simply the fields' own labels — each one is an accepted header (asserted by
-# ``tests/test_member_import.py``), so the file maps onto itself with nothing left over.
+# The Google template can't express a birth date, a status or the external ids, so a second
+# sample exists for ETIC Members only, covering every importable field. Its headers are the
+# fields' own labels — each one an accepted header (asserted by tests/test_member_import.py).
 ETIC_SAMPLE_HEADERS: list[str] = [spec.label for spec in FIELD_SPECS]
 
 ETIC_SAMPLE_ROWS: list[list[str]] = [
@@ -294,9 +290,6 @@ ETIC_SAMPLE_ROWS: list[list[str]] = [
         "",
     ],
 ]
-
-
-# --- Draft (single shared row) --------------------------------------------------------
 
 
 def get_draft(db: Session) -> MemberImportDraft | None:
@@ -345,9 +338,6 @@ def delete_draft(
             new_value={"file_name": rows[0].file_name},
             request=request,
         )
-
-
-# --- Plan computation (shared by preview and commit) ----------------------------------
 
 
 @dataclass
@@ -532,7 +522,7 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
 
     considered = [row for row in plan_rows if row.mode != "skip"]
 
-    # --- Duplicates inside the file ---------------------------------------------------
+    # Duplicates inside the file.
     seen = Counter(email for row in considered if (email := _row_email(row)))
     for row in considered:
         if seen[_row_email(row)] > 1:
@@ -542,10 +532,9 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
                 "qu'une seule ligne (supprimez ou ignorez les autres)."
             )
 
-    # --- Matching members already in base ---------------------------------------------
-    # The e-mail is the member's unique identifier, so it alone decides create vs update —
-    # there is nothing for the admin to arbitrate. Looked up for every row, skipped ones
-    # included, so the table keeps naming the member an ignored line would have updated.
+    # Matching members already in base. The e-mail alone decides create vs update. Looked up for
+    # every row, skipped ones included, so the table keeps naming the member an ignored line
+    # would have updated.
     existing = _existing_by_email(db, [email for row in plan_rows if (email := _row_email(row))])
     for row in plan_rows:
         member = existing.get(_row_email(row))
@@ -553,13 +542,11 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
         if member is None:
             continue  # nobody carries this e-mail: the row creates a member
 
-        # What the file would change on that member. The single definition of it: the commit
-        # hands exactly this to ``update_member``, and the preview shows exactly this
-        # (:func:`field_conflicts`) — the two can never drift apart. An empty cell means "not
-        # provided": only a value actually present in the file, and actually different, is
-        # written. An import fills a member in, it never erases them. Computed for every
-        # matched row, ignored ones included, so the table keeps showing what a line left out
-        # *would have* changed.
+        # What the file would change on that member — the single definition of it (the commit
+        # hands exactly this to update_member, the preview shows exactly this via
+        # field_conflicts). An empty cell means "not provided", never "erase". Computed for
+        # every matched row, ignored ones included, so the table shows what a left-out line
+        # would have changed.
         row.changes = {
             key: value
             for key, value in row.values.items()
@@ -603,9 +590,6 @@ def field_conflicts(row: _PlanRow) -> list[tuple[str, str | None, str | None]]:
         for key in IMPORT_FIELDS
         if key in row.changes
     ]
-
-
-# --- Commit ---------------------------------------------------------------------------
 
 
 def _diverged_rows(plan: _Plan, payload: Any) -> list[dict[str, str | None]]:

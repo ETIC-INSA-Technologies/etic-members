@@ -129,7 +129,6 @@ describe("useDraftAutosave", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  // --- LE bug : deux écritures concurrentes, réponse hors séquence -------------------------
   it("sérialise les écritures : une écriture lente ne peut pas être doublée par la suivante", async () => {
     const { save, calls, server } = createServer();
     const { rerender } = renderAutosave(save);

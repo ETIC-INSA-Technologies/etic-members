@@ -50,11 +50,13 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # Run migrations + seed, then start the server.
-    command: >
-      sh -c "alembic upgrade head &&
-             python -m seeds.seed_rbac &&
-             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    # No command/entrypoint override here: the image's own CMD (docker-entrypoint.sh)
+    # already applies migrations + seed then starts uvicorn, and — unlike a plain
+    # `sh -c "…"` override — it also adopts media_data at container start if it isn't
+    # already owned by appuser (see backend/Dockerfile and docker-entrypoint.sh). It
+    # starts as root for that; explicit here for parity with backup/media-backup, which
+    # do the same root-then-drop dance for their own volumes.
+    user: "0:0"
     # Member photos + membership-form PDFs (MEDIA_ROOT=/app/var/media) MUST live on a
     # persistent volume, otherwise they are wiped on every redeploy. Shared with the
     # media-backup service, which reaps + backs them up.

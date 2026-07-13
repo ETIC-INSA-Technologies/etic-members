@@ -84,7 +84,6 @@ def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
     return member
 
 
-# --- Profile access (cahier §10.4) --------------------------------------------------
 # Acting on one's OWN record is governed by the ``profile.*`` pair, granted to every member
 # through the `membre` group. Acting on someone else's requires the admin ``members.*`` pair.
 # Self-access is therefore an explicit, revocable, auditable permission — not a hardcoded

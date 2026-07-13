@@ -157,9 +157,6 @@ def request_run(
     return run
 
 
-# --- Called by the backup services (app.maintenance.schedule), not by the API ---------
-
-
 def claim_pending(db: Session, target: str) -> BackupRun | None:
     """Take ownership of the oldest pending run for ``target`` and mark it running.
 

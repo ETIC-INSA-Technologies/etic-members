@@ -20,7 +20,6 @@ class Base(DeclarativeBase):
     """Common declarative base for all ORM models."""
 
 
-# Portable column types -------------------------------------------------------
 JSONBType = JSON().with_variant(JSONB, "postgresql")
 INETType = String(45).with_variant(INET, "postgresql")
 

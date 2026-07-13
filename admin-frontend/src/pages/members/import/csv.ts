@@ -10,23 +10,19 @@ import type { MemberImportFieldSpec } from "../../../types/api";
  * Google's header names ("First Name [Required]", "Mobile Phone"…) rather than ours.
  */
 
-// --- Reading -------------------------------------------------------------------------
-
-/** Files above this are not a member list — they are a mistake, and reading one would freeze
- *  the tab (the whole text is decoded, then walked character by character) long before the row
- *  cap could ever say so. 500 members weigh a few dozen kilobytes. */
+/** Files above this are not a member list — reading one would freeze the tab (decoded, then
+ *  walked character by character) long before the row cap could say so. 500 members weigh a
+ *  few dozen kilobytes. */
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 /**
  * Decode a dropped file to text.
  *
- * `File.text()` is not enough: it always decodes as UTF-8, silently turning every byte it
- * cannot make sense of into « � ». Excel, in a French locale, exports CSV as CP1252 by
- * default — so « Noé Lefèvre » would import as « No�  Lef�vre », with no error anywhere and
- * nothing but a careful eye between that and the members table. We already accommodate that
- * same French Excel elsewhere (it separates with « ; », it prepends a BOM); the encoding is
- * the last piece. So: decode strictly as UTF-8, and on failure fall back to CP1252 — the two
- * agree on all of ASCII, so a plain file reads the same either way.
+ * `File.text()` always decodes as UTF-8, silently turning bytes it can't make sense of into
+ * « � ». Excel, in a French locale, exports CSV as CP1252 by default — so « Noé Lefèvre » would
+ * import as « No�  Lef�vre » with no error anywhere. So: decode strictly as UTF-8, and on
+ * failure fall back to CP1252 — the two agree on all of ASCII, so a plain file reads the same
+ * either way.
  */
 export async function readCsvFile(file: File): Promise<string> {
   const buffer = await file.arrayBuffer();
@@ -37,8 +33,6 @@ export async function readCsvFile(file: File): Promise<string> {
     return new TextDecoder("windows-1252").decode(buffer);
   }
 }
-
-// --- Parsing -------------------------------------------------------------------------
 
 /**
  * Split CSV text into rows of cells (RFC 4180: quoted fields, "" escapes, embedded commas
@@ -120,13 +114,10 @@ export function toCsv(rows: string[][]): string {
     .join("\r\n");
 }
 
-// --- Column mapping ------------------------------------------------------------------
-
 /**
  * Compare two column headers the way a human would: Google annotates its headers
- * ("Email Address [Required]", "Recovery Phone [MUST BE IN THE E.164 FORMAT]") and files
- * come back from Excel with stray case, accents and punctuation. Everything but the
- * letters and digits is noise here.
+ * ("Email Address [Required]") and Excel adds stray case, accents and punctuation.
+ * Everything but the letters and digits is noise here.
  */
 export function normaliseHeader(header: string): string {
   return header

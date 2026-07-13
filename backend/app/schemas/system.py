@@ -42,9 +42,6 @@ class ServerEventBulkResolveOut(BaseModel):
     updated: int
 
 
-# --- Metrics ------------------------------------------------------------------
-
-
 class AppMetrics(BaseModel):
     environment: str
     python_version: str
@@ -102,9 +99,6 @@ class SystemMetricsOut(BaseModel):
     database: DatabaseMetrics
     incidents: IncidentMetrics
     backups: BackupFreshness
-
-
-# --- Backups inventory ----------------------------------------------------------
 
 
 class BackupFileOut(BaseModel):
@@ -179,9 +173,6 @@ class BackupsOverviewOut(BaseModel):
     database: DbBackupsOut
     media: MediaBackupsOut
     disk: DiskMetrics
-
-
-# --- Internal media storage -------------------------------------------------------
 
 
 class StoredFileOut(BaseModel):

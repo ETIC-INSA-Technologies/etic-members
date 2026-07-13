@@ -29,9 +29,6 @@ MemberImportMode = Literal["import", "skip"]
 MemberImportAction = Literal["create", "update", "unchanged", "skip", "none"]
 
 
-# --- Schema (field spec driving the CSV mapping + the client-side validation) ---------
-
-
 class MemberImportFieldSpec(BaseModel):
     """One ETIC Members field an imported row may fill."""
 
@@ -63,9 +60,6 @@ class MemberImportSchemaResponse(BaseModel):
     sample_rows: list[list[str]]
     etic_sample_headers: list[str]
     etic_sample_rows: list[list[str]]
-
-
-# --- Draft (single shared row) --------------------------------------------------------
 
 
 class MemberImportDraftOut(BaseModel):
@@ -113,9 +107,6 @@ class MemberImportDraftPut(BaseModel):
         if isinstance(rows, list) and len(rows) > HARD_ROW_CAP:
             raise ValueError(f"Brouillon trop volumineux : maximum {HARD_ROW_CAP} lignes.")
         return value
-
-
-# --- Plan (validation preview + commit) -----------------------------------------------
 
 
 class MemberImportRowIn(BaseModel):

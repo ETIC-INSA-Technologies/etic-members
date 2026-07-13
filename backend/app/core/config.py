@@ -111,7 +111,6 @@ class Settings(BaseSettings):
     SESSION_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
     SESSION_REMEMBER_ME_TTL_SECONDS: int = 30 * 24 * 3600  # 30 days
 
-    # --- SSO (satellite applications) ------------------------------------------
     # Lifetime of the one-time authorization codes minted by /auth/sso/authorize. They
     # only need to survive one browser redirect, so keep this short.
     SSO_CODE_TTL_SECONDS: int = 60
@@ -121,7 +120,6 @@ class Settings(BaseSettings):
     # a new SSO round-trip.
     APP_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
 
-    # --- Secrets --------------------------------------------------------------
     # Signs the ETIC session tokens (HS256, auth/session.py). Anyone holding it can forge
     # any member's session; rotating it invalidates every session in flight.
     SESSION_SECRET: str = ""
@@ -130,12 +128,10 @@ class Settings(BaseSettings):
     # other; rotating it invalidates every satellite session in flight.
     INTERNAL_JWT_SECRET: str = ""
 
-    # --- Bootstrap / ops ------------------------------------------------------
     ADMIN_BOOTSTRAP_EMAIL: str | None = None
     # Number of db dumps to keep (see scripts/backup.sh). Older ones are pruned.
     BACKUP_MAX_COUNT: int = 8
 
-    # --- Application settings DEFAULTS (admin-overridable) ---------------------
     # These are only the DEFAULTS. The live values are stored in the ``app_settings``
     # table so an admin can change them from the "Paramètres" page without a redeploy
     # (see services/app_settings.py + api/v1/settings.py). A key absent from the table
@@ -159,7 +155,6 @@ class Settings(BaseSettings):
     # the current mandate year (see services/mandates.selectable_mandate_years).
     MANDATE_START_YEAR: int = 2010
 
-    # --- Server management page (backups visibility) ---------------------------
     # Where the backup volumes are mounted (read-only) inside the api container so
     # the "Gestion serveur" page can inventory them. See docker-compose.yml: the
     # `backup` service writes db dumps to db_backups, `media-backup` writes the
@@ -179,7 +174,6 @@ class Settings(BaseSettings):
     # simply reaped on a later cycle. Default: 1 hour.
     MEDIA_REAP_MIN_AGE_SECONDS: int = 3600
 
-    # --- Member files (Agent B: cahier §18.8, §22.8) ---------------------------
     # Private local storage root for membership-form PDFs and profile photos. Never
     # served as static files — always streamed through an authorized endpoint that
     # checks permissions first (see api/v1/files.py).
@@ -206,7 +200,6 @@ class Settings(BaseSettings):
     MAX_PHOTO_SIZE_BYTES: int = 5 * 1024 * 1024  # 5 MB
     MAX_MEMBERSHIP_FORM_SIZE_BYTES: int = 5 * 1024 * 1024  # 5 MB
 
-    # --- Global request body cap ------------------------------------------------
     # Default ceiling on ANY request body (enforced by BodySizeLimitMiddleware before
     # the body is buffered). Safety net so no endpoint — present or future — accepts
     # unbounded uploads by default; must stay above the largest per-file cap plus

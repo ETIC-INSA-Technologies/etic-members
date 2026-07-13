@@ -407,8 +407,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const importable = counts.ready + counts.update + counts.pending;
   const readyToSave = rows.length > 0 && blocking === 0 && importable > 0;
 
-  // --- Filters --------------------------------------------------------------------------------
-
   const [search, setSearch] = useState("");
   const [stateFilter, setStateFilter] = useState<"" | RowState>("");
 
@@ -424,8 +422,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       return haystack.includes(needle);
     });
   }, [rows, search, stateFilter, states]);
-
-  // --- Preview / commit -------------------------------------------------------------------------
 
   const [summaryPlan, setSummaryPlan] = useState<MemberImportPreviewResponse | null>(null);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
@@ -756,8 +752,6 @@ const BADGE_VARIANT: Record<RowState, "success" | "primary" | "warning" | "dange
   invalid: "danger",
   skipped: "neutral",
 };
-
-// --- Sub-components ------------------------------------------------------------------------
 
 /**
  * One line of the import table.

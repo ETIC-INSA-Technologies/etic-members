@@ -74,9 +74,6 @@ def pending_status_changes(db: Session) -> list[ScheduledStatusChange]:
     return list(db.execute(select(ScheduledStatusChange)).scalars().all())
 
 
-# --- Draft (single shared row) ------------------------------------------------------
-
-
 def get_draft(db: Session) -> HandoverDraft | None:
     """The single stored draft, or ``None`` (see :mod:`app.services.drafts`)."""
     return drafts.get_single(db, HandoverDraft)
@@ -99,9 +96,6 @@ def delete_draft(
             new_value={"target_year": rows[0].target_year},
             request=request,
         )
-
-
-# --- Plan computation (shared by preview and commit) --------------------------------
 
 
 @dataclass
@@ -344,9 +338,6 @@ def _check_officer_unicity(
                     )
 
 
-# --- Preview / commit ----------------------------------------------------------------
-
-
 def preview(db: Session, payload: Any) -> _Plan:
     return _build_plan(db, payload)
 
@@ -516,9 +507,6 @@ def resync_pending_apply_dates(db: Session) -> int:
     if moved:
         db.flush()
     return moved
-
-
-# --- Deferred status application ------------------------------------------------------
 
 
 def apply_due_status_changes(db: Session, today: date | None = None) -> int:

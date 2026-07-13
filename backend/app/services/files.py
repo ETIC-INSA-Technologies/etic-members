@@ -101,9 +101,6 @@ def _download_filename(member: Member, *, kind: str, content_type: str | None = 
     return f"{prefix}_{name}.{ext}"
 
 
-# --- Racine média + sentinelle de volume ------------------------------------------
-
-
 def ensure_media_root() -> Path:
     """Retourne ``MEDIA_ROOT`` en garantissant la présence de la sentinelle ``.media-root``.
 
@@ -185,8 +182,6 @@ def bootstrap_media_root() -> Path:
 def _media_root() -> Path:
     return ensure_media_root()
 
-
-# --- Publication différée (écriture visible seulement après COMMIT) ----------------
 
 _PENDING_KEY = "media_pending_ops"
 

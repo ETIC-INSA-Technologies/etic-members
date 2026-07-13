@@ -270,7 +270,6 @@ def remove_group(
     return GroupRemoveResponse(member_id=member.id, group_code=group_code, removed=True)
 
 
-# --- CSV import utility ---------------------------------------------------------------
 # Creating members in bulk *is* managing members: every endpoint below is gated by the
 # same permission as POST /members. None of them writes anything before /import/commit.
 

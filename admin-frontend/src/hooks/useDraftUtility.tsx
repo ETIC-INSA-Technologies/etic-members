@@ -14,23 +14,15 @@ import { DRAFT_COMPLETED, DRAFT_CONFLICT } from "../types/api";
 import type { DraftConflictDetails } from "../types/api";
 
 /**
- * La machinerie « brouillon serveur » des deux utilitaires en masse (import CSV, passation).
+ * La machinerie « brouillon serveur » commune aux deux utilitaires en masse (import CSV,
+ * passation) : reprise ou départ de zéro à l'ouverture, autosauvegarde sérialisée et versionnée
+ * ({@link useDraftAutosave}), sortie qui attend l'écriture (`quit`, `flushBeforeCommit`, et toute
+ * autre navigation via `useBlocker` — « Quitter » n'est pas le seul chemin hors de la page), et
+ * conflit d'écriture (409 sur version périmée : le brouillon est partagé, l'admin choisit entre
+ * recharger et écraser).
  *
- * Elle était dupliquée quasi à l'identique dans les deux pages — mêmes états, mêmes mutations,
- * mêmes commentaires, et donc **les mêmes bugs deux fois**. Elle vit ici une bonne fois :
- *
- * - reprise ou départ de zéro à l'ouverture (`resumePrompt`, `resume`, `restart`) ;
- * - autosauvegarde sérialisée et versionnée ({@link useDraftAutosave}) ;
- * - sortie de l'utilitaire qui attend l'écriture (`quit`), commit qui attend l'écriture
- *   (`flushBeforeCommit`), et **toute autre navigation** retenue le temps de l'écrire
- *   (`useBlocker`) — le bouton « Quitter » n'est pas le seul chemin hors de la page ;
- * - conflit d'écriture : le brouillon est **partagé**, deux admins peuvent le modifier en même
- *   temps. Le serveur refuse (409) une écriture fondée sur une version périmée plutôt que de
- *   laisser l'un écraser l'autre en silence ; c'est ici qu'on le dit à l'admin et qu'on lui
- *   laisse le choix (recharger, ou écraser en connaissance de cause).
- *
- * La page garde ce qui lui est propre : la forme du payload, la reprise dans son état local,
- * et le libellé de ses dialogues.
+ * La page garde ce qui lui est propre : la forme du payload, la reprise dans son état local, et
+ * le libellé de ses dialogues.
  */
 
 /** Le minimum que la page doit connaître d'un brouillon pour que le hook fasse son travail. */
@@ -94,18 +86,17 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
   const [conflict, setConflict] = useState<ApiError | null>(null);
 
   const autosave = useDraftAutosave<TPayload>({
-    // Rien n'est écrit avant que l'admin ait tranché sur le brouillon existant : sans cela, la
-    // page vide qu'il regarde encore écraserait le brouillon qu'on lui propose de reprendre.
+    // Rien n'est écrit avant que l'admin ait tranché sur le brouillon existant : la page vide
+    // écraserait sinon le brouillon qu'on lui propose de reprendre.
     payload: initialized ? payload : null,
     // Le PUT renvoie le brouillon écrit : sa version est celle que la prochaine écriture doit
-    // porter. Sans cela, la suivante repartirait avec une version périmée — 409 en boucle.
+    // porter, sinon 409 en boucle.
     save: async (value, version) => {
       const response = await save(value, version);
       return response.draft?.version ?? version + 1;
     },
   });
 
-  // --- Ouverture : reprendre le brouillon stocké, ou démarrer à vide ----------------------
   const draftData = draftQuery.data;
   useEffect(() => {
     if (initialized || !ready || draftData === undefined) return;
@@ -119,9 +110,8 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
       applyDraft(draft);
       // On repart de la version lue : c'est elle que la première écriture présentera au serveur.
       autosave.setVersion(draft.version);
-      // Ce qu'on vient de charger est bien ce que le serveur détient, mais le payload n'y sera
-      // identique octet pour octet qu'une fois repassé par la page : on le laisse « sale »
-      // plutôt que de revendiquer une sauvegarde qui n'en serait pas une.
+      // Le payload ne sera identique octet pour octet qu'une fois repassé par la page : on le
+      // laisse « sale » plutôt que de revendiquer une sauvegarde qui n'en serait pas une.
       autosave.markUnsaved();
       setResumePrompt(null);
       setInitialized(true);
@@ -130,9 +120,9 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
     [applyDraft],
   );
 
-  // Bump après un DELETE : l'effet ci-dessous déclare *l'état remis à zéro* comme étant ce que
-  // le serveur détient (c'est-à-dire rien). Il faut attendre un rendu pour cela — `markSaved`
-  // fige le payload du rendu courant, qui est encore l'ancien au moment du `onSuccess`.
+  // Bump après un DELETE : déclare l'état remis à zéro comme ce que le serveur détient. Il faut
+  // attendre un rendu pour cela — `markSaved` fige le payload du rendu courant, encore l'ancien
+  // au moment du `onSuccess`.
   const [resetCount, setResetCount] = useState(0);
   useEffect(() => {
     if (resetCount === 0) return;
@@ -142,8 +132,8 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
 
   const restart = useMutation<void, unknown, void>({
     mutationFn: async () => {
-      // Couper l'écriture débouncée d'abord : partie après le DELETE, elle recréerait le
-      // brouillon qu'on est en train de supprimer.
+      // Couper l'écriture débouncée d'abord : sinon partie après le DELETE, elle recréerait
+      // le brouillon qu'on est en train de supprimer.
       autosave.cancel();
       await remove();
     },
@@ -157,27 +147,18 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
     },
   });
 
-  // Quitter l'utilitaire attend que le brouillon soit sur le serveur : les dernières frappes
-  // peuvent encore être dans la fenêtre de debounce, et les perdre en silence est la seule
-  // chose que le brouillon stocké existe pour empêcher. En cas d'échec le dialogue reste
-  // ouvert avec l'erreur.
+  // Quitter attend que le brouillon soit sur le serveur : les dernières frappes peuvent encore
+  // être dans la fenêtre de debounce. En cas d'échec le dialogue reste ouvert avec l'erreur.
   const quit = useMutation<void, unknown, void>({
     mutationFn: () => autosave.flush(),
     onSuccess: () => navigate(exitTo),
   });
 
-  // --- Toute autre sortie de la page ---------------------------------------------------------
-  //
-  // « Quitter » n'est pas le seul chemin : un lien de la barre latérale, le bouton « précédent »
-  // du navigateur, un lien dans le tableau… démontent la page. Et au démontage, le nettoyage de
-  // l'effet de debounce annule le timer en attente **sans rien écrire** : jusqu'à 1,2 s de
-  // frappes disparaissaient en silence — sur les deux pages où l'admin passe une heure, et pour
-  // lesquelles le brouillon serveur existe précisément.
-  //
-  // On retient donc la navigation, mais on ne *demande* rien : à la différence d'un formulaire
-  // ordinaire, ici l'écriture est possible sans rien exiger de l'admin. On écrit, puis on laisse
-  // passer — il ne voit rien, et son travail est sur le serveur. La confirmation est réservée au
-  // seul cas où elle a un sens : l'écriture a échoué, et il faut prévenir avant de perdre.
+  // « Quitter » n'est pas le seul chemin hors de la page (barre latérale, bouton « précédent »,
+  // lien du tableau…), et le nettoyage de l'effet de debounce au démontage annulait le timer en
+  // attente sans rien écrire — jusqu'à 1,2 s de frappes perdues en silence. On retient donc la
+  // navigation et on écrit en silence sans rien demander à l'admin (son travail passe sur le
+  // serveur sans qu'il le voie) ; on ne confirme que si l'écriture a échoué.
   const blocker = useBlocker(
     useCallback(
       ({ currentLocation, nextLocation }) =>
@@ -197,7 +178,7 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
         if (!abandoned) blocker.proceed();
       })
       .catch((err: unknown) => {
-        // On reste bloqué : l'admin décide en connaissance de cause (le dialogue ci-dessous).
+        // On reste bloqué : l'admin décide (voir le dialogue ci-dessous).
         if (!abandoned) setBlockedSaveFailed(err);
       });
     return () => {
@@ -206,7 +187,6 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocker.state]);
 
-  // --- Conflit d'écriture (409) -------------------------------------------------------------
   const autosaveError = autosave.error;
   useEffect(() => {
     if (

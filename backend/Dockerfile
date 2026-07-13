@@ -24,12 +24,17 @@ COPY docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN pip install --upgrade pip && pip install .
 
-# Run as a non-root user. /backups is where the `backup` and `media-backup` services
-# mount their volume: creating it here makes Docker initialise a fresh named volume with
-# appuser's ownership, so those services can write to it without running as root.
+# /backups and /app/var/media are where the `backup`/`media-backup` and `api` services
+# mount their volumes: creating them here makes Docker initialise a FRESH named volume
+# with appuser's ownership (Docker only ever seeds a mount point's ownership from the
+# image at first use, and only if the path already exists in the image). An EXISTING
+# volume created before this — or provisioned root:root by the platform — stays root
+# forever regardless: docker-entrypoint.sh/backup.sh/media_backup.sh each adopt their
+# own volume at container start (briefly as root, then drop to appuser) to cover that
+# case, which is why the runtime stage below does not pin USER appuser.
 RUN chmod +x docker-entrypoint.sh \
     && useradd --create-home --uid 10001 appuser \
-    && mkdir -p /backups \
+    && mkdir -p /backups /app/var/media \
     && chown -R appuser:appuser /app /backups
 
 # The `backup` service runs pg_dump against the postgres:16 server. pg_dump refuses a
@@ -50,8 +55,13 @@ USER appuser
 
 # Default stage (api, media-backup). MUST stay last: an untargeted `docker build`
 # resolves to the final stage, and that is how Dokploy deploys the api.
+#
+# Starts as root (no USER here): docker-entrypoint.sh adopts /app/var/media if it isn't
+# already owned by appuser, then drops privileges via setpriv before running anything
+# else — see the comment above and docker-entrypoint.sh. media-backup, the other
+# consumer of this stage, already runs as root via docker-compose.yml's `user: "0:0"`
+# for the same reason on its own volume.
 FROM base AS runtime
-USER appuser
 
 EXPOSE 8000
 
