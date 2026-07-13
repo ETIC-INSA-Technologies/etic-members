@@ -17,12 +17,21 @@ from app.auth import session as session_module
 from app.auth.google import GoogleIdentity, TokenVerificationError, verify_google_id_token
 from app.auth.session import (
     SessionSecretUnavailable,
+    bump_token_version,
+    check_token_version,
     is_session_token,
     mint_session_token,
     verify_session_token,
 )
 from app.auth.tokens import verify_token
-from app.core.config import settings
+from app.core.config import (
+    Settings,
+    StartupConfigurationError,
+    check_startup_configuration,
+    settings,
+)
+from app.core.db import SessionLocal
+from app.models import Member
 from tests.conftest import auth_headers, mock_token
 
 # --------------------------------------------------------------------------- #
@@ -343,6 +352,20 @@ def test_placeholder_session_secret_refused_in_production(monkeypatch):
         mint_session_token(_identity(), settings)
 
 
+def test_placeholder_session_secret_refused_in_every_environment(monkeypatch):
+    """Le placeholder est publié dans le dépôt : le refuser ne doit PAS dépendre d'APP_ENV.
+
+    C'est le cœur de la faille n°2 — avant, il suffisait qu'APP_ENV soit absent ou mal
+    orthographié chez l'hébergeur pour que `change-me` redevienne un secret de signature
+    acceptable, donc pour que n'importe qui puisse forger la session du superadmin.
+    """
+    monkeypatch.setattr(settings, "SESSION_SECRET", "change-me")
+    for env in ("development", "test", "production"):
+        monkeypatch.setattr(settings, "APP_ENV", env)
+        with pytest.raises(SessionSecretUnavailable):
+            mint_session_token(_identity(), settings)
+
+
 # --- Dispatch (auth/tokens.py) --------------------------------------------- #
 
 
@@ -610,3 +633,287 @@ def test_patch_me_rejects_invalid_phone(client, make_member, grant_permission):
         "/api/v1/me", json={"phone": "not-a-phone"}, headers=auth_headers(m.google_sub, m.email)
     )
     assert resp.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Garde de démarrage (faille n°2) : refuser de démarrer plutôt que de démarrer  #
+# forgeable. Aucun de ces contrôles ne doit dépendre d'APP_ENV.                 #
+# --------------------------------------------------------------------------- #
+
+
+def _valid_settings(**overrides) -> Settings:
+    """Settings minimalement valides, sans lire .env ni l'environnement du processus."""
+    base = {
+        "APP_ENV": "production",
+        "SESSION_SECRET": "a" * 64,
+        "INTERNAL_JWT_SECRET": "b" * 64,
+        "GOOGLE_CLIENT_ID": "id",
+        "GOOGLE_CLIENT_SECRET": "secret",
+        "ALLOWED_ORIGINS": "https://admin.etic-insa.com",
+        "AUTH_MODE": "google",
+    }
+    return Settings(_env_file=None, **(base | overrides))
+
+
+def test_startup_accepts_a_correct_configuration():
+    assert check_startup_configuration(_valid_settings()) == []
+
+
+@pytest.mark.parametrize("env", ["development", "test", "production"])
+def test_startup_refused_on_placeholder_secret(env):
+    """Le secret publié dans .env.example fait échouer le démarrage dans TOUS les cas."""
+    with pytest.raises(StartupConfigurationError) as exc:
+        check_startup_configuration(_valid_settings(APP_ENV=env, SESSION_SECRET="change-me"))
+    assert "SESSION_SECRET" in str(exc.value)
+
+
+@pytest.mark.parametrize("env", ["development", "test", "production"])
+def test_startup_refused_on_empty_secret(env):
+    """Avec un secret vide, l'app démarrait, répondait /health… et personne ne pouvait
+    se connecter. Un service qui ne peut pas remplir sa fonction refuse de démarrer."""
+    with pytest.raises(StartupConfigurationError):
+        check_startup_configuration(_valid_settings(APP_ENV=env, INTERNAL_JWT_SECRET=""))
+
+
+def test_startup_refused_when_both_secrets_are_the_same():
+    with pytest.raises(StartupConfigurationError):
+        check_startup_configuration(
+            _valid_settings(SESSION_SECRET="c" * 64, INTERNAL_JWT_SECRET="c" * 64)
+        )
+
+
+@pytest.mark.parametrize("env", ["development", "test", "production"])
+def test_startup_refused_on_auto_enroll_without_hosted_domain(env):
+    """Piège armé : AUTO_ENROLL sans `hd` fait de tout compte Google du monde un membre
+    ACTIF — donc un porteur de code SSO valide pour tous les satellites, puisque « être
+    membre actif » est la seule condition pour en obtenir un. Le mode de défaillance est
+    silencieux (rien ne casse), d'où le refus de démarrer plutôt qu'un avertissement.
+    """
+    with pytest.raises(StartupConfigurationError) as exc:
+        check_startup_configuration(
+            _valid_settings(APP_ENV=env, AUTO_ENROLL=True, GOOGLE_ALLOWED_HOSTED_DOMAIN=None)
+        )
+    assert "AUTO_ENROLL" in str(exc.value)
+    assert "GOOGLE_ALLOWED_HOSTED_DOMAIN" in str(exc.value)
+
+
+def test_startup_accepts_auto_enroll_with_a_hosted_domain():
+    """L'usage légitime : l'auto-inscription restreinte au Workspace de l'association."""
+    assert (
+        check_startup_configuration(
+            _valid_settings(AUTO_ENROLL=True, GOOGLE_ALLOWED_HOSTED_DOMAIN="etic-insa.com")
+        )
+        == []
+    )
+
+
+def test_startup_refused_on_mock_auth_in_production():
+    with pytest.raises(StartupConfigurationError):
+        check_startup_configuration(_valid_settings(AUTH_MODE="mock"))
+
+
+def test_startup_warns_on_a_short_secret():
+    warnings = check_startup_configuration(_valid_settings(SESSION_SECRET="court"))
+    assert any("SESSION_SECRET" in w for w in warnings)
+
+
+def test_app_env_default_is_production(monkeypatch):
+    """Variable absente => l'environnement le plus strict. L'oubli doit FERMER les gardes."""
+    monkeypatch.delenv("APP_ENV", raising=False)
+    assert Settings(_env_file=None).is_production is True
+
+
+def test_app_env_typo_is_refused_not_silently_non_production():
+    """« produciton » ne doit PAS être compris comme « pas la production »."""
+    with pytest.raises(ValueError, match="APP_ENV"):
+        Settings(_env_file=None, APP_ENV="produciton")
+
+
+def test_app_env_aliases_are_canonicalised():
+    assert Settings(_env_file=None, APP_ENV="PROD").is_production is True
+    assert Settings(_env_file=None, APP_ENV="Development").is_production is False
+
+
+def test_lifespan_refuses_to_start_with_a_placeholder_secret(app, monkeypatch):
+    """Bout en bout : uvicorn ne démarrera pas (le lifespan lève)."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(settings, "SESSION_SECRET", "change-me")
+    with pytest.raises(StartupConfigurationError):  # noqa: PT012 — le lève dans le lifespan
+        with TestClient(app):
+            pass
+
+
+# --------------------------------------------------------------------------- #
+# Limitation de débit (faille n°1) : la connexion est le seul endpoint joignable #
+# sans compte qui bloque un worker sur un appel réseau sortant.                 #
+# --------------------------------------------------------------------------- #
+
+
+def test_login_burst_is_rate_limited(client, google_login):
+    """Une rafale sur /auth/google/token finit en 429 — enveloppe d'erreur standard.
+
+    Sans cette garde, ~200 req/s avec un `code` bidon monopolisent les 40 workers du
+    threadpool anyio, et comme le reste de l'API est synchrone aussi, c'est l'API ENTIÈRE
+    qui tombe. Le code 429 « rate_limited » existait dans core/errors.py sans que rien ne
+    le lève jamais.
+    """
+    statuses = [_login(client, remember_me=False).status_code for _ in range(15)]
+    assert 429 in statuses
+
+    limited = next(i for i, s in enumerate(statuses) if s == 429)
+    assert limited >= 10  # les requêtes légitimes passent d'abord
+
+    resp = _login(client, remember_me=False)
+    assert resp.status_code == 429
+    assert resp.json()["error"]["code"] == "rate_limited"
+    assert resp.json()["error"]["details"]["retry_after_seconds"] >= 1
+    assert int(resp.headers["Retry-After"]) >= 1
+
+
+def test_rate_limiter_is_per_ip(client, google_login):
+    """Un attaquant qui sature son quota ne doit pas déconnecter les autres… jusqu'au
+    plafond global, qui lui protège le serveur même quand l'IP présentée est falsifiée."""
+    for _ in range(12):
+        _login(client, remember_me=False)
+
+    other = client.post(
+        "/api/v1/auth/google/token",
+        json={"code": "c", "code_verifier": "v", "redirect_uri": "https://x/cb"},
+        headers={"X-Forwarded-For": "203.0.113.7"},
+    )
+    assert other.status_code == 200
+
+
+def test_rate_limiter_ignores_unlimited_paths(client, make_member):
+    """Les endpoints authentifiés et bon marché ne sont pas limités (pas de faux positif)."""
+    m = make_member()
+    headers = auth_headers(m.google_sub, m.email)
+    for _ in range(30):
+        assert client.get("/api/v1/me", headers=headers).status_code == 200
+
+
+def test_api_responses_carry_a_strict_csp(client):
+    """Faille n°4 : l'API ne rend aucun document, donc elle n'a rien à laisser charger."""
+    resp = client.get("/health")
+    csp = resp.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
+
+
+# --------------------------------------------------------------------------- #
+# Révocation de session (faille n°3) : members.token_version + claim `tv`.      #
+# --------------------------------------------------------------------------- #
+
+
+def _reload(member: Member) -> Member:
+    session = SessionLocal()
+    try:
+        fresh = session.get(Member, member.id)
+        session.expunge(fresh)
+        return fresh
+    finally:
+        session.close()
+
+
+def test_session_token_carries_the_member_token_version(session_secret):
+    token, _ = mint_session_token(_identity(), settings, token_version=7)
+    assert jwt.get_unverified_claims(token)["tv"] == 7
+
+
+def test_check_token_version_accepts_the_current_generation(session_secret):
+    token, _ = mint_session_token(_identity(), settings, token_version=3)
+    check_token_version(token, 3, settings)  # ne lève pas
+
+
+def test_check_token_version_refuses_a_revoked_generation(session_secret):
+    """Le geste de révocation : le jeton reste parfaitement signé et non expiré, et
+    pourtant il ne vaut plus rien."""
+    token, _ = mint_session_token(_identity(), settings, remember_me=True, token_version=1)
+    verify_session_token(token, settings)  # signature et exp toujours valides…
+    with pytest.raises(TokenVerificationError):  # …mais la génération est périmée.
+        check_token_version(token, 2, settings)
+
+
+def test_legacy_token_without_tv_claim_is_treated_as_version_one(session_secret):
+    """Les sessions émises avant cette évolution ne doivent pas être coupées au déploiement."""
+    now = int(time.time())
+    legacy = jwt.encode(
+        {
+            "iss": session_module.ISSUER,
+            "aud": session_module.AUDIENCE,
+            "sub": "google-sub-123",
+            "email_verified": True,
+            "iat": now,
+            "exp": now + 3600,
+        },
+        SESSION_SECRET,
+        algorithm="HS256",
+    )
+    check_token_version(legacy, 1, settings)  # ne lève pas
+    with pytest.raises(TokenVerificationError):
+        check_token_version(legacy, 2, settings)
+
+
+def test_check_token_version_ignores_non_session_tokens(session_secret):
+    """Un jeton mock/Google n'a pas de claim `tv` : il n'entre pas dans ce mécanisme."""
+    check_token_version(mock_token("sub-1"), 42, settings)  # ne lève pas
+
+
+def test_bump_token_version_invalidates_only_that_member(client, make_member, session_secret):
+    victim = make_member(sub="google-sub-123", email="jean@etic-insa.com")
+    other = make_member()
+
+    session = SessionLocal()
+    try:
+        new_version = bump_token_version(session, session.get(Member, victim.id))
+        session.commit()
+    finally:
+        session.close()
+
+    assert new_version == 2
+    assert _reload(other).token_version == 1
+
+    stale, _ = mint_session_token(_identity(), settings, remember_me=True, token_version=1)
+    with pytest.raises(TokenVerificationError):
+        check_token_version(stale, _reload(victim).token_version, settings)
+
+
+def test_login_mints_a_token_carrying_the_stored_version(client, google_login, make_member):
+    """Après une révocation, le jeton émis au login suivant porte la NOUVELLE version —
+    sinon se reconnecter serait impossible."""
+    member = make_member(sub="google-sub-123", email="jean@etic-insa.com")
+    session = SessionLocal()
+    try:
+        bump_token_version(session, session.get(Member, member.id))
+        session.commit()
+    finally:
+        session.close()
+
+    token = _login(client, remember_me=False).json()["access_token"]
+    assert jwt.get_unverified_claims(token)["tv"] == 2
+    check_token_version(token, _reload(member).token_version, settings)  # ne lève pas
+
+
+def test_logout_revokes_every_session_of_the_caller(client, make_member, session_secret):
+    """Contrat figé : POST /api/v1/auth/logout -> 204, et tous les jetons du membre meurent.
+
+    Jusqu'ici `logout()` était purement côté client : le jeton restait valide jusqu'à son
+    `exp`, soit 30 jours avec « rester connecté ».
+    """
+    member = make_member(sub="google-sub-123", email="jean@etic-insa.com")
+    token, _ = mint_session_token(_identity(), settings, remember_me=True, token_version=1)
+
+    resp = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 204
+    assert resp.content == b""
+
+    assert _reload(member).token_version == 2
+    # Le jeton de 30 jours qu'on tenait ne vaut plus rien : c'est ce que le point d'accroche
+    # de deps.get_current_member vérifie à chaque requête.
+    with pytest.raises(TokenVerificationError):
+        check_token_version(token, _reload(member).token_version, settings)
+
+
+def test_logout_requires_authentication(client):
+    assert client.post("/api/v1/auth/logout").status_code == 401
