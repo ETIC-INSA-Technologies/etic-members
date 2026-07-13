@@ -1,11 +1,13 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../../../api/client";
 import { membersApi } from "../../../api/members";
 import { useMemberImportDraft, useMemberImportSchema } from "../../../hooks/useMemberImport";
 import { useColumnPrefs } from "../../../hooks/useColumnPrefs";
-import { useDraftAutosave } from "../../../hooks/useDraftAutosave";
+import { useDebouncedValue } from "../../../hooks/useDebouncedValue";
+import { useDraftUtility } from "../../../hooks/useDraftUtility";
 import { useAuth } from "../../../auth/AuthContext";
 import { Badge } from "../../../components/Badge";
 import { Button } from "../../../components/Button";
@@ -22,6 +24,7 @@ import { NO_AUTOFILL } from "../../../utils/noAutofill";
 import { MAX_FILE_BYTES, mapColumns, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
 import { duplicateKeys, validateRow } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
+import { PLAN_CHANGED } from "../../../types/api";
 import type {
   MemberImportCommitResponse,
   MemberImportDraft,
@@ -108,8 +111,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const fieldByKey = useMemo(() => new Map(fields.map((f) => [f.key, f])), [fields]);
 
   // --- Working state -------------------------------------------------------------------
-  const [initialized, setInitialized] = useState(false);
-  const [resumePrompt, setResumePrompt] = useState<MemberImportDraft | null>(null);
   const [rows, setRows] = useState<MemberImportRowIn[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
   // Recognised CSV headers -> ETIC field, and the headers the file carries but we ignore.
@@ -120,30 +121,16 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const filledByFile = useMemo(() => new Set(Object.values(mappedColumns)), [mappedColumns]);
   const missingFields = fields.filter((f) => !filledByFile.has(f.key));
 
-  // --- Initialisation: fresh start or resume the stored draft ---------------------------
-  useEffect(() => {
-    if (initialized || draftQuery.data === undefined) return;
-    const draft = draftQuery.data.draft;
-    if (draft) setResumePrompt(draft);
-    else setInitialized(true);
-  }, [initialized, draftQuery.data]);
-
-  // --- Draft autosave -------------------------------------------------------------------
-  // Saved in the background as the table is corrected; the rules (debounce, dedup, silent
-  // failure, beforeunload guard) live in the hook, shared with the mandate handover. An
-  // empty table is not a draft worth storing: nothing is saved before a file is read.
+  // --- Brouillon serveur ------------------------------------------------------------------
+  // Reprise à l'ouverture, autosauvegarde (débouncée, dédupliquée, sérialisée, versionnée),
+  // sortie qui attend l'écriture, conflit d'écriture : tout est dans useDraftUtility, partagé
+  // mot pour mot avec l'utilitaire de passation. Un tableau vide n'est pas un brouillon qui
+  // vaille d'être stocké : rien n'est écrit avant qu'un fichier ait été lu.
   const hasRows = rows.length > 0;
-  const draftAutosave = useDraftAutosave<MemberImportDraftPayload>({
-    payload:
-      initialized && hasRows
-        ? { rows, mapped_columns: mappedColumns, ignored_columns: ignoredColumns }
-        : null,
-    save: (payload) => membersApi.saveImportDraft(fileName, payload),
-  });
 
-  function resumeDraft(draft: MemberImportDraft) {
+  const applyDraft = useCallback((stored: MemberImportDraft) => {
     setRows(
-      (draft.payload.rows ?? []).map((row) => ({
+      (stored.payload.rows ?? []).map((row) => ({
         key: row.key || nextRowKey(),
         // A draft saved back when the admin picked « créer » / « mettre à jour » by hand
         // carries those modes: they are now derived, so anything but « ignorer » imports.
@@ -151,31 +138,31 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
         values: row.values ?? {},
       })),
     );
-    setFileName(draft.file_name);
-    setMappedColumns(draft.payload.mapped_columns ?? {});
-    setIgnoredColumns(draft.payload.ignored_columns ?? []);
-    draftAutosave.markUnsaved();
-    setResumePrompt(null);
-    setInitialized(true);
-  }
+    setFileName(stored.file_name);
+    setMappedColumns(stored.payload.mapped_columns ?? {});
+    setIgnoredColumns(stored.payload.ignored_columns ?? []);
+  }, []);
 
-  const restartMutation = useMutation({
-    mutationFn: () => {
-      // Drop the debounced save first: firing after the DELETE, it would recreate the
-      // very draft we are deleting.
-      draftAutosave.cancel();
-      return membersApi.deleteImportDraft();
-    },
-    onSuccess: () => {
-      setRows([]);
-      setFileName(null);
-      setMappedColumns({});
-      setIgnoredColumns([]);
-      draftAutosave.markUnsaved();
-      setResumePrompt(null);
-      setInitialized(true);
-    },
+  const resetState = useCallback(() => {
+    setRows([]);
+    setFileName(null);
+    setMappedColumns({});
+    setIgnoredColumns([]);
+  }, []);
+
+  const draft = useDraftUtility<MemberImportDraft, MemberImportDraftPayload>({
+    draftQuery,
+    payload: hasRows
+      ? { rows, mapped_columns: mappedColumns, ignored_columns: ignoredColumns }
+      : null,
+    save: (payload, version) => membersApi.saveImportDraft(fileName, payload, version),
+    remove: () => membersApi.deleteImportDraft(),
+    applyDraft,
+    resetState,
+    exitTo: "/members",
+    restartLabel: "Commencer un nouvel import",
   });
+  const initialized = draft.initialized;
 
   // --- Column preferences (show/hide, like the members list) ------------------------------
   // The e-mail is the key of every line: it is always shown and never offered in the picker.
@@ -337,38 +324,43 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     [rows, fileName],
   );
   const rowsJson = JSON.stringify(rows);
+  const debouncedRowsJson = useDebouncedValue(rowsJson, 700);
 
-  // The response is kept together with the rows it describes: once a cell is edited, the
-  // previous verdict is stale and must stop driving the UI until the next validation lands —
-  // « met à jour Camille Durand », answered for an address since edited, would be a lie.
-  const [validation, setValidation] = useState<{
-    plan: MemberImportPreviewResponse;
-    rowsJson: string;
-  } | null>(null);
-
-  const validateMutation = useMutation({
-    mutationFn: (plan: MemberImportPlanRequest) => membersApi.validateImport(plan),
-    onSuccess: (data, variables) =>
-      setValidation({ plan: data, rowsJson: JSON.stringify(variables.rows) }),
+  /**
+   * La validation serveur est une **lecture dérivée des lignes**, pas une mutation : sa clé de
+   * cache, c'est le contenu du tableau. En `useQuery`, React Query jette pour nous les réponses
+   * hors séquence (une réponse pour d'anciennes lignes ne peut plus s'afficher sur les
+   * nouvelles : ce n'est pas sa clé), le cache est réutilisable quand l'admin annule puis refait
+   * une correction, et l'état « verdict + lignes qu'il décrit » disparaît de la page.
+   *
+   * En `useMutation`, une réponse tardive écrasait la récente et la page ne s'en remettait
+   * jamais : « Vérification… » à demeure, et un tableau qui annonçait « Création » sur des
+   * lignes qui allaient en réalité mettre à jour un membre existant.
+   */
+  const validationQuery = useQuery({
+    queryKey: ["member-import-validate", debouncedRowsJson],
+    queryFn: () =>
+      membersApi.validateImport({ rows: JSON.parse(debouncedRowsJson) as MemberImportRowIn[] }),
+    // Sur la valeur débouncée, pas sur `rows` : sinon la toute première fenêtre de debounce
+    // enverrait une validation du tableau vide, celui d'avant la lecture du fichier.
+    enabled: initialized && debouncedRowsJson !== "[]",
+    // Le contenu des lignes est la clé : une réponse ne peut pas se périmer sans changer de clé.
+    staleTime: Infinity,
   });
 
-  useEffect(() => {
-    if (!initialized || rows.length === 0) return;
-    const timer = window.setTimeout(() => validateMutation.mutate({ rows }), 700);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowsJson, initialized]);
-
-  const isStale = validation === null || validation.rowsJson !== rowsJson;
+  // Le verdict ne pilote le tableau que s'il porte bien sur les lignes affichées — « met à jour
+  // Camille Durand », répondu pour une adresse depuis modifiée, serait un mensonge.
+  const validated = debouncedRowsJson === rowsJson ? validationQuery.data : undefined;
+  const isStale = hasRows && validated === undefined;
 
   const serverRows = useMemo(() => {
     const map = new Map<string, MemberImportRowOut>();
-    for (const row of validation?.plan.rows ?? []) map.set(row.key, row);
+    for (const row of validated?.rows ?? []) map.set(row.key, row);
     return map;
-  }, [validation]);
+  }, [validated]);
 
   function serverRow(key: string): MemberImportRowOut | undefined {
-    return isStale ? undefined : serverRows.get(key);
+    return serverRows.get(key);
   }
 
   function rowState(row: MemberImportRowIn): RowState {
@@ -388,7 +380,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     for (const row of rows) map.set(row.key, rowState(row));
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, clientErrors, duplicates, serverRows, isStale]);
+  }, [rows, clientErrors, duplicates, serverRows]);
 
   const counts = useMemo(() => {
     const tally = { ready: 0, update: 0, duplicate: 0, invalid: 0, skipped: 0 };
@@ -420,7 +412,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   // --- Preview / commit -------------------------------------------------------------------------
 
-  const [plan, setPlan] = useState<MemberImportPreviewResponse | null>(null);
+  const [summaryPlan, setSummaryPlan] = useState<MemberImportPreviewResponse | null>(null);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -431,8 +423,13 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const previewMutation = useMutation({
     mutationFn: (request: MemberImportPlanRequest) => membersApi.validateImport(request),
     onSuccess: (data, variables) => {
-      setValidation({ plan: data, rowsJson: JSON.stringify(variables.rows) });
-      setPlan(data);
+      // Le récapitulatif et le tableau parlent alors des mêmes lignes : on alimente le cache de
+      // la validation avec cette réponse fraîche, plutôt que de la laisser refaire un tour.
+      queryClient.setQueryData(
+        ["member-import-validate", JSON.stringify(variables.rows)],
+        data,
+      );
+      setSummaryPlan(data);
     },
   });
 
@@ -440,15 +437,28 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     mutationFn: async (request: MemberImportPlanRequest) => {
       // Save the draft first: the commit flags the *stored* draft as completed, so a stale
       // one would be the version offered on a later "reprendre".
-      await draftAutosave.flush();
+      await draft.flushBeforeCommit();
       return membersApi.commitImport(request);
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["members"] });
       queryClient.invalidateQueries({ queryKey: ["member-import-draft"] });
-      draftAutosave.markSaved(); // committed: nothing left to autosave
+      draft.markCommitted(); // committed: nothing left to autosave
       setCommitted(data);
-      setPlan(null);
+      setSummaryPlan(null);
+    },
+    onError: (error) => {
+      // La base a bougé entre la vérification et le commit (un membre créé ailleurs) : rien n'a
+      // été écrit, mais le tableau est périmé. On le revalide et on renvoie l'admin dessus
+      // plutôt que de le laisser confirmer un récapitulatif qui ne décrit plus la réalité.
+      if (error instanceof ApiError && error.code === PLAN_CHANGED) {
+        setSummaryPlan(null);
+        queryClient.invalidateQueries({ queryKey: ["member-import-validate"] });
+        setValidationMessage(
+          "La base a changé depuis la vérification : les lignes concernées ont été revérifiées. " +
+            "Contrôlez le tableau, puis relancez l'enregistrement.",
+        );
+      }
     },
   });
 
@@ -464,14 +474,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     setValidationMessage(null);
     previewMutation.mutate(planRequest);
   }
-
-  // Leaving the utility waits for the draft to be on the server: the last edits may still be
-  // sitting in the debounce window, and losing them silently is the one thing the stored
-  // draft exists to prevent. On failure the dialog stays open with the error.
-  const quitMutation = useMutation({
-    mutationFn: () => draftAutosave.flush(),
-    onSuccess: () => navigate("/members"),
-  });
 
   return (
     <div className="page">
@@ -505,6 +507,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
       {fileError ? <div className="alert alert-error">{fileError}</div> : null}
       {previewMutation.error ? <ErrorBanner error={previewMutation.error} /> : null}
+      {/* Échec d'autosauvegarde et conflit d'écriture : rendus par l'utilitaire de brouillon. */}
+      {draft.banners}
 
       {!hasRows ? (
         <div className="card">
@@ -526,9 +530,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                 <Badge variant="neutral">{counts.skipped} ignorée(s)</Badge>
               ) : null}
             </h2>
-            <span className="text-muted">
-              {validateMutation.isPending || isStale ? "Vérification…" : null}
-            </span>
+            <span className="text-muted">{isStale ? "Vérification…" : null}</span>
           </div>
 
           <ColumnsPanel
@@ -622,26 +624,26 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
         </div>
       )}
 
-      {resumePrompt ? (
+      {draft.resumePrompt ? (
         <ResumeDraftDialog
-          draft={resumePrompt}
-          busy={restartMutation.isPending}
-          error={restartMutation.error}
-          onResume={() => resumeDraft(resumePrompt)}
-          onRestart={() => restartMutation.mutate()}
+          draft={draft.resumePrompt}
+          busy={draft.restart.isPending}
+          error={draft.restart.error}
+          onResume={() => draft.resume(draft.resumePrompt as MemberImportDraft)}
+          onRestart={() => draft.restart.mutate()}
           onQuit={() => navigate("/members")}
         />
       ) : null}
 
-      {plan ? (
+      {summaryPlan ? (
         <MemberImportSummaryDialog
-          plan={plan}
+          plan={summaryPlan}
           fields={fields}
           busy={commitMutation.isPending}
           error={commitMutation.error}
           onConfirm={() => commitMutation.mutate(planRequest)}
           onCancel={() => {
-            setPlan(null);
+            setSummaryPlan(null);
             commitMutation.reset();
           }}
         />
@@ -690,12 +692,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
           danger={false}
           confirmLabel="Quitter"
           message="Le brouillon reste enregistré : vous pourrez reprendre l'import au même point en rouvrant l'utilitaire. Aucun membre n'a été créé."
-          busy={quitMutation.isPending}
-          error={quitMutation.error}
-          onConfirm={() => quitMutation.mutate()}
+          busy={draft.quit.isPending}
+          error={draft.quit.error}
+          onConfirm={() => draft.quit.mutate()}
           onCancel={() => {
             setConfirmQuit(false);
-            quitMutation.reset();
+            draft.quit.reset();
           }}
         />
       ) : null}
@@ -705,10 +707,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
           title="Annuler l'import"
           confirmLabel="Annuler l'import"
           message="Le brouillon sera définitivement supprimé et aucun membre ne sera créé. Les membres déjà enregistrés ne sont pas affectés."
-          busy={restartMutation.isPending}
-          error={restartMutation.error}
+          busy={draft.restart.isPending}
+          error={draft.restart.error}
           onConfirm={() =>
-            restartMutation.mutate(undefined, { onSuccess: () => navigate("/members") })
+            draft.restart.mutate(undefined, { onSuccess: () => navigate("/members") })
           }
           onCancel={() => setConfirmCancel(false)}
         />
