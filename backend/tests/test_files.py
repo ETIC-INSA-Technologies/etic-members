@@ -8,6 +8,7 @@ from tests.conftest import auth_headers
 
 PDF_MAGIC = b"%PDF-1.4\n%mock pdf content\n" + b"0" * 32
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+PNG_MAGIC_V2 = b"\x89PNG\r\n\x1a\n" + b"\x01" * 200  # une *autre* photo, distinguable de la 1re
 SVG_CONTENT = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
 HTML_CONTENT = b"<!DOCTYPE html><html><body><script>alert(1)</script></body></html>"
 
@@ -240,10 +241,11 @@ def test_upload_own_membership_form_denied_even_with_profile_update(
     assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.manage"
 
 
-def test_download_own_membership_form_allowed_with_profile_read(
+def test_download_own_membership_form_denied_with_profile_read(
     client, make_member, grant_permission
 ):
-    """Reading one's own form stays possible (profile.read) — only writing is admin-only."""
+    """Le BA est un document nominatif signé : le LIRE exige members.manage, même sur son propre
+    bulletin. profile.read / members.read (la permission la plus distribuée) ne suffisent plus."""
     admin = _admin(make_member, grant_permission)
     grant_permission("membre", "eticmembers.profile.read")
     target = make_member(groups=["membre"])
@@ -256,6 +258,46 @@ def test_download_own_membership_form_allowed_with_profile_read(
     resp = client.get(
         f"/api/v1/members/{target.id}/membership-form",
         headers=auth_headers(target.google_sub, target.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.manage"
+
+
+def test_download_membership_form_denied_with_members_read_only(
+    client, make_member, grant_permission
+):
+    """members.read donne l'annuaire, pas les pièces signées des autres."""
+    admin = _admin(make_member, grant_permission)
+    grant_permission("lecteur", "eticmembers.members.read")
+    reader = make_member(groups=["lecteur"])
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("ba.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/membership-form",
+        headers=auth_headers(reader.google_sub, reader.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_download_membership_form_allowed_with_members_manage(
+    client, make_member, grant_permission
+):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("ba.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/membership-form",
+        headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 200
 
@@ -547,3 +589,201 @@ def test_photo_cap_honours_admin_setting(client, make_member, grant_permission, 
     )
     assert refused.status_code == 422
     assert refused.json()["error"]["details"]["max_bytes"] == 1024
+
+
+# --- Publication différée : le stock n'est jamais muté avant le COMMIT ------------
+
+
+def _photo_path(root, member_id):
+    from app.services.files import _PHOTO_SUBDIR
+
+    return root / _PHOTO_SUBDIR / f"{member_id}.bin"
+
+
+def _upload_file(data: bytes, *, filename: str, content_type: str):
+    import io
+
+    from starlette.datastructures import Headers, UploadFile
+
+    return UploadFile(
+        file=io.BytesIO(data),
+        filename=filename,
+        headers=Headers({"content-type": content_type}),
+    )
+
+
+def test_upload_endpoints_are_sync_defs(client):
+    """Les uploads doivent rester des ``def`` (threadpool) : en ``async def`` leur écriture
+    disque + fsync bloquait la boucle d'événements, gelant TOUTES les requêtes du process."""
+    import inspect
+
+    from app.api.v1 import files as files_router
+
+    assert not inspect.iscoroutinefunction(files_router.upload_photo)
+    assert not inspect.iscoroutinefunction(files_router.upload_membership_form)
+
+
+def test_photo_replacement_is_not_published_before_commit(
+    client, make_member, grant_permission, tmp_path
+):
+    """Le remplacement d'une photo ne touche PAS le fichier existant tant que la transaction
+    n'est pas committée : un rollback (erreur DB, 500) laisse l'ancienne photo intacte."""
+    from app.core.db import SessionLocal
+    from app.models import Member
+    from app.services import files as files_service
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    path = _photo_path(tmp_path, target.id)
+    assert path.read_bytes() == PNG_MAGIC
+
+    session = SessionLocal()
+    try:
+        member = session.get(Member, target.id)
+        actor = session.get(Member, admin.id)
+        files_service.validate_and_store_photo(
+            session,
+            member=member,
+            upload=_upload_file(PNG_MAGIC_V2, filename="new.png", content_type="image/png"),
+            actor=actor,
+        )
+        # Avant commit : le stock est strictement inchangé.
+        assert path.read_bytes() == PNG_MAGIC
+        # La transaction échoue (erreur SQL, 500, déconnexion) -> rollback.
+        session.rollback()
+    finally:
+        session.close()
+
+    # L'ancienne photo est toujours là, et aucun fichier temporaire ne traîne.
+    assert path.read_bytes() == PNG_MAGIC
+    assert list(path.parent.glob(".*.tmp")) == []
+
+
+def test_photo_replacement_is_published_on_commit(client, make_member, grant_permission, tmp_path):
+    """Le pendant du test précédent : après commit, la nouvelle photo est bien publiée."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    for data in (PNG_MAGIC, PNG_MAGIC_V2):
+        resp = client.post(
+            f"/api/v1/members/{target.id}/photo",
+            files={"file": ("photo.png", data, "image/png")},
+            headers=auth_headers(admin.google_sub, admin.email),
+        )
+        assert resp.status_code == 200
+
+    path = _photo_path(tmp_path, target.id)
+    assert path.read_bytes() == PNG_MAGIC_V2
+    assert list(path.parent.glob(".*.tmp")) == []
+
+    resp = client.get(
+        f"/api/v1/members/{target.id}/photo",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.content == PNG_MAGIC_V2
+
+
+def test_membership_form_replacement_is_not_published_before_commit(
+    client, make_member, grant_permission, tmp_path
+):
+    """Même invariant pour le bulletin d'adhésion (document signé : sa perte est irréparable)."""
+    from app.core.db import SessionLocal
+    from app.models import Member
+    from app.services import files as files_service
+    from app.services.files import _FORM_SUBDIR
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("ba.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    path = tmp_path / _FORM_SUBDIR / f"{target.id}.pdf"
+    assert path.read_bytes() == PDF_MAGIC
+
+    new_pdf = b"%PDF-1.7\nnouveau bulletin\n" + b"1" * 64
+    session = SessionLocal()
+    try:
+        files_service.validate_and_store_membership_form(
+            session,
+            member=session.get(Member, target.id),
+            upload=_upload_file(new_pdf, filename="ba2.pdf", content_type="application/pdf"),
+            actor=session.get(Member, admin.id),
+        )
+        assert path.read_bytes() == PDF_MAGIC
+        session.rollback()
+    finally:
+        session.close()
+
+    assert path.read_bytes() == PDF_MAGIC
+    assert list(path.parent.glob(".*.tmp")) == []
+
+
+def test_photo_deletion_is_rolled_back_with_the_transaction(
+    client, make_member, grant_permission, tmp_path
+):
+    """La suppression sur disque est elle aussi différée : un rollback ne doit pas laisser la
+    base pointer sur un fichier déjà effacé."""
+    from app.core.db import SessionLocal
+    from app.models import Member
+    from app.services import files as files_service
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    path = _photo_path(tmp_path, target.id)
+
+    session = SessionLocal()
+    try:
+        files_service.delete_photo(
+            session,
+            member=session.get(Member, target.id),
+            actor=session.get(Member, admin.id),
+        )
+        assert path.exists()
+        session.rollback()
+    finally:
+        session.close()
+
+    assert path.read_bytes() == PNG_MAGIC
+
+
+def test_rejected_upload_leaves_no_temp_file(client, make_member, grant_permission, tmp_path):
+    """Un upload refusé (trop volumineux, détecté en cours de flux) ne laisse aucun résidu."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    big = PNG_MAGIC + b"\x00" * (6 * 1024 * 1024)
+
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("big.png", big, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+    photos = tmp_path / "photos"
+    assert not any(p.name.endswith(".tmp") for p in photos.iterdir()) if photos.is_dir() else True
+
+
+def test_media_root_sentinel_is_created(client, make_member, grant_permission, tmp_path):
+    """La sentinelle de volume est posée dès la première écriture média : c'est elle qui permet
+    au reaper de détecter un volume absent ou mal monté."""
+    from app.services.files import MEDIA_SENTINEL
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", PNG_MAGIC, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert (tmp_path / MEDIA_SENTINEL).exists()
