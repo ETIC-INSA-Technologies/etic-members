@@ -272,15 +272,21 @@ def create_member(
         google_sub = data.google_sub
     status = data.status or "active"
 
-    existing_sub = db.execute(
-        select(Member).where(Member.google_sub == google_sub)
-    ).scalar_one_or_none()
-    if existing_sub is not None:
+    # Les deux unicités (google_sub, email) se vérifient en UNE requête, pas deux : l'import
+    # CSV appelle cette fonction par ligne, et à 500 lignes chaque aller-retour économisé est
+    # multiplié d'autant. On ramène les collisions des deux colonnes d'un coup, puis on
+    # distingue laquelle a sauté — les deux messages d'erreur restent distincts, c'est ce que
+    # l'utilisateur doit lire pour corriger sa ligne.
+    clashes = (
+        db.execute(
+            select(Member).where(or_(Member.google_sub == google_sub, Member.email == data.email))
+        )
+        .scalars()
+        .all()
+    )
+    if any(m.google_sub == google_sub for m in clashes):
         raise conflict("Ce compte Google est déjà associé à un membre.", field="google_sub")
-    existing_email = db.execute(
-        select(Member).where(Member.email == data.email)
-    ).scalar_one_or_none()
-    if existing_email is not None:
+    if any(m.email == data.email for m in clashes):
         raise conflict("Cette adresse e-mail est déjà utilisée.", field="email")
 
     member = Member(
