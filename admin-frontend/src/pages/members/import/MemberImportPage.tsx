@@ -39,19 +39,13 @@ import type {
   MemberImportSchemaResponse,
 } from "../../../types/api";
 
-// --- Row state -------------------------------------------------------------------------
-
 /**
  * Visual state of a line, also used by the « état » filter and by the counters.
  *
- * `ready` and `update` are not a choice the admin makes: the e-mail is the member's unique
- * identifier, so a line whose address is already in base updates that member and any other
- * creates one. The state only *reports* which of the two the commit will do.
- *
- * Which is precisely why `pending` exists. Only the server can tell the two apart — it alone knows
- * who is already in base — so until its verdict lands, the line does not know what it will do, and
- * must not pretend otherwise. Falling back to `ready` (green, « Création ») was a lie: a line about
- * to complete Camille Durand's record announced that it would create a new member.
+ * `ready` vs `update` is not the admin's choice: the e-mail is the member's unique identifier, so
+ * a line whose address is already in base updates, any other creates. Only the server knows which,
+ * hence `pending` — defaulting to `ready` (green, « Création ») would announce a creation for a
+ * line about to update an existing member.
  */
 type RowState = "pending" | "ready" | "update" | "duplicate" | "invalid" | "skipped";
 
@@ -65,10 +59,7 @@ const STATE_LABEL: Record<RowState, string> = {
   skipped: "Ligne ignorée",
 };
 
-/**
- * One word per state for the in-table badge: the full wording stays one hover away (the badge's
- * title) and in the filter, and the row's colour carries the meaning anyway.
- */
+/** One word per state for the in-table badge; the full wording stays in the badge's title. */
 const STATE_BADGE_LABEL: Record<RowState, string> = {
   pending: "Vérification…",
   ready: "Création",
@@ -83,8 +74,6 @@ function nextRowKey(): string {
   rowSeq += 1;
   return `row-${Date.now().toString(36)}-${rowSeq}`;
 }
-
-// --- Page ------------------------------------------------------------------------------
 
 export function MemberImportPage() {
   const { hasPermission } = useAuth();
@@ -118,7 +107,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const fields = schema.fields;
   const fieldByKey = useMemo(() => new Map(fields.map((f) => [f.key, f])), [fields]);
 
-  // --- Working state -------------------------------------------------------------------
   const [rows, setRows] = useState<MemberImportRowIn[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
   // Recognised CSV headers -> ETIC field, and the headers the file carries but we ignore.
@@ -132,11 +120,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     [fields, filledByFile],
   );
 
-  // --- Brouillon serveur ------------------------------------------------------------------
-  // Reprise à l'ouverture, autosauvegarde (débouncée, dédupliquée, sérialisée, versionnée),
-  // sortie qui attend l'écriture, conflit d'écriture : tout est dans useDraftUtility, partagé
-  // mot pour mot avec l'utilitaire de passation. Un tableau vide n'est pas un brouillon qui
-  // vaille d'être stocké : rien n'est écrit avant qu'un fichier ait été lu.
+  // Brouillon serveur : tout est dans useDraftUtility, partagé avec l'utilitaire de passation.
+  // Rien n'est écrit avant qu'un fichier ait été lu — un tableau vide n'est pas un brouillon.
   const hasRows = rows.length > 0;
 
   const applyDraft = useCallback((stored: MemberImportDraft) => {
@@ -175,7 +160,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   });
   const initialized = draft.initialized;
 
-  // --- Column preferences (show/hide, like the members list) ------------------------------
   // The e-mail is the key of every line: it is always shown and never offered in the picker.
   const optionalKeys = useMemo(() => fields.filter((f) => f.key !== "email").map((f) => f.key), [fields]);
   const { prefs, toggle, reorder } = useColumnPrefs("member-import-columns", optionalKeys, [
@@ -183,8 +167,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     "last_name",
     "phone",
   ]);
-  // Memoised because it is a prop of every (memoised) row: rebuilt on each render, this array
-  // alone would make all of them re-render at every keystroke.
+  // Memoised: it is a prop of every memoised row, so a fresh array each render would re-render
+  // all of them at every keystroke.
   const visibleFields = useMemo(
     () =>
       prefs.order
@@ -194,13 +178,11 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     [prefs.order, prefs.visible, fieldByKey],
   );
 
-  // --- Reading the file --------------------------------------------------------------------
-
   async function handleFile(file: File) {
     setFileError(null);
-    // `accept` only constrains the file picker — a drag-and-drop bypasses it entirely. Without
-    // this, dropping the .xlsx sitting next to the .csv would decode to binary noise and fail
-    // several steps later with a puzzling « aucune colonne d'e-mail reconnue ».
+    // `accept` only constrains the file picker — a drag-and-drop bypasses it. Without this, a
+    // dropped .xlsx decodes to binary noise and fails later with a puzzling « aucune colonne
+    // d'e-mail reconnue ».
     if (!/\.csv$/i.test(file.name)) {
       setFileError(
         `« ${file.name} » n'est pas un fichier CSV. Depuis un tableur, utilisez « Enregistrer sous » ` +
@@ -208,8 +190,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       );
       return;
     }
-    // Checked before reading a single byte: the row cap only speaks once the file is decoded
-    // and parsed, which on a huge (or simply wrong) file means freezing the tab first.
+    // Checked before reading a byte: the row cap only speaks once the file is decoded and
+    // parsed, which on a huge (or simply wrong) file means freezing the tab first.
     if (file.size > MAX_FILE_BYTES) {
       setFileError(
         `Fichier trop volumineux (${(file.size / 1024 / 1024).toFixed(1)} Mo, maximum ${MAX_FILE_BYTES / 1024 / 1024} Mo). ` +
@@ -258,19 +240,17 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       Object.fromEntries(mapping.recognised.map((column) => [column.header, column.field])),
     );
     setIgnoredColumns(mapping.ignored);
-    // Show every column the file actually fills, so nothing imported stays out of sight.
-    // De-duplicated: several columns may feed one field (Mobile + Work Phone), and toggling
-    // the same key twice would hide it again.
+    // Show every column the file fills, so nothing imported stays out of sight. De-duplicated:
+    // several columns may feed one field (Mobile + Work Phone), and toggling a key twice hides it.
     for (const key of new Set(mapping.recognised.map((column) => column.field))) {
       if (key !== "email" && !prefs.visible.includes(key)) toggle(key);
     }
   }
 
   /**
-   * The two models are different files on purpose (see the API's schema response): the
-   * Google one is the bulk-upload template verbatim, so the same file creates the Google
-   * accounts *and* imports here — but Google has no column for a birth date, a status or
-   * the external ids. The ETIC one covers every importable field, and is for us only.
+   * Two models on purpose: the Google one is its bulk-upload template verbatim, so one file both
+   * creates the Google accounts and imports here — but it has no column for a birth date, a status
+   * or the external ids. The ETIC one covers every importable field, and is for us only.
    */
   function downloadSample(kind: "google" | "etic") {
     const google = kind === "google";
@@ -289,12 +269,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     URL.revokeObjectURL(url);
   }
 
-  // --- Row edition ---------------------------------------------------------------------------
-
-  // These three are the props of a memoised row, so their identity has to be stable: a fresh
-  // closure on every render would re-render all 500 lines at every keystroke, which is exactly
-  // what the memoisation is there to prevent. Hence `useCallback` + the functional `setRows`,
-  // which needs no dependency on the current rows.
+  // These three are props of a memoised row, so their identity must be stable: a fresh closure
+  // each render would re-render all 500 lines at every keystroke. Hence `useCallback` + the
+  // functional `setRows`, which needs no dependency on the current rows.
   const setValue = useCallback((key: string, field: string, value: string) => {
     setRows((prev) =>
       prev.map((row) =>
@@ -313,11 +290,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     setRows((prev) => prev.filter((row) => row.key !== key));
   }, []);
 
-  // --- Validation ----------------------------------------------------------------------------
-  // Two layers: instant client-side checks while typing (formats, lengths, duplicates inside
-  // the file), and the authoritative server validation — the only one that knows about the
-  // members already in base — replayed on a debounce and again at commit time.
-
+  // Two layers: instant client-side checks while typing (formats, lengths, duplicates inside the
+  // file), and the authoritative server validation — the only one that knows the members already
+  // in base — replayed on a debounce and again at commit time.
   const clientErrors = useMemo(() => {
     const map = new Map<string, Record<string, string>>();
     for (const row of rows) {

@@ -4,9 +4,9 @@
   "settings": {
     "width": 3000,
     "height": 3000,
-    "scrollTop": -1141.4587,
-    "scrollLeft": -655.4001,
-    "zoomLevel": 0.19,
+    "scrollTop": -1025.2705,
+    "scrollLeft": -811.7102,
+    "zoomLevel": 0.34,
     "show": 431,
     "database": 4,
     "databaseName": "ETIC Members DB",
@@ -91,6 +91,7 @@
           "oqbfzYwy1po3xAQzUI0Fn",
           "1SyUoYCcBcUWqjL_8z66o",
           "Euw0hyoKtmrTfV-H8TFdz",
+          "3Syw6eX6DVw5Opwen-rWh",
           "fu2OsRWH2R2JAgRBiiQta",
           "4MpqhsAEf_rb16x-9-HjU",
           "uxgO0Tm_vrVVA0Xw_EA8v",
@@ -103,6 +104,7 @@
           "X-l04izkrU6sT9kgT4t72",
           "nH7sKgh9kvjdJSous8CPH",
           "k7w7keHsVp02hPtSkSf7L",
+          "gdG63RJ10WrEBt00ld1Mv",
           "L6a26kvx1cTng2MwzC4RE",
           "jPDi_hS235-dqiP5dRJih",
           "Qjk3fquA_2f5Cun-IiOzb"
@@ -112,6 +114,7 @@
           "oqbfzYwy1po3xAQzUI0Fn",
           "1SyUoYCcBcUWqjL_8z66o",
           "Euw0hyoKtmrTfV-H8TFdz",
+          "3Syw6eX6DVw5Opwen-rWh",
           "fu2OsRWH2R2JAgRBiiQta",
           "4MpqhsAEf_rb16x-9-HjU",
           "uxgO0Tm_vrVVA0Xw_EA8v",
@@ -124,20 +127,21 @@
           "X-l04izkrU6sT9kgT4t72",
           "nH7sKgh9kvjdJSous8CPH",
           "k7w7keHsVp02hPtSkSf7L",
+          "gdG63RJ10WrEBt00ld1Mv",
           "L6a26kvx1cTng2MwzC4RE",
           "jPDi_hS235-dqiP5dRJih",
           "Qjk3fquA_2f5Cun-IiOzb"
         ],
         "ui": {
-          "x": 622.2336,
-          "y": 906.6666,
+          "x": 623.2361,
+          "y": 901.758,
           "zIndex": 2,
           "widthName": 60,
           "widthComment": 60,
           "color": ""
         },
         "meta": {
-          "updateAt": 1783976997232,
+          "updateAt": 1783985597415,
           "createAt": 1783635939298
         }
       },
@@ -688,6 +692,8 @@
           "Y4UmDnMQFAsz0G_bPLP5e",
           "B4JTV3joq2ctYP-TshrOF",
           "x_1OoMbGxvm_CZh47SrDC",
+          "Tq1kr8PfxC5GT2viC0heO",
+          "329hBi0a7di6xfHrEzj2e",
           "z8m7YLlGkYJGF42SI6jZo",
           "HivUxQkF_EGuegGOrEFnK"
         ],
@@ -697,6 +703,8 @@
           "Y4UmDnMQFAsz0G_bPLP5e",
           "B4JTV3joq2ctYP-TshrOF",
           "x_1OoMbGxvm_CZh47SrDC",
+          "Tq1kr8PfxC5GT2viC0heO",
+          "329hBi0a7di6xfHrEzj2e",
           "z8m7YLlGkYJGF42SI6jZo",
           "HivUxQkF_EGuegGOrEFnK"
         ],
@@ -709,7 +717,7 @@
           "color": ""
         },
         "meta": {
-          "updateAt": 1783971628160,
+          "updateAt": 1783985384203,
           "createAt": 1783959823691
         }
       },
@@ -723,6 +731,8 @@
           "NKb_Z_yQ_44QOuMH4psoZ",
           "CJ5PnHUk5gZS04S6Rv8WP",
           "2Qw3Cz8hWmNog_ZvPSq2M",
+          "PVGP6FdsFlUj0WU8XBlis",
+          "qNJhrmBs-kS6sxVzAc3G8",
           "aU5rQn1gG17OrEAq6ZZKZ",
           "tFspH3YTFWlWkppbIKkRT"
         ],
@@ -732,6 +742,8 @@
           "NKb_Z_yQ_44QOuMH4psoZ",
           "CJ5PnHUk5gZS04S6Rv8WP",
           "2Qw3Cz8hWmNog_ZvPSq2M",
+          "PVGP6FdsFlUj0WU8XBlis",
+          "qNJhrmBs-kS6sxVzAc3G8",
           "aU5rQn1gG17OrEAq6ZZKZ",
           "tFspH3YTFWlWkppbIKkRT"
         ],
@@ -744,7 +756,7 @@
           "color": ""
         },
         "meta": {
-          "updateAt": 1783971630043,
+          "updateAt": 1783985384203,
           "createAt": 1783965391061
         }
       },
@@ -3848,6 +3860,126 @@
           "updateAt": 1783976783866,
           "createAt": 1783976783866
         }
+      },
+      "3Syw6eX6DVw5Opwen-rWh": {
+        "id": "3Syw6eX6DVw5Opwen-rWh",
+        "tableId": "ccwopvpffN56W-c249wpD",
+        "name": "gender",
+        "comment": "10, CHECK male/female, personne uniquement",
+        "dataType": "VARCHAR",
+        "default": "",
+        "options": 0,
+        "ui": {
+          "keys": 0,
+          "widthName": 60,
+          "widthComment": 249,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1783984969770,
+          "createAt": 1783984969770
+        }
+      },
+      "gdG63RJ10WrEBt00ld1Mv": {
+        "id": "gdG63RJ10WrEBt00ld1Mv",
+        "tableId": "ccwopvpffN56W-c249wpD",
+        "name": "token_version",
+        "comment": "révocation des sessions",
+        "dataType": "INTEGER",
+        "default": "1",
+        "options": 8,
+        "ui": {
+          "keys": 0,
+          "widthName": 75,
+          "widthComment": 126,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1783984969770,
+          "createAt": 1783984969770
+        }
+      },
+      "Tq1kr8PfxC5GT2viC0heO": {
+        "id": "Tq1kr8PfxC5GT2viC0heO",
+        "tableId": "H2p5VTwMoemlN7gMpvJxy",
+        "name": "version",
+        "comment": "verrou optimiste, incrémenté à chaque sauvegarde",
+        "dataType": "INTEGER",
+        "default": "1",
+        "options": 8,
+        "ui": {
+          "keys": 0,
+          "widthName": 60,
+          "widthComment": 270,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1783985384203,
+          "createAt": 1783985384203
+        }
+      },
+      "329hBi0a7di6xfHrEzj2e": {
+        "id": "329hBi0a7di6xfHrEzj2e",
+        "tableId": "H2p5VTwMoemlN7gMpvJxy",
+        "name": "singleton",
+        "comment": "constant true, UNIQUE : au plus une ligne",
+        "dataType": "BOOLEAN",
+        "default": "TRUE",
+        "options": 8,
+        "ui": {
+          "keys": 0,
+          "widthName": 60,
+          "widthComment": 221,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1783985384203,
+          "createAt": 1783985384203
+        }
+      },
+      "PVGP6FdsFlUj0WU8XBlis": {
+        "id": "PVGP6FdsFlUj0WU8XBlis",
+        "tableId": "4hMi9GOmQW-vgm2KiYAzt",
+        "name": "version",
+        "comment": "verrou optimiste, incrémenté à chaque sauvegarde",
+        "dataType": "INTEGER",
+        "default": "1",
+        "options": 8,
+        "ui": {
+          "keys": 0,
+          "widthName": 60,
+          "widthComment": 270,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1783985384203,
+          "createAt": 1783985384203
+        }
+      },
+      "qNJhrmBs-kS6sxVzAc3G8": {
+        "id": "qNJhrmBs-kS6sxVzAc3G8",
+        "tableId": "4hMi9GOmQW-vgm2KiYAzt",
+        "name": "singleton",
+        "comment": "constant true, UNIQUE : au plus une ligne",
+        "dataType": "BOOLEAN",
+        "default": "TRUE",
+        "options": 8,
+        "ui": {
+          "keys": 0,
+          "widthName": 60,
+          "widthComment": 221,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1783985384203,
+          "createAt": 1783985384203
+        }
       }
     },
     "relationshipEntities": {
@@ -3861,8 +3993,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 899.7336,
-          "y": 906.6666,
+          "x": 934.7360999999999,
+          "y": 901.758,
           "direction": 4
         },
         "end": {
@@ -3917,8 +4049,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1084.7336,
-          "y": 906.6666,
+          "x": 1142.4027666666666,
+          "y": 901.758,
           "direction": 4
         },
         "end": {
@@ -3945,8 +4077,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1177.2336,
-          "y": 1060.2666,
+          "x": 1246.2361,
+          "y": 1069.758,
           "direction": 2
         },
         "end": {
@@ -4085,8 +4217,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1177.2336,
-          "y": 957.8666,
+          "x": 1246.2361,
+          "y": 957.758,
           "direction": 2
         },
         "end": {
@@ -4169,8 +4301,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 714.7336,
-          "y": 906.6666,
+          "x": 727.0694333333332,
+          "y": 901.758,
           "direction": 4
         },
         "end": {
@@ -4253,8 +4385,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 691.6086,
-          "y": 1418.6666,
+          "x": 701.1111,
+          "y": 1461.758,
           "direction": 8
         },
         "end": {
@@ -4309,8 +4441,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 830.3586,
-          "y": 1418.6666,
+          "x": 856.8611,
+          "y": 1461.758,
           "direction": 8
         },
         "end": {
@@ -4365,8 +4497,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 622.2336,
-          "y": 1162.6666,
+          "x": 623.2361,
+          "y": 1181.758,
           "direction": 1
         },
         "end": {
@@ -4393,8 +4525,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1177.2336,
-          "y": 1162.6666,
+          "x": 1246.2361,
+          "y": 1181.758,
           "direction": 2
         },
         "end": {
@@ -4421,8 +4553,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1177.2336,
-          "y": 1265.0666,
+          "x": 1246.2361,
+          "y": 1293.758,
           "direction": 2
         },
         "end": {
@@ -4449,8 +4581,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1177.2336,
-          "y": 1367.4666000000002,
+          "x": 1246.2361,
+          "y": 1405.758,
           "direction": 2
         },
         "end": {
@@ -4459,7 +4591,7 @@
             "B4JTV3joq2ctYP-TshrOF"
           ],
           "x": 1542.6142,
-          "y": 1773.8797,
+          "y": 1797.8797,
           "direction": 1
         },
         "meta": {
@@ -4477,8 +4609,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1107.8586,
-          "y": 1418.6666,
+          "x": 1168.3611,
+          "y": 1461.758,
           "direction": 8
         },
         "end": {
@@ -4487,7 +4619,7 @@
             "CJ5PnHUk5gZS04S6Rv8WP"
           ],
           "x": 1541.0716,
-          "y": 2012.0716,
+          "y": 2036.0716,
           "direction": 1
         },
         "meta": {
@@ -4505,8 +4637,8 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 969.1086,
-          "y": 1418.6666,
+          "x": 1012.6111,
+          "y": 1461.758,
           "direction": 8
         },
         "end": {

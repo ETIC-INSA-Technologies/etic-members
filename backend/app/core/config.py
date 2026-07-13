@@ -50,9 +50,9 @@ _APP_ENV_ALIASES = {
 # un secret public. Refusées quel que soit l'environnement (voir le module docstring).
 PLACEHOLDER_SECRETS = frozenset({"change-me", "changeme", "change_me"})
 
-# En dessous, un secret HS256 est trop court pour être sérieux (``openssl rand -hex 32``
-# en produit 64). Simple avertissement : bloquer un déploiement existant sur ce seul
-# critère ferait plus de dégâts que le risque qu'il couvre.
+# En dessous, un secret HS256 est trop court pour être sérieux (``openssl rand -hex 32`` en
+# produit 64). Simple avertissement : bloquer un déploiement existant là-dessus ferait plus de
+# dégâts que le risque couvert.
 _MIN_RECOMMENDED_SECRET_LENGTH = 32
 
 
@@ -73,53 +73,41 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- Core / runtime -------------------------------------------------------
     # Défaut = production : une variable absente doit FERMER les gardes, pas les ouvrir.
-    # Le développement local est le cas où l'on peut demander une variable explicite ;
-    # la production est le cas où l'oubli doit être sans conséquence.
     APP_ENV: AppEnv = "production"
     LOG_LEVEL: str = "info"
 
-    # --- Database -------------------------------------------------------------
     # Default targets the docker-compose postgres service. Overridden in tests.
     DATABASE_URL: str = "postgresql+psycopg://etic:etic@localhost:5432/etic"
 
-    # --- Google OpenID Connect ------------------------------------------------
-    # Timeout de l'appel sortant vers le point de terminaison de jeton de Google
-    # (api/v1/auth.py). Cet appel est BLOQUANT et part d'un endpoint non authentifié :
-    # chaque seconde d'attente est une seconde de worker du threadpool anyio confisquée
-    # par un attaquant. Court exprès ; Google répond en ~200 ms.
+    # Appel sortant BLOQUANT depuis un endpoint non authentifié (api/v1/auth.py) : chaque seconde
+    # d'attente est un worker du threadpool anyio confisqué par un attaquant. Court exprès ;
+    # Google répond en ~200 ms.
     GOOGLE_TOKEN_TIMEOUT_SECONDS: float = 5.0
     GOOGLE_CLIENT_ID: str = ""
-    # Confidential secret used ONLY server-side for the authorization-code exchange
-    # (see api/v1/auth.py). Google requires it even with PKCE; it is never sent to
-    # the browser. The redirect URI itself lives in the frontend + Google Console.
+    # Server-side only, for the authorization-code exchange (api/v1/auth.py). Google requires it
+    # even with PKCE; it is never sent to the browser.
     GOOGLE_CLIENT_SECRET: str = ""
     # Optional restriction to a single Google Workspace hosted domain (hd claim).
     GOOGLE_ALLOWED_HOSTED_DOMAIN: str | None = None
 
-    # --- Auth behaviour -------------------------------------------------------
     # "google" = real OIDC verification (prod). "mock" = accept dev/test tokens.
     AUTH_MODE: Literal["google", "mock"] = "google"
     # Auto-enroll unknown-but-valid Google accounts as members (no RBAC groups granted).
-    # COUPLAGE : n'a de sens qu'avec GOOGLE_ALLOWED_HOSTED_DOMAIN renseigné, faute de quoi
-    # « valide » veut dire « n'importe quel compte Google du monde ». La combinaison est
-    # refusée au démarrage (check_startup_configuration).
+    # COUPLAGE : n'a de sens qu'avec GOOGLE_ALLOWED_HOSTED_DOMAIN renseigné, sans quoi « valide »
+    # veut dire « n'importe quel compte Google du monde ». Combinaison refusée au démarrage
+    # (check_startup_configuration).
     AUTO_ENROLL: bool = False
 
-    # --- CORS -----------------------------------------------------------------
     # Comma-separated list of allowed origins.
     ALLOWED_ORIGINS: str = ""
 
-    # --- Rate limiting (main.RateLimitMiddleware) ------------------------------
-    # Interrupteur d'urgence uniquement : le laisser à False en production revient à
-    # rouvrir le déni de service décrit dans main.RateLimitMiddleware.
+    # Interrupteur d'urgence uniquement : à False en production, rouvre le déni de service décrit
+    # dans main.RateLimitMiddleware.
     RATE_LIMIT_ENABLED: bool = True
 
-    # --- Session tokens -------------------------------------------------------
-    # Lifetime of the ETIC session token minted at login (auth/session.py). The Google
-    # ID token it replaces always expires after one hour, which is why "rester connecté"
-    # needs a token of our own rather than a longer-lived Google one.
+    # Lifetime of the ETIC session token minted at login (auth/session.py). The Google ID token it
+    # replaces always expires after one hour, which is why "rester connecté" needs a token of ours.
     SESSION_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
     SESSION_REMEMBER_ME_TTL_SECONDS: int = 30 * 24 * 3600  # 30 days
 
