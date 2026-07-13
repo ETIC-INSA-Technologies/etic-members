@@ -682,6 +682,31 @@ def test_startup_refused_when_both_secrets_are_the_same():
         )
 
 
+@pytest.mark.parametrize("env", ["development", "test", "production"])
+def test_startup_refused_on_auto_enroll_without_hosted_domain(env):
+    """Piège armé : AUTO_ENROLL sans `hd` fait de tout compte Google du monde un membre
+    ACTIF — donc un porteur de code SSO valide pour tous les satellites, puisque « être
+    membre actif » est la seule condition pour en obtenir un. Le mode de défaillance est
+    silencieux (rien ne casse), d'où le refus de démarrer plutôt qu'un avertissement.
+    """
+    with pytest.raises(StartupConfigurationError) as exc:
+        check_startup_configuration(
+            _valid_settings(APP_ENV=env, AUTO_ENROLL=True, GOOGLE_ALLOWED_HOSTED_DOMAIN=None)
+        )
+    assert "AUTO_ENROLL" in str(exc.value)
+    assert "GOOGLE_ALLOWED_HOSTED_DOMAIN" in str(exc.value)
+
+
+def test_startup_accepts_auto_enroll_with_a_hosted_domain():
+    """L'usage légitime : l'auto-inscription restreinte au Workspace de l'association."""
+    assert (
+        check_startup_configuration(
+            _valid_settings(AUTO_ENROLL=True, GOOGLE_ALLOWED_HOSTED_DOMAIN="etic-insa.com")
+        )
+        == []
+    )
+
+
 def test_startup_refused_on_mock_auth_in_production():
     with pytest.raises(StartupConfigurationError):
         check_startup_configuration(_valid_settings(AUTH_MODE="mock"))

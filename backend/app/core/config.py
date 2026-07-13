@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     # "google" = real OIDC verification (prod). "mock" = accept dev/test tokens.
     AUTH_MODE: Literal["google", "mock"] = "google"
     # Auto-enroll unknown-but-valid Google accounts as members (no RBAC groups granted).
+    # COUPLAGE : n'a de sens qu'avec GOOGLE_ALLOWED_HOSTED_DOMAIN renseigné, faute de quoi
+    # « valide » veut dire « n'importe quel compte Google du monde ». La combinaison est
+    # refusée au démarrage (check_startup_configuration).
     AUTO_ENROLL: bool = False
 
     # --- CORS -----------------------------------------------------------------
@@ -293,6 +296,25 @@ def check_startup_configuration(settings: Settings) -> list[str]:
         errors.append(
             "SESSION_SECRET et INTERNAL_JWT_SECRET sont identiques : les deux familles de "
             "jetons doivent être signées par des clés distinctes."
+        )
+
+    # AUTO_ENROLL sans domaine hébergé : « valide » cesse de vouloir dire « de l'association »
+    # et se met à vouloir dire « n'importe quel compte Google du monde ». Le nouveau membre
+    # n'obtient aucune permission RBAC (aucun groupe ne lui est attribué), mais il est ACTIF —
+    # et « être un membre actif » est la seule et unique condition pour obtenir un code SSO
+    # (api/v1/auth.py::sso_authorize n'exige aucune permission). Un inconnu peut donc se
+    # connecter à tous les satellites, dont chacun est libre de traiter « membre actif » comme
+    # « membre de l'association ». Refus, et non simple avertissement : la combinaison n'a
+    # aucun usage légitime, et son mode de défaillance est SILENCIEUX — rien ne casse, des
+    # inconnus deviennent simplement membres. Ce contrôle ne regarde pas APP_ENV : le piège
+    # se désamorce en renseignant GOOGLE_ALLOWED_HOSTED_DOMAIN, pas en changeant d'étiquette
+    # d'environnement.
+    if settings.AUTO_ENROLL and not (settings.GOOGLE_ALLOWED_HOSTED_DOMAIN or "").strip():
+        errors.append(
+            "AUTO_ENROLL=true sans GOOGLE_ALLOWED_HOSTED_DOMAIN : n'importe quel compte Google "
+            "du monde deviendrait un membre ACTIF — donc autorisé à obtenir un code SSO pour "
+            "toutes les applications satellites. Renseignez le domaine Workspace de "
+            "l'association (ex. etic-insa.com), ou laissez AUTO_ENROLL=false."
         )
 
     if settings.is_production:
