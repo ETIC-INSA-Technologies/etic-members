@@ -228,7 +228,7 @@ def test_create_member_with_gender(client, make_member, grant_permission):
 
 
 def test_create_member_normalises_written_civility(client, make_member, grant_permission):
-    """"Mme" is what a human writes; "female" is what the column stores. Both are accepted —
+    """ "Mme" is what a human writes; "female" is what the column stores. Both are accepted —
     the CSV import relies on the same validator."""
     admin = _admin(make_member, grant_permission)
     resp = client.post(
