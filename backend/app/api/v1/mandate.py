@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import require_permission
 from app.core.db import get_db
-from app.models import Mandate, Member
+from app.models import HandoverDraft, Mandate, Member
 from app.schemas.handover import (
     ExistingFutureMandate,
     HandoverCommitResponse,
@@ -39,6 +39,7 @@ from app.schemas.mandate import (
     MandateYearsResponse,
     OfficerItem,
 )
+from app.services import drafts
 from app.services import handover as handover_service
 from app.services import mandates as mandates_service
 
@@ -267,13 +268,20 @@ def get_handover_context(
     )
 
 
-def _draft_out(draft) -> HandoverDraftOut:
+def _draft_out(db: Session, draft) -> HandoverDraftOut:
+    # The draft is shared: reopening the utility, an admin has to be told whose work they are
+    # about to resume — or overwrite. The id alone would say nothing, so the name comes along.
+    author = db.get(Member, draft.updated_by) if draft.updated_by is not None else None
     return HandoverDraftOut(
         target_year=draft.target_year,
         payload=draft.payload,
         completed_at=draft.completed_at,
         updated_at=draft.updated_at,
         updated_by=draft.updated_by,
+        updated_by_label=author.display_label if author is not None else None,
+        # What the next PUT must carry back: the draft is autosaved by every admin who has the
+        # utility open, so a save is only accepted on top of the version it was based on.
+        version=draft.version,
     )
 
 
@@ -283,7 +291,7 @@ def get_handover_draft(
     current: Member = Depends(require_permission("eticmembers.org.manage")),
 ) -> HandoverDraftResponse:
     draft = handover_service.get_draft(db)
-    return HandoverDraftResponse(draft=_draft_out(draft) if draft is not None else None)
+    return HandoverDraftResponse(draft=_draft_out(db, draft) if draft is not None else None)
 
 
 @router.put("/handover/draft", response_model=HandoverDraftResponse, dependencies=_HANDOVER_GUARDS)
@@ -292,13 +300,22 @@ def put_handover_draft(
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.org.manage")),
 ) -> HandoverDraftResponse:
-    draft = handover_service.save_draft(
+    """Autosave the in-progress passation, on top of the version the client read.
+
+    Refused with ``draft_conflict`` (409) if another admin saved in the meantime, and with
+    ``draft_completed`` (409) on an already-committed draft. The rules are the shared ones
+    (:mod:`app.services.drafts`), which the save goes straight through: they must not be
+    restated, and the version has to reach them.
+    """
+    draft = drafts.save_single(
         db,
+        HandoverDraft,
         actor_member_id=current.id,
-        target_year=payload.target_year,
         payload=payload.payload,
+        expected_version=payload.version,
+        fields={"target_year": mandates_service.validate_mandate_year(payload.target_year)},
     )
-    return HandoverDraftResponse(draft=_draft_out(draft))
+    return HandoverDraftResponse(draft=_draft_out(db, draft))
 
 
 @router.delete(

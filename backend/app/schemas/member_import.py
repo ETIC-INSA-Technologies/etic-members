@@ -79,6 +79,8 @@ class MemberImportDraftOut(BaseModel):
     # The draft is shared by every admin: resuming one means resuming *somebody's* work, so
     # the utility names them rather than showing a bare timestamp.
     updated_by_label: str | None = None
+    # The version the next save must carry (optimistic lock, services/drafts.save_single).
+    version: int
 
 
 class MemberImportDraftResponse(BaseModel):
@@ -96,6 +98,10 @@ HARD_ROW_CAP = 1000
 
 class MemberImportDraftPut(BaseModel):
     file_name: str | None = Field(None, max_length=255)
+    # The version the client read (0 when it found no draft): the save is refused if the
+    # stored draft has moved on since — the autosave of a second admin would otherwise
+    # overwrite the first one's work, silently, every second.
+    version: int = Field(..., ge=0)
     payload: dict[str, Any]
 
     @field_validator("payload")
@@ -130,6 +136,24 @@ class MemberImportPlanRequest(BaseModel):
     # The file the rows came from, echoed back at commit time so the audit entry names what
     # was actually imported rather than whatever the stored draft last happened to hold.
     file_name: str | None = Field(None, max_length=255)
+
+
+class MemberImportCommitRowIn(MemberImportRowIn):
+    """A row as *confirmed* by the admin: it also carries the action they were shown.
+
+    The commit re-derives the plan from the live database (a member created between the
+    validation and the commit must not become a duplicate). Re-deriving it silently, though,
+    means the admin can confirm « 12 créations » and get « 11 créations + 1 fiche modifiée » —
+    an update rewrites every field the file carries. So the row carries back what ``/validate``
+    announced, and a divergence stops the commit (``plan_changed``) instead of executing a plan
+    nobody confirmed.
+    """
+
+    expected_action: MemberImportAction
+
+
+class MemberImportCommitRequest(MemberImportPlanRequest):
+    rows: list[MemberImportCommitRowIn] = Field(default_factory=list, max_length=HARD_ROW_CAP)
 
 
 class ExistingMemberBrief(BaseModel):

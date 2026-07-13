@@ -29,6 +29,7 @@ from app.schemas.member import (
 from app.schemas.member_import import (
     ExistingMemberBrief,
     FieldConflict,
+    MemberImportCommitRequest,
     MemberImportCommitResponse,
     MemberImportCounts,
     MemberImportDraftOut,
@@ -303,6 +304,9 @@ def _import_draft_out(db: Session, draft) -> MemberImportDraftOut:
         updated_at=draft.updated_at,
         updated_by=draft.updated_by,
         updated_by_label=author.display_label if author is not None else None,
+        # What the next PUT must carry back: the draft is autosaved by every admin who has the
+        # utility open, so a save is only accepted on top of the version it was based on.
+        version=draft.version,
     )
 
 
@@ -323,11 +327,18 @@ def put_import_draft(
     current: Member = Depends(require_permission("eticmembers.members.manage")),
     db: Session = Depends(get_db),
 ) -> MemberImportDraftResponse:
+    """Autosave the in-progress import, on top of the version the client read.
+
+    Refused with ``draft_conflict`` (409) if another admin saved in the meantime, and with
+    ``draft_completed`` (409) on an already-committed draft — whose payload was purged of the
+    recruits' personal data and must not be written back.
+    """
     draft = member_import_service.save_draft(
         db,
         actor_member_id=current.id,
         file_name=body.file_name,
         payload=body.payload,
+        expected_version=body.version,
     )
     return MemberImportDraftResponse(draft=_import_draft_out(db, draft))
 
@@ -399,10 +410,13 @@ def validate_import(
 
 @router.post("/import/commit", response_model=MemberImportCommitResponse)
 def commit_import(
-    body: MemberImportPlanRequest,
+    body: MemberImportCommitRequest,
     request: Request,
     current: Member = Depends(require_permission("eticmembers.members.manage")),
     db: Session = Depends(get_db),
 ) -> MemberImportCommitResponse:
+    """Execute the import the admin confirmed — each row carrying the action ``/validate``
+    showed them. The plan is re-derived from the live database; if it no longer matches what
+    was confirmed, the commit answers ``plan_changed`` (409) and writes nothing."""
     summary = member_import_service.commit(db, actor=current, payload=body, request=request)
     return MemberImportCommitResponse(**summary)

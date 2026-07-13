@@ -40,7 +40,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import conflict
+from app.core.errors import AppError, conflict
 from app.models import Member, MemberImportDraft
 from app.models.member import MEMBER_STATUSES
 from app.schemas.member import (
@@ -289,13 +289,20 @@ def save_draft(
     actor_member_id: uuid.UUID,
     file_name: str | None,
     payload: dict[str, Any],
+    expected_version: int,
 ) -> MemberImportDraft:
-    """Store the in-progress import (single-draft rules in :mod:`app.services.drafts`)."""
+    """Store the in-progress import (single-draft rules in :mod:`app.services.drafts`).
+
+    ``expected_version`` is the version the client read: a stale one is refused rather than
+    winning silently, and a committed draft is not writable at all (its payload — the
+    recruits' personal data — was purged and must stay so).
+    """
     return drafts.save_single(
         db,
         MemberImportDraft,
         actor_member_id=actor_member_id,
         payload=payload,
+        expected_version=expected_version,
         fields={"file_name": file_name},
     )
 
@@ -570,6 +577,28 @@ def field_conflicts(row: _PlanRow) -> list[tuple[str, str | None, str | None]]:
 # --- Commit ---------------------------------------------------------------------------
 
 
+def _diverged_rows(plan: _Plan, payload: Any) -> list[dict[str, str | None]]:
+    """The rows whose action moved between the admin's validation and this commit.
+
+    The plan is always re-derived from the *live* database — a member created through the form
+    in the meantime must land as an update, never as a duplicate. But re-deriving it silently
+    is what made the utility lie: on an update « le fichier fait autorité sur chaque champ
+    qu'il porte », so a row confirmed as a creation would rewrite an existing member's fields
+    without a word. The admin therefore sends back the action ``/validate`` showed them, and a
+    divergence stops the commit — nothing is written from a plan nobody confirmed.
+    """
+    return [
+        {
+            "key": row.key,
+            "email": row.values.get("email"),
+            "expected": row_in.expected_action,
+            "actual": row.action,
+        }
+        for row, row_in in zip(plan.rows, payload.rows, strict=True)
+        if row_in.expected_action != row.action
+    ]
+
+
 def commit(
     db: Session,
     *,
@@ -577,12 +606,16 @@ def commit(
     payload: Any,
     request: Request | None = None,
 ) -> dict[str, Any]:
-    """Execute a validated import in the request transaction (all-or-nothing).
+    """Execute a *confirmed* import in the request transaction (all-or-nothing).
 
     Members go through ``services.members.create_member`` / ``update_member``, so an
     imported member is indistinguishable from one added by hand: same validation, same
     person/functional invariant, same per-member audit entry. Any error raised there
     aborts the whole request and ``get_db`` rolls every row back.
+
+    ``payload`` is a :class:`~app.schemas.member_import.MemberImportCommitRequest`: each row
+    carries the action the admin confirmed, and the commit refuses to execute anything else
+    (see :func:`_diverged_rows`).
     """
     plan = _build_plan(db, payload)
     if not plan.can_commit:
@@ -593,6 +626,16 @@ def commit(
             "L'import contient des erreurs bloquantes : corrigez-les avant d'enregistrer.",
             reason="member_import_invalid",
             errors=details,
+        )
+
+    diverged = _diverged_rows(plan, payload)
+    if diverged:
+        raise AppError(
+            "plan_changed",
+            f"La base a changé depuis votre validation : {len(diverged)} ligne(s) ne feraient "
+            "plus ce que vous avez confirmé. Revalidez l'import avant de l'enregistrer.",
+            409,
+            {"rows": diverged},
         )
 
     created = updated = unchanged = 0

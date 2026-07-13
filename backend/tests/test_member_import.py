@@ -8,6 +8,9 @@ neither duplicate a member nor erase a field the file leaves empty.
 
 from __future__ import annotations
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
 from app.core.db import SessionLocal
 from app.models import Log, Member, MemberImportDraft
 from app.schemas.member_import import HARD_ROW_CAP
@@ -39,12 +42,26 @@ def _validate(client, admin, rows):
     return resp.json()
 
 
-def _commit(client, admin, rows):
-    return client.post(
-        "/api/v1/members/import/commit",
-        json={"rows": rows},
-        headers=auth_headers(admin.google_sub, admin.email),
-    )
+def _commit(client, admin, rows, *, expected=None, file_name=None):
+    """Commit exactly as the real client does: validate, then send back the action announced
+    for each row (the commit refuses to execute a plan the admin did not confirm).
+
+    ``expected`` forces the confirmed actions — that is how a test replays a plan that has
+    since moved (see ``test_a_member_appearing_mid_flight_stops_the_commit``).
+    """
+    headers = auth_headers(admin.google_sub, admin.email)
+    if expected is None:
+        preview = client.post(
+            "/api/v1/members/import/validate", json={"rows": rows}, headers=headers
+        )
+        assert preview.status_code == 200, preview.text
+        expected = {row["key"]: row["action"] for row in preview.json()["rows"]}
+    body: dict = {
+        "rows": [{**row, "expected_action": expected.get(row["key"], "none")} for row in rows]
+    }
+    if file_name is not None:
+        body["file_name"] = file_name
+    return client.post("/api/v1/members/import/commit", json=body, headers=headers)
 
 
 def _member(email: str) -> Member | None:
@@ -83,7 +100,9 @@ def test_import_requires_members_manage(client, make_member, grant_permission):
         assert resp.status_code == 403, path
         assert resp.json()["error"]["code"] == "forbidden"
 
-    resp = client.put("/api/v1/members/import/draft", json={"payload": {}}, headers=headers)
+    resp = client.put(
+        "/api/v1/members/import/draft", json={"payload": {}, "version": 0}, headers=headers
+    )
     assert resp.status_code == 403
     assert client.delete("/api/v1/members/import/draft", headers=headers).status_code == 403
 
@@ -532,16 +551,14 @@ def test_the_commit_audit_names_the_members_it_wrote(client, make_member, grant_
     admin = _admin(make_member, grant_permission)
     make_member(sub="existing", email="ines.bernard@etic-insa.com", first_name="Inès")
 
-    resp = client.post(
-        "/api/v1/members/import/commit",
-        json={
-            "rows": [
-                _row("r1", "camille.durand@etic-insa.com", first_name="Camille"),
-                _row("r2", "ines.bernard@etic-insa.com", phone="0612345678"),
-            ],
-            "file_name": "recrutement-2026.csv",
-        },
-        headers=auth_headers(admin.google_sub, admin.email),
+    resp = _commit(
+        client,
+        admin,
+        [
+            _row("r1", "camille.durand@etic-insa.com", first_name="Camille"),
+            _row("r2", "ines.bernard@etic-insa.com", phone="0612345678"),
+        ],
+        file_name="recrutement-2026.csv",
     )
     assert resp.status_code == 200, resp.text
 
@@ -571,7 +588,7 @@ def test_committing_purges_the_personal_data_the_draft_held(client, make_member,
     rows = [_row("r1", "camille.durand@etic-insa.com", first_name="Camille", phone="0612345678")]
     client.put(
         "/api/v1/members/import/draft",
-        json={"file_name": "recrutement.csv", "payload": {"rows": rows}},
+        json={"file_name": "recrutement.csv", "payload": {"rows": rows}, "version": 0},
         headers=auth_headers(admin.google_sub, admin.email),
     )
 
@@ -594,7 +611,7 @@ def test_a_draft_beyond_the_hard_row_cap_is_refused(client, make_member, grant_p
     rows = [_row(f"r{i}", f"m{i}@etic-insa.com") for i in range(HARD_ROW_CAP + 1)]
     resp = client.put(
         "/api/v1/members/import/draft",
-        json={"file_name": "trop.csv", "payload": {"rows": rows}},
+        json={"file_name": "trop.csv", "payload": {"rows": rows}, "version": 0},
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 422, resp.text
@@ -618,26 +635,46 @@ def test_commit_refuses_and_writes_nothing_when_a_row_is_invalid(
     assert _member("valid@etic-insa.com") is None
 
 
-def test_a_member_appearing_mid_flight_is_updated_not_duplicated(
-    client, make_member, grant_permission
-):
-    """The commit re-derives create/update from the *live* database, never from the preview.
+def test_a_member_appearing_mid_flight_stops_the_commit(client, make_member, grant_permission):
+    """The commit executes the plan the admin *confirmed*, never one that moved under them.
 
-    Someone adding the same person through the form between the validation and the commit
-    used to make the whole import fail; now the row simply lands on them as an update. What
-    must never happen — and is what this pins — is a second account for the same e-mail.
+    The plan is still re-derived from the live database (a member added through the form in
+    the meantime must never become a duplicate) — but a row confirmed as a creation that has
+    become an update would rewrite an existing member's fields, silently, since the file is
+    authoritative for every field it carries. So the divergence stops the import: nothing is
+    written, the admin is told which line moved, and revalidating shows them the update before
+    they confirm it.
     """
     admin = _admin(make_member, grant_permission)
     rows = [
         _row("r1", "first@etic-insa.com", first_name="First"),
         _row("r2", "second@etic-insa.com", first_name="Second", phone="0612345678"),
     ]
-    # At preview time, both rows create.
-    assert _validate(client, admin, rows)["counts"]["to_create"] == 2
+    # At validation time, both rows create: that is what the admin confirms.
+    preview = _validate(client, admin, rows)
+    assert preview["counts"]["to_create"] == 2
+    confirmed = {row["key"]: row["action"] for row in preview["rows"]}
 
     # The race: someone adds "second" through the form before we commit.
     make_member(email="second@etic-insa.com", first_name="Second", last_name="Bis")
 
+    resp = _commit(client, admin, rows, expected=confirmed)
+    assert resp.status_code == 409, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "plan_changed"
+    assert error["details"]["rows"] == [
+        {
+            "key": "r2",
+            "email": "second@etic-insa.com",
+            "expected": "create",
+            "actual": "update",
+        }
+    ]
+    # All-or-nothing: the row that did not move is not created either.
+    assert _member("first@etic-insa.com") is None
+    assert _member("second@etic-insa.com").phone is None  # not rewritten behind their back
+
+    # Revalidating shows the update, and the commit then goes through.
     resp = _commit(client, admin, rows)
     assert resp.status_code == 200, resp.text
     summary = resp.json()
@@ -682,17 +719,21 @@ def test_draft_is_saved_replaced_and_resumable(client, make_member, grant_permis
 
     resp = client.put(
         "/api/v1/members/import/draft",
-        json={"file_name": "recrutement.csv", "payload": {"rows": _draft_rows()}},
+        json={"file_name": "recrutement.csv", "payload": {"rows": _draft_rows()}, "version": 0},
         headers=headers,
     )
     assert resp.status_code == 200
+    # The save answers with the version the next one must carry.
+    assert resp.json()["draft"]["version"] == 1
 
     # A second save replaces the first: a single draft exists at any time.
-    client.put(
+    resp = client.put(
         "/api/v1/members/import/draft",
-        json={"file_name": "recrutement-v2.csv", "payload": {"rows": []}},
+        json={"file_name": "recrutement-v2.csv", "payload": {"rows": []}, "version": 1},
         headers=headers,
     )
+    assert resp.status_code == 200
+    assert resp.json()["draft"]["version"] == 2
     session = SessionLocal()
     try:
         assert session.query(MemberImportDraft).count() == 1
@@ -702,8 +743,68 @@ def test_draft_is_saved_replaced_and_resumable(client, make_member, grant_permis
     draft = client.get("/api/v1/members/import/draft", headers=headers).json()["draft"]
     assert draft["file_name"] == "recrutement-v2.csv"
     assert draft["completed_at"] is None
+    assert draft["version"] == 2
+    assert draft["updated_by_label"] == admin.display_label
     # A draft is UI state only: saving it creates no member.
     assert _count_members() == 1  # the admin
+
+
+def test_a_second_draft_row_is_impossible(client, make_member, grant_permission):
+    """« Un seul brouillon » used to be guaranteed by nothing: two saves racing on an empty
+    table both saw no row and both inserted one. The database now refuses the second row,
+    which is what turns the rule into an invariant rather than a convention."""
+    admin = _admin(make_member, grant_permission)
+    client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "recrutement.csv", "payload": {"rows": _draft_rows()}, "version": 0},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    session = SessionLocal()
+    try:
+        session.add(MemberImportDraft(file_name="concurrent.csv", payload={}, updated_by=admin.id))
+        with pytest.raises(IntegrityError):
+            session.flush()
+    finally:
+        session.rollback()
+        session.close()
+
+
+def test_a_save_based_on_a_stale_version_is_refused(client, make_member, grant_permission):
+    """Two admins with the utility open autosave every second or so. Without a version, the
+    second save silently overwrites the first admin's work — and keeps doing so, neither of
+    them ever being told. The stale save is refused, and told whose version to reload."""
+    grant_permission("importer", "eticmembers.members.manage")
+    alice = make_member(sub="alice", email="alice@etic-insa.com", groups=["importer"])
+    bob = make_member(sub="bob", email="bob@etic-insa.com", groups=["importer"])
+
+    # Both read the same (empty) draft, so both are based on version 0.
+    resp = client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "alice.csv", "payload": {"rows": _draft_rows()}, "version": 0},
+        headers=auth_headers(alice.google_sub, alice.email),
+    )
+    assert resp.status_code == 200
+
+    resp = client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "bob.csv", "payload": {"rows": []}, "version": 0},
+        headers=auth_headers(bob.google_sub, bob.email),
+    )
+    assert resp.status_code == 409, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "draft_conflict"
+    assert error["details"] == {
+        "current_version": 1,
+        "updated_by_label": alice.display_label,
+    }
+
+    # Alice's work is intact: the losing save wrote nothing.
+    draft = client.get(
+        "/api/v1/members/import/draft", headers=auth_headers(bob.google_sub, bob.email)
+    ).json()["draft"]
+    assert draft["file_name"] == "alice.csv"
+    assert draft["version"] == 1
 
 
 def test_committing_flags_the_draft_as_completed(client, make_member, grant_permission):
@@ -713,7 +814,7 @@ def test_committing_flags_the_draft_as_completed(client, make_member, grant_perm
 
     client.put(
         "/api/v1/members/import/draft",
-        json={"file_name": "recrutement.csv", "payload": {"rows": rows}},
+        json={"file_name": "recrutement.csv", "payload": {"rows": rows}, "version": 0},
         headers=headers,
     )
     assert _commit(client, admin, rows).status_code == 200
@@ -722,13 +823,60 @@ def test_committing_flags_the_draft_as_completed(client, make_member, grant_perm
     assert draft["completed_at"] is not None
 
 
+def test_a_committed_draft_cannot_be_written_over(client, make_member, grant_permission):
+    """The scenario that resurrected purged personal data: admin A commits (the payload — every
+    recruit's name, e-mail, phone and birth date — is purged), and the tab admin B left open
+    autosaves a second later. The save used to rewrite the payload *and* clear ``completed_at``,
+    putting the data back for good since nothing but « repartir de zéro » ever clears a draft."""
+    grant_permission("importer", "eticmembers.members.manage")
+    alice = make_member(sub="alice", email="alice@etic-insa.com", groups=["importer"])
+    bob = make_member(sub="bob", email="bob@etic-insa.com", groups=["importer"])
+    rows = _draft_rows()
+
+    resp = client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "recrutement.csv", "payload": {"rows": rows}, "version": 0},
+        headers=auth_headers(alice.google_sub, alice.email),
+    )
+    assert resp.status_code == 200
+    assert _commit(client, alice, rows).status_code == 200
+
+    # Bob's tab, still holding version 1, autosaves the rows it has in memory.
+    resp = client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "recrutement.csv", "payload": {"rows": rows}, "version": 1},
+        headers=auth_headers(bob.google_sub, bob.email),
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "draft_completed"
+
+    session = SessionLocal()
+    try:
+        draft = session.query(MemberImportDraft).one()
+        assert draft.payload == {}, "les données personnelles purgées ne doivent pas ressusciter"
+        assert draft.completed_at is not None
+    finally:
+        session.close()
+
+    # The only way out: repartir de zéro. A fresh draft then saves normally.
+    headers = auth_headers(bob.google_sub, bob.email)
+    assert client.delete("/api/v1/members/import/draft", headers=headers).status_code == 204
+    resp = client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "suivant.csv", "payload": {"rows": rows}, "version": 0},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["draft"]["version"] == 1
+
+
 def test_deleting_the_draft_is_audited(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     headers = auth_headers(admin.google_sub, admin.email)
 
     client.put(
         "/api/v1/members/import/draft",
-        json={"file_name": "recrutement.csv", "payload": {"rows": _draft_rows()}},
+        json={"file_name": "recrutement.csv", "payload": {"rows": _draft_rows()}, "version": 0},
         headers=headers,
     )
     assert client.delete("/api/v1/members/import/draft", headers=headers).status_code == 204
