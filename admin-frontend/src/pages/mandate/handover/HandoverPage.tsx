@@ -386,7 +386,7 @@ function HandoverPageContent() {
   const { prefs, toggle, reorder } = useColumnPrefs(
     "handover-columns-v2",
     ["position", "pole", "member_status", "email", "category", "future_pole"],
-    ["position", "pole", "member_status"],
+    ["position", "member_status"],
   );
   const refColumns = prefs.order.filter(
     (k) => k !== "future_pole" && prefs.visible.includes(k),
@@ -713,8 +713,26 @@ function HandoverPageContent() {
                           ) : null}
                         </td>
                         {refColumns.map((k) => refCell(null, k))}
+                        {/* An added line has no decision to take — it is always "Nouveau" — so
+                            the only thing left to do with it is drop it. The table is a form,
+                            not an entity list: "Supprimer" removes an unsubmitted draft row
+                            from local state, which is why it sits here rather than in a
+                            trailing RowActions cell that every reference row would carry empty. */}
                         <td className="handover-split">
-                          <Badge variant="primary">Nouveau</Badge>
+                          <span className="inline-flex">
+                            <Badge variant="primary">Nouveau</Badge>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() =>
+                                setAdditions((prev) =>
+                                  prev.filter((a) => a.key !== addition.key),
+                                )
+                              }
+                            >
+                              Supprimer
+                            </Button>
+                          </span>
                         </td>
                         <td>
                           <PositionSearchSelect
@@ -742,32 +760,21 @@ function HandoverPageContent() {
                         </td>
                         {showFuturePole ? <td>{poleLabel(position?.pole ?? null)}</td> : null}
                         <td>
-                          <div className="handover-status">
-                            <select
-                              aria-label="Statut prévu"
-                              value={addition.planned_status}
-                              onChange={(e) =>
-                                patchAddition(addition.key, {
-                                  planned_status: e.target.value as MemberStatus,
-                                })
-                              }
-                            >
-                              {STATUS_OPTIONS.map((o) => (
-                                <option key={o.value} value={o.value}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onClick={() =>
-                                setAdditions((prev) => prev.filter((a) => a.key !== addition.key))
-                              }
-                            >
-                              Supprimer
-                            </Button>
-                          </div>
+                          <select
+                            aria-label="Statut prévu"
+                            value={addition.planned_status}
+                            onChange={(e) =>
+                              patchAddition(addition.key, {
+                                planned_status: e.target.value as MemberStatus,
+                              })
+                            }
+                          >
+                            {STATUS_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
                         </td>
                       </tr>
                     );

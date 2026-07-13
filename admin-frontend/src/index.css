@@ -1993,12 +1993,6 @@ td.num {
   color: var(--color-primary-contrast);
 }
 
-.handover-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 /* Pre-commit recap dialog. */
 .handover-warning {
   background: var(--color-warning-bg);

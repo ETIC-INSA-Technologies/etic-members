@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAuth } from "../auth/AuthContext";
 
 /** Persisted layout: the full column ordering plus which of them are shown. */
 export interface ColumnPrefs {
@@ -37,25 +38,48 @@ function loadPrefs(storageKey: string, allKeys: string[], defaultVisible: string
 }
 
 /**
- * Show/hide + drag-reorder state for a table's optional columns, persisted in
- * localStorage under `storageKey` so each list keeps its own layout across visits.
- * Pair with the {@link ColumnPicker} component.
+ * Show/hide + drag-reorder state for a table's optional columns, persisted in localStorage
+ * so each list keeps its own layout across visits. Pair with the {@link ColumnPicker}.
+ *
+ * The key is namespaced by member id: localStorage is scoped to the *browser*, not to the
+ * account, so on a shared machine two people signing in one after the other would otherwise
+ * inherit each other's columns.
  */
 export function useColumnPrefs(storageKey: string, allKeys: string[], defaultVisible: string[]) {
-  const [prefs, setPrefs] = useState<ColumnPrefs>(() =>
-    loadPrefs(storageKey, allKeys, defaultVisible),
-  );
+  const { me } = useAuth();
+  // "anon" only occurs before `me` resolves. Those prefs are never written back under a real
+  // member's key, because the state is reloaded whenever the key changes (below).
+  const scopedKey = `${me?.member_id ?? "anon"}:${storageKey}`;
+
+  const [state, setState] = useState(() => ({
+    key: scopedKey,
+    prefs: loadPrefs(scopedKey, allKeys, defaultVisible),
+  }));
+
+  // Signing in — or switching account without a reload — changes the key: re-read that
+  // member's own prefs instead of carrying the previous ones over, and, more importantly,
+  // instead of persisting them under the new key. Recomputing during render (rather than in
+  // an effect) keeps the very first paint correct.
+  if (state.key !== scopedKey) {
+    setState({ key: scopedKey, prefs: loadPrefs(scopedKey, allKeys, defaultVisible) });
+  }
+
+  const prefs = state.prefs;
 
   useEffect(() => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(prefs));
+      localStorage.setItem(scopedKey, JSON.stringify(prefs));
     } catch {
       /* ignore quota / private-mode errors */
     }
-  }, [storageKey, prefs]);
+  }, [scopedKey, prefs]);
+
+  function updatePrefs(update: (p: ColumnPrefs) => ColumnPrefs) {
+    setState((s) => ({ ...s, prefs: update(s.prefs) }));
+  }
 
   function toggle(key: string) {
-    setPrefs((p) => ({
+    updatePrefs((p) => ({
       ...p,
       visible: p.visible.includes(key) ? p.visible.filter((k) => k !== key) : [...p.visible, key],
     }));
@@ -63,7 +87,7 @@ export function useColumnPrefs(storageKey: string, allKeys: string[], defaultVis
 
   /** Move ``fromKey`` so it sits where ``toKey`` currently is (drag-and-drop reorder). */
   function reorder(fromKey: string, toKey: string) {
-    setPrefs((p) => {
+    updatePrefs((p) => {
       if (fromKey === toKey) return p;
       const order = [...p.order];
       const from = order.indexOf(fromKey);
