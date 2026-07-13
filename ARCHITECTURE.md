@@ -130,7 +130,7 @@ Ces signatures sont le contrat entre le socle (`core/`, `auth/`) et les features
 
 > Full schema, per-table reference and ERD: **`DATABASE.md`**. Keep it in sync with every migration.
 
-Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `poles`, `positions`, `position_groups`, `mandates`, `applications`, `application_permissions`, `logs`, `server_events`, `app_settings`, `scheduled_status_changes`, `handover_drafts`.
+Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `poles`, `positions`, `position_groups`, `mandates`, `applications`, `application_permissions`, `logs`, `server_events`, `app_settings`, `scheduled_status_changes`, `handover_drafts`, `member_import_drafts`.
 
 Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value` and `server_events.context`, `INET` for `ip_address`. (`app_settings` is the one exception: its PK is the `key` string.)
 
@@ -143,6 +143,7 @@ Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/
 - **`server_events`**: technical incidents (unhandled exceptions, failed backups, task failures), written on their own transaction so they survive a rolled-back request. Distinct from `logs`.
 - **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default".
 - **`scheduled_status_changes`** / **`handover_drafts`**: annual mandate handover (« passation », page Mandat). Statuses decided during the handover are deferred: one pending row per member, applied on the changeover day by an hourly background task started in the API lifespan (`services/handover.apply_due_status_changes`). The draft is the single shared in-progress preparation (JSONB payload, replaced on save; `completed_at` marks a committed run so it can be resumed or restarted).
+- **`member_import_drafts`**: CSV member import (« Importer un CSV », page Membres — several dozen members added at once after a recruitment, from a file in the Google Workspace bulk-upload format). Same shape as the handover draft: a single shared row holding the edited table (JSONB), resumable from any browser, `completed_at` marking a committed run. Nothing reaches `members` before the explicit commit, which re-validates the whole plan server-side and goes through `services/members.create_member`/`update_member` so an imported member is identical to a hand-created one (`services/member_import.py`). A row matching an existing e-mail is a conflict: it blocks the import until the admin explicitly chooses to update or skip that line — an existing member is never silently overwritten.
 
 `is_system` groups/permissions/poles are not deletable/modifiable via the standard API.
 

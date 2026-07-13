@@ -18,7 +18,7 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _DEFAULT_PHONE_REGION = "FR"
 
 
-def _validate_email(value: str) -> str:
+def validate_email(value: str) -> str:
     if not _EMAIL_RE.match(value):
         raise ValueError("Adresse e-mail invalide.")
     return value
@@ -35,7 +35,7 @@ def validate_phone(value: str) -> str:
     return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
 
 
-def _validate_status(value: str) -> str:
+def validate_status(value: str) -> str:
     if value not in MEMBER_STATUSES:
         raise ValueError(f"Statut invalide. Valeurs autorisées: {', '.join(MEMBER_STATUSES)}.")
     return value
@@ -155,7 +155,7 @@ class MemberCreate(BaseModel):
     @field_validator("email")
     @classmethod
     def _check_email(cls, v: str) -> str:
-        return _validate_email(v)
+        return validate_email(v)
 
     @field_validator("phone")
     @classmethod
@@ -169,7 +169,7 @@ class MemberCreate(BaseModel):
     def _check_status(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        return _validate_status(v)
+        return validate_status(v)
 
     @field_validator("account_type")
     @classmethod
@@ -204,7 +204,7 @@ class MemberUpdate(BaseModel):
     def _check_email(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        return _validate_email(v)
+        return validate_email(v)
 
     @field_validator("phone")
     @classmethod
@@ -218,7 +218,7 @@ class MemberUpdate(BaseModel):
     def _check_status(cls, v: str | None) -> str | None:
         if v is None:
             return v
-        return _validate_status(v)
+        return validate_status(v)
 
     @field_validator("account_type")
     @classmethod

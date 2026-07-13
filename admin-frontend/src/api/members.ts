@@ -5,6 +5,12 @@ import type {
   MemberDisableResponse,
   MemberGroupAssignResponse,
   MemberGroupRemoveResponse,
+  MemberImportCommitResponse,
+  MemberImportDraftPayload,
+  MemberImportDraftResponse,
+  MemberImportPlanRequest,
+  MemberImportPreviewResponse,
+  MemberImportSchemaResponse,
   MemberUpdateRequest,
   MembersListParams,
   PaginatedMembers,
@@ -37,4 +43,18 @@ export const membersApi = {
     api.post<MemberGroupAssignResponse>(`/members/${memberId}/groups`, { group_code: groupCode }),
   removeGroup: (memberId: string, groupCode: string) =>
     api.delete<MemberGroupRemoveResponse>(`/members/${memberId}/groups/${groupCode}`),
+
+  // CSV import utility. Nothing is written before `commitImport`.
+  importSchema: () => api.get<MemberImportSchemaResponse>("/members/import/schema"),
+  importDraft: () => api.get<MemberImportDraftResponse>("/members/import/draft"),
+  saveImportDraft: (fileName: string | null, payload: MemberImportDraftPayload) =>
+    api.put<MemberImportDraftResponse>("/members/import/draft", {
+      file_name: fileName,
+      payload,
+    }),
+  deleteImportDraft: () => api.delete<void>("/members/import/draft"),
+  validateImport: (plan: MemberImportPlanRequest) =>
+    api.post<MemberImportPreviewResponse>("/members/import/validate", plan),
+  commitImport: (plan: MemberImportPlanRequest) =>
+    api.post<MemberImportCommitResponse>("/members/import/commit", plan),
 };

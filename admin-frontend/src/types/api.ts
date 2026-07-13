@@ -948,3 +948,120 @@ export interface HandoverCommitResponse {
   departures: number;
   status_scheduled: number;
 }
+
+// --- CSV member import (« Importer des membres ») --------------------------------------
+
+/** What the admin decided for one row of the file. `update` is always an explicit opt-in. */
+export type MemberImportMode = "create" | "update" | "skip";
+
+/** What the commit would do with the row. `none` = the row carries a blocking error. */
+export type MemberImportAction = "create" | "update" | "unchanged" | "skip" | "none";
+
+/** An ETIC Members field an imported row may fill. Served by the API so the CSV mapping,
+ * the in-table validation and the sample file all derive from the spec the server enforces. */
+export interface MemberImportFieldSpec {
+  key: string;
+  label: string;
+  required: boolean;
+  kind: "email" | "text" | "phone" | "date" | "enum";
+  max_length: number | null;
+  options: string[] | null;
+  help: string | null;
+  /** CSV headers auto-mapped to this field, in priority order (first non-empty cell wins). */
+  csv_headers: string[];
+}
+
+export interface MemberImportSchemaResponse {
+  fields: MemberImportFieldSpec[];
+  max_rows: number;
+  /** Header row of the sample file: the Google bulk-upload template, verbatim. */
+  sample_headers: string[];
+  sample_rows: string[][];
+}
+
+/** UI state persisted server-side as the single shared draft (opaque for the API). */
+export interface MemberImportDraftPayload {
+  rows: MemberImportRowIn[];
+  /** CSV headers mapped to an ETIC field: `{ "Mobile Phone": "phone" }`. */
+  mapped_columns: Record<string, string>;
+  /** CSV headers with no ETIC counterpart — kept so the resumed draft still lists them. */
+  ignored_columns: string[];
+}
+
+export interface MemberImportDraft {
+  file_name: string | null;
+  payload: MemberImportDraftPayload;
+  completed_at: string | null;
+  updated_at: string;
+  updated_by: string | null;
+}
+
+export interface MemberImportDraftResponse {
+  draft: MemberImportDraft | null;
+}
+
+/** One row of the table, keyed by ETIC field name (the CSV mapping happens client-side). */
+export interface MemberImportRowIn {
+  key: string;
+  mode: MemberImportMode;
+  values: Record<string, string | null>;
+}
+
+export interface MemberImportPlanRequest {
+  rows: MemberImportRowIn[];
+}
+
+/** The member a row collides with — shown before any decision is taken. */
+export interface ExistingMemberBrief {
+  id: string;
+  label: string;
+  email: string;
+  status: MemberStatus;
+  account_type: AccountType;
+}
+
+export interface FieldConflict {
+  field: string;
+  current: string | null;
+  incoming: string | null;
+}
+
+export interface MemberImportRowOut {
+  key: string;
+  mode: MemberImportMode;
+  action: MemberImportAction;
+  /** Server-normalised values (phone in E.164, date in ISO): what would actually be written. */
+  values: Record<string, string | null>;
+  field_errors: Record<string, string>;
+  errors: string[];
+  existing: ExistingMemberBrief | null;
+  conflicts: FieldConflict[];
+}
+
+export interface MemberImportCounts {
+  total: number;
+  to_create: number;
+  to_update: number;
+  unchanged: number;
+  skipped: number;
+  invalid: number;
+  conflicts: number;
+  duplicates: number;
+}
+
+export interface MemberImportPreviewResponse {
+  rows: MemberImportRowOut[];
+  counts: MemberImportCounts;
+  errors: string[];
+  can_commit: boolean;
+  /** ETIC fields the import will actually fill (at least one row carries a value). */
+  filled_fields: string[];
+}
+
+export interface MemberImportCommitResponse {
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  skipped_rows: { email: string | null; reason: string }[];
+}

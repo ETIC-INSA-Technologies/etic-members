@@ -103,13 +103,21 @@ interface MemberListViewProps {
   title: string;
   subtitle: string;
   createLabel: string;
+  /** Extra header buttons, rendered before "Ajouter" (e.g. the CSV import on the persons tab). */
+  extraActions?: ReactNode;
 }
 
 /**
  * Shared, filterable member table. Persons and functional accounts each render
  * this with a fixed ``accountType`` so the two kinds stay in separate tabs.
  */
-export function MemberListView({ accountType, title, subtitle, createLabel }: MemberListViewProps) {
+export function MemberListView({
+  accountType,
+  title,
+  subtitle,
+  createLabel,
+  extraActions,
+}: MemberListViewProps) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<MemberStatus | "">("");
   const [group, setGroup] = useState("");
@@ -187,6 +195,7 @@ export function MemberListView({ accountType, title, subtitle, createLabel }: Me
         subtitle={subtitle}
         actions={
           <PermissionGate permission="eticmembers.members.manage">
+            {extraActions}
             <Button variant="primary" onClick={() => setShowCreate(true)}>
               {createLabel}
             </Button>

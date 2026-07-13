@@ -1931,14 +1931,15 @@ td.num {
   background: color-mix(in srgb, var(--color-danger-bg) 55%, transparent);
 }
 
-/* Segmented Conserver / Changer / Départ control. */
-.handover-decision {
+/* Segmented exclusive choice inside a table row (components/SegmentedControl.tsx):
+   « Conserver / Changer / Départ » on the passation, « Créer / Mettre à jour » on the import. */
+.seg {
   display: inline-flex;
   align-items: center;
   gap: 0;
 }
 
-.handover-seg {
+.seg-btn {
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-text);
@@ -1948,43 +1949,45 @@ td.num {
   white-space: nowrap;
 }
 
-.handover-seg + .handover-seg {
+.seg-btn + .seg-btn {
   border-left: none;
 }
 
-.handover-seg:first-child {
+.seg-btn:first-child {
   border-radius: 6px 0 0 6px;
 }
 
-.handover-seg:last-child {
+.seg-btn:last-child {
   border-radius: 0 6px 6px 0;
 }
 
-.handover-seg:hover {
+.seg-btn:hover {
   background: var(--color-neutral-bg);
 }
 
 /* The selected segment takes the colour its row will be tinted with, so the decision
    button and the line it produces always tell the same story. */
-.handover-seg.is-active {
+.seg-btn.is-active {
   background: var(--color-primary);
   border-color: var(--color-primary);
   color: var(--color-primary-contrast);
 }
 
-.handover-seg.is-active.is-keep {
+.seg-btn.is-active.is-keep,
+.seg-btn.is-active.is-create {
   background: var(--color-success);
   border-color: var(--color-success);
   color: var(--color-primary-contrast);
 }
 
-.handover-seg.is-active.is-change {
+.seg-btn.is-active.is-change,
+.seg-btn.is-active.is-update {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-primary-contrast);
 }
 
-.handover-seg.is-active.is-leave {
+.seg-btn.is-active.is-leave {
   background: var(--color-warning);
   border-color: var(--color-warning);
   color: var(--color-primary-contrast);
@@ -2029,4 +2032,173 @@ td.num {
   border: 1px solid var(--color-danger);
   border-radius: 8px;
   padding: 10px 12px;
+}
+
+/* --- Utilitaire d'import CSV (import de membres) ----------------------------------- */
+
+/* Step 1: the drop zone. Large hit area — the file is dropped, not hunted for. */
+.import-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 40px 24px;
+  margin: 16px;
+  border: 2px dashed var(--color-border);
+  border-radius: 12px;
+  background: var(--color-neutral-bg);
+  text-align: center;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.import-dropzone.is-over {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary-bg, var(--color-neutral-bg)) 60%, transparent);
+}
+
+.import-dropzone-icon {
+  color: var(--color-primary);
+}
+
+.import-dropzone h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.import-dropzone p {
+  margin: 0;
+  color: var(--color-text-muted);
+  max-width: 46ch;
+}
+
+/* Buttons carrying an SVG glyph next to their label (import, télécharger l'exemple). */
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Recognised / ignored / unfilled columns, shown once the file is read. */
+.import-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.import-columns section {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.import-columns h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
+}
+
+.import-columns ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.import-controls input[type="search"] {
+  min-width: 220px;
+}
+
+/* Row tint by state, same language as the passation: a strong left border plus a subtle
+   background, so several dozen lines stay readable in both themes. */
+.import-table tr.import-row-ready > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-success);
+}
+.import-table tr.import-row-ready {
+  background: color-mix(in srgb, var(--color-success-bg) 35%, transparent);
+}
+.import-table tr.import-row-update > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+.import-table tr.import-row-update {
+  background: color-mix(in srgb, var(--color-accent-bg) 45%, transparent);
+}
+.import-table tr.import-row-conflict > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-warning);
+}
+.import-table tr.import-row-conflict {
+  background: color-mix(in srgb, var(--color-warning-bg) 45%, transparent);
+}
+.import-table tr.import-row-duplicate > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-warning);
+}
+.import-table tr.import-row-duplicate {
+  background: color-mix(in srgb, var(--color-warning-bg) 30%, transparent);
+}
+.import-table tr.import-row-invalid > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-danger);
+}
+.import-table tr.import-row-invalid {
+  background: color-mix(in srgb, var(--color-danger-bg) 55%, transparent);
+}
+/* An ignored line is greyed out and struck through: present, but out of the import. */
+.import-table tr.import-row-skipped {
+  opacity: 0.55;
+}
+.import-table tr.import-row-skipped input,
+.import-table tr.import-row-skipped select {
+  text-decoration: line-through;
+}
+
+.import-table td {
+  vertical-align: top;
+}
+
+.import-table input,
+.import-table select {
+  width: 100%;
+  min-width: 130px;
+}
+
+/* The field that failed, outlined where the error is — not only in a banner on top. */
+.import-table .is-invalid input,
+.import-table .is-invalid select {
+  border-color: var(--color-danger);
+}
+
+.import-cell-error {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--color-danger);
+}
+
+.import-row-messages {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.import-actions {
+  display: flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* Recap dialog: reuses the passation's section/warning blocks. */
+.import-summary-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
 }

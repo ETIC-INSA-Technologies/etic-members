@@ -26,6 +26,20 @@ from app.schemas.member import (
     MemberListItem,
     MemberUpdate,
 )
+from app.schemas.member_import import (
+    ExistingMemberBrief,
+    FieldConflict,
+    MemberImportCommitResponse,
+    MemberImportCounts,
+    MemberImportDraftOut,
+    MemberImportDraftPut,
+    MemberImportDraftResponse,
+    MemberImportPlanRequest,
+    MemberImportPreviewResponse,
+    MemberImportRowOut,
+    MemberImportSchemaResponse,
+)
+from app.services import member_import as member_import_service
 from app.services import members as members_service
 from app.services import rbac
 from app.services.mandates import current_mandate_year, current_positions_by_member
@@ -252,3 +266,136 @@ def remove_group(
         db, member=member, group_code=group_code, actor=current, request=request
     )
     return GroupRemoveResponse(member_id=member.id, group_code=group_code, removed=True)
+
+
+# --- CSV import utility ---------------------------------------------------------------
+# Creating members in bulk *is* managing members: every endpoint below is gated by the
+# same permission as POST /members. None of them writes anything before /import/commit.
+
+
+@router.get("/import/schema", response_model=MemberImportSchemaResponse)
+def get_import_schema(
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+) -> MemberImportSchemaResponse:
+    """The importable fields and their rules, plus the sample file's content.
+
+    Served rather than duplicated client-side so the CSV column mapping, the in-table
+    validation and the sample file all derive from the one spec the server enforces.
+    """
+    return MemberImportSchemaResponse(
+        fields=member_import_service.FIELD_SPECS,
+        max_rows=member_import_service.MAX_IMPORT_ROWS,
+        sample_headers=member_import_service.GOOGLE_TEMPLATE_HEADERS,
+        sample_rows=member_import_service.SAMPLE_ROWS,
+    )
+
+
+def _import_draft_out(draft) -> MemberImportDraftOut:
+    return MemberImportDraftOut(
+        file_name=draft.file_name,
+        payload=draft.payload,
+        completed_at=draft.completed_at,
+        updated_at=draft.updated_at,
+        updated_by=draft.updated_by,
+    )
+
+
+@router.get("/import/draft", response_model=MemberImportDraftResponse)
+def get_import_draft(
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberImportDraftResponse:
+    draft = member_import_service.get_draft(db)
+    return MemberImportDraftResponse(draft=_import_draft_out(draft) if draft is not None else None)
+
+
+@router.put("/import/draft", response_model=MemberImportDraftResponse)
+def put_import_draft(
+    body: MemberImportDraftPut,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberImportDraftResponse:
+    draft = member_import_service.save_draft(
+        db,
+        actor_member_id=current.id,
+        file_name=body.file_name,
+        payload=body.payload,
+    )
+    return MemberImportDraftResponse(draft=_import_draft_out(draft))
+
+
+@router.delete("/import/draft", status_code=204)
+def delete_import_draft(
+    request: Request,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> None:
+    member_import_service.delete_draft(db, actor_member_id=current.id, request=request)
+
+
+def _import_plan_response(plan) -> MemberImportPreviewResponse:
+    rows = [
+        MemberImportRowOut(
+            key=row.key,
+            mode=row.mode,
+            action=row.action,
+            values=row.values,
+            field_errors=row.field_errors,
+            errors=row.errors,
+            existing=(
+                ExistingMemberBrief(
+                    id=row.existing.id,
+                    label=row.existing.display_label,
+                    email=row.existing.email,
+                    status=row.existing.status,
+                    account_type=row.existing.account_type,
+                )
+                if row.existing is not None
+                else None
+            ),
+            conflicts=[
+                FieldConflict(field=field, current=current_value, incoming=incoming)
+                for field, current_value, incoming in member_import_service.field_conflicts(row)
+            ],
+        )
+        for row in plan.rows
+    ]
+    counts = MemberImportCounts(
+        total=len(rows),
+        to_create=sum(1 for r in rows if r.action == "create"),
+        to_update=sum(1 for r in rows if r.action == "update"),
+        unchanged=sum(1 for r in rows if r.action == "unchanged"),
+        skipped=sum(1 for r in rows if r.action == "skip"),
+        invalid=sum(1 for r in rows if r.action == "none"),
+        conflicts=sum(1 for r in plan.rows if r.existing is not None and r.mode != "skip"),
+        duplicates=sum(1 for r in plan.rows if r.is_duplicate),
+    )
+    return MemberImportPreviewResponse(
+        rows=rows,
+        counts=counts,
+        errors=plan.errors,
+        can_commit=plan.can_commit,
+        filled_fields=plan.filled_fields,
+    )
+
+
+@router.post("/import/validate", response_model=MemberImportPreviewResponse)
+def validate_import(
+    body: MemberImportPlanRequest,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberImportPreviewResponse:
+    """Authoritative validation of the whole table: field formats, DB limits, duplicates
+    inside the file and conflicts with existing members. Writes nothing."""
+    return _import_plan_response(member_import_service.preview(db, body))
+
+
+@router.post("/import/commit", response_model=MemberImportCommitResponse)
+def commit_import(
+    body: MemberImportPlanRequest,
+    request: Request,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberImportCommitResponse:
+    summary = member_import_service.commit(db, actor=current, payload=body, request=request)
+    return MemberImportCommitResponse(**summary)

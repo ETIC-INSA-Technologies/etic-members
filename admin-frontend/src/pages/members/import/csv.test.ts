@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import { mapColumns, normaliseHeader, parseCsv, rowValues, toCsv } from "./csv";
+import { duplicateKeys, validateRow } from "./validate";
+import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
+
+/** The subset of the served schema these tests exercise (same shape as /members/import/schema). */
+const FIELDS: MemberImportFieldSpec[] = [
+  {
+    key: "email",
+    label: "E-mail",
+    required: true,
+    kind: "email",
+    max_length: 320,
+    options: null,
+    help: null,
+    csv_headers: ["Email Address", "Email"],
+  },
+  {
+    key: "first_name",
+    label: "Prénom",
+    required: false,
+    kind: "text",
+    max_length: 255,
+    options: null,
+    help: null,
+    csv_headers: ["First Name", "Prénom"],
+  },
+  {
+    key: "phone",
+    label: "Téléphone",
+    required: false,
+    kind: "phone",
+    max_length: 30,
+    options: null,
+    help: null,
+    csv_headers: ["Mobile Phone", "Recovery Phone", "Work Phone"],
+  },
+  {
+    key: "status",
+    label: "Statut",
+    required: false,
+    kind: "enum",
+    max_length: null,
+    options: ["active", "alumni", "disabled"],
+    help: null,
+    csv_headers: ["Status"],
+  },
+];
+
+describe("parseCsv", () => {
+  it("reads quoted fields, escaped quotes and embedded separators", () => {
+    const rows = parseCsv('a,b\n"Durand, Camille","say ""hi"""');
+    expect(rows).toEqual([
+      ["a", "b"],
+      ["Durand, Camille", 'say "hi"'],
+    ]);
+  });
+
+  it("handles CRLF, a UTF-8 BOM and trailing blank lines", () => {
+    const rows = parseCsv("﻿First Name,Email\r\nCamille,c@etic-insa.com\r\n\r\n");
+    expect(rows).toEqual([
+      ["First Name", "Email"],
+      ["Camille", "c@etic-insa.com"],
+    ]);
+  });
+
+  it("sniffs the semicolon separator Excel writes in a French locale", () => {
+    expect(parseCsv("First Name;Email\nCamille;c@etic-insa.com")).toEqual([
+      ["First Name", "Email"],
+      ["Camille", "c@etic-insa.com"],
+    ]);
+  });
+
+  it("is not fooled by a comma inside a quoted header cell", () => {
+    // The delimiter vote must ignore what is inside quotes, else this file reads as CSV.
+    expect(parseCsv('"Name, full";Email\nCamille;c@etic-insa.com')[1]).toEqual([
+      "Camille",
+      "c@etic-insa.com",
+    ]);
+  });
+
+  it("round-trips through toCsv", () => {
+    const rows = [
+      ["First Name", "Note"],
+      ["Camille", 'a, b "c"'],
+    ];
+    expect(parseCsv(toCsv(rows))).toEqual(rows);
+  });
+});
+
+describe("normaliseHeader", () => {
+  it("drops Google's bracketed annotations, case and accents", () => {
+    expect(normaliseHeader("Email Address [Required]")).toBe("email address");
+    expect(normaliseHeader("Recovery Phone [MUST BE IN THE E.164 FORMAT]")).toBe("recovery phone");
+    expect(normaliseHeader("Prénom")).toBe("prenom");
+    expect(normaliseHeader("first_name")).toBe("first name");
+  });
+});
+
+describe("mapColumns", () => {
+  it("recognises Google headers and lists the rest as ignored", () => {
+    const mapping = mapColumns(
+      ["First Name [Required]", "Email Address [Required]", "Password [Required]", "Department"],
+      FIELDS,
+    );
+
+    expect(mapping.recognised.map((c) => c.field)).toEqual(["first_name", "email"]);
+    // An unknown column must never fail the import — it is simply unused.
+    expect(mapping.ignored).toEqual(["Password [Required]", "Department"]);
+    // The fields this file leaves empty, so the UI can say so.
+    expect(mapping.missingFields.map((f) => f.key)).toEqual(["phone", "status"]);
+  });
+});
+
+describe("rowValues", () => {
+  const headers = ["Email Address", "Mobile Phone", "Work Phone", "Department"];
+  const mapping = mapColumns(headers, FIELDS);
+
+  it("prefers the best-ranked phone column", () => {
+    const values = rowValues(["c@etic-insa.com", "0612345678", "0102030405", "ETIC"], mapping, FIELDS);
+    expect(values.phone).toBe("0612345678"); // Mobile Phone outranks Work Phone
+  });
+
+  it("falls back to the next column when the preferred one is empty for that member", () => {
+    const values = rowValues(["c@etic-insa.com", "", "0102030405", "ETIC"], mapping, FIELDS);
+    expect(values.phone).toBe("0102030405");
+  });
+
+  it("leaves an unfilled field null and never carries an ignored column over", () => {
+    const values = rowValues(["c@etic-insa.com", "", "", "ETIC"], mapping, FIELDS);
+    expect(values).toEqual({
+      email: "c@etic-insa.com",
+      first_name: null,
+      phone: null,
+      status: null,
+    });
+  });
+});
+
+describe("validateRow", () => {
+  it("requires the e-mail and checks each field's format", () => {
+    expect(validateRow({ email: "" }, FIELDS).email).toBe("Champ obligatoire.");
+    expect(validateRow({ email: "nope" }, FIELDS).email).toBeDefined();
+    expect(validateRow({ email: "c@etic-insa.com", phone: "abc" }, FIELDS).phone).toBeDefined();
+    expect(validateRow({ email: "c@etic-insa.com", status: "retraité" }, FIELDS).status).toBeDefined();
+  });
+
+  it("enforces the database column widths", () => {
+    const errors = validateRow({ email: "c@etic-insa.com", first_name: "x".repeat(256) }, FIELDS);
+    expect(errors.first_name).toContain("Trop long");
+  });
+
+  it("accepts a valid row", () => {
+    const errors = validateRow(
+      { email: "c@etic-insa.com", first_name: "Camille", phone: "06 12 34 56 78", status: "active" },
+      FIELDS,
+    );
+    expect(errors).toEqual({});
+  });
+});
+
+describe("duplicateKeys", () => {
+  const row = (key: string, email: string, mode: MemberImportRowIn["mode"] = "create") => ({
+    key,
+    mode,
+    values: { email },
+  });
+
+  it("flags every row sharing an e-mail, case-insensitively", () => {
+    const keys = duplicateKeys([
+      row("a", "dup@etic-insa.com"),
+      row("b", "DUP@etic-insa.com"),
+      row("c", "other@etic-insa.com"),
+    ]);
+    expect(keys).toEqual(new Set(["a", "b"]));
+  });
+
+  it("ignores skipped rows: an excluded line cannot duplicate anything", () => {
+    const keys = duplicateKeys([
+      row("a", "dup@etic-insa.com"),
+      row("b", "dup@etic-insa.com", "skip"),
+    ]);
+    expect(keys.size).toBe(0);
+  });
+});

@@ -15,6 +15,8 @@ import { MemberSearchSelect } from "../../../components/MemberSearchSelect";
 import { PositionSearchSelect } from "../../../components/PositionSearchSelect";
 import { PageHeader } from "../../../components/PageHeader";
 import { QueryBoundary } from "../../../components/QueryBoundary";
+import { SegmentedControl } from "../../../components/SegmentedControl";
+import type { SegmentedOption } from "../../../components/SegmentedControl";
 import { BoardBadge, StatusBadge } from "../../../components/StatusBadge";
 import { useColumnPrefs } from "../../../hooks/useColumnPrefs";
 import { HandoverSummaryDialog } from "./HandoverSummaryDialog";
@@ -56,11 +58,13 @@ const STATUS_OPTIONS: { value: MemberStatus; label: string }[] = [
   { value: "disabled", label: "Désactivé" },
 ];
 
-const DECISION_LABEL: Record<HandoverDecisionKind, string> = {
-  keep: "Conserver",
-  change: "Changer",
-  leave: "Départ",
-};
+// The active segment takes the colour of the row state it produces (conservé = vert,
+// départ = orange…), so the button and its line always read as the same decision.
+const DECISION_OPTIONS: SegmentedOption<HandoverDecisionKind>[] = [
+  { value: "keep", label: "Conserver", activeClass: "is-keep" },
+  { value: "change", label: "Changer", activeClass: "is-change" },
+  { value: "leave", label: "Départ", activeClass: "is-leave" },
+];
 
 /** Visual state of a line, also used by the « statut » filter. */
 type RowState = "untreated" | "keep" | "change" | "leave" | "new" | "invalid";
@@ -192,7 +196,7 @@ function HandoverPageContent() {
   }, [initialized, ctx, draftQuery.data]);
 
   const lastSavedRef = useRef<string | null>(null);
-  const [saveState, setSaveState] = useState<"idle" | "pending" | "saved" | "error">("idle");
+  const saveTimerRef = useRef<number | null>(null);
 
   function resumeDraft(draft: HandoverDraft) {
     if (ctx) applyDraftPayload(draft.payload, ctx);
@@ -204,7 +208,12 @@ function HandoverPageContent() {
   }
 
   const restartMutation = useMutation({
-    mutationFn: () => mandateApi.deleteHandoverDraft(),
+    mutationFn: () => {
+      // Drop the debounced save first: firing after the DELETE, it would recreate the
+      // very draft we are deleting.
+      cancelPendingSave();
+      return mandateApi.deleteHandoverDraft();
+    },
     onSuccess: () => {
       setDecisions({});
       setAdditions([]);
@@ -215,27 +224,45 @@ function HandoverPageContent() {
   });
 
   // --- Draft autosave (debounced) ----------------------------------------------------
-  const saveDraftMutation = useMutation({
-    mutationFn: (payload: HandoverDraftPayload) =>
-      mandateApi.saveHandoverDraft(ctx?.next_year ?? "", payload),
-  });
+  // The draft is saved in the background as the table is filled in. There is no status
+  // indicator: the actions that end the preparation (quitter, enregistrer) wait for the
+  // save to land instead, so the user never has to watch it.
 
   const payloadJson = JSON.stringify(initialized ? buildDraftPayload() : null);
+
+  function cancelPendingSave() {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }
+
+  /** Save the draft now if the last edits are not on the server yet; awaits the write. */
+  async function flushDraft(): Promise<void> {
+    if (!initialized || !ctx) return;
+    if (payloadJson === lastSavedRef.current) return;
+    cancelPendingSave();
+    const payload = JSON.parse(payloadJson) as HandoverDraftPayload;
+    await mandateApi.saveHandoverDraft(ctx.next_year, payload);
+    lastSavedRef.current = payloadJson;
+  }
+
   useEffect(() => {
     if (!initialized || !ctx) return;
     if (payloadJson === lastSavedRef.current) return;
-    setSaveState("pending");
-    const timer = window.setTimeout(() => {
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
       const payload = JSON.parse(payloadJson) as HandoverDraftPayload;
-      saveDraftMutation.mutate(payload, {
-        onSuccess: () => {
+      mandateApi
+        .saveHandoverDraft(ctx.next_year, payload)
+        .then(() => {
           lastSavedRef.current = payloadJson;
-          setSaveState("saved");
-        },
-        onError: () => setSaveState("error"),
-      });
+        })
+        // A failed autosave is not surfaced: the retry happens on the next edit, and the
+        // actions that leave the page save again and do report an error.
+        .catch(() => undefined);
     }, 1200);
-    return () => window.clearTimeout(timer);
+    return cancelPendingSave;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payloadJson, initialized]);
 
@@ -313,7 +340,6 @@ function HandoverPageContent() {
 
   const [search, setSearch] = useState("");
   const [poleFilter, setPoleFilter] = useState("");
-  const [positionFilter, setPositionFilter] = useState("");
   const [stateFilter, setStateFilter] = useState<"" | RowState>("");
 
   const visibleRows = useMemo(() => {
@@ -321,12 +347,11 @@ function HandoverPageContent() {
     return (ctx?.rows ?? []).filter((row) => {
       if (needle && !`${rowLabel(row)} ${row.email}`.toLowerCase().includes(needle)) return false;
       if (poleFilter && row.pole !== poleFilter) return false;
-      if (positionFilter && row.position_id !== positionFilter) return false;
       if (stateFilter && rowState(row) !== stateFilter) return false;
       return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx, search, poleFilter, positionFilter, stateFilter, decisions, existingNextByMember]);
+  }, [ctx, search, poleFilter, stateFilter, decisions, existingNextByMember]);
 
   const visibleAdditions = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -337,28 +362,31 @@ function HandoverPageContent() {
       if (needle && !(a.member_label ?? "").toLowerCase().includes(needle)) return false;
       const position = a.position_id ? positionById.get(a.position_id) : undefined;
       if (poleFilter && position?.pole !== poleFilter) return false;
-      if (positionFilter && a.position_id !== positionFilter) return false;
       if (stateFilter && additionState(a) !== stateFilter) return false;
       return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [additions, search, poleFilter, positionFilter, stateFilter, memberIdUses, positionById]);
+  }, [additions, search, poleFilter, stateFilter, memberIdUses, positionById]);
 
   // --- Optional columns (show/hide, like the members list) --------------------------------
   // All but `future_pole` describe the current mandate and are rendered, in the picker's
   // order, on the left side of the table; `future_pole` belongs to the future mandate and
   // keeps its fixed place there — the picker only decides whether it shows at all.
   const COLUMN_LABELS: Record<string, string> = {
+    position: "Poste actuel",
     pole: "Pôle actuel",
     member_status: "Statut actuel",
     email: "E-mail",
     category: "CA",
     future_pole: "Futur pôle",
   };
+  // Storage key versioned: the previous release had "Poste actuel" as a fixed column, so a
+  // stored preference from it lists neither the key nor its visibility — reusing the key
+  // would leave the column hidden for anyone who already opened the utility.
   const { prefs, toggle, reorder } = useColumnPrefs(
-    "handover-columns",
-    ["pole", "member_status", "email", "category", "future_pole"],
-    ["pole", "member_status"],
+    "handover-columns-v2",
+    ["position", "pole", "member_status", "email", "category", "future_pole"],
+    ["position", "pole", "member_status"],
   );
   const refColumns = prefs.order.filter(
     (k) => k !== "future_pole" && prefs.visible.includes(k),
@@ -366,8 +394,18 @@ function HandoverPageContent() {
   const showFuturePole = prefs.visible.includes("future_pole");
 
   function refCell(row: HandoverRow | null, key: string) {
-    if (row === null) return <td key={key} className="text-muted">—</td>;
+    // `row === null` on an added line: it has no current mandate, so every reference cell
+    // is empty — except the position, which says so.
+    if (row === null) {
+      return (
+        <td key={key} className="text-muted">
+          {key === "position" ? "Aucun mandat" : "—"}
+        </td>
+      );
+    }
     switch (key) {
+      case "position":
+        return <td key={key}>{row.position}</td>;
       case "pole":
         return <td key={key}>{poleLabel(row.pole)}</td>;
       case "member_status":
@@ -443,7 +481,12 @@ function HandoverPageContent() {
   });
 
   const commitMutation = useMutation({
-    mutationFn: (request: HandoverPlanRequest) => mandateApi.commitHandover(request),
+    mutationFn: async (request: HandoverPlanRequest) => {
+      // Save the draft first: the commit flags the *stored* draft as completed, so a
+      // stale one would be the version offered on a later "reprendre".
+      await flushDraft();
+      return mandateApi.commitHandover(request);
+    },
     onSuccess: () => {
       // Everything the handover touched: mandates, member statuses, the draft flag.
       queryClient.invalidateQueries({ queryKey: ["mandates"] });
@@ -475,14 +518,13 @@ function HandoverPageContent() {
     previewMutation.mutate(buildPlanRequest());
   }
 
-  const saveIndicator =
-    saveState === "pending"
-      ? "Brouillon : enregistrement…"
-      : saveState === "saved"
-        ? "Brouillon enregistré"
-        : saveState === "error"
-          ? "Brouillon : échec de l'enregistrement"
-          : null;
+  // Leaving the utility waits for the draft to be on the server: the last edits may still
+  // be sitting in the debounce window, and losing them silently is the one thing the
+  // stored draft exists to prevent. On failure the dialog stays open with the error.
+  const quitMutation = useMutation({
+    mutationFn: () => flushDraft(),
+    onSuccess: () => navigate("/mandate"),
+  });
 
   return (
     <div className="page">
@@ -496,7 +538,6 @@ function HandoverPageContent() {
         }
         actions={
           <>
-            {saveIndicator ? <span className="text-muted">{saveIndicator}</span> : null}
             <Button onClick={() => setConfirmQuit(true)}>Quitter</Button>
             <Button variant="danger" onClick={() => setConfirmCancel(true)}>
               Annuler
@@ -572,18 +613,6 @@ function HandoverPageContent() {
                 ))}
               </select>
               <select
-                aria-label="Filtrer par poste"
-                value={positionFilter}
-                onChange={(e) => setPositionFilter(e.target.value)}
-              >
-                <option value="">Tous les postes</option>
-                {(positionsQuery.data?.items ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <select
                 aria-label="Filtrer par état"
                 value={stateFilter}
                 onChange={(e) => setStateFilter(e.target.value as "" | RowState)}
@@ -608,7 +637,7 @@ function HandoverPageContent() {
               <table className="handover-table">
                 <thead>
                   <tr>
-                    <th colSpan={2 + refColumns.length} className="handover-side-current">
+                    <th colSpan={1 + refColumns.length} className="handover-side-current">
                       Mandat actuel — {context.current_year}
                     </th>
                     <th colSpan={showFuturePole ? 4 : 3} className="handover-side-next">
@@ -617,7 +646,6 @@ function HandoverPageContent() {
                   </tr>
                   <tr>
                     <th>Membre</th>
-                    <th>Poste actuel</th>
                     {refColumns.map((k) => (
                       <th key={k}>{COLUMN_LABELS[k]}</th>
                     ))}
@@ -684,7 +712,6 @@ function HandoverPageContent() {
                             </div>
                           ) : null}
                         </td>
-                        <td className="text-muted">Aucun mandat {context.current_year}</td>
                         {refColumns.map((k) => refCell(null, k))}
                         <td className="handover-split">
                           <Badge variant="primary">Nouveau</Badge>
@@ -764,26 +791,14 @@ function HandoverPageContent() {
                         <td>
                           <Link to={`/members/${row.member_id}`}>{rowLabel(row)}</Link>
                         </td>
-                        <td>{row.position}</td>
                         {refColumns.map((k) => refCell(row, k))}
                         <td className="handover-split">
-                          <div className="handover-decision">
-                            {(Object.keys(DECISION_LABEL) as HandoverDecisionKind[]).map(
-                              (kind) => (
-                                <button
-                                  key={kind}
-                                  type="button"
-                                  // The active segment takes the colour of the row state it
-                                  // produces (kept = green, départ = orange…), so the button
-                                  // and its line always read as the same decision.
-                                  className={`handover-seg${d.decision === kind ? ` is-active is-${kind}` : ""}`}
-                                  onClick={() => setDecision(row.mandate_id, row.member_id, kind)}
-                                >
-                                  {DECISION_LABEL[kind]}
-                                </button>
-                              ),
-                            )}
-                          </div>
+                          <SegmentedControl<HandoverDecisionKind>
+                            ariaLabel={`Décision pour ${rowLabel(row)}`}
+                            value={d.decision}
+                            options={DECISION_OPTIONS}
+                            onChange={(kind) => setDecision(row.mandate_id, row.member_id, kind)}
+                          />
                         </td>
                         <td>
                           {d.decision === "change" ? (
@@ -862,7 +877,10 @@ function HandoverPageContent() {
 
                   {visibleRows.length === 0 && visibleAdditions.length === 0 ? (
                     <tr>
-                      <td colSpan={5 + refColumns.length + (showFuturePole ? 1 : 0)} className="text-muted">
+                      <td
+                        colSpan={4 + refColumns.length + (showFuturePole ? 1 : 0)}
+                        className="text-muted"
+                      >
                         {totalCount === 0
                           ? `Aucun mandat sur l'année ${context.current_year}. Utilisez « Ajouter un futur mandat » pour créer les mandats ${context.next_year}.`
                           : "Aucune ligne ne correspond aux filtres."}
@@ -875,6 +893,11 @@ function HandoverPageContent() {
           </div>
         )}
       </QueryBoundary>
+
+      <p className="help-text">
+        Départ : le statut prévu est prérempli à « alumni » si la personne a déjà occupé un poste
+        au conseil d'administration, à « désactivé » sinon.
+      </p>
 
       {resumePrompt && ctx ? (
         <ResumeDraftDialog
@@ -924,9 +947,14 @@ function HandoverPageContent() {
           title="Quitter l'utilitaire de passation"
           danger={false}
           confirmLabel="Quitter"
-          message="Le brouillon reste enregistré : vous pourrez reprendre la préparation au même point en rouvrant l'utilitaire."
-          onConfirm={() => navigate("/mandate")}
-          onCancel={() => setConfirmQuit(false)}
+          busy={quitMutation.isPending}
+          error={quitMutation.error}
+          message="Le brouillon est enregistré avant de quitter : vous pourrez reprendre la préparation au même point en rouvrant l'utilitaire."
+          onConfirm={() => quitMutation.mutate()}
+          onCancel={() => {
+            setConfirmQuit(false);
+            quitMutation.reset();
+          }}
         />
       ) : null}
 

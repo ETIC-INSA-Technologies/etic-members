@@ -9,6 +9,7 @@ import { AuthorizePage } from "./pages/AuthorizePage";
 import { MembersListPage } from "./pages/members/MembersListPage";
 import { FunctionalAccountsPage } from "./pages/members/FunctionalAccountsPage";
 import { MemberDetailPage } from "./pages/members/MemberDetailPage";
+import { MemberImportPage } from "./pages/members/import/MemberImportPage";
 import { ProfilePage } from "./pages/profile/ProfilePage";
 import { GroupsListPage } from "./pages/groups/GroupsListPage";
 import { GroupDetailPage } from "./pages/groups/GroupDetailPage";
@@ -59,6 +60,8 @@ function App() {
               <Route element={<Layout />}>
                 <Route path="/" element={<HomeRedirect />} />
                 <Route path="/members" element={<MembersListPage />} />
+                {/* Declared before /members/:id so "import" is not read as a member id. */}
+                <Route path="/members/import" element={<MemberImportPage />} />
                 <Route path="/functional-accounts" element={<FunctionalAccountsPage />} />
                 <Route path="/members/:id" element={<MemberDetailPage />} />
                 {/* Any authenticated member: no permission guard (see backend GET /me). */}

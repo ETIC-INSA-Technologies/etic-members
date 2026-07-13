@@ -15,6 +15,7 @@ from app.models.handover import HandoverDraft, ScheduledStatusChange
 from app.models.log import Log
 from app.models.mandate import Mandate
 from app.models.member import Member
+from app.models.member_import import MemberImportDraft
 from app.models.permission import Permission
 from app.models.pole import Pole
 from app.models.position import Position
@@ -33,6 +34,7 @@ __all__ = [
     "PositionGroup",
     "Mandate",
     "HandoverDraft",
+    "MemberImportDraft",
     "ScheduledStatusChange",
     "Application",
     "Log",

@@ -72,10 +72,12 @@ function HandoverIntroDialog({
       message={
         <>
           Cet utilitaire permet de préparer la passation en indiquant pour chaque membre s'il 
-          reste dans la structure et, le cas échéant, le poste qu'il occupera. 
+          reste dans la structure et le poste qu'il occupera. 
           <br />
           Il est possible de revenir en arrière pour corriger les informations avant de confirmer
-          la passation. Rien n'est enregistré avant la confirmation finale.
+          la passation.
+          <br />
+          Rien n'est enregistré avant la confirmation finale.
           <br />
           <br />
           Année de mandat actuelle : <strong>{currentYear}</strong>
@@ -243,7 +245,7 @@ function MandatePageContent() {
         actions={
           <>
             {canHandover ? (
-              <Button onClick={() => setShowHandoverIntro(true)}>Utilitaire passation</Button>
+              <Button onClick={() => setShowHandoverIntro(true)}>Utilitaire de passation</Button>
             ) : null}
             <PermissionGate permission="eticmembers.org.manage">
               <Button variant="primary" onClick={() => setShowCreate(true)}>

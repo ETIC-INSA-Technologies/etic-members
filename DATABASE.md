@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0021_handover`**.
+> Révision Alembic décrite ici : **`0022_member_import`**.
 
 SGBD : PostgreSQL 16. Les tests tournent sur SQLite via les types portables de
 `app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`, `INET` → `VARCHAR(45)`).
@@ -49,6 +49,7 @@ erDiagram
     members ||--o| scheduled_status_changes : "statut programmé pour"
     members ||--o{ scheduled_status_changes : "programmé par"
     members ||--o{ handover_drafts : "modifié par"
+    members ||--o{ member_import_drafts : "modifié par"
 
     members {
         uuid id PK
@@ -234,6 +235,16 @@ erDiagram
         jsonb payload "état UI de la préparation"
         uuid updated_by FK "-> members.id, SET NULL"
         timestamptz completed_at "null tant que non enregistré"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    member_import_drafts {
+        uuid id PK
+        varchar file_name "255, nom du fichier CSV"
+        jsonb payload "lignes éditées + mapping des colonnes"
+        uuid updated_by FK "-> members.id, SET NULL"
+        timestamptz completed_at "null tant que non importé"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -468,6 +479,27 @@ brouillon existe à la fois** (le plus récent) : chaque sauvegarde remplace le 
   conservé pour proposer « reprendre » ou « repartir de zéro » à la réouverture.
 - La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
   (`mandate.handover_committed`) et l'annulation (`mandate.handover_cancelled`) le sont.
+
+### 2.17 `member_import_drafts` — brouillon partagé de l'import CSV
+
+État de l'**import de membres** en cours (utilitaire de la page « Membres » : plusieurs
+dizaines de membres ajoutés depuis un CSV au format Google Workspace), sauvegardé côté
+serveur pour qu'un administrateur puisse **reprendre au même point** depuis n'importe quel
+navigateur. Même règle que `handover_drafts` : **un seul brouillon à la fois**, chaque
+sauvegarde remplace le précédent.
+
+- `payload` (JSONB) : état opaque de l'UI (lignes du tableau telles qu'éditées, décision
+  par ligne — créer / mettre à jour / ignorer —, colonnes reconnues et ignorées du fichier).
+  La validation stricte n'a lieu qu'à la validation/l'enregistrement
+  (`app.services.member_import`).
+- **Aucun membre n'existe tant que l'import n'est pas confirmé** : le brouillon ne touche
+  jamais la table `members`. La création se fait via `services.members.create_member` /
+  `update_member`, dans la transaction de la requête (tout ou rien).
+- `completed_at` : posé quand l'import a été enregistré ; le brouillon est conservé pour
+  proposer « reprendre » ou « repartir de zéro » à la réouverture.
+- La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
+  (`member.import_committed`, plus un `member.created` / `member.updated` par membre) et
+  l'annulation (`member.import_cancelled`) le sont.
 
 ## 3. Tenir ce document à jour
 
