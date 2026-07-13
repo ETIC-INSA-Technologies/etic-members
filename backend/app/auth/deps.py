@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import satellite
 from app.auth.google import GoogleIdentity, TokenVerificationError
+from app.auth.session import check_token_version
 from app.auth.tokens import verify_token
 from app.core.config import settings
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
@@ -137,6 +138,15 @@ def get_current_member(request: Request, db: Session = Depends(get_db)) -> Membe
 
     if member.status == "disabled":
         raise forbidden("Compte désactivé.")
+
+    # Révocation de session : un jeton émis avant le dernier bump de ``members.token_version``
+    # ne vaut plus rien (déconnexion, désactivation, jeton volé). Sans ce contrôle, un jeton
+    # « rester connecté » resterait valide 30 jours sans aucun moyen de le révoquer autrement
+    # qu'en rotant SESSION_SECRET — ce qui déconnecterait tout le monde. Voir auth/session.py.
+    try:
+        check_token_version(token, member.token_version, settings)
+    except TokenVerificationError as exc:
+        raise AppError("unauthenticated", exc.message, 401) from exc
 
     _touch_last_login(db, member)
     return member

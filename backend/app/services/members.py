@@ -14,6 +14,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.auth.session import bump_token_version
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.errors import AppError, conflict, forbidden, not_found
 from app.models import Group, Mandate, Member, MemberGroup, PositionGroup
@@ -441,6 +442,10 @@ def update_member(
             rbac.require_not_last_superadmin(db, member, action="member.updated")
         new_value["status"] = data.status
         old_value["status"] = set_status(member, data.status)
+        if data.status == "disabled":
+            # Couper l'accès, c'est aussi tuer les sessions en cours : sans ce bump, le jeton
+            # du membre désactivé resterait signé et non expiré (jusqu'à 30 jours).
+            bump_token_version(db, member)
 
     if "account_type" in provided and data.account_type != member.account_type:
         # A functional account is a role/position mailbox: it must have neither a mandate
@@ -545,6 +550,7 @@ def disable_member(db: Session, *, member: Member, actor: Member, request=None) 
     old_status = member.status
     if member.status != "disabled":
         set_status(member, "disabled")
+        bump_token_version(db, member)  # les sessions en cours du membre meurent immédiatement
         db.flush()
 
     audit.record(
@@ -571,6 +577,7 @@ def delete_member(db: Session, *, member: Member, actor: Member, request=None) -
     old_status = member.status
     if member.status != "disabled":
         set_status(member, "disabled")
+        bump_token_version(db, member)  # les sessions en cours du membre meurent immédiatement
         db.flush()
 
     audit.record(

@@ -21,7 +21,23 @@ def _make_engine(url: str):
             poolclass=StaticPool,
             future=True,
         )
-    return create_engine(url, pool_pre_ping=True, future=True)
+    # Le pool est dimensionné sur le threadpool de Starlette (40 fils par défaut), où
+    # s'exécutent tous les endpoints synchrones — chacun tenant une connexion pendant toute
+    # sa durée. Aux valeurs par défaut de SQLAlchemy (5 + 10), un fil sur trois pouvait donc
+    # attendre une connexion. À l'échelle de l'association, cette attente n'arrivait jamais ;
+    # ce qui la rendait dangereuse est ailleurs : `pool_timeout` vaut 30 s par défaut, et le
+    # middleware de taille de corps lit les réglages depuis la BOUCLE d'événements. Une
+    # saturation du pool y aurait donc gelé l'API entière — toutes requêtes confondues —
+    # pendant 30 s, au lieu d'échouer proprement. D'où un pool qui couvre le threadpool, et
+    # une attente courte : mieux vaut une erreur franche qu'un serveur qui semble pendu.
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=30,
+        pool_timeout=5,
+        future=True,
+    )
 
 
 engine = _make_engine(settings.DATABASE_URL)

@@ -64,6 +64,10 @@ MAX_IMPORT_ROWS = 500
 # suite until it is classified — see the "règle d'évolution" of the cahier, §8.2).
 NON_IMPORTABLE_FIELDS: dict[str, str] = {
     "id": "Clé primaire générée par l'application.",
+    "token_version": (
+        "Génération de session, gérée par l'authentification (déconnexion, désactivation). "
+        "Un CSV qui pourrait la rabaisser ressusciterait des jetons révoqués."
+    ),
     "google_sub": (
         "Complété à la première connexion à partir de l'e-mail vérifié : un CSV ne doit pas "
         "pouvoir fixer l'identité Google d'un compte."
