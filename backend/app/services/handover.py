@@ -82,23 +82,6 @@ def get_draft(db: Session) -> HandoverDraft | None:
     return drafts.get_single(db, HandoverDraft)
 
 
-def save_draft(
-    db: Session,
-    *,
-    actor_member_id: uuid.UUID,
-    target_year: str,
-    payload: dict[str, Any],
-) -> HandoverDraft:
-    """Store the in-progress preparation (single-draft rules in :mod:`app.services.drafts`)."""
-    return drafts.save_single(
-        db,
-        HandoverDraft,
-        actor_member_id=actor_member_id,
-        payload=payload,
-        fields={"target_year": mandates_service.validate_mandate_year(target_year)},
-    )
-
-
 def delete_draft(
     db: Session,
     *,
