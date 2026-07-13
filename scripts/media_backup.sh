@@ -82,6 +82,12 @@ run_cycle() {
   if rsync -a --delete "${MEDIA_ROOT}/" "${MIRROR_DIR}/"; then
     # 3. Dated snapshot, hardlinked against the mirror (near-zero cost if unchanged).
     rsync -a --delete --link-dest="$MIRROR_DIR" "${MEDIA_ROOT}/" "${SNAP_DIR}/${TS}/"
+    # `rsync -a` copies the *source* directory's mtime onto its destination, so both the
+    # mirror and the fresh snapshot would claim to date from the last media change (weeks
+    # ago) instead of from now. Stamp them with the instant of the cycle: that is what the
+    # "Sauvegardes" page reports as their age. (Snapshots also carry the date in their name,
+    # which the page trusts first; the mirror has nothing but this mtime.)
+    touch "$MIRROR_DIR" "${SNAP_DIR}/${TS}"
     echo "[media-backup] snapshot ${TS} ok"
   else
     echo "[media-backup] mirror FAILED — skipping snapshot" >&2

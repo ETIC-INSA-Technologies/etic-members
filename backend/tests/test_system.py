@@ -7,6 +7,7 @@ import gzip
 import os
 import time
 import uuid
+from datetime import UTC, datetime
 
 from app.services import server_events
 from tests.conftest import auth_headers
@@ -729,3 +730,46 @@ def test_a_run_no_service_ever_claims_times_out_instead_of_blocking_the_button(
         client.post("/api/v1/system/backups/run", json={"target": "media"}, headers=h).status_code
         == 202
     )
+
+
+def test_media_snapshot_is_dated_by_its_name_not_its_mtime(
+    client, make_member, grant_permission, monkeypatch, tmp_path
+):
+    """A snapshot taken today of media untouched for a week must not be reported as a
+    week-old backup.
+
+    ``rsync -a`` copies the source directory's mtime onto the snapshot it creates, so the
+    fresh snapshot inherits the date of the last media change. Only its name carries the
+    instant it was taken — that is what the page must show, otherwise a successful backup
+    (forced from the button, or scheduled) looks like it never happened.
+    """
+    from app.core.config import settings
+
+    media_dir = tmp_path / "media"
+    mirror = media_dir / "mirror"
+    mirror.mkdir(parents=True)
+    (mirror / "photo.jpg").write_bytes(b"x" * 10)
+
+    week_ago = time.time() - 7 * 86400
+    taken_at = datetime.now(UTC).replace(microsecond=0)
+    snap = media_dir / "snapshots" / taken_at.strftime("%Y%m%d-%H%M%S")
+    snap.mkdir(parents=True)
+    os.link(mirror / "photo.jpg", snap / "photo.jpg")
+    os.utime(snap, (week_ago, week_ago))  # what rsync -a leaves behind
+    os.utime(mirror, (time.time(), time.time()))  # what scripts/media_backup.sh touches
+
+    monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(media_dir))
+    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(tmp_path / "db"))
+    h = _system_admin(make_member, grant_permission)
+
+    media_info = client.get("/api/v1/system/backups", headers=h).json()["media"]
+    assert media_info["snapshots"][0]["created_at"].startswith(taken_at.strftime("%Y-%m-%dT%H:%M"))
+    assert media_info["last_snapshot_at"].startswith(taken_at.strftime("%Y-%m-%d"))
+    # ...so a daily cadence does not flag the backup as overdue either.
+    assert media_info["overdue"] is False
+    # The mirror reports when it was refreshed (its own mtime), not the age of the media.
+    assert media_info["mirror_updated_at"].startswith(datetime.now(UTC).strftime("%Y-%m-%d"))
+
+    metrics = client.get("/api/v1/system/metrics", headers=h).json()
+    assert metrics["backups"]["last_media_snapshot_at"].startswith(taken_at.strftime("%Y-%m-%d"))
+    assert metrics["backups"]["media_backup_overdue"] is False
