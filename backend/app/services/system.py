@@ -58,6 +58,22 @@ def _mtime_dt(path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
 
 
+def _snapshot_created_at(path: Path) -> datetime:
+    """When a media snapshot was actually taken.
+
+    Read from the directory *name* — the ``YYYYMMDD-HHMMSS`` UTC stamp
+    scripts/media_backup.sh gives it — and **not** from its mtime: ``rsync -a`` copies the
+    source directory's modification time onto the destination, so a snapshot taken today of
+    media untouched for a week carries a week-old mtime and would be reported as a week-old
+    backup. The name is the only trace of the real instant. Fall back to the mtime for a
+    directory that does not follow the convention (hand-made, restored by other means).
+    """
+    try:
+        return datetime.strptime(path.name, "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+    except ValueError:
+        return _mtime_dt(path)
+
+
 def _is_overdue(last: datetime | None, cron_expr: str) -> bool | None:
     """Whether the last backup predates the run the schedule expected by now.
 
@@ -142,7 +158,7 @@ def _last_media_snapshot_at() -> datetime | None:
     d = Path(settings.MEDIA_BACKUPS_DIR) / "snapshots"
     try:
         snaps = [p for p in d.iterdir() if p.is_dir()]
-        return max((_mtime_dt(p) for p in snaps), default=None)
+        return max((_snapshot_created_at(p) for p in snaps), default=None)
     except OSError:
         return None
 
@@ -317,10 +333,13 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
         return info
 
     if mirror.is_dir():
-        count, size, latest, _ = _dir_inventory(mirror)
+        count, size, _latest, _ = _dir_inventory(mirror)
         info["mirror_file_count"] = count
         info["mirror_size_bytes"] = size
-        info["mirror_updated_at"] = latest
+        # When the mirror was last *refreshed*, which is the mtime the backup script stamps
+        # on the directory at the end of each cycle — not the mtime of the files it holds
+        # (``rsync -a`` preserves those from the source, so they date the media, not the copy).
+        info["mirror_updated_at"] = _mtime_dt(mirror)
 
     snapshots = []
     if snap_dir.is_dir():
@@ -329,7 +348,7 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
             snapshots.append(
                 {
                     "name": p.name,
-                    "created_at": _mtime_dt(p),
+                    "created_at": _snapshot_created_at(p),
                     "file_count": count,
                     "size_bytes": size,
                 }

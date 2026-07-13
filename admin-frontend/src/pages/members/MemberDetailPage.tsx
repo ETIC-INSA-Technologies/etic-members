@@ -14,7 +14,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
 import { DeleteButton } from "../../components/DeleteButton";
-import { ArrowLeftIcon, LockIcon, PlusIcon } from "../../components/Icons";
+import { ArrowLeftIcon, FileIcon, LockIcon, PlusIcon } from "../../components/Icons";
 import { FileUploadButton } from "../../components/FileUploadButton";
 import { BackButton } from "../../components/BackButton";
 import { AvatarEditor } from "../../components/AvatarEditor";
@@ -292,9 +292,12 @@ function MemberDetailPageContent() {
                   {member.membership_form_url ? "Remplacer le document" : "Transmettre un document"}
                 </FileUploadButton>
                 {member.membership_form_url ? (
-                  <button type="button" className="link-button" onClick={openMembershipForm}>
+                  // Deux actions côte à côte : elles se lisent comme une paire, pas comme un
+                  // bouton flanqué d'un lien de prose.
+                  <Button className="btn-icon" onClick={openMembershipForm}>
+                    <FileIcon size={14} />
                     Voir le document actuel
-                  </button>
+                  </Button>
                 ) : (
                   <span className="text-muted">Aucun bulletin transmis.</span>
                 )}

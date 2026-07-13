@@ -2204,6 +2204,30 @@ td.num {
   }
 }
 
+/* Envoi d'un fichier en cours (<FileUploadButton>) : la flèche du plateau monte en boucle.
+   Un va-et-vient, pas une rotation — c'est la direction qui porte le sens (« ça part »), et
+   la faire tourner la viderait de ce qu'elle dit. */
+.upload-icon-busy {
+  display: inline-flex;
+  animation: upload-bob 1s ease-in-out infinite;
+}
+
+@keyframes upload-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .upload-icon-busy {
+    animation: none;
+  }
+}
+
 /* Bascule du tag critique (<CriticalToggleButton>), sans texte : c'est la couleur du cadenas qui
    porte l'état. Ambre — exactement celle de `.critical-lock` posé sur la ligne — quand le tag est
    là ; atténué quand il ne l'est pas, pour se lire comme une action offerte et non comme un état.

@@ -2,6 +2,7 @@ import { useRef } from "react";
 import type { ReactNode } from "react";
 import { Button } from "./Button";
 import type { ButtonVariant } from "./Button";
+import { UploadIcon } from "./Icons";
 
 interface FileUploadButtonProps {
   /** MIME filter passed to the hidden input (e.g. "application/pdf"). */
@@ -31,7 +32,18 @@ export function FileUploadButton({
 
   return (
     <>
-      <Button variant={variant} disabled={busy} onClick={() => inputRef.current?.click()}>
+      <Button
+        className="btn-icon"
+        variant={variant}
+        disabled={busy}
+        onClick={() => inputRef.current?.click()}
+      >
+        {/* Same tray-and-arrow as the CSV import button: "send a file to the application" looks
+            the same wherever it is offered. It spins while the upload is in flight, so the button
+            shows progress rather than just going grey. */}
+        <span className={busy ? "upload-icon-busy" : undefined} aria-hidden="true">
+          <UploadIcon size={14} />
+        </span>
         {busy ? busyLabel : children}
       </Button>
       <label style={{ display: "none" }}>
