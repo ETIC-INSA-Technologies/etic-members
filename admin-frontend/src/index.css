@@ -2256,18 +2256,24 @@ td.num {
   background: var(--color-surface);
 }
 
-/* Fixed widths: the e-mail column's `left` offset is the state column's width, so the two
-   must not be free to size themselves from their content. */
+/* Fixed widths: the e-mail column's `left` offset is the state column's width, so the two must
+   not be free to size themselves from their content. The state column is sized on its widest
+   badge (« Mise à jour ») and nothing else — the notes it may carry under the badge wrap. */
 .import-table .import-col-state {
   left: 0;
-  width: 150px;
-  min-width: 150px;
+  width: 130px;
+  min-width: 130px;
 }
 
 .import-table .import-col-email {
-  left: 150px;
+  left: 130px;
   width: 240px;
   min-width: 240px;
+}
+
+/* The badge names the state on one line; the full wording is in its tooltip and in the filter. */
+.import-table .import-col-state .badge {
+  white-space: nowrap;
 }
 
 /* Hairline marking where the pinned block ends and the scrolling one begins. Drawn on the

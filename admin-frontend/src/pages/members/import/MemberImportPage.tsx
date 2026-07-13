@@ -40,14 +40,29 @@ import type {
 /** Visual state of a line, also used by the « état » filter and by the counters. */
 type RowState = "ready" | "update" | "conflict" | "duplicate" | "invalid" | "skipped";
 
+/** Spelled out in the « état » filter, where there is room and the wording must be unambiguous. */
 const STATE_LABEL: Record<RowState, string> = {
-  // Kept short: it is the most frequent badge, and a two-word label wrapped its cell.
-  ready: "Prêt",
+  ready: "Prêt à importer",
   update: "Mise à jour d'un membre existant",
   conflict: "Conflit avec un membre existant",
   duplicate: "Doublon dans le fichier",
   invalid: "Ligne invalide",
   skipped: "Ligne ignorée",
+};
+
+/**
+ * One word per state for the in-table badge: the column is pinned, so its width is paid for on
+ * every screen — sizing it for « Conflit avec un membre existant » would waste half the pinned
+ * area on the line that says « Prêt ». The full wording stays one hover away (the badge's title)
+ * and in the filter, and the row's colour carries the meaning anyway.
+ */
+const STATE_BADGE_LABEL: Record<RowState, string> = {
+  ready: "Prêt",
+  update: "Mise à jour",
+  conflict: "Conflit",
+  duplicate: "Doublon",
+  invalid: "Invalide",
+  skipped: "Ignorée",
 };
 
 const MODE_OPTIONS: SegmentedOption<Exclude<MemberImportMode, "skip">>[] = [
@@ -615,7 +630,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                   return (
                     <tr key={row.key} className={`import-row-${state}`}>
                       <td className="import-sticky import-col-state">
-                        <Badge variant={BADGE_VARIANT[state]}>{STATE_LABEL[state]}</Badge>
+                        <Badge variant={BADGE_VARIANT[state]} title={STATE_LABEL[state]}>
+                          {STATE_BADGE_LABEL[state]}
+                        </Badge>
                         {server?.existing ? (
                           <p className="import-row-messages">
                             Membre existant :{" "}
