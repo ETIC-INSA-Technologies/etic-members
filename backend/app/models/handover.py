@@ -18,7 +18,17 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, String, Uuid
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, JSONBType, TimestampMixin, uuid_pk
@@ -51,6 +61,13 @@ class ScheduledStatusChange(Base, TimestampMixin):
 
 class HandoverDraft(Base, TimestampMixin):
     __tablename__ = "handover_drafts"
+    __table_args__ = (
+        # « Un seul brouillon » enforced by the database rather than by convention: the column
+        # is always true, so the unique index admits exactly one row and two concurrent saves
+        # on an empty table cannot both insert (see services/drafts.save_single).
+        CheckConstraint("singleton", name="ck_handover_drafts_singleton"),
+        UniqueConstraint("singleton", name="uq_handover_drafts_singleton"),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     # Mandate year being prepared (format YYYY-YYYY).
@@ -62,5 +79,14 @@ class HandoverDraft(Base, TimestampMixin):
         Uuid, ForeignKey("members.id", ondelete="SET NULL")
     )
     # Set when the draft's changes were committed to the database; a completed draft is
-    # kept so the utility can be reopened « au même point ».
+    # kept so the utility can be reopened « au même point » — and is read-only from then on.
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Optimistic lock: a save carries the version it is based on, and bumps it. The draft is
+    # shared and autosaved continuously — without it, two admins preparing the same passation
+    # overwrite each other silently every second.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    # Constant true; the unique index above is what makes « un seul brouillon » a database
+    # invariant. Never read by the application.
+    singleton: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )

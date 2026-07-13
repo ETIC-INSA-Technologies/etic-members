@@ -103,19 +103,23 @@ def test_draft_single_shared_row(client, make_member, grant_permission):
 
     resp = client.put(
         "/api/v1/mandate/handover/draft",
-        json={"target_year": ctx["next_year"], "payload": {"decisions": {"a": 1}}},
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {"a": 1}}, "version": 0},
         headers=headers,
     )
     assert resp.status_code == 200
     assert resp.json()["draft"]["payload"] == {"decisions": {"a": 1}}
+    # The save answers with the version the next one must carry, and names its author.
+    assert resp.json()["draft"]["version"] == 1
+    assert resp.json()["draft"]["updated_by_label"] == admin.display_label
 
     # A second save replaces the previous draft (single most-recent draft rule).
     resp = client.put(
         "/api/v1/mandate/handover/draft",
-        json={"target_year": ctx["next_year"], "payload": {"decisions": {"b": 2}}},
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {"b": 2}}, "version": 1},
         headers=headers,
     )
     assert resp.status_code == 200
+    assert resp.json()["draft"]["version"] == 2
     session = SessionLocal()
     try:
         assert session.query(HandoverDraft).count() == 1
@@ -131,10 +135,63 @@ def test_draft_rejects_bad_year(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     resp = client.put(
         "/api/v1/mandate/handover/draft",
-        json={"target_year": "2027-2029", "payload": {}},
+        json={"target_year": "2027-2029", "payload": {}, "version": 0},
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 422
+
+
+def test_draft_save_is_refused_on_a_stale_version(client, make_member, grant_permission):
+    """Same optimistic lock as the import: the passation draft is shared and autosaved, so a
+    save based on a version somebody else has already moved past is refused rather than
+    winning silently (services/drafts.save_single)."""
+    grant_permission("admin", "eticmembers.org.manage")
+    grant_permission("admin", "eticmembers.members.manage")
+    alice = make_member(sub="alice-h", email="alice.h@etic-insa.com", groups=["admin"])
+    bob = make_member(sub="bob-h", email="bob.h@etic-insa.com", groups=["admin"])
+    ctx = _context(client, alice)
+
+    resp = client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {"a": 1}}, "version": 0},
+        headers=auth_headers(alice.google_sub, alice.email),
+    )
+    assert resp.status_code == 200
+
+    resp = client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {}}, "version": 0},
+        headers=auth_headers(bob.google_sub, bob.email),
+    )
+    assert resp.status_code == 409, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "draft_conflict"
+    assert error["details"] == {"current_version": 1, "updated_by_label": alice.display_label}
+
+    session = SessionLocal()
+    try:
+        draft = session.query(HandoverDraft).one()
+        assert draft.payload == {"decisions": {"a": 1}}  # the losing save wrote nothing
+    finally:
+        session.close()
+
+
+def test_a_draft_beyond_the_addition_cap_is_refused(client, make_member, grant_permission):
+    """The payload is opaque UI state, which is not the same as unbounded: it is persisted
+    verbatim, so its one growing list (the members added to the target year) is bounded —
+    symmetrically with the import's ``HARD_ROW_CAP``."""
+    admin = _admin(make_member, grant_permission)
+    ctx = _context(client, admin)
+    resp = client.put(
+        "/api/v1/mandate/handover/draft",
+        json={
+            "target_year": ctx["next_year"],
+            "payload": {"decisions": {}, "additions": [{"key": str(i)} for i in range(501)]},
+            "version": 0,
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422, resp.text
 
 
 # --------------------------------------------------------------------------- #
@@ -273,7 +330,7 @@ def test_commit_executes_plan_and_schedules_statuses(
 
     client.put(
         "/api/v1/mandate/handover/draft",
-        json={"target_year": next_year, "payload": {"note": "prep"}},
+        json={"target_year": next_year, "payload": {"note": "prep"}, "version": 0},
         headers=headers,
     )
 
@@ -340,6 +397,43 @@ def test_commit_executes_plan_and_schedules_statuses(
         assert draft is not None and draft.completed_at is not None
 
         assert session.query(Log).filter_by(action="mandate.handover_committed").count() == 1
+    finally:
+        session.close()
+
+
+def test_a_committed_draft_cannot_be_written_over(client, make_member, grant_permission):
+    """Same rule as the import (services/drafts.save_single): once the passation is carried
+    through, the tab another admin left open must not reopen the draft — ``completed_at`` is
+    what the utility reads to say « la passation a déjà été menée à son terme »."""
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    ctx = _context(client, admin)
+
+    client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {}}, "version": 0},
+        headers=headers,
+    )
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={"target_year": ctx["next_year"], "decisions": [], "additions": []},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    resp = client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {"a": 1}}, "version": 1},
+        headers=headers,
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "draft_completed"
+
+    session = SessionLocal()
+    try:
+        draft = session.query(HandoverDraft).one()
+        assert draft.completed_at is not None
+        assert draft.payload == {"decisions": {}}
     finally:
         session.close()
 
