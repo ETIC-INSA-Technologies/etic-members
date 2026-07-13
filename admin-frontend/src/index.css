@@ -10,6 +10,7 @@
   --color-primary-contrast: #ffffff;
   --color-danger: #c0362c;
   --color-danger-bg: #fdecea;
+  --color-danger-contrast: #ffffff;
   --color-success: #1e8e5a;
   --color-success-bg: #e7f6ee;
   --color-warning: #a6650a;
@@ -40,6 +41,7 @@
   --color-primary-contrast: #0e1116;
   --color-danger: #f28b83;
   --color-danger-bg: #3a1f1e;
+  --color-danger-contrast: #24100e;
   --color-success: #6fd7a7;
   --color-success-bg: #163526;
   --color-warning: #f0b25f;
@@ -61,6 +63,7 @@
     --color-primary-contrast: #0e1116;
     --color-danger: #f28b83;
     --color-danger-bg: #3a1f1e;
+    --color-danger-contrast: #24100e;
     --color-success: #6fd7a7;
     --color-success-bg: #163526;
     --color-warning: #f0b25f;
@@ -800,10 +803,18 @@ label {
   background: var(--color-danger-bg);
   border-color: var(--color-danger);
   color: var(--color-danger);
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
-.btn-danger:hover {
-  filter: brightness(0.97);
+/* Au survol, le bouton s'inverse en aplat rouge plein. L'assombrissement de 3 % qu'il faisait
+   avant se perdait dans le fond de la ligne survolée (une ligne cliquable prend elle aussi une
+   teinte au survol) : le bouton semblait disparaître au moment précis où on le visait. */
+.btn-danger:hover:not(:disabled) {
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  color: var(--color-danger-contrast);
 }
 
 /* "Go back" button: a standard .btn whose only extra is the animated arrow. The span wraps the

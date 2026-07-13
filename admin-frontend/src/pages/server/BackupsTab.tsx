@@ -59,10 +59,20 @@ function SectionHeader({
 function LastRunStatus({ run }: { run: BackupRun | null }) {
   if (!run) return null;
   if (run.status === "pending") {
-    return <p className="help-text">Sauvegarde demandée — en attente du service de sauvegarde…</p>;
+    return (
+      <p className="help-text">
+        <Badge variant="warning">En attente</Badge> Sauvegarde demandée — le service de sauvegarde
+        va la prendre en charge…
+      </p>
+    );
   }
   if (run.status === "running") {
-    return <p className="help-text">Sauvegarde en cours — la page se met à jour à la fin.</p>;
+    return (
+      <p className="help-text">
+        <Badge variant="warning">En cours</Badge> Sauvegarde en cours — la page se met à jour à la
+        fin.
+      </p>
+    );
   }
   if (run.status === "failed") {
     return (
@@ -74,7 +84,8 @@ function LastRunStatus({ run }: { run: BackupRun | null }) {
   }
   return (
     <p className="help-text">
-      Dernière sauvegarde forcée : {formatDateTime(run.finished_at ?? run.requested_at)} (réussie).
+      <Badge variant="success">Réussie</Badge> Dernière sauvegarde forcée :{" "}
+      {formatDateTime(run.finished_at ?? run.requested_at)}.
     </p>
   );
 }
