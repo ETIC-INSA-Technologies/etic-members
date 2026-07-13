@@ -512,6 +512,7 @@ td.row-actions {
 }
 
 .column-picker-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -535,8 +536,26 @@ td.row-actions {
   opacity: 0.5;
 }
 
-.column-picker-item.is-over {
-  border-color: var(--color-primary);
+/* Drop indicator: a line drawn on the edge the dragged column will land on, sitting in the
+   2px gap between rows. Highlighting the hovered row instead left it ambiguous whether the
+   column would end up above or below it. */
+.column-picker-item.is-over-before::before,
+.column-picker-item.is-over-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-primary);
+}
+
+.column-picker-item.is-over-before::before {
+  top: -2px;
+}
+
+.column-picker-item.is-over-after::after {
+  bottom: -2px;
 }
 
 .column-picker-handle {

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { DragEvent } from "react";
+import type { DropPlace } from "../hooks/useColumnPrefs";
 
 interface ColumnPickerProps {
   /** Column keys in their current display order. */
@@ -8,16 +10,45 @@ interface ColumnPickerProps {
   /** Human label for a column key; a key with no label is skipped. */
   labelOf: (key: string) => string | undefined;
   onToggle: (key: string) => void;
-  onReorder: (fromKey: string, toKey: string) => void;
+  onReorder: (fromKey: string, toKey: string, place: DropPlace) => void;
+}
+
+/** Which half of the hovered row the pointer is in — the drop lands on that side. */
+function placeFor(e: DragEvent<HTMLElement>): DropPlace {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return e.clientY < rect.top + rect.height / 2 ? "before" : "after";
 }
 
 /**
  * Dropdown listing a table's optional columns: click a row to show/hide it, drag
  * the handle to reorder. Backed by {@link useColumnPrefs}.
+ *
+ * While dragging, an insertion line is drawn on the edge the column would land on, rather
+ * than highlighting the whole hovered row — which left "above or below?" ambiguous.
  */
 export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: ColumnPickerProps) {
   const [dragKey, setDragKey] = useState<string | null>(null);
-  const [overKey, setOverKey] = useState<string | null>(null);
+  const [over, setOver] = useState<{ key: string; place: DropPlace } | null>(null);
+
+  /**
+   * The insertion line for `key`, or null. Hidden when the drop would be a no-op — the two
+   * boundaries flanking the dragged row put it right back where it started, and showing a
+   * line there would promise a move that never happens.
+   */
+  function showLineOn(key: string): DropPlace | null {
+    if (!dragKey || !over || over.key !== key) return null;
+    const from = order.indexOf(dragKey);
+    const to = order.indexOf(key);
+    if (to === from) return null;
+    if (over.place === "before" && to === from + 1) return null;
+    if (over.place === "after" && to === from - 1) return null;
+    return over.place;
+  }
+
+  function endDrag() {
+    setDragKey(null);
+    setOver(null);
+  }
 
   return (
     <details className="column-picker">
@@ -30,7 +61,8 @@ export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: C
           const classes = [
             "column-picker-item",
             dragKey === key ? "is-dragging" : "",
-            overKey === key && dragKey && dragKey !== key ? "is-over" : "",
+            showLineOn(key) === "before" ? "is-over-before" : "",
+            showLineOn(key) === "after" ? "is-over-after" : "",
           ]
             .filter(Boolean)
             .join(" ");
@@ -57,18 +89,17 @@ export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: C
               onDragOver={(e) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
-                if (overKey !== key) setOverKey(key);
+                const place = placeFor(e);
+                // The pointer can cross the midpoint without leaving the row, so track the
+                // side too — not just which row is hovered.
+                if (over?.key !== key || over.place !== place) setOver({ key, place });
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (dragKey) onReorder(dragKey, key);
-                setDragKey(null);
-                setOverKey(null);
+                if (dragKey) onReorder(dragKey, key, placeFor(e));
+                endDrag();
               }}
-              onDragEnd={() => {
-                setDragKey(null);
-                setOverKey(null);
-              }}
+              onDragEnd={endDrag}
             >
               <span className="column-picker-handle" aria-hidden="true">
                 ⠿

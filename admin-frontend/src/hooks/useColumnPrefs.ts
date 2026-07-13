@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 
+/** Which side of the hovered row a dragged column is dropped on. */
+export type DropPlace = "before" | "after";
+
 /** Persisted layout: the full column ordering plus which of them are shown. */
 export interface ColumnPrefs {
   order: string[];
@@ -85,16 +88,24 @@ export function useColumnPrefs(storageKey: string, allKeys: string[], defaultVis
     }));
   }
 
-  /** Move ``fromKey`` so it sits where ``toKey`` currently is (drag-and-drop reorder). */
-  function reorder(fromKey: string, toKey: string) {
+  /**
+   * Move ``fromKey`` to just before or just after ``toKey`` (drag-and-drop reorder).
+   *
+   * ``place`` is explicit rather than inferred from the drag direction: the picker draws an
+   * insertion line on one side of the hovered row, and the drop must land exactly there.
+   */
+  function reorder(fromKey: string, toKey: string, place: DropPlace) {
     updatePrefs((p) => {
       if (fromKey === toKey) return p;
       const order = [...p.order];
       const from = order.indexOf(fromKey);
-      const to = order.indexOf(toKey);
-      if (from === -1 || to === -1) return p;
+      if (from === -1) return p;
       order.splice(from, 1);
-      order.splice(to, 0, fromKey);
+      // Resolve the target *after* the removal, so the index is not off by one when the
+      // dragged key sat above the target.
+      const to = order.indexOf(toKey);
+      if (to === -1) return p;
+      order.splice(place === "before" ? to : to + 1, 0, fromKey);
       return { ...p, order };
     });
   }

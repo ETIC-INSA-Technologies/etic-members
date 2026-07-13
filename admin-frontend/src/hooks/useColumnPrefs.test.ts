@@ -44,4 +44,31 @@ describe("useColumnPrefs", () => {
     // A fresh mount (new visit) reads the stored prefs back.
     expect(render().result.current.prefs.visible).toContain("phone");
   });
+
+  describe("reorder", () => {
+    // The picker draws the insertion line on one side of the hovered row, so the drop must
+    // land exactly there — in both drag directions.
+    it("drops a column before the target", () => {
+      const { result } = render();
+      act(() => result.current.reorder("phone", "email", "before"));
+      expect(result.current.prefs.order).toEqual(["phone", "email", "status"]);
+    });
+
+    it("drops a column after the target", () => {
+      const { result } = render();
+      act(() => result.current.reorder("phone", "email", "after"));
+      expect(result.current.prefs.order).toEqual(["email", "phone", "status"]);
+    });
+
+    // Dragging downwards: the target's index shifts once the dragged key is pulled out, so
+    // this is where an off-by-one would surface.
+    it("keeps the target's side when dragging downwards", () => {
+      const { result } = render();
+      act(() => result.current.reorder("email", "phone", "before"));
+      expect(result.current.prefs.order).toEqual(["status", "email", "phone"]);
+
+      act(() => result.current.reorder("email", "phone", "after"));
+      expect(result.current.prefs.order).toEqual(["status", "phone", "email"]);
+    });
+  });
 });
