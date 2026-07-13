@@ -5,8 +5,12 @@ import type {
   BackupsOverview,
   PaginatedServerEvents,
   ServerEvent,
+  ServerEventBulkResolveOut,
   ServerEventsListParams,
+  StorageBulkDeleteOut,
+  StorageFileRef,
   StorageOverview,
+  StoredFileKind,
   SystemMetrics,
 } from "../types/api";
 
@@ -42,13 +46,16 @@ export const systemApi = {
     api.patch<ServerEvent>(`/system/events/${id}/resolve?resolved=${resolved}`),
 
   bulkResolveEvents: (ids: string[], resolved: boolean) =>
-    api.post<{ updated: number }>("/system/events/resolve", { ids, resolved }),
+    api.post<ServerEventBulkResolveOut>("/system/events/resolve", { ids, resolved }),
 
-  deleteStorageFile: (kind: string, memberId: string) =>
+  // Seule route de l'API sans `response_model` : son corps n'est pas dans l'OpenAPI, la
+  // forme ci-dessous vient donc de `system_service.delete_storage_file` et ne peut pas
+  // être vérifiée par le typecheck. L'UI ne lit pas ce corps (elle recharge l'inventaire).
+  deleteStorageFile: (kind: StoredFileKind, memberId: string) =>
     api.delete<{ deleted: boolean; was_referenced: boolean }>(
       `/system/storage/file?kind=${kind}&member_id=${memberId}`,
     ),
 
-  bulkDeleteStorageFiles: (files: { kind: string; member_id: string }[]) =>
-    api.post<{ deleted: number }>("/system/storage/delete", { files }),
+  bulkDeleteStorageFiles: (files: StorageFileRef[]) =>
+    api.post<StorageBulkDeleteOut>("/system/storage/delete", { files }),
 };

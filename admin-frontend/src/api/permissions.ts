@@ -2,6 +2,7 @@ import { api } from "./client";
 import type {
   Permission,
   PermissionCreateRequest,
+  PermissionDeleteResponse,
   PermissionPrefixesResponse,
   PermissionUpdateRequest,
   PermissionsListParams,
@@ -27,5 +28,8 @@ export const permissionsApi = {
   // `confirm` acknowledges the cascade: the permission is detached from the groups
   // and applications still using it. Without it the backend answers 409.
   remove: (id: string, confirm = false) =>
-    api.delete<void>(`/permissions/${id}`, confirm ? { confirm: true } : undefined),
+    api.delete<PermissionDeleteResponse>(
+      `/permissions/${id}`,
+      confirm ? { confirm: true } : undefined,
+    ),
 };

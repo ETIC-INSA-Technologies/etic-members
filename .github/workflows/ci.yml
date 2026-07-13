@@ -42,6 +42,63 @@ jobs:
         # in-memory SQLite schema), so -n only needs the runner's core count.
         run: python -m pytest -q -n auto
 
+  # Garde de contrat d'API.
+  #
+  # `admin-frontend/src/types/api.ts` n'est plus qu'une façade : chacun de ses types
+  # dérive d'un schéma de `openapi.gen.ts`, lui-même généré depuis l'OpenAPI du backend.
+  # Ce job vérifie les deux moitiés de la promesse :
+  #
+  #   1. le fichier généré COMMITÉ correspond bien à l'OpenAPI du backend d'aujourd'hui
+  #      (`git diff --exit-code` après régénération) — sans ça, le généré pourrirait et
+  #      la protection disparaîtrait en silence ;
+  #   2. la façade et les pages compilent CONTRE ce contrat fraîchement régénéré
+  #      (`tsc -b`) — c'est là qu'un champ Pydantic renommé ou supprimé casse le build,
+  #      au lieu de devenir un `undefined` au runtime.
+  api-contract:
+    name: Contrat d'API (types générés à jour)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin-frontend/package-lock.json
+
+      - name: Install backend (pour importer l'app et lui demander son OpenAPI)
+        working-directory: backend
+        run: pip install -e .
+
+      - name: Install frontend dependencies
+        working-directory: admin-frontend
+        run: npm ci
+
+      - name: Regenerate the OpenAPI types
+        working-directory: admin-frontend
+        run: npm run gen:api
+
+      - name: openapi.gen.ts doit être à jour
+        run: |
+          if ! git diff --exit-code -- admin-frontend/src/types/openapi.gen.ts; then
+            echo "::error::L'OpenAPI du backend a changé mais admin-frontend/src/types/openapi.gen.ts n'a pas suivi." \
+                 "Lancez 'npm run gen:api' dans admin-frontend et committez le fichier régénéré."
+            exit 1
+          fi
+
+      - name: Typecheck contre le contrat régénéré
+        # Exécuté même si le fichier généré était périmé : c'est ce message-là qui dit
+        # QUEL champ a bougé.
+        if: ${{ !cancelled() }}
+        working-directory: admin-frontend
+        run: npx tsc -b
+
   frontend:
     name: Frontend (oxlint + tsc)
     runs-on: ubuntu-latest

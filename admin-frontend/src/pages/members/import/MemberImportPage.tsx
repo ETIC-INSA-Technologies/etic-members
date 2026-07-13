@@ -26,6 +26,7 @@ import { duplicateKeys, validateRow } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
 import { PLAN_CHANGED } from "../../../types/api";
 import type {
+  MemberImportCommitRequest,
   MemberImportCommitResponse,
   MemberImportDraft,
   MemberImportDraftPayload,
@@ -434,7 +435,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   });
 
   const commitMutation = useMutation({
-    mutationFn: async (request: MemberImportPlanRequest) => {
+    mutationFn: async (request: MemberImportCommitRequest) => {
       // Save the draft first: the commit flags the *stored* draft as completed, so a stale
       // one would be the version offered on a later "reprendre".
       await draft.flushBeforeCommit();
@@ -641,7 +642,21 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
           fields={fields}
           busy={commitMutation.isPending}
           error={commitMutation.error}
-          onConfirm={() => commitMutation.mutate(planRequest)}
+          // Le commit rejoue le plan CONFIRMÉ, pas les lignes brutes : chaque ligne repart
+          // avec l'action que la validation avait annoncée (`expected_action`). Si la base a
+          // bougé entre-temps, le serveur refuse (409 `plan_changed`) au lieu d'exécuter en
+          // silence un plan que personne n'a validé.
+          onConfirm={() =>
+            commitMutation.mutate({
+              rows: summaryPlan.rows.map((row) => ({
+                key: row.key,
+                mode: row.mode,
+                values: row.values,
+                expected_action: row.action,
+              })),
+              file_name: fileName,
+            })
+          }
           onCancel={() => {
             setSummaryPlan(null);
             commitMutation.reset();
