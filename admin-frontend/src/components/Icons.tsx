@@ -27,8 +27,18 @@ export function PlusIcon({ size = 16 }: IconProps) {
  * set, so it lines up with the other icons at the same `size`. */
 export function TrashIcon({ size = 16 }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      className="trash-icon"
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      {/* Couvercle (barre + poignée) isolé du corps : le CSS le fait pivoter au survol du
+          bouton, comme une poubelle qui s'entrouvre. Le pivot est à gauche de la barre. */}
       <path
+        className="trash-icon-lid"
         d="M2.75 4.25h10.5M6.25 4.25V3a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v1.25"
         stroke="currentColor"
         strokeWidth="1.5"

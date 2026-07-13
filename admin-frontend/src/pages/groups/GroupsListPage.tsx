@@ -16,6 +16,7 @@ import { RowActions } from "../../components/RowActions";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
+import { useCriticalToggle } from "../../hooks/useCriticalToggle";
 import { groupDeleteConflictMessage } from "../../utils/deleteConflict";
 import { GroupFormModal } from "./GroupFormModal";
 import type { GroupFormValues } from "./GroupFormModal";
@@ -63,9 +64,9 @@ function GroupsListPageContent() {
   });
 
   // Only a super administrateur may add/remove the "critique" (is_system) tag.
-  const criticalMutation = useMutation({
-    mutationFn: (g: Group) => groupsApi.update(g.id, { is_system: !g.is_system }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["groups"] }),
+  const criticalMutation = useCriticalToggle<Group>({
+    queryKey: ["groups"],
+    mutationFn: (g, isCritical) => groupsApi.update(g.id, { is_system: isCritical }),
   });
 
   const deleteMutation = useConfirmableDelete<Group>({
@@ -124,7 +125,9 @@ function GroupsListPageContent() {
                         {isSuperadmin ? (
                           <CriticalToggleButton
                             isCritical={!!g.is_system}
-                            busy={criticalMutation.isPending}
+                            busy={
+                              criticalMutation.isPending && criticalMutation.variables?.id === g.id
+                            }
                             entityLabel="ce groupe"
                             lockedReason={
                               g.is_core

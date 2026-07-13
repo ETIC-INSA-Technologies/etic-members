@@ -2172,6 +2172,27 @@ td.num {
   height: 28px;
 }
 
+/* Le couvercle de la poubelle s'entrouvre au survol du bouton : un retour visuel qui confirme
+   qu'on vise bien une suppression avant de cliquer. Pivot sur l'extrémité gauche de la barre
+   (coordonnées du viewBox de <TrashIcon>, d'où `transform-box: view-box`). Rien ne bouge sur un
+   bouton désactivé : l'action n'est pas offerte. */
+.trash-icon-lid {
+  transform-box: view-box;
+  transform-origin: 2.75px 4.25px;
+  transition: transform 160ms ease-out;
+}
+
+.btn:not(:disabled):hover .trash-icon-lid,
+.btn:not(:disabled):focus-visible .trash-icon-lid {
+  transform: rotate(-18deg) translateY(-0.5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trash-icon-lid {
+    transition: none;
+  }
+}
+
 /* Bascule du tag critique (<CriticalToggleButton>), sans texte : c'est la couleur du cadenas qui
    porte l'état. Ambre — exactement celle de `.critical-lock` posé sur la ligne — quand le tag est
    là ; atténué quand il ne l'est pas, pour se lire comme une action offerte et non comme un état.

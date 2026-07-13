@@ -19,6 +19,7 @@ import { Pagination } from "../../components/Pagination";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
+import { useCriticalToggle } from "../../hooks/useCriticalToggle";
 import { permissionDeleteConflictMessage } from "../../utils/deleteConflict";
 import { PermissionFormModal } from "./PermissionFormModal";
 import { useAuth } from "../../auth/AuthContext";
@@ -97,9 +98,9 @@ function PermissionsListPageContent() {
   });
 
   // Only a super administrateur may add/remove the "critique" (is_system) tag.
-  const criticalMutation = useMutation({
-    mutationFn: (p: Permission) => permissionsApi.update(p.id, { is_system: !p.is_system }),
-    onSuccess: () => invalidate(),
+  const criticalMutation = useCriticalToggle<Permission>({
+    queryKey: ["permissions"],
+    mutationFn: (p, isCritical) => permissionsApi.update(p.id, { is_system: isCritical }),
   });
 
   return (
@@ -167,7 +168,9 @@ function PermissionsListPageContent() {
                         {isSuperadmin ? (
                           <CriticalToggleButton
                             isCritical={!!p.is_system}
-                            busy={criticalMutation.isPending}
+                            busy={
+                              criticalMutation.isPending && criticalMutation.variables?.id === p.id
+                            }
                             entityLabel="cette permission"
                             lockedReason={
                               p.is_core
