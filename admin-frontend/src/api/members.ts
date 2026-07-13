@@ -5,6 +5,7 @@ import type {
   MemberDisableResponse,
   MemberGroupAssignResponse,
   MemberGroupRemoveResponse,
+  MemberImportCommitRequest,
   MemberImportCommitResponse,
   MemberImportDraftPayload,
   MemberImportDraftResponse,
@@ -57,6 +58,10 @@ export const membersApi = {
   deleteImportDraft: () => api.delete<void>("/members/import/draft"),
   validateImport: (plan: MemberImportPlanRequest) =>
     api.post<MemberImportPreviewResponse>("/members/import/validate", plan),
-  commitImport: (plan: MemberImportPlanRequest) =>
+  /**
+   * Le commit ne prend PAS le même corps que la validation : chaque ligne y rejoue l'action
+   * que `/validate` avait annoncée (`expected_action`). Sans elle, le serveur répond 422.
+   */
+  commitImport: (plan: MemberImportCommitRequest) =>
     api.post<MemberImportCommitResponse>("/members/import/commit", plan),
 };

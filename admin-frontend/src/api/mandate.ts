@@ -10,8 +10,8 @@ import type {
   HandoverPlanRequest,
   HandoverPreviewResponse,
   MandateCreateRequest,
-  MandateListItem,
   MandateListResponse,
+  MandateOut,
   MandateUpdateRequest,
   MandateYearsResponse,
 } from "../types/api";
@@ -25,10 +25,13 @@ export const mandateApi = {
     api.get<MandateListResponse>(
       `/mandate/mandates?mandate_year=${encodeURIComponent(mandateYear)}`,
     ),
+  // Création/édition rendent `MandateOut` : la ligne brute (ids + pôle + année), pas la
+  // ligne dénormalisée de la liste (`MandateListItem`, avec nom, e-mail, libellé du poste).
+  // L'UI recharge la liste après coup, elle ne lit pas ce corps.
   createMandate: (payload: MandateCreateRequest) =>
-    api.post<MandateListItem>("/mandate/mandates", payload),
+    api.post<MandateOut>("/mandate/mandates", payload),
   updateMandate: (id: string, payload: MandateUpdateRequest) =>
-    api.patch<MandateListItem>(`/mandate/mandates/${id}`, payload),
+    api.patch<MandateOut>(`/mandate/mandates/${id}`, payload),
   deleteMandate: (id: string) => api.delete<void>(`/mandate/mandates/${id}`),
 
   // Annual handover utility (« passation »).

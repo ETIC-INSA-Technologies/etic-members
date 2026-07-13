@@ -2,16 +2,25 @@ import { api } from "./client";
 import type {
   Application,
   ApplicationCreateRequest,
+  ApplicationCreatedResponse,
+  ApplicationDeleteResponse,
   ApplicationUpdateRequest,
   ApplicationsListResponse,
 } from "../types/api";
 
 export const applicationsApi = {
   list: () => api.get<ApplicationsListResponse>("/applications"),
-  create: (payload: ApplicationCreateRequest) => api.post<Application>("/applications", payload),
+  // La création rend un `ApplicationCreatedResponse` : c'est l'unique moment où le serveur
+  // livre le secret en clair. Le typer `Application` effaçait ce champ du contrat côté front.
+  create: (payload: ApplicationCreateRequest) =>
+    api.post<ApplicationCreatedResponse>("/applications", payload),
   update: (id: string, payload: ApplicationUpdateRequest) =>
     api.patch<Application>(`/applications/${id}`, payload),
-  remove: (id: string) => api.delete<void>(`/applications/${id}`),
+  /** Régénère le secret et le rend en clair, une seule fois (comme à la création). */
+  rotateSecret: (id: string) =>
+    api.post<ApplicationCreatedResponse>(`/applications/${id}/rotate-secret`),
+  // DELETE ne détruit pas la ligne : il révoque l'application (is_active = false).
+  remove: (id: string) => api.delete<ApplicationDeleteResponse>(`/applications/${id}`),
   /** Convenience: revoke = PATCH is_active:false; matches "active/revoked state" from the brief. */
   setActive: (id: string, isActive: boolean) =>
     api.patch<Application>(`/applications/${id}`, { is_active: isActive }),

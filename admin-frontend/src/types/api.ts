@@ -1,122 +1,105 @@
 /**
- * Types mirror the JSON shapes documented in `CAHIER_DES_CHARGES.md` (cahier des
- * charges) §11-17 and the data model §8. Fields marked "assumed" are not
- * shown verbatim in an example payload but are documented as columns on the
- * corresponding table (§8) and are reasonably expected to appear in list/get
- * responses (e.g. `is_system`, timestamps).
+ * Façade de typage de l'API ETIC Members.
+ *
+ * Ce fichier ne DÉCLARE (presque) plus rien : il ré-exporte, sous les noms métier
+ * utilisés par le front, les schémas générés depuis l'OpenAPI du backend
+ * (`openapi.gen.ts`, produit par `npm run gen:api`, régénéré et vérifié en CI).
+ *
+ * Pourquoi une façade et pas un simple fichier généré posé à côté : tant que les
+ * types restaient écrits à la main, un champ Pydantic renommé, ajouté ou supprimé
+ * côté serveur compilait parfaitement côté front et ne se voyait qu'au runtime — en
+ * `undefined`, ou en 422. En dérivant chaque type du généré, `tsc` devient le
+ * détecteur de rupture de contrat : le champ disparu casse la compilation.
+ *
+ * Trois cas de figure, dans cet ordre de préférence :
+ *   1. alias direct        — le schéma serveur convient tel quel ;
+ *   2. `NarrowFields<…>`   — le schéma serveur convient mais sérialise une
+ *                            énumération en `str` nu (voir plus bas) ;
+ *   3. type local          — aucune contrepartie serveur, section dédiée en fin
+ *                            de fichier.
  */
+import type { components, operations } from "./openapi.gen";
 
-export type MemberStatus = "active" | "alumni" | "disabled";
+type Schemas = components["schemas"];
 
-// A member is either a real person or a functional/role account (ex.
-// responsable.dsi@etic-insa.com), which has no mandate and no membership form.
+/** Paramètres de requête (query string) déclarés par une opération du serveur. */
+type Query<Op extends keyof operations> = NonNullable<
+  operations[Op] extends { parameters: { query?: infer Q } } ? Q : never
+>;
+
+/**
+ * Rend obligatoires, en profondeur, les champs qu'un schéma de RÉPONSE déclare
+ * « optionnels » — et seulement ceux-là.
+ *
+ * Dans l'OpenAPI de FastAPI, `required` veut dire « sans valeur par défaut » : un champ
+ * `first_name: str | None = None` sort en `first_name?: string | null`, alors que la
+ * réponse le porte TOUJOURS (Pydantic sérialise tous les champs déclarés du modèle de
+ * réponse ; aucune route lue par cette interface n'active `exclude_unset`/`exclude_none`
+ * — seul `/ext/v1/sso/introspect`, réservé aux applications satellites, le fait).
+ * Ce `?` est donc un faux optionnel qui contaminerait tout le front d'un `| undefined`
+ * qui n'arrive jamais. On l'enlève ; le `| null`, lui, est bien réel et reste.
+ *
+ * À n'appliquer QU'AUX réponses : sur un corps de requête, l'optionnel est vrai (un PATCH
+ * omet légitimement des champs).
+ */
+type Res<T> = T extends (infer U)[]
+  ? Res<U>[]
+  : T extends object
+    ? { [K in keyof T]-?: Res<T[K]> }
+    : T;
+
+/**
+ * Restreint certains champs d'un schéma généré à un type plus étroit.
+ *
+ * Le backend sérialise plusieurs listes contrôlées en `str` nu (statuts de membre hors
+ * passation, catégories de poste, niveaux d'incident, cibles de sauvegarde…) : son
+ * OpenAPI dit `string` là où seules quelques valeurs sont acceptées. Plutôt que de perdre
+ * ces unions côté UI, on les réapplique ici — sans jamais mentir :
+ *
+ *   - `K extends keyof T ? T[K] : never` impose que le champ EXISTE réellement dans le
+ *     schéma serveur : s'il est renommé ou supprimé, la contrainte vaut `never` et la
+ *     compilation échoue ici même. La protection recherchée reste donc intacte ;
+ *   - la contrainte impose aussi que le type resserré soit un sous-type du type serveur :
+ *     impossible de « narrower » un `number` en union de chaînes.
+ *
+ * Le même mécanisme sert à propager un resserrement dans les conteneurs (`items`, `rows`,
+ * `last_run`…), que le généré type avec le schéma large.
+ */
+type NarrowFields<T, N extends { [K in keyof N]: K extends keyof T ? T[K] : never }> = Omit<
+  T,
+  keyof N
+> &
+  N;
+
+// ---------------------------------------------------------------------------
+// Listes contrôlées
+//
+// Celles que le backend déclare vraiment (Literal Pydantic → enum OpenAPI) sont
+// DÉRIVÉES : elles suivront automatiquement toute valeur ajoutée côté serveur.
+// Celles qu'il sérialise en `str` nu sont écrites à la main, et signalées comme
+// telles : l'OpenAPI ne les contraint pas, seul le service/la base le fait.
+// ---------------------------------------------------------------------------
+
+/** Dérivé : le backend déclare bien `Literal["active", "alumni", "disabled"]`. */
+export type MemberStatus = Schemas["HandoverDecisionIn"]["planned_status"];
+
+/** Dérivé : `Literal["keep", "change", "leave"]` côté serveur. */
+export type HandoverDecisionKind = Schemas["HandoverDecisionIn"]["decision"];
+
+/** Dérivé : `Literal["import", "skip"]` côté serveur. */
+export type MemberImportMode = Schemas["MemberImportRowOut"]["mode"];
+
+/** Dérivé : `Literal["create", "update", "unchanged", "skip", "none"]` côté serveur. */
+export type MemberImportAction = Schemas["MemberImportRowOut"]["action"];
+
+/**
+ * NON déclaré par l'OpenAPI (`account_type: str` côté Pydantic) : liste contrôlée
+ * seulement par le service et la base. Un membre est soit une personne, soit un
+ * compte fonctionnel (ex. responsable.dsi@etic-insa.com), sans mandat ni bulletin.
+ */
 export type AccountType = "person" | "functional";
 
-// ---------------------------------------------------------------------------
-// Error envelope (ARCHITECTURE.md §8 / cahier §11.2)
-// ---------------------------------------------------------------------------
-
-export interface ErrorEnvelope {
-  error: {
-    code: string;
-    message: string;
-    details?: Record<string, unknown> | null;
-  };
-}
-
-/**
- * Codes d'erreur 409 des utilitaires à brouillon (import CSV, passation). Les trois disent la
- * même chose sous trois angles : ce que l'écran affiche n'est plus ce que le serveur détient.
- */
-export const DRAFT_CONFLICT = "draft_conflict"; // quelqu'un d'autre a écrit depuis notre lecture
-export const DRAFT_COMPLETED = "draft_completed"; // le brouillon a déjà été commité
-export const PLAN_CHANGED = "plan_changed"; // le plan validé ne correspond plus à la base
-
-/** `details` d'un 409 `draft_conflict`. */
-export interface DraftConflictDetails {
-  current_version: number;
-  updated_by_label: string | null;
-}
-
-// ---------------------------------------------------------------------------
-// /me
-// ---------------------------------------------------------------------------
-
-export interface MeResponse {
-  member_id: string;
-  google_sub: string;
-  email: string;
-  first_name: string | null;
-  last_name: string | null;
-  role: string | null; // functional accounts only — their display label
-  account_type: AccountType;
-  status: MemberStatus;
-  phone: string | null; // person accounts only
-  birth_date: string | null; // person accounts only, ISO date
-  profile_picture_url: string | null;
-  groups: string[];
-  permissions: string[];
-  // True when the member holds the wildcard permission "*" (super administrateur).
-  is_superadmin: boolean;
-}
-
-/**
- * Body of `PATCH /me`. Deliberately narrow: the backend only lets a member change these
- * fields on themselves (`services.members.SELF_EDITABLE_FIELDS` — person fields — and
- * `FUNCTIONAL_SELF_EDITABLE_FIELDS` — `role`; fields of the other account type are
- * ignored). The profile photo is changed through the dedicated file endpoints, not here.
- */
-export interface MeUpdateRequest {
-  first_name?: string | null;
-  last_name?: string | null;
-  phone?: string | null;
-  birth_date?: string | null;
-  role?: string | null;
-}
-
-export interface MeGroupsResponse {
-  member_id: string;
-  groups: Array<{ id: string; code: string; name: string }>;
-}
-
-export interface MePermissionsResponse {
-  member_id: string;
-  permissions: string[];
-}
-
-export interface AuthzCheckRequest {
-  permission: string;
-}
-
-export interface AuthzCheckResponse {
-  allowed: boolean;
-  permission: string;
-}
-
-// ---------------------------------------------------------------------------
-// Members
-// ---------------------------------------------------------------------------
-
-export interface Member {
-  id: string;
-  email: string;
-  email_verified: boolean;
-  first_name: string | null;
-  last_name: string | null;
-  phone: string | null; // person accounts only
-  birth_date: string | null; // person accounts only, ISO date (YYYY-MM-DD)
-  role: string | null; // functional accounts only
-  status: MemberStatus;
-  account_type: AccountType;
-  hubspot_id: string | null; // external CRM (HubSpot) identifier
-  slack_id: string | null; // Slack member identifier
-  created_at: string; // ISO timestamp, account creation
-  last_login_at: string | null; // ISO timestamp of last authentication, null if never
-  is_superadmin: boolean; // holds the wildcard permission "*"
-  // Positions held on the current mandate year; empty when the member holds none.
-  current_positions: string[];
-}
-
+/** NON déclaré par l'OpenAPI (`category: str` côté Pydantic). */
 export type MandateType =
   | "president"
   | "secretary_general"
@@ -124,6 +107,25 @@ export type MandateType =
   | "board"
   | "member"
   | "other";
+
+/** NON déclaré par l'OpenAPI (`level: str` côté Pydantic). */
+export type ServerEventLevel = "warning" | "error" | "critical";
+
+/** NON déclaré par l'OpenAPI (`target: str`). Ce que « Sauvegarder maintenant » force. */
+export type BackupTarget = "database" | "media";
+
+/** NON déclaré par l'OpenAPI (`status: str` côté Pydantic). */
+export type BackupRunStatus = "pending" | "running" | "success" | "failed";
+
+/** NON déclaré par l'OpenAPI (`kind: str` côté Pydantic). */
+export type StoredFileKind = "photo" | "membership_form";
+
+/** NON déclaré par l'OpenAPI (`status: str`).
+ *  referenced = pointé par une ligne membre ; orphan = sera purgé ; temp = écriture en cours. */
+export type StoredFileStatus = "referenced" | "orphan" | "temp";
+
+/** Sens de tri : simple `str` côté serveur, jamais énuméré. */
+export type SortDir = "asc" | "desc";
 
 export const MANDATE_TYPE_LABELS: Record<MandateType, string> = {
   president: "Président",
@@ -142,754 +144,471 @@ export function mandateTypeLabel(type: string): string {
   return MANDATE_TYPE_LABELS[type as MandateType] ?? type;
 }
 
-/** Human label of a position category (alias of the mandate-type label). */
+/** Libellé humain d'une catégorie de poste (alias du libellé de type de mandat). */
 export const positionCategoryLabel = mandateTypeLabel;
 
-export interface Mandate {
-  id: string;
-  position_id: string;
-  position: string; // human label of the position (poste)
-  category: MandateType;
-  is_board: boolean;
-  pole: string; // read-only: code of the held position's pole
-  mandate_year: string; // YYYY-YYYY
-}
-
-/** A group a member holds because they occupy a position on the current mandate. */
-export interface InheritedGroup {
-  code: string;
-  name: string;
-  position_code: string;
-  position_name: string;
-}
-
-export interface MemberDetail {
-  id: string;
-  google_sub: string;
-  email: string;
-  email_verified: boolean;
-  first_name: string | null;
-  last_name: string | null;
-  phone: string | null; // person accounts only
-  birth_date: string | null; // person accounts only, ISO date (YYYY-MM-DD)
-  role: string | null; // functional accounts only
-  status: MemberStatus;
-  account_type: AccountType;
-  hubspot_id: string | null; // external CRM (HubSpot) identifier
-  slack_id: string | null; // Slack member identifier
-  groups: string[]; // directly-assigned groups (removable)
-  inherited_groups: InheritedGroup[]; // imposed by the current mandate's position (locked)
-  mandates: Mandate[];
-  permissions: string[];
-  created_at: string; // ISO timestamp, account creation
-  last_login_at: string | null; // ISO timestamp of last authentication, null if never
-  is_superadmin: boolean; // holds the wildcard permission "*"
-  // assumed present per members table (§8.2), not shown in the example payload
-  profile_picture_url?: string | null;
-  membership_form_url?: string | null;
-  updated_at?: string;
-  disabled_at?: string | null;
-}
-
-export interface PaginatedMembers {
-  items: Member[];
-  limit: number;
-  offset: number;
-  total: number;
-}
-
-export interface MemberCreateRequest {
-  // Optional: omitted from the admin UI. When absent, the backend stores a placeholder and
-  // completes the real Google sub on first login, matching on the verified email.
-  google_sub?: string;
-  email: string;
-  first_name?: string | null;
-  last_name?: string | null;
-  phone?: string | null;
-  birth_date?: string | null;
-  role?: string | null;
-  status?: MemberStatus;
-  account_type?: AccountType;
-  hubspot_id?: string | null;
-  slack_id?: string | null;
-}
-
-export interface MemberUpdateRequest {
-  email?: string;
-  first_name?: string | null;
-  last_name?: string | null;
-  phone?: string | null;
-  birth_date?: string | null;
-  role?: string | null;
-  status?: MemberStatus;
-  account_type?: AccountType;
-  hubspot_id?: string | null;
-  slack_id?: string | null;
-}
-
-export interface MemberDisableResponse {
-  id: string;
-  status: MemberStatus;
-  disabled_at: string;
-}
-
-export interface MemberGroupAssignRequest {
-  group_code: string;
-}
-
-export interface MemberGroupAssignResponse {
-  member_id: string;
-  group_code: string;
-  assigned: boolean;
-}
-
-export interface MemberGroupRemoveResponse {
-  member_id: string;
-  group_code: string;
-  removed: boolean;
-}
-
-export interface MembersListParams {
-  status?: MemberStatus | "";
-  group?: string;
-  account_type?: AccountType | "";
-  search?: string;
-  sort_by?: string;
-  sort_dir?: SortDir;
-  limit?: number;
-  offset?: number;
-}
-
-export type SortDir = "asc" | "desc";
-
 // ---------------------------------------------------------------------------
-// Groups
+// /me
 // ---------------------------------------------------------------------------
 
-export interface Group {
-  id: string;
-  code: string;
-  name: string;
-  description?: string | null;
-  is_system?: boolean; // assumed present per groups table (§8.3)
-  // Groupe indispensable à l'application (superadministrateur) : suppression, retrait du
-  // tag critique et détachement de `*` impossibles, même pour un superadministrateur.
-  is_core?: boolean;
-  created_at?: string;
-  updated_at?: string;
-}
+export type MeResponse = NarrowFields<
+  Res<Schemas["MeResponse"]>,
+  { account_type: AccountType; status: MemberStatus }
+>;
 
-export interface GroupsListResponse {
-  items: Group[];
-}
+/**
+ * Corps de `PATCH /me`. Volontairement étroit : le serveur ne laisse un membre
+ * modifier que ces champs sur lui-même (`services.members.SELF_EDITABLE_FIELDS`).
+ * La photo passe par les endpoints fichiers dédiés, pas par ici.
+ */
+export type MeUpdateRequest = Schemas["MeUpdate"];
 
-export interface GroupCreateRequest {
-  code: string;
-  name: string;
-  description?: string;
-}
+export type GroupBrief = Res<Schemas["GroupBrief"]>;
+export type MeGroupsResponse = Res<Schemas["MeGroupsResponse"]>;
+export type MePermissionsResponse = Res<Schemas["MePermissionsResponse"]>;
 
-export interface GroupUpdateRequest {
-  name?: string;
-  description?: string;
-  // Add/remove the "critical" tag. Only a super administrateur may change it (server-enforced).
-  is_system?: boolean;
-}
+export type AuthzCheckRequest = Schemas["AuthzCheckRequest"];
+export type AuthzCheckResponse = Res<Schemas["AuthzCheckResponse"]>;
+
+// ---------------------------------------------------------------------------
+// Membres
+// ---------------------------------------------------------------------------
+
+/** Ligne de la liste des membres (`MemberListItem` côté serveur). */
+export type Member = NarrowFields<
+  Res<Schemas["MemberListItem"]>,
+  { status: MemberStatus; account_type: AccountType }
+>;
+
+export type Mandate = NarrowFields<Res<Schemas["MandateBrief"]>, { category: MandateType }>;
+
+/** Groupe détenu parce qu'on occupe un poste sur le mandat courant. */
+export type InheritedGroup = Res<Schemas["InheritedGroupBrief"]>;
+
+export type MemberDetail = NarrowFields<
+  Res<Schemas["MemberDetail"]>,
+  {
+    status: MemberStatus;
+    account_type: AccountType;
+    inherited_groups: InheritedGroup[];
+    mandates: Mandate[];
+  }
+>;
+
+export type PaginatedMembers = NarrowFields<
+  Res<Schemas["Paginated_MemberListItem_"]>,
+  { items: Member[] }
+>;
+
+export type MemberCreateRequest = NarrowFields<
+  Schemas["MemberCreate"],
+  { status?: MemberStatus | null; account_type?: AccountType | null }
+>;
+
+export type MemberUpdateRequest = NarrowFields<
+  Schemas["MemberUpdate"],
+  { status?: MemberStatus | null; account_type?: AccountType | null }
+>;
+
+export type MemberDisableResponse = NarrowFields<
+  Res<Schemas["MemberDisableResponse"]>,
+  { status: MemberStatus }
+>;
+
+/** Membre en bref (liste des membres d'un groupe). */
+export type MemberBrief = NarrowFields<Res<Schemas["MemberBrief"]>, { status: MemberStatus }>;
+export type GroupMembersResponse = NarrowFields<
+  Res<Schemas["GroupMembersResponse"]>,
+  { items: MemberBrief[] }
+>;
+
+export type MemberGroupAssignRequest = Schemas["GroupAssignRequest"];
+export type MemberGroupAssignResponse = Res<Schemas["GroupAssignResponse"]>;
+export type MemberGroupRemoveResponse = Res<Schemas["GroupRemoveResponse"]>;
+
+export type MembersListParams = NarrowFields<
+  Query<"list_members_api_v1_members_get">,
+  {
+    // "" = filtre neutre côté UI ; le client omet les valeurs vides avant l'envoi.
+    status?: MemberStatus | "" | null;
+    account_type?: AccountType | "" | null;
+    sort_dir?: SortDir;
+  }
+>;
+
+// ---------------------------------------------------------------------------
+// Fichiers membres (photo, bulletin d'adhésion)
+// ---------------------------------------------------------------------------
+
+export type FileUploadResponse = Res<Schemas["FileUploadResponse"]>;
+export type OkResponse = Res<Schemas["OkResponse"]>;
+
+// ---------------------------------------------------------------------------
+// Groupes
+// ---------------------------------------------------------------------------
+
+export type Group = Res<Schemas["GroupResponse"]>;
+export type GroupsListResponse = Res<Schemas["GroupListResponse"]>;
+export type GroupCreateRequest = Schemas["GroupCreate"];
+export type GroupUpdateRequest = Schemas["GroupUpdate"];
+export type GroupDeleteResponse = Res<Schemas["GroupDeleteResponse"]>;
 
 // ---------------------------------------------------------------------------
 // Permissions
 // ---------------------------------------------------------------------------
 
-export interface Permission {
-  id: string;
-  code: string;
-  name: string;
-  description?: string | null;
-  scope?: string | null; // assumed present per permissions table (§8.4)
-  is_system?: boolean; // assumed present per permissions table (§8.4)
-  // Permission câblée dans le code de l'application : suppression impossible,
-  // même pour un superadministrateur.
-  is_core?: boolean;
-  created_at?: string;
-  updated_at?: string;
-}
-
-export interface PermissionsListResponse {
-  items: Permission[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
-export interface PermissionsListParams {
-  limit?: number;
-  offset?: number;
-  /** Restreint aux permissions d'une application (codes commençant par "{app}."). */
-  app?: string;
-}
+export type Permission = Res<Schemas["PermissionResponse"]>;
+/** Permission en bref : ce que rend `GET /groups/{id}/permissions` (id/code/nom seulement). */
+export type PermissionBrief = Res<Schemas["PermissionBrief"]>;
+export type PermissionsListResponse = Res<Schemas["PermissionListResponse"]>;
+export type PermissionCreateRequest = Schemas["PermissionCreate"];
+export type PermissionUpdateRequest = Schemas["PermissionUpdate"];
+export type PermissionDeleteResponse = Res<Schemas["PermissionDeleteResponse"]>;
 
 /** Préfixes d'application valides pour les codes de permission
- * (eticmembers + codes des applications déclarées). */
-export interface PermissionPrefixesResponse {
-  items: string[];
-}
+ *  (eticmembers + codes des applications déclarées). */
+export type PermissionPrefixesResponse = Res<Schemas["PermissionPrefixesResponse"]>;
 
-export interface PermissionCreateRequest {
-  code: string;
-  name: string;
-  description?: string;
-}
+export type PermissionsListParams = Query<"list_permissions_api_v1_permissions_get">;
 
-export interface PermissionUpdateRequest {
-  name?: string;
-  description?: string;
-  // Add/remove the "critical" tag. Only a super administrateur may change it (server-enforced).
-  is_system?: boolean;
-}
-
-export interface GroupPermissionAssignRequest {
-  permission_code: string;
-}
-
-export interface GroupPermissionAssignResponse {
-  group_id: string;
-  permission_code: string;
-  assigned: boolean;
-}
-
-export interface GroupPermissionRemoveResponse {
-  group_id: string;
-  permission_code: string;
-  removed: boolean;
-}
+export type GroupPermissionAssignRequest = Schemas["GroupPermissionAttach"];
+export type GroupPermissionAssignResponse = Res<Schemas["GroupPermissionAssignResponse"]>;
+export type GroupPermissionRemoveResponse = Res<Schemas["GroupPermissionRemoveResponse"]>;
+export type GroupPermissionsResponse = Res<Schemas["GroupPermissionsResponse"]>;
 
 // ---------------------------------------------------------------------------
-// Applications (satellite apps) — shapes assumed from the `applications`
-// table (§8.8); the cahier does not show explicit request/response examples
-// for these endpoints. Confirm exact shape with Agent C.
+// Applications satellites
 // ---------------------------------------------------------------------------
 
-export interface Application {
-  id: string;
-  code: string;
-  name: string;
-  description?: string | null;
-  base_url?: string | null;
-  is_active: boolean;
-  /** SSO: whether the app may send users through the /authorize flow. */
-  sso_enabled: boolean;
-  /** Exact-match whitelist of SSO callback URIs. */
-  redirect_uris: string[];
-  created_at?: string;
-  updated_at?: string;
-}
-
-export interface ApplicationsListResponse {
-  items: Application[];
-}
-
-export interface ApplicationCreateRequest {
-  code: string;
-  name: string;
-  description?: string;
-  base_url?: string;
-  sso_enabled?: boolean;
-  redirect_uris?: string[];
-}
-
-export interface ApplicationUpdateRequest {
-  name?: string;
-  description?: string;
-  base_url?: string;
-  is_active?: boolean;
-  sso_enabled?: boolean;
-  redirect_uris?: string[];
-}
+export type Application = Res<Schemas["ApplicationResponse"]>;
+export type ApplicationsListResponse = Res<Schemas["ApplicationListResponse"]>;
+export type ApplicationCreateRequest = Schemas["ApplicationCreate"];
+export type ApplicationUpdateRequest = Schemas["ApplicationUpdate"];
+/** Création et rotation rendent le secret en clair — une seule fois. */
+export type ApplicationCreatedResponse = Res<Schemas["ApplicationCreatedResponse"]>;
+export type ApplicationDeleteResponse = Res<Schemas["ApplicationDeleteResponse"]>;
 
 // ---------------------------------------------------------------------------
-// SSO (satellite login through ETIC Members)
+// SSO (connexion d'une application satellite via ETIC Members)
 // ---------------------------------------------------------------------------
 
-export interface SsoAuthorizeRequest {
-  app_code: string;
-  redirect_uri: string;
-  state?: string;
-}
-
-export interface SsoAuthorizeResponse {
-  /** Whitelisted redirect_uri with the one-time code (+ state) appended. */
-  redirect_url: string;
-  app_name: string;
-}
+export type SsoAuthorizeRequest = Schemas["SsoAuthorizeRequest"];
+export type SsoAuthorizeResponse = Res<Schemas["SsoAuthorizeResponse"]>;
 
 // ---------------------------------------------------------------------------
 // Mandat
 // ---------------------------------------------------------------------------
 
-export interface CurrentPresidentResponse {
-  id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
-  mandate: {
-    position: string;
-    category: string;
-    pole: string;
-    mandate_year: string;
-  };
-}
+export type CurrentPresidentResponse = Res<Schemas["CurrentPresidentResponse"]>;
 
-export interface BoardMember {
-  id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
-  position_id: string;
-  position: string;
-  category: MandateType;
-  is_board: boolean;
-  pole: string;
-  mandate_year: string;
-}
+export type BoardMember = NarrowFields<Res<Schemas["BoardMemberItem"]>, { category: MandateType }>;
+export type CurrentBoardResponse = NarrowFields<
+  Res<Schemas["CurrentBoardResponse"]>,
+  { items: BoardMember[] }
+>;
 
-export interface CurrentBoardResponse {
-  items: BoardMember[];
-}
+export type Officer = NarrowFields<Res<Schemas["OfficerItem"]>, { category: MandateType }>;
+export type CurrentOfficersResponse = NarrowFields<
+  Res<Schemas["CurrentOfficersResponse"]>,
+  {
+    president: Officer | null;
+    treasurer: Officer | null;
+    secretary_general: Officer | null;
+  }
+>;
 
-export interface Officer {
-  id: string;
-  member_id: string;
-  first_name: string | null;
-  last_name: string | null;
-  email: string;
-  position_id: string;
-  position: string;
-  category: MandateType;
-  is_board: boolean;
-  pole: string;
-  mandate_year: string;
-}
+export type MandateListItem = NarrowFields<
+  Res<Schemas["MandateListItem"]>,
+  { category: MandateType }
+>;
+export type MandateListResponse = NarrowFields<
+  Res<Schemas["MandateListResponse"]>,
+  { items: MandateListItem[] }
+>;
 
-export interface CurrentOfficersResponse {
-  mandate_year: string | null;
-  president: Officer | null;
-  treasurer: Officer | null;
-  secretary_general: Officer | null;
-}
+/** Ce que rendent POST/PATCH /mandate/mandates : la ligne brute, sans les champs
+ *  dénormalisés (nom, e-mail, libellé du poste) de la liste. */
+export type MandateOut = Res<Schemas["MandateOut"]>;
 
-export interface MandateListItem {
-  id: string;
-  member_id: string;
-  first_name: string | null;
-  last_name: string | null;
-  email: string;
-  position_id: string;
-  position: string;
-  category: MandateType;
-  is_board: boolean;
-  pole: string;
-  mandate_year: string;
-}
-
-export interface MandateListResponse {
-  items: MandateListItem[];
-}
-
-export interface MandateYearsResponse {
-  items: string[];
-  /** Current mandate year, computed server-side from the mandate changeover date. */
-  current: string;
-  /**
-   * Mandate years offered in the create/edit dropdown: from the configured start year
-   * up to the current one (plus the next year revealed a month early). Most recent first.
-   */
-  selectable: string[];
-}
-
-export interface MandateCreateRequest {
-  member_id: string;
-  position_id: string;
-  mandate_year: string;
-}
-
-export interface MandateUpdateRequest {
-  position_id: string;
-  mandate_year: string;
-}
+export type MandateYearsResponse = Res<Schemas["MandateYearsResponse"]>;
+export type MandateCreateRequest = Schemas["MandateCreate"];
+export type MandateUpdateRequest = Schemas["MandateUpdate"];
 
 // ---------------------------------------------------------------------------
-// Poles — controlled list, admin-manageable (§17.1, ARCHITECTURE §7).
-// Shape assumed consistent with groups/permissions list style.
+// Pôles
 // ---------------------------------------------------------------------------
 
-export interface Pole {
-  id: string;
-  code: string;
-  name: string;
-}
-
-export interface PolesListResponse {
-  items: Pole[];
-}
-
-export interface PoleCreateRequest {
-  code: string;
-  name: string;
-}
-
-export interface PoleUpdateRequest {
-  name: string;
-  description?: string | null;
-}
+export type Pole = Res<Schemas["PoleOut"]>;
+export type PolesListResponse = Res<Schemas["PoleListResponse"]>;
+export type PoleCreateRequest = Schemas["PoleCreate"];
+export type PoleUpdateRequest = Schemas["PoleUpdate"];
 
 // ---------------------------------------------------------------------------
-// Positions ("postes") — official association functions with mandatory groups.
+// Postes
 // ---------------------------------------------------------------------------
 
-export interface Position {
-  id: string;
-  code: string;
-  name: string;
-  description?: string | null;
-  category: MandateType;
-  pole: string; // code of the pole this position belongs to
-  is_board: boolean;
-  // Derived server-side: true while the position grants at least one critical group.
-  // Not settable — it follows `groups`.
-  is_critical: boolean;
-  groups: string[]; // group codes granted to whoever holds this position
-  created_at: string; // ISO timestamp
-  updated_at: string; // ISO timestamp
-}
-
-export interface PositionsListResponse {
-  items: Position[];
-}
-
-export interface PositionCreateRequest {
-  code: string;
-  name: string;
-  description?: string | null;
-  category: MandateType;
-  pole: string;
-  groups: string[];
-}
-
-export interface PositionUpdateRequest {
-  name: string;
-  description?: string | null;
-  category: MandateType;
-  pole: string;
-  groups: string[];
-}
+export type Position = NarrowFields<Res<Schemas["PositionOut"]>, { category: MandateType }>;
+export type PositionsListResponse = NarrowFields<
+  Res<Schemas["PositionListResponse"]>,
+  { items: Position[] }
+>;
+export type PositionCreateRequest = NarrowFields<
+  Schemas["PositionCreate"],
+  { category: MandateType }
+>;
+export type PositionUpdateRequest = NarrowFields<
+  Schemas["PositionUpdate"],
+  { category: MandateType }
+>;
 
 // ---------------------------------------------------------------------------
-// Logs
+// Logs d'audit
 // ---------------------------------------------------------------------------
 
-export interface LogEntry {
-  id: string;
-  actor_member_id?: string | null;
-  action: string;
-  resource_type: string;
-  resource_id?: string | null;
-  old_value?: Record<string, unknown> | null;
-  new_value?: Record<string, unknown> | null;
-  ip_address?: string | null;
-  user_agent?: string | null;
-  created_at: string;
-  // Human-readable labels resolved server-side; raw ids remain for the detail view.
-  actor_label?: string | null;
-  resource_label?: string | null;
-}
+export type LogEntry = Res<Schemas["LogOut"]>;
+export type PaginatedLogs = Res<Schemas["Paginated_LogOut_"]>;
+export type LogFacets = Res<Schemas["LogFacets"]>;
+export type LogsListParams = Query<"list_logs_api_v1_audit_logs_get">;
 
-export interface LogsListParams {
-  action?: string;
-  resource_type?: string;
-  actor_member_id?: string;
-  limit?: number;
-  offset?: number;
-}
+// ---------------------------------------------------------------------------
+// Gestion serveur : incidents
+// ---------------------------------------------------------------------------
 
-export interface PaginatedLogs {
-  items: LogEntry[];
-  limit: number;
-  offset: number;
-  total: number;
-}
+export type ServerEvent = NarrowFields<Res<Schemas["ServerEventOut"]>, { level: ServerEventLevel }>;
+export type PaginatedServerEvents = NarrowFields<
+  Res<Schemas["Paginated_ServerEventOut_"]>,
+  { items: ServerEvent[] }
+>;
+export type ServerEventsListParams = NarrowFields<
+  Query<"list_server_events_api_v1_system_events_get">,
+  { level?: ServerEventLevel | null }
+>;
+export type ServerEventBulkResolveOut = Res<Schemas["ServerEventBulkResolveOut"]>;
 
-export interface LogFacets {
-  actions: string[];
-  resource_types: string[];
-}
+// ---------------------------------------------------------------------------
+// Gestion serveur : métriques
+// ---------------------------------------------------------------------------
 
-export type ServerEventLevel = "warning" | "error" | "critical";
+export type DiskMetrics = Res<Schemas["DiskMetrics"]>;
+export type SystemMetrics = Res<Schemas["SystemMetricsOut"]>;
 
-export interface ServerEvent {
-  id: string;
-  level: ServerEventLevel;
-  source: string;
-  message: string;
-  detail?: string | null;
-  context?: Record<string, unknown> | null;
-  http_method?: string | null;
-  path?: string | null;
-  status_code?: number | null;
-  resolved: boolean;
-  resolved_at?: string | null;
-  resolved_by_member_id?: string | null;
-  resolved_by_label?: string | null;
-  created_at: string;
-}
+// ---------------------------------------------------------------------------
+// Gestion serveur : inventaire des sauvegardes
+// ---------------------------------------------------------------------------
 
-export interface ServerEventsListParams {
-  level?: ServerEventLevel;
-  source?: string;
-  resolved?: boolean;
-  limit?: number;
-  offset?: number;
-}
-
-export interface PaginatedServerEvents {
-  items: ServerEvent[];
-  limit: number;
-  offset: number;
-  total: number;
-}
-
-// --- Server management: metrics ------------------------------------------------
-
-export interface DiskMetrics {
-  total_bytes: number;
-  used_bytes: number;
-  free_bytes: number;
-}
-
-export interface SystemMetrics {
-  generated_at: string;
-  app: {
-    environment: string;
-    python_version: string;
-    uptime_seconds: number;
-  };
-  system: {
-    cpu_count: number | null;
-    load_1m: number | null;
-    load_5m: number | null;
-    load_15m: number | null;
-    memory: {
-      total_bytes: number | null;
-      available_bytes: number | null;
-    };
-    disk: DiskMetrics;
-  };
-  database: {
-    engine: string;
-    reachable: boolean;
-    latency_ms: number | null;
-    size_bytes: number | null;
-    active_connections: number | null;
-  };
-  incidents: {
-    open_critical: number;
-    open_error: number;
-    open_warning: number;
-    last_24h: number;
-  };
-  backups: {
-    last_db_backup_at: string | null;
-    // null = unknown (no backup yet, or an unparsable cadence); true = the schedule
-    // expected a more recent run than the newest backup on disk.
-    db_backup_overdue: boolean | null;
-    last_media_snapshot_at: string | null;
-    media_backup_overdue: boolean | null;
-  };
-}
-
-// --- Server management: backups inventory ---------------------------------------
-
-export interface BackupFile {
-  filename: string;
-  size_bytes: number;
-  created_at: string;
-}
-
-/** What « Sauvegarder maintenant » can force. */
-export type BackupTarget = "database" | "media";
+export type BackupFile = Res<Schemas["BackupFileOut"]>;
 
 /**
- * A forced backup. It is taken by the backup service, not by the API, so it runs
- * asynchronously: the request returns a `pending` run whose status then walks
- * pending -> running -> success | failed within a few seconds.
+ * Une sauvegarde forcée. C'est le service de sauvegarde qui l'exécute, pas l'API :
+ * la requête rend un run `pending` dont le statut passe ensuite
+ * pending -> running -> success | failed en quelques secondes.
  */
-export interface BackupRun {
-  id: string;
-  target: BackupTarget;
-  status: "pending" | "running" | "success" | "failed";
-  requested_at: string;
-  started_at: string | null;
-  finished_at: string | null;
-  message: string | null;
+export type BackupRun = NarrowFields<
+  Res<Schemas["BackupRunOut"]>,
+  { target: BackupTarget; status: BackupRunStatus }
+>;
+
+export type DbBackupsInfo = NarrowFields<
+  Res<Schemas["DbBackupsOut"]>,
+  { last_run: BackupRun | null }
+>;
+export type MediaSnapshot = Res<Schemas["MediaSnapshotOut"]>;
+export type MediaBackupsInfo = NarrowFields<
+  Res<Schemas["MediaBackupsOut"]>,
+  { last_run: BackupRun | null }
+>;
+export type BackupsOverview = NarrowFields<
+  Res<Schemas["BackupsOverviewOut"]>,
+  { database: DbBackupsInfo; media: MediaBackupsInfo }
+>;
+
+// ---------------------------------------------------------------------------
+// Gestion serveur : stockage média interne
+// ---------------------------------------------------------------------------
+
+export type StoredFile = NarrowFields<
+  Res<Schemas["StoredFileOut"]>,
+  {
+    kind: StoredFileKind;
+    status: StoredFileStatus;
+    member_account_type: AccountType | null;
+  }
+>;
+export type StorageKindStats = Res<Schemas["StorageKindStats"]>;
+export type StorageOverview = NarrowFields<
+  Res<Schemas["StorageOverviewOut"]>,
+  { files: StoredFile[] }
+>;
+export type StorageBulkDeleteOut = Res<Schemas["StorageBulkDeleteOut"]>;
+/** Désignation d'un fichier stocké dans un envoi de suppression groupée. */
+export type StorageFileRef = NarrowFields<Schemas["StorageFileRef"], { kind: StoredFileKind }>;
+
+// ---------------------------------------------------------------------------
+// Paramètres de l'application
+// ---------------------------------------------------------------------------
+
+export type AppSettingsValues = Res<Schemas["SettingsValues"]>;
+/** Les valeurs vives + les défauts du .env pour les mêmes champs, affichés en indice. */
+export type AppSettings = Res<Schemas["SettingsOut"]>;
+export type AppSettingsUpdate = Schemas["SettingsUpdate"];
+
+// ---------------------------------------------------------------------------
+// Passation annuelle de mandat
+// ---------------------------------------------------------------------------
+
+/** Un mandat de l'année courante : la moitié « référence », en lecture seule, du tableau. */
+export type HandoverRow = NarrowFields<Res<Schemas["HandoverRow"]>, { category: MandateType }>;
+
+/** Un mandat de l'année cible déjà en base (créé plus tôt, ou par un passage précédent). */
+export type ExistingFutureMandate = Res<Schemas["ExistingFutureMandate"]>;
+
+export type PendingStatusChange = Res<Schemas["PendingStatusChangeOut"]>;
+
+export type HandoverContextResponse = NarrowFields<
+  Res<Schemas["HandoverContextResponse"]>,
+  { rows: HandoverRow[] }
+>;
+
+/** Porte `version` (verrou optimiste) et `updated_by_label` : tous deux dérivés du serveur. */
+export type HandoverDraft = NarrowFields<
+  Res<Schemas["HandoverDraftOut"]>,
+  { payload: HandoverDraftPayload }
+>;
+export type HandoverDraftResponse = NarrowFields<
+  Res<Schemas["HandoverDraftResponse"]>,
+  { draft: HandoverDraft | null }
+>;
+
+export type HandoverDecisionIn = Schemas["HandoverDecisionIn"];
+export type HandoverAdditionIn = Schemas["HandoverAdditionIn"];
+export type HandoverPlanRequest = Schemas["HandoverPlanRequest"];
+export type HandoverPlanItem = Res<Schemas["HandoverPlanItemOut"]>;
+export type HandoverCounts = Res<Schemas["HandoverCounts"]>;
+export type HandoverPreviewResponse = Res<Schemas["HandoverPreviewResponse"]>;
+export type HandoverCommitResponse = Res<Schemas["HandoverCommitResponse"]>;
+
+// ---------------------------------------------------------------------------
+// Import CSV de membres
+// ---------------------------------------------------------------------------
+
+/** Un champ ETIC qu'une ligne importée peut remplir. Servi par l'API pour que le mapping
+ *  CSV, la validation dans le tableau et le fichier d'exemple dérivent tous de la spec
+ *  que le serveur applique. */
+export type MemberImportFieldSpec = Res<Schemas["MemberImportFieldSpec"]>;
+
+/** Les deux exemples téléchargeables sont deux fichiers distincts à dessein : celui de Google
+ *  est le gabarit d'import en masse verbatim, celui d'ETIC couvre tous les champs importables. */
+export type MemberImportSchemaResponse = Res<Schemas["MemberImportSchemaResponse"]>;
+
+/** Porte `version` (verrou optimiste) et `updated_by_label` : tous deux dérivés du serveur. */
+export type MemberImportDraft = NarrowFields<
+  Res<Schemas["MemberImportDraftOut"]>,
+  { payload: Partial<MemberImportDraftPayload> }
+>;
+export type MemberImportDraftResponse = NarrowFields<
+  Res<Schemas["MemberImportDraftResponse"]>,
+  { draft: MemberImportDraft | null }
+>;
+
+/**
+ * Une ligne du tableau, clé = nom du champ ETIC (le mapping CSV se fait côté client).
+ *
+ * `Res<>` alors que c'est un corps de REQUÊTE : côté serveur `mode` et `values` ont une
+ * valeur par défaut, donc l'OpenAPI les dit optionnels. Mais le front les remplit toujours
+ * (il construit chaque ligne depuis le CSV), et il RELIT ces lignes depuis le brouillon.
+ * Resserrer une entrée qu'on émet soi-même ne peut jamais produire un `undefined` au
+ * runtime : c'est un durcissement côté front, pas une affirmation sur le serveur.
+ */
+export type MemberImportRowIn = Res<Schemas["MemberImportRowIn"]>;
+
+/** Corps de `POST /members/import/validate`. */
+export type MemberImportPlanRequest = Schemas["MemberImportPlanRequest"];
+
+/**
+ * Corps de `POST /members/import/commit` — DISTINCT de celui de `/validate`.
+ *
+ * Chaque ligne y rejoue l'action que `/validate` avait annoncée (`expected_action`) : le
+ * commit re-dérive le plan depuis la base vive, et refuse (409 `plan_changed`) si un membre
+ * créé entre-temps transformerait une création confirmée en mise à jour silencieuse.
+ */
+export type MemberImportCommitRowIn = Res<Schemas["MemberImportCommitRowIn"]>;
+export type MemberImportCommitRequest = NarrowFields<
+  Schemas["MemberImportCommitRequest"],
+  { rows?: MemberImportCommitRowIn[] }
+>;
+
+/** Le membre avec lequel une ligne entre en collision — montré avant toute décision. */
+export type ExistingMemberBrief = NarrowFields<
+  Res<Schemas["ExistingMemberBrief"]>,
+  { status: MemberStatus; account_type: AccountType }
+>;
+
+export type FieldConflict = Res<Schemas["FieldConflict"]>;
+
+export type MemberImportRowOut = NarrowFields<
+  Res<Schemas["MemberImportRowOut"]>,
+  { existing: ExistingMemberBrief | null }
+>;
+
+export type MemberImportCounts = Res<Schemas["MemberImportCounts"]>;
+export type MemberImportPreviewResponse = NarrowFields<
+  Res<Schemas["MemberImportPreviewResponse"]>,
+  { rows: MemberImportRowOut[] }
+>;
+export type MemberImportCommitResponse = Res<Schemas["MemberImportCommitResponse"]>;
+
+// ===========================================================================
+// Types locaux, sans contrepartie serveur
+//
+// Rien à générer ici : ces formes n'existent dans aucun schéma OpenAPI. Les aliaser sur un
+// schéma « qui ressemble » produirait un type qui compile et qui ment — exactement ce que
+// cette façade cherche à éliminer.
+// ===========================================================================
+
+/**
+ * Type local, sans contrepartie serveur : l'enveloppe d'erreur n'est pas modélisée dans
+ * l'OpenAPI (FastAPI n'y déclare que `HTTPValidationError` pour les 422 ; le gestionnaire
+ * d'exceptions maison, lui, sort ce corps-ci pour toutes les erreurs métier — cf.
+ * ARCHITECTURE.md §8).
+ */
+export interface ErrorEnvelope {
+  error: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown> | null;
+  };
 }
 
-export interface DbBackupsInfo {
-  available: boolean;
-  directory: string;
-  max_count: number;
-  /** Live cadence from the settings (5-field CRON, UTC). */
-  cron: string;
-  next_run_at: string | null;
-  count: number;
-  total_size_bytes: number;
-  last_backup_at: string | null;
-  overdue: boolean | null;
-  /** Last forced backup (« Sauvegarder maintenant »); null if never forced. */
-  last_run: BackupRun | null;
-  backups: BackupFile[];
+/**
+ * Codes d'erreur 409 des utilitaires à brouillon (import CSV, passation). Les trois disent la
+ * même chose sous trois angles : ce que l'écran affiche n'est plus ce que le serveur détient.
+ *
+ * Types locaux, sans contrepartie serveur : les corps d'erreur ne sont pas modélisés dans
+ * l'OpenAPI, donc ni ces codes ni la forme de leur `details` ne peuvent en être dérivés. Ils
+ * restent le point de contact NON couvert par le typecheck — c'est assumé, et c'est aussi
+ * pourquoi le backend les couvre, lui, par des tests.
+ */
+export const DRAFT_CONFLICT = "draft_conflict"; // quelqu'un d'autre a écrit depuis notre lecture
+export const DRAFT_COMPLETED = "draft_completed"; // le brouillon a déjà été commité
+export const PLAN_CHANGED = "plan_changed"; // le plan validé ne correspond plus à la base
+
+/** `details` d'un 409 `draft_conflict`. Type local : voir ci-dessus. */
+export interface DraftConflictDetails {
+  current_version: number;
+  updated_by_label: string | null;
 }
 
-export interface MediaSnapshot {
-  name: string;
-  created_at: string;
-  file_count: number;
-  size_bytes: number;
-}
-
-export interface MediaBackupsInfo {
-  available: boolean;
-  directory: string;
-  cron: string;
-  next_run_at: string | null;
-  max_snapshots: number;
-  mirror_file_count: number;
-  mirror_size_bytes: number;
-  mirror_updated_at: string | null;
-  snapshots: MediaSnapshot[];
-  last_snapshot_at: string | null;
-  overdue: boolean | null;
-  /** Last forced backup (« Sauvegarder maintenant »); null if never forced. */
-  last_run: BackupRun | null;
-  /** True bytes consumed (hardlinked snapshot files counted once). */
-  real_disk_usage_bytes: number;
-}
-
-export interface BackupsOverview {
-  generated_at: string;
-  database: DbBackupsInfo;
-  media: MediaBackupsInfo;
-  disk: DiskMetrics;
-}
-
-// --- Server management: internal media storage -----------------------------------
-
-export type StoredFileKind = "photo" | "membership_form";
-
-/** referenced = pointed at by a member row; orphan = will be reaped; temp = in-progress write. */
-export type StoredFileStatus = "referenced" | "orphan" | "temp";
-
-export interface StoredFile {
-  kind: StoredFileKind;
-  filename: string;
-  size_bytes: number;
-  modified_at: string;
-  content_type: string | null;
-  member_id: string | null;
-  member_label: string | null;
-  member_account_type: "person" | "functional" | null;
-  status: StoredFileStatus;
-}
-
-export interface StorageKindStats {
-  count: number;
-  size_bytes: number;
-}
-
-export interface StorageOverview {
-  generated_at: string;
-  available: boolean;
-  directory: string;
-  total_count: number;
-  total_size_bytes: number;
-  photos: StorageKindStats;
-  membership_forms: StorageKindStats;
-  disk: DiskMetrics;
-  files: StoredFile[];
-}
-
-// --- Application settings (Paramètres page) --------------------------------------
-export interface AppSettingsValues {
-  db_backup_max_count: number;
-  media_backup_max_count: number;
-  db_backup_cron: string;
-  media_backup_cron: string;
-  /** Mandate changeover day (MM-DD): the date the new mandate year starts, e.g. "04-01". */
-  mandate_changeover: string;
-  /** First mandate year offered in the dropdown, as its starting year (e.g. 2010). */
-  mandate_start_year: number;
-  /** Max profile-photo upload size, in bytes. */
-  max_photo_size_bytes: number;
-  /** Max membership-form (PDF) upload size, in bytes. */
-  max_membership_form_size_bytes: number;
-  /** Global cap on any request body, in bytes. Must be >= both per-file caps above. */
-  max_request_body_bytes: number;
-}
-
-export interface AppSettings extends AppSettingsValues {
-  /** The .env defaults for the same fields, shown as hints in the UI. */
-  defaults: AppSettingsValues;
-}
-
-export type AppSettingsUpdate = Partial<AppSettingsValues>;
-
-// --- Annual mandate handover (« passation ») -----------------------------------------
-
-export type HandoverDecisionKind = "keep" | "change" | "leave";
-
-/** A current-year mandate: the read-only reference half of the handover table. */
-export interface HandoverRow {
-  mandate_id: string;
-  member_id: string;
-  first_name: string | null;
-  last_name: string | null;
-  email: string;
-  member_status: MemberStatus;
-  position_id: string;
-  position: string;
-  category: MandateType;
-  is_board: boolean;
-  pole: string;
-}
-
-/** A target-year mandate already in base (created earlier or by a previous run). */
-export interface ExistingFutureMandate {
-  mandate_id: string;
-  member_id: string;
-  position_id: string;
-  position: string;
-  pole: string;
-}
-
-export interface PendingStatusChange {
-  member_id: string;
-  target_status: MemberStatus;
-  apply_on: string; // ISO date
-}
-
-export interface HandoverContextResponse {
-  current_year: string;
-  next_year: string;
-  /** Day the next mandate year begins = day the planned statuses will be applied. */
-  apply_on: string; // ISO date
-  rows: HandoverRow[];
-  existing_next: ExistingFutureMandate[];
-  /** Members having ever held a board position: they leave as alumni, others disabled. */
-  board_member_ids: string[];
-  pending_status_changes: PendingStatusChange[];
-}
-
-/** UI state persisted server-side as the single shared draft (opaque for the API). */
-export interface HandoverDraftPayload {
-  /** Decision per current-year mandate id; absent = not treated yet. */
+/**
+ * Type local, sans contrepartie serveur : le brouillon de passation est un `dict` OPAQUE pour
+ * l'API (`payload: dict[str, Any]`, aucune propriété déclarée). Le serveur le stocke et le rend
+ * tel quel sans jamais le lire — sa forme est donc une pure convention du front, et rien côté
+ * backend ne pourrait la valider.
+ *
+ * (Déclaré en `type` et non `interface` : seul un alias de type obtient la signature d'index
+ * implicite qui le rend assignable au `Record<string, unknown>` du généré.)
+ */
+export type HandoverDraftPayload = {
+  /** Décision par mandat de l'année courante ; absent = pas encore traité. */
   decisions: Record<
     string,
     {
@@ -898,7 +617,7 @@ export interface HandoverDraftPayload {
       planned_status: MemberStatus | null;
     }
   >;
-  /** Rows added for members without a current mandate. */
+  /** Lignes ajoutées pour des membres sans mandat courant. */
   additions: {
     key: string;
     member_id: string | null;
@@ -906,224 +625,16 @@ export interface HandoverDraftPayload {
     position_id: string | null;
     planned_status: MemberStatus;
   }[];
-}
-
-export interface HandoverDraft {
-  target_year: string;
-  payload: HandoverDraftPayload;
-  completed_at: string | null;
-  updated_at: string;
-  updated_by: string | null;
-  /** Qui l'a enregistré en dernier. Le brouillon est partagé : le reprendre, c'est reprendre
-   *  le travail de quelqu'un. */
-  updated_by_label: string | null;
-  /** Verrou optimiste : renvoyée par le GET, portée par le PUT, incrémentée à chaque écriture. */
-  version: number;
-}
-
-export interface HandoverDraftResponse {
-  draft: HandoverDraft | null;
-}
-
-export interface HandoverDecisionIn {
-  mandate_id: string;
-  decision: HandoverDecisionKind;
-  position_id: string | null;
-  planned_status: MemberStatus;
-}
-
-export interface HandoverAdditionIn {
-  member_id: string;
-  position_id: string;
-  planned_status: MemberStatus;
-}
-
-export interface HandoverPlanRequest {
-  target_year: string;
-  decisions: HandoverDecisionIn[];
-  additions: HandoverAdditionIn[];
-}
-
-export interface HandoverPlanItem {
-  member_id: string;
-  member_label: string;
-  email: string;
-  kind: HandoverDecisionKind | "new";
-  /** DB effect on the target year: create/update/skip a mandate, none for a departure. */
-  action: "create" | "update" | "skip" | "none";
-  position_id: string | null;
-  position: string | null;
-  pole: string | null;
-  current_position: string | null;
-  status_from: MemberStatus;
-  status_to: MemberStatus;
-  status_scheduled: boolean;
-  errors: string[];
-}
-
-export interface HandoverCounts {
-  total: number;
-  kept: number;
-  changed: number;
-  departures: number;
-  additions: number;
-  to_disable: number;
-  to_alumni: number;
-  invalid: number;
-}
-
-export interface HandoverPreviewResponse {
-  target_year: string;
-  apply_on: string; // ISO date
-  items: HandoverPlanItem[];
-  counts: HandoverCounts;
-  errors: string[];
-  can_commit: boolean;
-}
-
-export interface HandoverCommitResponse {
-  target_year: string;
-  created: number;
-  updated: number;
-  skipped: number;
-  departures: number;
-  status_scheduled: number;
-}
-
-// --- CSV member import (« Importer des membres ») --------------------------------------
+};
 
 /**
- * The only decision left to the admin on a row: import it, or leave it out. Whether importing
- * it *creates* or *updates* is not a choice — it follows from the e-mail (see below).
+ * Type local, sans contrepartie serveur : même raison que ci-dessus, le brouillon d'import est
+ * un `dict` opaque côté API.
  */
-export type MemberImportMode = "import" | "skip";
-
-/**
- * What the commit would do with the row — derived server-side from the e-mail, the member's
- * unique identifier: `update` when someone already carries it, `create` otherwise.
- * `unchanged` = that member already holds every value the file brings; `none` = blocking error.
- */
-export type MemberImportAction = "create" | "update" | "unchanged" | "skip" | "none";
-
-/** An ETIC Members field an imported row may fill. Served by the API so the CSV mapping,
- * the in-table validation and the sample file all derive from the spec the server enforces. */
-export interface MemberImportFieldSpec {
-  key: string;
-  label: string;
-  required: boolean;
-  kind: "email" | "text" | "phone" | "date" | "enum";
-  max_length: number | null;
-  options: string[] | null;
-  help: string | null;
-  /** CSV headers auto-mapped to this field, in priority order (first non-empty cell wins). */
-  csv_headers: string[];
-}
-
-/**
- * The two downloadable samples are different files on purpose: the Google one is the bulk-upload
- * template verbatim (so one file feeds Google *and* ETIC Members, minus the fields Google has no
- * column for), the ETIC one covers every importable field but is for ETIC Members only.
- */
-export interface MemberImportSchemaResponse {
-  fields: MemberImportFieldSpec[];
-  max_rows: number;
-  sample_headers: string[];
-  sample_rows: string[][];
-  etic_sample_headers: string[];
-  etic_sample_rows: string[][];
-}
-
-/** UI state persisted server-side as the single shared draft (opaque for the API). */
-export interface MemberImportDraftPayload {
+export type MemberImportDraftPayload = {
   rows: MemberImportRowIn[];
-  /** CSV headers mapped to an ETIC field: `{ "Mobile Phone": "phone" }`. */
+  /** En-têtes CSV mappés vers un champ ETIC : `{ "Mobile Phone": "phone" }`. */
   mapped_columns: Record<string, string>;
-  /** CSV headers with no ETIC counterpart — kept so the resumed draft still lists them. */
+  /** En-têtes CSV sans contrepartie ETIC — conservés pour que le brouillon repris les liste. */
   ignored_columns: string[];
-}
-
-export interface MemberImportDraft {
-  file_name: string | null;
-  /** Emptied once the import is committed: it held a copy of the recruits' personal data, which
-   *  has no reason to outlive the members it created. Hence `Partial`. */
-  payload: Partial<MemberImportDraftPayload>;
-  completed_at: string | null;
-  updated_at: string;
-  updated_by: string | null;
-  /** Who last saved it. The draft is shared: resuming one means resuming somebody's work. */
-  updated_by_label: string | null;
-  /** Verrou optimiste : renvoyée par le GET, portée par le PUT, incrémentée à chaque écriture. */
-  version: number;
-}
-
-export interface MemberImportDraftResponse {
-  draft: MemberImportDraft | null;
-}
-
-/** One row of the table, keyed by ETIC field name (the CSV mapping happens client-side). */
-export interface MemberImportRowIn {
-  key: string;
-  mode: MemberImportMode;
-  values: Record<string, string | null>;
-}
-
-export interface MemberImportPlanRequest {
-  rows: MemberImportRowIn[];
-  /** Echoed at commit time so the audit entry names the file the members actually came from,
-   *  rather than whatever the stored draft last happened to hold. */
-  file_name?: string | null;
-}
-
-/** The member a row collides with — shown before any decision is taken. */
-export interface ExistingMemberBrief {
-  id: string;
-  label: string;
-  email: string;
-  status: MemberStatus;
-  account_type: AccountType;
-}
-
-export interface FieldConflict {
-  field: string;
-  current: string | null;
-  incoming: string | null;
-}
-
-export interface MemberImportRowOut {
-  key: string;
-  mode: MemberImportMode;
-  action: MemberImportAction;
-  /** Server-normalised values (phone in E.164, date in ISO): what would actually be written. */
-  values: Record<string, string | null>;
-  field_errors: Record<string, string>;
-  errors: string[];
-  existing: ExistingMemberBrief | null;
-  conflicts: FieldConflict[];
-}
-
-export interface MemberImportCounts {
-  total: number;
-  to_create: number;
-  to_update: number;
-  unchanged: number;
-  skipped: number;
-  invalid: number;
-  duplicates: number;
-}
-
-export interface MemberImportPreviewResponse {
-  rows: MemberImportRowOut[];
-  counts: MemberImportCounts;
-  errors: string[];
-  can_commit: boolean;
-  /** ETIC fields the import will actually fill (at least one row carries a value). */
-  filled_fields: string[];
-}
-
-export interface MemberImportCommitResponse {
-  created: number;
-  updated: number;
-  unchanged: number;
-  skipped: number;
-  skipped_rows: { email: string | null; reason: string }[];
-}
+};
