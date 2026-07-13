@@ -592,3 +592,140 @@ def test_storage_delete_unknown_and_missing(
         ).status_code
         == 404
     )
+
+
+# --- Forced backups (« Sauvegarder maintenant », /system/backups/run) --------------
+#
+# The API never takes the backup itself: it queues a row that the backup service claims
+# on its next poll (services/backup_runs.py + app.maintenance.schedule). These tests walk
+# that hand-off, because nothing else in the stack does.
+
+
+def _system_admin(make_member, grant_permission):
+    grant_permission("membre", "eticmembers.system.manage")
+    m = make_member(groups=["membre"])
+    return auth_headers(m.google_sub, m.email)
+
+
+def test_run_backup_requires_permission(client, make_member):
+    m = make_member()
+    resp = client.post(
+        "/api/v1/system/backups/run",
+        json={"target": "database"},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_run_backup_queues_a_pending_run_and_shows_it_in_the_overview(
+    client, make_member, grant_permission
+):
+    h = _system_admin(make_member, grant_permission)
+
+    resp = client.post("/api/v1/system/backups/run", json={"target": "database"}, headers=h)
+    assert resp.status_code == 202
+    run = resp.json()
+    assert run["target"] == "database"
+    assert run["status"] == "pending"  # the backup service has not claimed it yet
+
+    overview = client.get("/api/v1/system/backups", headers=h).json()
+    assert overview["database"]["last_run"]["id"] == run["id"]
+    assert overview["media"]["last_run"] is None  # the two targets are independent
+
+
+def test_run_backup_refuses_a_second_run_while_one_is_in_flight(
+    client, make_member, grant_permission
+):
+    h = _system_admin(make_member, grant_permission)
+
+    assert (
+        client.post(
+            "/api/v1/system/backups/run", json={"target": "database"}, headers=h
+        ).status_code
+        == 202
+    )
+    resp = client.post("/api/v1/system/backups/run", json={"target": "database"}, headers=h)
+    assert resp.status_code == 409
+    # ...but the other target is not blocked by it.
+    assert (
+        client.post("/api/v1/system/backups/run", json={"target": "media"}, headers=h).status_code
+        == 202
+    )
+
+
+def test_run_backup_rejects_an_unknown_target(client, make_member, grant_permission):
+    h = _system_admin(make_member, grant_permission)
+    resp = client.post("/api/v1/system/backups/run", json={"target": "bogus"}, headers=h)
+    assert resp.status_code == 409
+
+
+def test_backup_service_claims_the_run_then_reports_its_outcome(
+    client, make_member, grant_permission
+):
+    """The hand-off scripts/backup.sh performs: claim (via `schedule wait`), dump, report."""
+    from app.core.db import SessionLocal
+    from app.maintenance import schedule
+    from app.services import backup_runs
+
+    h = _system_admin(make_member, grant_permission)
+    run_id = client.post(
+        "/api/v1/system/backups/run", json={"target": "database"}, headers=h
+    ).json()["id"]
+
+    session = SessionLocal()
+    claimed = backup_runs.claim_pending(session, "database")
+    assert claimed is not None and str(claimed.id) == run_id
+    assert claimed.status == "running"
+    # Claimed exactly once: a second poll (or the media service) must not re-run it.
+    assert backup_runs.claim_pending(session, "database") is None
+    assert backup_runs.claim_pending(session, "media") is None
+    session.close()
+
+    assert (
+        client.get("/api/v1/system/backups", headers=h).json()["database"]["last_run"]["status"]
+        == "running"
+    )
+
+    schedule.report(run_id, "failed", "pg_dump a échoué")
+
+    last_run = client.get("/api/v1/system/backups", headers=h).json()["database"]["last_run"]
+    assert last_run["status"] == "failed"
+    assert last_run["message"] == "pg_dump a échoué"
+    assert last_run["finished_at"] is not None
+    # A finished run no longer blocks the button.
+    assert (
+        client.post(
+            "/api/v1/system/backups/run", json={"target": "database"}, headers=h
+        ).status_code
+        == 202
+    )
+
+
+def test_a_run_no_service_ever_claims_times_out_instead_of_blocking_the_button(
+    client, make_member, grant_permission
+):
+    """Backup service down: the run must not stay 'en cours' — and lock the UI — forever."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.db import SessionLocal
+    from app.models import BackupRun
+    from app.services import backup_runs
+
+    h = _system_admin(make_member, grant_permission)
+    run_id = client.post("/api/v1/system/backups/run", json={"target": "media"}, headers=h).json()[
+        "id"
+    ]
+
+    session = SessionLocal()
+    run = session.get(BackupRun, uuid.UUID(run_id))
+    run.created_at = datetime.now(UTC) - backup_runs._STALE_AFTER - timedelta(minutes=1)
+    session.commit()
+    session.close()
+
+    last_run = client.get("/api/v1/system/backups", headers=h).json()["media"]["last_run"]
+    assert last_run["status"] == "failed"
+    assert "délai" in last_run["message"]
+    assert (
+        client.post("/api/v1/system/backups/run", json={"target": "media"}, headers=h).status_code
+        == 202
+    )

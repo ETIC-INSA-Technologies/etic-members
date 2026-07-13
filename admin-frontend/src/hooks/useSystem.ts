@@ -1,6 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { systemApi } from "../api/system";
-import type { ServerEventsListParams } from "../types/api";
+import type { BackupsOverview, BackupTarget, ServerEventsListParams } from "../types/api";
+
+/** A forced backup the backup service has not picked up yet, or has not finished. */
+export function isBackupRunActive(run: { status: string } | null | undefined): boolean {
+  return run?.status === "pending" || run?.status === "running";
+}
 
 /** Health metrics snapshot, auto-refreshed while the tab is open. */
 export function useSystemMetrics() {
@@ -11,12 +16,32 @@ export function useSystemMetrics() {
   });
 }
 
-/** Backups inventory (walks the backup volumes server-side; no auto-refresh). */
+/**
+ * Backups inventory (walks the backup volumes server-side; no auto-refresh) — except while
+ * a forced backup is in flight: it is performed by the backup service, so re-reading the
+ * overview is the only way to learn it finished.
+ */
 export function useBackups() {
   return useQuery({
     queryKey: ["system-backups"],
     queryFn: ({ signal }) => systemApi.backups(signal),
     staleTime: 60_000,
+    refetchInterval: (query) => {
+      const data = query.state.data as BackupsOverview | undefined;
+      const active =
+        isBackupRunActive(data?.database.last_run) || isBackupRunActive(data?.media.last_run);
+      return active ? 3_000 : false;
+    },
+  });
+}
+
+/** Force a backup now, without waiting for its CRON. */
+export function useRunBackup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (target: BackupTarget) => systemApi.runBackup(target),
+    // Re-read the overview: the queued run appears as in-flight, which starts the polling.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["system-backups"] }),
   });
 }
 

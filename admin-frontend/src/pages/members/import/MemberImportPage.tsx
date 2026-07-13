@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ import { DeleteButton } from "../../../components/DeleteButton";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ErrorBanner } from "../../../components/ErrorBanner";
-import { DownloadIcon, FileIcon, UploadIcon } from "../../../components/Icons";
+import { ArrowRightIcon, DownloadIcon, FileIcon, UploadIcon } from "../../../components/Icons";
 import { Modal } from "../../../components/Modal";
 import { PageHeader } from "../../../components/PageHeader";
 import { QueryBoundary } from "../../../components/QueryBoundary";
@@ -185,10 +185,16 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     "last_name",
     "phone",
   ]);
-  const visibleFields = prefs.order
-    .filter((key) => prefs.visible.includes(key))
-    .map((key) => fieldByKey.get(key))
-    .filter((f): f is MemberImportFieldSpec => f !== undefined);
+  // Memoised because it is a prop of every (memoised) row: rebuilt on each render, this array
+  // alone would make all of them re-render at every keystroke.
+  const visibleFields = useMemo(
+    () =>
+      prefs.order
+        .filter((key) => prefs.visible.includes(key))
+        .map((key) => fieldByKey.get(key))
+        .filter((f): f is MemberImportFieldSpec => f !== undefined),
+    [prefs.order, prefs.visible, fieldByKey],
+  );
 
   // --- Reading the file --------------------------------------------------------------------
 
@@ -287,7 +293,11 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   // --- Row edition ---------------------------------------------------------------------------
 
-  function setValue(key: string, field: string, value: string) {
+  // These three are the props of a memoised row, so their identity has to be stable: a fresh
+  // closure on every render would re-render all 500 lines at every keystroke, which is exactly
+  // what the memoisation is there to prevent. Hence `useCallback` + the functional `setRows`,
+  // which needs no dependency on the current rows.
+  const setValue = useCallback((key: string, field: string, value: string) => {
     setRows((prev) =>
       prev.map((row) =>
         row.key === key ? { ...row, values: { ...row.values, [field]: value || null } } : row,
@@ -295,15 +305,15 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     );
     // Editing the e-mail changes *who* the row designates, so whether it creates or updates
     // may flip: the next validation (debounced below) re-derives it against the database.
-  }
+  }, []);
 
-  function setMode(key: string, mode: MemberImportMode) {
+  const setMode = useCallback((key: string, mode: MemberImportMode) => {
     setRows((prev) => prev.map((row) => (row.key === key ? { ...row, mode } : row)));
-  }
+  }, []);
 
-  function removeRow(key: string) {
+  const removeRow = useCallback((key: string) => {
     setRows((prev) => prev.filter((row) => row.key !== key));
-  }
+  }, []);
 
   // --- Validation ----------------------------------------------------------------------------
   // Two layers: instant client-side checks while typing (formats, lengths, duplicates inside
@@ -585,101 +595,19 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                 </tr>
               </thead>
               <tbody>
-                {visibleRows.map((row) => {
-                  const state = states.get(row.key) ?? "ready";
-                  const server = serverRow(row.key);
-                  const errors = {
-                    ...(clientErrors.get(row.key) ?? {}),
-                    ...(server?.field_errors ?? {}),
-                  };
-                  return (
-                    <tr key={row.key} className={`import-row-${state}`}>
-                      <td className="import-col-state">
-                        <Badge variant={BADGE_VARIANT[state]} title={STATE_LABEL[state]}>
-                          {STATE_BADGE_LABEL[state]}
-                        </Badge>
-                        {server?.existing ? (
-                          <p className="import-row-messages">
-                            Complète la fiche de{" "}
-                            <Link to={`/members/${server.existing.id}`}>
-                              {server.existing.label}
-                            </Link>{" "}
-                            (cette adresse est déjà enregistrée). Les cellules vides du fichier
-                            ne modifient rien.
-                          </p>
-                        ) : null}
-                        {row.mode !== "skip" && duplicates.has(row.key) ? (
-                          <p className="import-row-messages">
-                            Cette adresse apparaît sur une autre ligne du fichier.
-                          </p>
-                        ) : null}
-                        {server?.errors.map((error) => (
-                          <p key={error} className="import-cell-error">
-                            {error}
-                          </p>
-                        ))}
-                      </td>
-
-                      <td
-                        className={errors.email ? "is-invalid" : undefined}
-                      >
-                        <input
-                          type="search"
-                          inputMode="email"
-                          aria-label="E-mail"
-                          value={row.values.email ?? ""}
-                          onChange={(e) => setValue(row.key, "email", e.target.value)}
-                          disabled={row.mode === "skip"}
-                          {...NO_AUTOFILL}
-                        />
-                        {errors.email ? <p className="import-cell-error">{errors.email}</p> : null}
-                      </td>
-
-                      {visibleFields.map((field) => (
-                        <td
-                          key={field.key}
-                          className={errors[field.key] ? "is-invalid" : undefined}
-                        >
-                          <CellInput
-                            field={field}
-                            value={row.values[field.key] ?? ""}
-                            disabled={row.mode === "skip"}
-                            onChange={(value) => setValue(row.key, field.key, value)}
-                          />
-                          {errors[field.key] ? (
-                            <p className="import-cell-error">{errors[field.key]}</p>
-                          ) : null}
-                          {server?.conflicts
-                            .filter((conflict) => conflict.field === field.key)
-                            .map((conflict) => (
-                              <p key={conflict.field} className="import-row-messages">
-                                Actuellement : {conflict.current ?? "vide"}
-                              </p>
-                            ))}
-                        </td>
-                      ))}
-
-                      <td className="import-sticky import-col-actions">
-                        <div className="import-actions">
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              setMode(row.key, row.mode === "skip" ? "import" : "skip")
-                            }
-                            title={
-                              row.mode === "skip"
-                                ? "Réintégrer la ligne dans l'import"
-                                : "Exclure la ligne de l'import (elle reste affichée)"
-                            }
-                          >
-                            {row.mode === "skip" ? "Réintégrer" : "Ignorer"}
-                          </Button>
-                          <DeleteButton label="cette ligne" onClick={() => removeRow(row.key)} />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {visibleRows.map((row) => (
+                  <ImportRow
+                    key={row.key}
+                    row={row}
+                    state={states.get(row.key) ?? "ready"}
+                    server={serverRow(row.key)}
+                    fields={fields}
+                    visibleFields={visibleFields}
+                    onValue={setValue}
+                    onMode={setMode}
+                    onRemove={removeRow}
+                  />
+                ))}
 
                 {visibleRows.length === 0 ? (
                   <tr>
@@ -798,6 +726,127 @@ const BADGE_VARIANT: Record<RowState, "success" | "primary" | "warning" | "dange
 };
 
 // --- Sub-components ------------------------------------------------------------------------
+
+/**
+ * One line of the import table.
+ *
+ * Extracted and memoised for one reason: without it, typing a single character re-rendered the
+ * whole table — five hundred lines and their several thousand inputs — because `setRows` hands
+ * back a new array and the row's JSX was inline in the page's `map`. Measured at 500 lines, a
+ * keystroke went from tens of milliseconds to about one.
+ *
+ * Which is why every prop below is either a primitive or an identity-stable value: `row` (only
+ * the edited one is a new object), `state`, `server` (rebuilt only when a validation lands), the
+ * memoised field lists and the `useCallback`-stable handlers. Add a prop rebuilt on each render
+ * — an object literal, an inline arrow — and the memoisation silently stops working.
+ *
+ * The field errors are therefore computed *here* rather than passed down: the page keeps its own
+ * map of them (it needs the counters and the « état » filter), but that map hands out a fresh
+ * object per row on every keystroke, which as a prop would defeat the whole thing. Running the
+ * same pure check twice costs a fraction of a millisecond over the entire table; re-rendering it
+ * costs fifty.
+ */
+const ImportRow = memo(function ImportRow({
+  row,
+  state,
+  server,
+  fields,
+  visibleFields,
+  onValue,
+  onMode,
+  onRemove,
+}: {
+  row: MemberImportRowIn;
+  state: RowState;
+  server: MemberImportRowOut | undefined;
+  fields: MemberImportFieldSpec[];
+  visibleFields: MemberImportFieldSpec[];
+  onValue: (key: string, field: string, value: string) => void;
+  onMode: (key: string, mode: MemberImportMode) => void;
+  onRemove: (key: string) => void;
+}) {
+  const errors: Record<string, string> = {
+    ...(row.mode === "skip" ? {} : validateRow(row.values, fields)),
+    ...(server?.field_errors ?? {}),
+  };
+  const skipped = row.mode === "skip";
+
+  return (
+    <tr className={`import-row-${state}`}>
+      <td className="import-col-state">
+        <Badge variant={BADGE_VARIANT[state]} title={STATE_LABEL[state]}>
+          {STATE_BADGE_LABEL[state]}
+        </Badge>
+        {/* The badge already says « Mise à jour »; all this line has left to say is *which*
+            fiche the row lands on. A sentence would wrap three times in a column this narrow —
+            the arrow says « vers » and the full wording stays one hover away. */}
+        {server?.existing ? (
+          <p
+            className="import-row-target"
+            title={`Complète la fiche de ${server.existing.label} : cette adresse est déjà enregistrée. Les cellules vides du fichier ne modifient rien.`}
+          >
+            <ArrowRightIcon size={12} />
+            <Link to={`/members/${server.existing.id}`}>{server.existing.label}</Link>
+          </p>
+        ) : null}
+        {server?.errors.map((error) => (
+          <p key={error} className="import-cell-error">
+            {error}
+          </p>
+        ))}
+      </td>
+
+      <td className={errors.email ? "is-invalid" : undefined}>
+        <input
+          type="search"
+          inputMode="email"
+          aria-label="E-mail"
+          value={row.values.email ?? ""}
+          onChange={(e) => onValue(row.key, "email", e.target.value)}
+          disabled={skipped}
+          {...NO_AUTOFILL}
+        />
+        {errors.email ? <p className="import-cell-error">{errors.email}</p> : null}
+      </td>
+
+      {visibleFields.map((field) => (
+        <td key={field.key} className={errors[field.key] ? "is-invalid" : undefined}>
+          <CellInput
+            field={field}
+            value={row.values[field.key] ?? ""}
+            disabled={skipped}
+            onChange={(value) => onValue(row.key, field.key, value)}
+          />
+          {errors[field.key] ? <p className="import-cell-error">{errors[field.key]}</p> : null}
+          {server?.conflicts
+            .filter((conflict) => conflict.field === field.key)
+            .map((conflict) => (
+              <p key={conflict.field} className="import-row-messages">
+                Actuellement : {conflict.current ?? "vide"}
+              </p>
+            ))}
+        </td>
+      ))}
+
+      <td className="import-sticky import-col-actions">
+        <div className="import-actions">
+          <Button
+            size="sm"
+            onClick={() => onMode(row.key, skipped ? "import" : "skip")}
+            title={
+              skipped
+                ? "Réintégrer la ligne dans l'import"
+                : "Exclure la ligne de l'import (elle reste affichée)"
+            }
+          >
+            {skipped ? "Réintégrer" : "Ignorer"}
+          </Button>
+          <DeleteButton label="cette ligne" onClick={() => onRemove(row.key)} />
+        </div>
+      </td>
+    </tr>
+  );
+});
 
 /** One editable cell, shaped by the field's kind (date picker, controlled list, plain text). */
 function CellInput({

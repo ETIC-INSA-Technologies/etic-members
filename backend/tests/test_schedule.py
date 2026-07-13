@@ -113,3 +113,41 @@ def test_effective_falls_back_to_the_env_default_when_the_db_is_unreachable(monk
 def test_effective_rejects_an_unknown_key():
     with pytest.raises(KeyError):
         schedule.effective("nope")
+
+
+def test_wait_returns_at_once_when_an_admin_forces_a_backup(clock, monkeypatch):
+    """« Sauvegarder maintenant » must not wait for the CRON: the queued run is claimed on
+    the very next poll, and its id is returned so the script can report the outcome."""
+    from app.core.db import SessionLocal
+    from app.models import BackupRun
+
+    monkeypatch.setattr(schedule, "effective", lambda key: "0 3 1 1 *")  # yearly — never here
+
+    session = SessionLocal()
+    run = BackupRun(target="database", status="pending")
+    session.add(run)
+    session.commit()
+    run_id = run.id
+    session.close()
+
+    assert schedule.wait_until_due("db_backup_cron", "database") == run_id
+    # Claimed, so a second wait on the same target does not re-run it.
+    session = SessionLocal()
+    assert session.get(BackupRun, run_id).status == "running"
+    session.close()
+
+
+def test_wait_ignores_forced_runs_of_the_other_target(clock, monkeypatch):
+    """The db and media services poll the same table: neither may steal the other's run."""
+    from app.core.db import SessionLocal
+    from app.models import BackupRun
+
+    monkeypatch.setattr(schedule, "effective", lambda key: "* * * * *")
+
+    session = SessionLocal()
+    session.add(BackupRun(target="media", status="pending"))
+    session.commit()
+    session.close()
+
+    # Returns on the CRON tick (None), not on the media run.
+    assert schedule.wait_until_due("db_backup_cron", "database") is None

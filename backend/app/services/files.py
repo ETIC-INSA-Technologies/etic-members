@@ -274,37 +274,35 @@ def delete_photo(
     )
 
 
-def get_photo_file(
-    db: Session, *, member: Member, actor: Member, request: Request | None = None
-) -> tuple[Path, str, str]:
-    """Returns ``(path, content_type, download_filename)``."""
+def get_photo_file(member: Member) -> tuple[Path, str, str]:
+    """Returns ``(path, content_type, download_filename)``.
+
+    Not audited: an avatar is re-fetched by every list row and every re-render, so a row per
+    read would bury the journal. Photo *uploads* and *deletions* stay audited (cahier §19.1,
+    which asks for the writes, not the reads).
+    """
     path = _media_root() / _PHOTO_SUBDIR / f"{member.id}.bin"
     if not path.exists():
         raise not_found("Aucune photo pour ce membre.")
     content_type = _sniff_photo_content_type(path.read_bytes()) or "application/octet-stream"
     filename = _download_filename(member, kind="photo", content_type=content_type)
-
-    audit.record(
-        db,
-        actor_member_id=actor.id,
-        action="member.photo.accessed",
-        resource_type="member",
-        resource_id=member.id,
-        request=request,
-    )
     return path, content_type, filename
 
 
 def get_membership_form_file(
     db: Session, *, member: Member, actor: Member, request: Request | None = None
 ) -> tuple[Path, str]:
-    """Returns ``(path, download_filename)``."""
+    """Returns ``(path, download_filename)``.
+
+    Audited, unlike the photo: the membership form is a personal administrative document and
+    who opened it is worth keeping. Deduped so re-opening it in a session logs once.
+    """
     path = _media_root() / _FORM_SUBDIR / f"{member.id}.pdf"
     if not path.exists():
         raise not_found("Aucun bulletin d'adhésion pour ce membre.")
     filename = _download_filename(member, kind="membership_form")
 
-    audit.record(
+    audit.record_deduped(
         db,
         actor_member_id=actor.id,
         action="member.membership_form.accessed",

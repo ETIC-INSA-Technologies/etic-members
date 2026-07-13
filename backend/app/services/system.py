@@ -36,7 +36,7 @@ from app.core.config import settings
 from app.core.errors import forbidden, not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
-from app.services import app_settings, audit, rbac
+from app.services import app_settings, audit, backup_runs, rbac
 from app.services.files import (
     _FORM_SUBDIR,
     _PHOTO_SUBDIR,
@@ -267,6 +267,9 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
         "total_size_bytes": 0,
         "last_backup_at": None,
         "overdue": None,
+        # Last forced run (« Sauvegarder maintenant »), so the page can show it still
+        # pending/running and report a failure the volume alone cannot reveal.
+        "last_run": backup_runs.run_summary(backup_runs.latest_run(db, "database")),
         "backups": [],
     }
     if not info["available"]:
@@ -307,6 +310,7 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
         "snapshots": [],
         "last_snapshot_at": None,
         "overdue": None,
+        "last_run": backup_runs.run_summary(backup_runs.latest_run(db, "media")),
         "real_disk_usage_bytes": 0,
     }
     if not info["available"]:
@@ -339,6 +343,9 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
 
 
 def backups_overview(db: Session) -> dict[str, Any]:
+    # A forced run whose service never answered would otherwise stay "en cours" forever
+    # (and keep the button disabled): time it out before reporting it.
+    backup_runs.sweep_stale(db)
     disk = shutil.disk_usage("/")
     return {
         "generated_at": datetime.now(UTC),
@@ -490,7 +497,8 @@ def storage_file(
 
     Returns ``(path, content_type, download_filename)``. Works for orphan files too —
     those whose owning member row is gone — in which case the raw on-disk name is used.
-    Every access is journalised, like the member-facing document endpoints (files.py).
+    Journalised like the member-facing document endpoints (files.py): documents yes, photos
+    no, and deduped — see ``files.get_photo_file``.
     """
     subdirs = dict(_STORAGE_KINDS)
     subdir = subdirs.get(kind)
@@ -515,15 +523,16 @@ def storage_file(
         else path.name
     )
 
-    audit.record(
-        db,
-        actor_member_id=actor.id,
-        action="member.storage_file.accessed",
-        resource_type="member",
-        resource_id=member_id,
-        new_value={"kind": kind},
-        request=request,
-    )
+    if kind != "photo":
+        audit.record_deduped(
+            db,
+            actor_member_id=actor.id,
+            action="member.storage_file.accessed",
+            resource_type="member",
+            resource_id=member_id,
+            new_value={"kind": kind},
+            request=request,
+        )
     return path, content_type, filename
 
 

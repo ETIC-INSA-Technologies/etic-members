@@ -228,7 +228,9 @@ def introspect(
     """
 
     def _inactive(reason: str) -> dict[str, Any]:
-        audit.record(
+        # Deduped: satellites re-introspect on an interval, so a single stale token would
+        # otherwise write one failure row per poll, indefinitely.
+        audit.record_deduped(
             db,
             actor_member_id=None,
             action="sso.introspection_failed",

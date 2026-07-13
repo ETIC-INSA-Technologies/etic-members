@@ -1,0 +1,40 @@
+"""Table backing the « Sauvegarder maintenant » button of the "Gestion serveur" page.
+
+The dumps and the media snapshots are not taken by the API: they are taken by the
+``backup`` / ``media-backup`` containers (scripts/backup.sh, scripts/media_backup.sh),
+and the API only mounts the backup volumes *read-only*. So the API cannot run a backup
+itself — it queues a row here, and the backup service, which already polls the database
+while waiting for its next CRON tick (``app.maintenance.schedule``), picks it up on its
+next poll, runs its normal cycle and writes the outcome back.
+
+One row = one forced run. Rows requested but never claimed (backup service down) are
+swept to ``failed`` after ``_STALE_AFTER`` by ``services/backup_runs.py``, so a dead
+service cannot leave the button disabled forever.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base, TimestampMixin, uuid_pk
+
+
+class BackupRun(Base, TimestampMixin):
+    __tablename__ = "backup_runs"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    # "database" (pg_dump) or "media" (mirror + snapshot) — see services/backup_runs.TARGETS.
+    target: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    # pending -> running -> success | failed. ``created_at`` is the moment it was asked for.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("members.id", ondelete="SET NULL")
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Why it failed, when it did (shown as-is under the button).
+    message: Mapped[str | None] = mapped_column(Text)

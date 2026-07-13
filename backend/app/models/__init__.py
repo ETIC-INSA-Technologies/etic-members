@@ -9,6 +9,7 @@ from app.models.associations import (
     MemberGroup,
     PositionGroup,
 )
+from app.models.backup_run import BackupRun
 from app.models.base import Base
 from app.models.group import Group
 from app.models.handover import HandoverDraft, ScheduledStatusChange
@@ -25,6 +26,7 @@ from app.models.sso_code import SsoAuthorizationCode
 __all__ = [
     "Base",
     "AppSetting",
+    "BackupRun",
     "Member",
     "Group",
     "Permission",

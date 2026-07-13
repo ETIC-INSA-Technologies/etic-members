@@ -113,6 +113,24 @@ class BackupFileOut(BaseModel):
     created_at: datetime
 
 
+class BackupRunOut(BaseModel):
+    """A forced backup (« Sauvegarder maintenant »). Runs asynchronously: the API queues
+    it and the backup service picks it up within a few seconds, so ``status`` walks
+    pending -> running -> success | failed."""
+
+    id: uuid.UUID
+    target: str  # "database" | "media"
+    status: str
+    requested_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    message: str | None = None
+
+
+class BackupRunIn(BaseModel):
+    target: str  # "database" | "media"
+
+
 class DbBackupsOut(BaseModel):
     available: bool
     directory: str
@@ -124,6 +142,7 @@ class DbBackupsOut(BaseModel):
     total_size_bytes: int
     last_backup_at: datetime | None = None
     overdue: bool | None = None
+    last_run: BackupRunOut | None = None
     backups: list[BackupFileOut]
 
 
@@ -146,6 +165,7 @@ class MediaBackupsOut(BaseModel):
     snapshots: list[MediaSnapshotOut]
     last_snapshot_at: datetime | None = None
     overdue: bool | None = None
+    last_run: BackupRunOut | None = None
     # True bytes consumed (hardlinked snapshot files counted once).
     real_disk_usage_bytes: int
 

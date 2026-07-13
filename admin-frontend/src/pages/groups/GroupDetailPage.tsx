@@ -6,6 +6,7 @@ import { groupsApi } from "../../api/groups";
 import { Button } from "../../components/Button";
 import { DeleteButton } from "../../components/DeleteButton";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { ArrowLeftIcon } from "../../components/Icons";
 import { Loading } from "../../components/Loading";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { CoreShield, CriticalLock, StatusBadge } from "../../components/StatusBadge";
@@ -98,8 +99,9 @@ function GroupDetailPageContent() {
     return (
       <div className="page">
         <div className="alert alert-error">Groupe introuvable.</div>
-        <Link className="btn" to="/groups">
-          ← Retour
+        <Link className="btn btn-icon" to="/groups">
+          <ArrowLeftIcon size={14} />
+          Retour
         </Link>
       </div>
     );
@@ -136,6 +138,7 @@ function GroupDetailPageContent() {
           </Button>
           <DeleteButton
             size="md"
+            withLabel
             label="ce groupe"
             disabled={group.is_system || group.is_core}
             lockedReason={

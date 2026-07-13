@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "./Button";
+import { ArrowLeftIcon } from "./Icons";
 
 interface BackButtonProps {
   /** Where to go when there is no in-app history to return to (e.g. the detail
@@ -26,9 +27,9 @@ export function BackButton({ fallback, label = "Retour" }: BackButtonProps) {
   }
 
   return (
-    <Button className="btn-back" onClick={goBack}>
+    <Button className="btn-back btn-icon" onClick={goBack}>
       <span className="btn-back-arrow" aria-hidden="true">
-        ←
+        <ArrowLeftIcon size={14} />
       </span>
       {label}
     </Button>

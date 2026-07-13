@@ -16,6 +16,12 @@ interface DeleteButtonProps {
    */
   lockedReason?: string;
   size?: ButtonSize;
+  /**
+   * Render the plain word "Supprimer" instead of the bin. Reserved for a page header, where
+   * the button sits in a row of text buttons ("Modifier", "Désactiver") and an icon would be
+   * the odd one out — and where destroying the whole record deserves to be spelled out.
+   */
+  withLabel?: boolean;
 }
 
 /**
@@ -31,11 +37,12 @@ export function DeleteButton({
   label,
   lockedReason,
   size = "sm",
+  withLabel = false,
 }: DeleteButtonProps) {
   const title = lockedReason ?? `Supprimer ${label}`;
   return (
     <Button
-      className="btn-square"
+      className={withLabel ? undefined : "btn-square"}
       variant="danger"
       size={size}
       disabled={disabled}
@@ -43,7 +50,7 @@ export function DeleteButton({
       title={title}
       aria-label={`Supprimer ${label}`}
     >
-      <TrashIcon size={size === "sm" ? 14 : 16} />
+      {withLabel ? "Supprimer" : <TrashIcon size={size === "sm" ? 14 : 16} />}
     </Button>
   );
 }

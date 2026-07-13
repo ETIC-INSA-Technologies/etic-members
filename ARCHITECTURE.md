@@ -26,8 +26,8 @@ etic_members/
   docker-compose.yml         # api, postgres, admin-frontend, backup, media-backup — proxied by Dokploy's Traefik
   .env.example               # all env vars documented
   scripts/
-    backup.sh                # dump Postgres (service `backup`, cadence CRON lue en base)
-    media_backup.sh          # archivage des médias (service `media-backup`, cadence CRON lue en base)
+    backup.sh                # dump Postgres (service `backup`, cadence CRON lue en base + sauvegardes forcées)
+    media_backup.sh          # archivage des médias (service `media-backup`, idem)
   backend/
     pyproject.toml           # deps
     alembic.ini
@@ -47,7 +47,7 @@ etic_members/
         base.py              # DeclarativeBase, TimestampMixin, UUID pk helper
         member.py group.py permission.py mandate.py application.py log.py
         associations.py      # member_groups, group_permissions, application_permissions, position_groups
-        pole.py position.py app_setting.py server_event.py
+        pole.py position.py app_setting.py server_event.py backup_run.py
         sso_code.py          # one-time SSO authorization codes (hashed)
       schemas/               # Pydantic request/response models (one file per feature)
         common.py            # Paginated[T], ErrorEnvelope, etc.
@@ -68,8 +68,10 @@ etic_members/
         sso.py               # SSO codes issuance/exchange + token introspection
         members.py files.py groups.py permissions.py applications.py mandates.py
         poles.py positions.py app_settings.py server_events.py system.py
+        backup_runs.py       # file d'attente des sauvegardes forcées (bouton « Sauvegarder maintenant »)
       maintenance/
         media.py             # reaper de fond : purge des fichiers média orphelins
+        schedule.py          # CLI des services de sauvegarde : cadence CRON vivante + sauvegardes forcées
       api/v1/
         __init__.py          # aggregates all feature routers into api_v1 router
         auth.py me.py authz.py health.py
@@ -108,9 +110,9 @@ Prefixes: `/auth`, `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/app
 ## 5. Cross-cutting APIs every feature router uses (provided by the socle)
 
 - **Auth dependency**: `current: Member = Depends(get_current_member)` — resolves and validates the authenticated active member (401 if no/invalid token, 403 if disabled, 404 if Google account not linked to a member).
-- **Permission guard**: `Depends(require_permission("eticmembers.members.manage"))` — FastAPI dependency that 403s with the standard envelope (and records `authz.denied` in audit) if the current member lacks the permission. Use it in the `dependencies=[...]` list of each protected route.
+- **Permission guard**: `Depends(require_permission("eticmembers.members.manage"))` — FastAPI dependency that 403s with the standard envelope if the current member lacks the permission. Use it in the `dependencies=[...]` list of each protected route. A denial is journalised (`authz.denied`) only for *attempted actions* — `POST`/`PUT`/`PATCH`/`DELETE` — and only once per actor/permission per window: a member who lacks a section's read permission is denied on every page load and refetch of the admin UI, which would otherwise flood the journal.
 - **Satellite caller**: `app: Application | None = Depends(get_calling_application)` — identifies a satellite app on backend-to-backend calls (secret/JWT). Revoked/unknown app => 401/403. On the external API (`api/ext/`), use the stricter `auth/ext_deps.py` dependencies instead: `require_application` (headers mandatory) and `get_ext_member` (app credentials + per-app user token, see §13).
-- **Audit**: `audit.record(db, actor_member_id=..., action="member.created", resource_type="member", resource_id=..., old_value=..., new_value=..., request=request)`. Redacts secrets/tokens; append-only. Call it for every sensitive mutation (see cahier §19.1 for the full list of actions).
+- **Audit**: `audit.record(db, actor_member_id=..., action="member.created", resource_type="member", resource_id=..., old_value=..., new_value=..., request=request)`. Redacts secrets/tokens; append-only. Call it for every sensitive mutation (see cahier §19.1 for the full list of actions). For *read-type* events a client repeats on its own (opening a document, a denied page it keeps polling), use `audit.record_deduped(...)`, which collapses identical entries from the same actor within `audit.DEDUP_WINDOW` and returns `None` when it skipped one. Never dedup a mutation: each one must be traceable individually.
 - **DB session**: `db: Session = Depends(get_db)`.
 - **Effective permissions**: `rbac.effective_permissions(db, member_id) -> set[str]`.
 
@@ -130,7 +132,7 @@ Ces signatures sont le contrat entre le socle (`core/`, `auth/`) et les features
 
 > Full schema, per-table reference and ERD: **`DATABASE.md`**. Keep it in sync with every migration.
 
-Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `poles`, `positions`, `position_groups`, `mandates`, `applications`, `application_permissions`, `logs`, `server_events`, `app_settings`, `scheduled_status_changes`, `handover_drafts`, `member_import_drafts`.
+Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `poles`, `positions`, `position_groups`, `mandates`, `applications`, `application_permissions`, `logs`, `server_events`, `app_settings`, `scheduled_status_changes`, `handover_drafts`, `member_import_drafts`, `backup_runs`.
 
 Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value` and `server_events.context`, `INET` for `ip_address`. (`app_settings` is the one exception: its PK is the `key` string.)
 
@@ -144,6 +146,8 @@ Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/
 - **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default".
 - **`scheduled_status_changes`** / **`handover_drafts`**: annual mandate handover (« passation », page Mandat). Statuses decided during the handover are deferred: one pending row per member, applied on the changeover day by an hourly background task started in the API lifespan (`services/handover.apply_due_status_changes`). The draft is the single shared in-progress preparation (JSONB payload, replaced on save; `completed_at` marks a committed run so it can be resumed or restarted).
 - **`member_import_drafts`**: CSV member import (« Importer un CSV », page Membres — several dozen members added at once after a recruitment, from a file in the Google Workspace bulk-upload format). Same shape as the handover draft: a single shared row holding the edited table (JSONB), resumable from any browser, `completed_at` marking a committed run. Nothing reaches `members` before the explicit commit, which re-validates the whole plan server-side and goes through `services/members.create_member`/`update_member` so an imported member is identical to a hand-created one (`services/member_import.py`). A row matching an existing e-mail is a conflict: it blocks the import until the admin explicitly chooses to update or skip that line — an existing member is never silently overwritten.
+
+- **`backup_runs`**: forced backups (« Sauvegarder maintenant », page Gestion serveur → Sauvegardes). The API cannot take a backup itself — `pg_dump` and the media rsync run in the `backup`/`media-backup` containers and the API mounts their volumes read-only — so the button queues a `pending` row and the backup service claims it on its next poll of `app.maintenance.schedule wait` (the same loop that waits for the CRON tick), then writes back `success`/`failed`. Hence: one active run per target (409 otherwise), the page polls the overview until the run is terminal, and a run nobody claims is failed after 15 min so a dead service cannot disable the button for good (`services/backup_runs.py`).
 
 `is_system` groups/permissions/poles are not deletable/modifiable via the standard API.
 
@@ -183,7 +187,7 @@ Self-access is an explicit permission (`profile.*`), never a hardcoded `current.
 | `GET /mandate/*` (current-president, current-board, current-officers, mandates, mandate-years), `GET /poles`, `GET /positions` | `eticmembers.org.read` |
 | `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.org.manage` |
 | `GET/PATCH /settings` | `eticmembers.settings.manage` |
-| `GET /audit-logs`, `GET /audit-logs/facets`, `/system/*` (lecture des metrics/backups/storage/events **et** écriture : résolution d'événements, suppression de fichiers stockés) | `eticmembers.system.manage` |
+| `GET /audit-logs`, `GET /audit-logs/facets`, `/system/*` (lecture des metrics/backups/storage/events **et** écriture : résolution d'événements, suppression de fichiers stockés, sauvegarde forcée) | `eticmembers.system.manage` |
 
 ## 10. Anti-privilege-escalation (cahier §18.3)
 

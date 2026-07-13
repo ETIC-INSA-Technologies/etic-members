@@ -1,4 +1,5 @@
 import { Button } from "./Button";
+import { LockIcon } from "./LockIcon";
 
 interface CriticalToggleButtonProps {
   /** Whether the entity currently carries the "critical" (is_system) tag. */
@@ -14,9 +15,13 @@ interface CriticalToggleButtonProps {
 }
 
 /**
- * The super-administrateur-only button that adds or removes the "critical"
- * (is_system) tag on a group or permission. Both list pages render the exact
- * same control, so the label/tooltip wording lives here once.
+ * The super-administrateur-only button that adds or removes the "critical" (is_system) tag on a
+ * group or permission. It draws the very padlock the tag itself uses (`<CriticalLock>`), so the
+ * control and the marker it flips read as the same object.
+ *
+ * Without a label the button has to carry its own state: `aria-pressed` states it for assistive
+ * tech, and the CSS lights the padlock in the tag's amber when the tag is on, greys it when it is
+ * off. The tooltip and `aria-label` always spell out what a click would do.
  */
 export function CriticalToggleButton({
   isCritical,
@@ -25,17 +30,21 @@ export function CriticalToggleButton({
   lockedReason,
   onToggle,
 }: CriticalToggleButtonProps) {
+  const action = isCritical
+    ? `Retirer le tag critique de ${entityLabel}`
+    : `Marquer ${entityLabel} comme critique`;
+
   return (
     <Button
+      className="btn-square btn-critical"
       size="sm"
       disabled={busy || !!lockedReason}
+      aria-pressed={isCritical}
       onClick={onToggle}
-      title={
-        lockedReason ??
-        (isCritical ? "Retirer le tag critique" : `Marquer ${entityLabel} comme critique`)
-      }
+      title={lockedReason ?? action}
+      aria-label={action}
     >
-      {isCritical ? "Retirer critique" : "Marquer critique"}
+      <LockIcon size={14} />
     </Button>
   );
 }

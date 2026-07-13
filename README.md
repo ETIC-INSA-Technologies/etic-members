@@ -139,6 +139,12 @@ cycle, so the "Paramètres" admin page changes them with no redeploy; `BACKUP_DB
 `BACKUP_MEDIA_CRON`, `BACKUP_MAX_COUNT` and `MEDIA_BACKUP_SNAPSHOTS` are only the defaults used on
 a fresh database. CRON expressions are interpreted in **UTC**.
 
+The same poll doubles as the "backup now" channel: the **Sauvegarder maintenant** button (page
+Gestion serveur → Sauvegardes) cannot dump anything itself — the api container mounts the backup
+volumes read-only — so it queues a row in `backup_runs`, which the service claims on its next poll,
+runs, and reports back (`success`/`failed`, shown under the button). One run at a time per target;
+a run no service ever claims expires so the button cannot stay stuck.
+
 > Local run: `docker compose up -d --build` still works if you `docker network create dokploy-network`
 > first (or run Dokploy locally). Without Dokploy's Traefik nothing is published on 80/443.
 

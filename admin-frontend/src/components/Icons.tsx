@@ -89,6 +89,59 @@ export function DownloadIcon({ size = 16 }: IconProps) {
   );
 }
 
+/** A drive with an arrow coming into it: taking a backup right now. */
+export function BackupIcon({ size = 16 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.75v6m0 0L5.75 5.5M8 7.75 10.25 5.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M2.25 10.25h11.5v2A1.75 1.75 0 0 1 12 14H4a1.75 1.75 0 0 1-1.75-1.75v-2Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path d="M4.75 12.25h.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** An arrow pointing right: this line goes *into* that record. Reads as « vers » where a
+ * sentence would not fit — a table cell, a badge caption. */
+export function ArrowRightIcon({ size = 16 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.75 8h10.5m0 0L9.5 4.25M13.25 8 9.5 11.75"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** The mirror of {@link ArrowRightIcon} — same geometry, flipped — for going back. */
+export function ArrowLeftIcon({ size = 16 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M13.25 8H2.75m0 0L6.5 11.75M2.75 8 6.5 4.25"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /** A sheet of paper with a folded corner: the CSV file itself. */
 export function FileIcon({ size = 16 }: IconProps) {
   return (

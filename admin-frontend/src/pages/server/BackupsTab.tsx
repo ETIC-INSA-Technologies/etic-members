@@ -1,14 +1,82 @@
-import { useBackups } from "../../hooks/useSystem";
+import { isBackupRunActive, useBackups, useRunBackup } from "../../hooks/useSystem";
 import { Badge } from "../../components/Badge";
+import { Button } from "../../components/Button";
+import { BackupIcon } from "../../components/Icons";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { formatAge, formatBytes } from "./format";
 import { formatDateTime } from "../../utils/date";
+import type { BackupRun, BackupTarget } from "../../types/api";
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;
   if (overdue) return <Badge variant="danger">⚠ En retard</Badge>;
   return <Badge variant="success">✓ À jour</Badge>;
+}
+
+/** Card title with its « Sauvegarder maintenant » button on the right.
+ *
+ * The backup is not taken by the API but by the backup service, which claims the request
+ * on its next poll (a few seconds): the button therefore keeps reporting the run until the
+ * service says it is done, instead of pretending it is over when the request returns. */
+function SectionHeader({
+  title,
+  target,
+  lastRun,
+  disabled,
+}: {
+  title: string;
+  target: BackupTarget;
+  lastRun: BackupRun | null;
+  disabled: boolean;
+}) {
+  const runBackup = useRunBackup();
+  // A run this page just queued, or one another admin left in flight — both keep it busy.
+  const inFlight = runBackup.isPending || isBackupRunActive(lastRun);
+
+  return (
+    <>
+      <div className="section-header">
+        <h3 className="section-title">{title}</h3>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={disabled || inFlight}
+          onClick={() => runBackup.mutate(target)}
+        >
+          <BackupIcon />
+          {inFlight ? "Sauvegarde en cours…" : "Sauvegarder maintenant"}
+        </Button>
+      </div>
+      {runBackup.isError ? <ErrorBanner error={runBackup.error} /> : null}
+      <LastRunStatus run={lastRun} />
+    </>
+  );
+}
+
+/** Outcome of the last forced backup — and the only trace of a *failed* one, which by
+ * definition left nothing on the volume to show in the table below. */
+function LastRunStatus({ run }: { run: BackupRun | null }) {
+  if (!run) return null;
+  if (run.status === "pending") {
+    return <p className="help-text">Sauvegarde demandée — en attente du service de sauvegarde…</p>;
+  }
+  if (run.status === "running") {
+    return <p className="help-text">Sauvegarde en cours — la page se met à jour à la fin.</p>;
+  }
+  if (run.status === "failed") {
+    return (
+      <p className="help-text">
+        <Badge variant="danger">Échec</Badge> Sauvegarde forcée du{" "}
+        {formatDateTime(run.requested_at)} : {run.message ?? "échec inconnu."}
+      </p>
+    );
+  }
+  return (
+    <p className="help-text">
+      Dernière sauvegarde forcée : {formatDateTime(run.finished_at ?? run.requested_at)} (réussie).
+    </p>
+  );
 }
 
 /** The schedule actually in force — the CRON stored in the settings, and when it next
@@ -109,7 +177,13 @@ export function BackupsTab() {
 
       <div className="card">
         <div className="card-body">
-          <h3 className="section-title">Base de données (pg_dump)</h3>
+          <SectionHeader
+            title="Base de données (pg_dump)"
+            target="database"
+            lastRun={db.last_run}
+            // Nothing to back up to: the volume is not mounted (local dev).
+            disabled={!db.available}
+          />
           {!db.available ? (
             <div className="empty-state">
               Volume de sauvegardes non monté ({db.directory}) — normal en environnement de
@@ -149,7 +223,12 @@ export function BackupsTab() {
 
       <div className="card">
         <div className="card-body">
-          <h3 className="section-title">Media (photos & PDF d'adhésion)</h3>
+          <SectionHeader
+            title="Media (photos & PDF d'adhésion)"
+            target="media"
+            lastRun={media.last_run}
+            disabled={!media.available}
+          />
           {!media.available ? (
             <div className="empty-state">
               Volume de sauvegardes media non monté ({media.directory}) — normal en environnement

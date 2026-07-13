@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0022_member_import`**.
+> Révision Alembic décrite ici : **`0023_backup_runs`**.
 
 SGBD : PostgreSQL 16. Les tests tournent sur SQLite via les types portables de
 `app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`, `INET` → `VARCHAR(45)`).
@@ -50,6 +50,7 @@ erDiagram
     members ||--o{ scheduled_status_changes : "programmé par"
     members ||--o{ handover_drafts : "modifié par"
     members ||--o{ member_import_drafts : "modifié par"
+    members ||--o{ backup_runs : "demandée par"
 
     members {
         uuid id PK
@@ -246,6 +247,18 @@ erDiagram
         uuid updated_by FK "-> members.id, SET NULL"
         timestamptz completed_at "null tant que non importé"
         timestamptz created_at
+        timestamptz updated_at
+    }
+
+    backup_runs {
+        uuid id PK
+        varchar target "16, indexé : database | media"
+        varchar status "16 : pending | running | success | failed"
+        uuid requested_by FK "-> members.id, SET NULL"
+        timestamptz started_at "null tant que non prise en charge"
+        timestamptz finished_at "null tant que non terminée"
+        text message "cause de l'échec, le cas échéant"
+        timestamptz created_at "instant de la demande"
         timestamptz updated_at
     }
 ```
@@ -500,6 +513,29 @@ sauvegarde remplace le précédent.
 - La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
   (`member.import_committed`, plus un `member.created` / `member.updated` par membre) et
   l'annulation (`member.import_cancelled`) le sont.
+
+### 2.18 `backup_runs` — sauvegardes forcées depuis l'interface
+
+File d'attente du bouton **« Sauvegarder maintenant »** (page « Gestion serveur » →
+« Sauvegardes »). Une ligne = une sauvegarde forcée.
+
+L'API **ne fait pas** la sauvegarde : les dumps (`pg_dump`) et les snapshots media sont
+produits par les conteneurs `backup` / `media-backup`, et l'API ne monte les volumes de
+sauvegarde qu'en **lecture seule**. Le bouton dépose donc une ligne `pending` ici ; le
+service de sauvegarde, qui interroge déjà la base toutes les quelques secondes en
+attendant son prochain tick CRON (`app.maintenance.schedule wait`), la réclame, lance son
+cycle habituel et écrit le résultat (`success` / `failed` + `message`).
+
+- `target` : `database` (dump) ou `media` (miroir + snapshot) — les deux cibles sont
+  indépendantes (une sauvegarde media n'empêche pas un dump).
+- `status` : `pending` → `running` → `success` | `failed`. Une ligne réclamée par personne
+  (service arrêté) ou interrompue est passée en `failed` au bout de 15 minutes
+  (`services/backup_runs._STALE_AFTER`), sinon le bouton resterait bloqué « en cours »
+  indéfiniment.
+- Une seule sauvegarde active par cible : demander la même pendant qu'une autre tourne
+  répond 409.
+- La demande est auditée (`backup.run_requested`) ; le résultat, lui, n'est écrit que dans
+  cette table.
 
 ## 3. Tenir ce document à jour
 

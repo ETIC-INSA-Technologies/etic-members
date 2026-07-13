@@ -267,6 +267,7 @@ Tables principales :
 * `logs`
 * `server_events`
 * `app_settings`
+* `backup_runs`
 
 > Le schéma détaillé (colonnes, types, index, clés étrangères) et son diagramme entité-association
 > sont maintenus dans **`DATABASE.md`**, aligné sur les modèles SQLAlchemy et les migrations Alembic.
@@ -696,6 +697,35 @@ reprendre l’import **au même point depuis n’importe quel navigateur**.
 
 ---
 
+## 8.17 Table `backup_runs`
+
+### Rôle
+
+Tracer les **sauvegardes forcées depuis l’interface** (bouton « Sauvegarder maintenant » de la
+page « Gestion serveur » → « Sauvegardes », voir §21.4) : une ligne par demande, avec sa cible
+(base de données ou médias), son état et, en cas d’échec, sa cause.
+
+Cette table est aussi la **file d’attente** entre l’interface et le service qui exécute réellement
+la sauvegarde : l’API ne produit ni dump ni instantané (elle ne monte les volumes de sauvegarde
+qu’en lecture seule), elle y dépose une demande que le service de sauvegarde réclame lors de son
+prochain scrutin de la base — le même que celui qui attend sa cadence CRON (§8.15).
+
+### Règles de cohérence
+
+* `target` appartient à la liste contrôlée `database` | `media` ; les deux cibles sont
+  **indépendantes** (une sauvegarde des médias n’empêche pas un dump) ;
+* `status` suit le cycle `pending` → `running` → `success` | `failed` ;
+* **une seule sauvegarde active par cible** : une nouvelle demande est refusée (409) tant que la
+  précédente n’est pas terminée ;
+* une demande que **personne ne réclame** (service de sauvegarde arrêté) ou interrompue en cours
+  d’exécution passe en `failed` au bout d’un délai de garde, faute de quoi le bouton resterait
+  « en cours » indéfiniment ;
+* la demande est journalisée dans `logs` (§8.10) ; le **résultat** n’est écrit que dans cette
+  table, et un échec de sauvegarde reste par ailleurs un incident technique (`server_events`,
+  §8.14).
+
+---
+
 # 9. Gestion de l’authentification
 
 ## 9.1 Principe général
@@ -987,7 +1017,7 @@ eticmembers.settings.manage
 
 Une seule permission couvre toute la partie système : la consultation (logs d'audit,
 métriques, sauvegardes, stockage) comme les actions serveur (résolution d'incidents,
-suppression de fichiers stockés).
+suppression de fichiers stockés, déclenchement d'une sauvegarde).
 
 ```text
 eticmembers.system.manage
@@ -1921,7 +1951,8 @@ Les pôles sont des entités métier d’organisation des membres, distinctes de
 * consulter les logs d’audit ;
 * modifier les réglages applicatifs (page « Paramètres », voir §8.15) ;
 * suivre la santé du serveur : métriques, incidents techniques, état des sauvegardes, fichiers
-  stockés (page « Gestion serveur », permission `eticmembers.system.manage`).
+  stockés (page « Gestion serveur », permission `eticmembers.system.manage`) ;
+* **forcer une sauvegarde** de la base ou des médias sans attendre la cadence CRON (voir §21.4).
 
 ---
 
@@ -2321,6 +2352,23 @@ Actions obligatoires :
 * envoi ou suppression d’un fichier membre (photo, bulletin d’adhésion) ;
 * refus d’accès à une permission critique.
 
+## 19.1 bis Actions volontairement non journalisées
+
+Le journal ne doit contenir que des événements exploitables : un journal noyé sous le bruit
+ne se lit plus, et l’espace disque n’est pas gratuit. Ne sont donc **pas** journalisés :
+
+* **la lecture d’une photo de profil** : l’avatar est rechargé par chaque ligne de liste et
+  chaque réaffichage — une entrée par lecture enterrerait le journal. L’envoi et la
+  suppression d’une photo, eux, restent journalisés ;
+* **le refus d’accès sur une requête de lecture** (`GET`) : un membre qui n’a pas la
+  permission d’une section se la voit refuser à chaque chargement de page et à chaque
+  rafraîchissement de l’interface. Seules les *tentatives d’action* (`POST`, `PUT`, `PATCH`,
+  `DELETE`) sont journalisées ; le 403 est évidemment toujours renvoyé au client.
+
+Les événements de lecture qu’un client répète de lui-même (ouverture d’un bulletin
+d’adhésion, refus répété) sont **dédupliqués** : une entrée par acteur et par événement sur
+une fenêtre glissante, au lieu d’une entrée par appel HTTP.
+
 ---
 
 ## 19.2 Données à stocker
@@ -2554,6 +2602,28 @@ Comme pour la base, ces sauvegardes doivent être stockées hors du conteneur
 applicatif, protégées contre les accès non autorisés, et — pour une redondance
 réelle face à une perte de disque ou d’hôte — idéalement répliquées hors site
 (stockage objet distant).
+
+### Sauvegarde à la demande
+
+En plus de la cadence automatique, un administrateur (`eticmembers.system.manage`) peut
+**forcer une sauvegarde immédiate** depuis la page « Gestion serveur » → onglet
+« Sauvegardes » : un bouton « Sauvegarder maintenant » par section (base de données,
+médias) déclenche le cycle habituel de la cible concernée, sans attendre son CRON.
+
+La sauvegarde n’est pas produite par l’API : celle-ci ne monte les volumes de sauvegarde
+qu’en **lecture seule** (elle les inventorie), tandis que `pg_dump` et la synchronisation
+des médias s’exécutent dans les services de sauvegarde. Le bouton **dépose donc une
+demande** (table `backup_runs`, §8.17) que le service concerné réclame lors de son
+prochain scrutin de la base — le même que celui qui lui fait relire sa cadence — puis
+exécute avant d’en écrire le résultat. Il s’ensuit que :
+
+* la sauvegarde est **asynchrone** : l’interface affiche « en cours » et se met à jour
+  d’elle-même dès que le service a rendu son verdict (quelques secondes) ;
+* une seule sauvegarde peut être en cours par cible ;
+* l’issue est affichée sous le bouton, **y compris un échec** — qui, par définition, ne
+  laisse rien sur le volume et resterait sinon invisible ;
+* si le service de sauvegarde est arrêté, la demande expire au bout d’un délai de garde
+  et le bouton redevient disponible : l’interface ne peut pas rester bloquée.
 
 ---
 

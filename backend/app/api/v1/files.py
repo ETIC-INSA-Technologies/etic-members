@@ -60,9 +60,7 @@ def download_photo(
 ) -> FileResponse:
     member = get_member_or_404(db, member_id)
     assert_profile_read_access(db, current, member)
-    path, content_type, filename = files_service.get_photo_file(
-        db, member=member, actor=current, request=request
-    )
+    path, content_type, filename = files_service.get_photo_file(member)
     return FileResponse(path, media_type=content_type, filename=filename)
 
 

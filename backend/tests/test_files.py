@@ -419,7 +419,8 @@ def test_download_membership_form_uses_readable_filename(client, make_member, gr
     assert "BA_Le-Guen_Eloise.pdf" in resp.headers["content-disposition"]
 
 
-def test_file_access_is_audited(client, make_member, grant_permission):
+def test_photo_upload_is_audited_but_reads_are_not(client, make_member, grant_permission):
+    """Uploads are journalised; reads are not — an avatar is fetched by every list row."""
     from app.core.db import SessionLocal
     from app.models import Log
 
@@ -430,17 +431,45 @@ def test_file_access_is_audited(client, make_member, grant_permission):
         files={"file": ("photo.png", PNG_MAGIC, "image/png")},
         headers=auth_headers(admin.google_sub, admin.email),
     )
-    client.get(
-        f"/api/v1/members/{target.id}/photo",
-        headers=auth_headers(admin.google_sub, admin.email),
-    )
+    for _ in range(3):
+        client.get(
+            f"/api/v1/members/{target.id}/photo",
+            headers=auth_headers(admin.google_sub, admin.email),
+        )
 
     session = SessionLocal()
     try:
         updated = session.query(Log).filter_by(action="member.photo.updated").all()
         accessed = session.query(Log).filter_by(action="member.photo.accessed").all()
         assert any(str(e.resource_id) == str(target.id) for e in updated)
-        assert any(str(e.resource_id) == str(target.id) for e in accessed)
+        assert accessed == []
+    finally:
+        session.close()
+
+
+def test_membership_form_reads_are_audited_once_per_window(client, make_member, grant_permission):
+    """The form is a personal document: its reads stay journalised, but repeats collapse."""
+    from app.core.db import SessionLocal
+    from app.models import Log
+
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("form.pdf", PDF_MAGIC, "application/pdf")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    for _ in range(3):
+        client.get(
+            f"/api/v1/members/{target.id}/membership-form",
+            headers=auth_headers(admin.google_sub, admin.email),
+        )
+
+    session = SessionLocal()
+    try:
+        accessed = session.query(Log).filter_by(action="member.membership_form.accessed").all()
+        assert len(accessed) == 1
+        assert str(accessed[0].resource_id) == str(target.id)
     finally:
         session.close()
 

@@ -806,10 +806,10 @@ label {
   filter: brightness(0.97);
 }
 
-/* "Go back" button: a standard .btn whose only extra is the animated arrow. */
+/* "Go back" button: a standard .btn whose only extra is the animated arrow. The span wraps the
+   SVG so the hover transform applies to the glyph alone, without nudging the label. */
 .btn-back-arrow {
-  font-size: 14px;
-  line-height: 1;
+  display: inline-flex;
   transition: transform 0.15s ease;
 }
 
@@ -1689,6 +1689,20 @@ tr.is-clickable:hover {
   margin: 0 0 10px;
 }
 
+/* A section title with its actions on the right (e.g. « Sauvegarder maintenant » at the
+   top-right of a backup card). The row carries the title's bottom margin. */
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.section-header .section-title {
+  margin: 0;
+}
+
 .stack-gap {
   display: flex;
   flex-direction: column;
@@ -2158,6 +2172,23 @@ td.num {
   height: 28px;
 }
 
+/* Bascule du tag critique (<CriticalToggleButton>), sans texte : c'est la couleur du cadenas qui
+   porte l'état. Ambre — exactement celle de `.critical-lock` posé sur la ligne — quand le tag est
+   là ; atténué quand il ne l'est pas, pour se lire comme une action offerte et non comme un état.
+   Le survol préfigure l'ambre : on voit ce que le clic va poser. */
+.btn-critical[aria-pressed="true"] {
+  color: var(--color-warning);
+  border-color: var(--color-warning);
+}
+
+.btn-critical[aria-pressed="false"] {
+  color: var(--color-text-muted);
+}
+
+.btn-critical[aria-pressed="false"]:hover:not(:disabled) {
+  color: var(--color-warning);
+}
+
 /* The two downloadable models, secondary to the "Choisir un fichier" call to action. */
 .import-samples {
   display: flex;
@@ -2298,6 +2329,26 @@ td.num {
 .import-table tr.import-row-skipped input,
 .import-table tr.import-row-skipped select {
   text-decoration: line-through;
+}
+
+/* « → Lino Viana » under the « Mise à jour » badge: the fiche the line lands on, named on a
+   single line. A long name is cut rather than wrapped — the column is narrow, and the whole
+   sentence is in the tooltip anyway. */
+.import-row-target {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+.import-row-target svg {
+  flex: none;
+}
+.import-row-target a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .import-table td {

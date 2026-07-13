@@ -37,6 +37,13 @@ _FORBIDDEN_TOKEN_PARAMS = ("access_token", "id_token", "token")
 # once per this window rather than writing on each call.
 _LAST_LOGIN_THROTTLE = timedelta(minutes=5)
 
+# Only *attempted actions* are audited when denied (cahier §19.1: "refus d'accès à une
+# permission critique"). A member who lacks a section's read permission is denied on every
+# page load, refetch and poll of an admin UI that cannot know in advance what it may show —
+# auditing those would fill the journal with a signal-free record of the UI's own probing.
+# The 403 itself still reaches the client and the access log; only the journal row is spared.
+_AUDITED_DENIAL_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
 
 def _touch_last_login(db: Session, member: Member) -> None:
     """Record that ``member`` just authenticated, throttled to one write per window."""
@@ -146,16 +153,18 @@ def require_permission(code: str) -> Callable[..., Member]:
         db: Session = Depends(get_db),
     ) -> Member:
         if not rbac.has_permission(db, current.id, code):
-            audit.record(
-                db,
-                actor_member_id=current.id,
-                action="authz.denied",
-                resource_type="permission",
-                new_value={"required_permission": code},
-                request=request,
-            )
-            # Persist the denial even though we abort the request transaction.
-            db.commit()
+            if request.method in _AUDITED_DENIAL_METHODS:
+                entry = audit.record_deduped(
+                    db,
+                    actor_member_id=current.id,
+                    action="authz.denied",
+                    resource_type="permission",
+                    new_value={"required_permission": code},
+                    request=request,
+                )
+                # Persist the denial even though we abort the request transaction.
+                if entry is not None:
+                    db.commit()
             raise forbidden(required_permission=code)
         return current
 

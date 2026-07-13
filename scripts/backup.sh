@@ -73,6 +73,19 @@ fi
 while true; do
   # Blocks until the current minute matches the CRON stored in app_settings, which it
   # re-reads while waiting: shortening the cadence from the UI takes effect right away.
-  $SCHEDULE wait db_backup_cron
-  run_dump || true
+  # It also returns when an admin forces a backup from the "Sauvegardes" page — the queued
+  # run is claimed here and its id printed, so we can report the outcome back to the UI.
+  RUN_ID="$($SCHEDULE wait db_backup_cron database)"
+  if run_dump; then
+    STATUS=success
+  else
+    STATUS=failed
+  fi
+  if [ -n "$RUN_ID" ]; then
+    if [ "$STATUS" = failed ]; then
+      $SCHEDULE finish "$RUN_ID" failed "pg_dump a échoué — voir les journaux du service backup." || true
+    else
+      $SCHEDULE finish "$RUN_ID" success || true
+    fi
+  fi
 done

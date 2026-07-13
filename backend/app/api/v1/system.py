@@ -25,6 +25,8 @@ from app.core.errors import AppError, not_found
 from app.models import Member, ServerEvent
 from app.schemas.common import Paginated
 from app.schemas.system import (
+    BackupRunIn,
+    BackupRunOut,
     BackupsOverviewOut,
     ServerEventBulkResolveIn,
     ServerEventBulkResolveOut,
@@ -34,6 +36,7 @@ from app.schemas.system import (
     StorageOverviewOut,
     SystemMetricsOut,
 )
+from app.services import backup_runs as backup_runs_service
 from app.services import system as system_service
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -53,6 +56,25 @@ def get_backups_overview(
     current: Member = Depends(require_permission("eticmembers.system.manage")),
 ) -> BackupsOverviewOut:
     return BackupsOverviewOut.model_validate(system_service.backups_overview(db))
+
+
+@router.post("/backups/run", response_model=BackupRunOut, status_code=202)
+def run_backup_now(
+    payload: BackupRunIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.system.manage")),
+) -> BackupRunOut:
+    """Force a backup of ``target`` ("database" | "media") without waiting for its CRON.
+
+    202, not 200: the dump/snapshot is taken by the backup service, not by the API (which
+    only mounts the backup volumes read-only). This queues the run — the service claims it
+    on its next poll, a few seconds later — and the page polls ``GET /system/backups``
+    until ``last_run.status`` becomes ``success``/``failed``. A target already running
+    answers 409.
+    """
+    run = backup_runs_service.request_run(db, target=payload.target, actor=current, request=request)
+    return BackupRunOut.model_validate(backup_runs_service.run_summary(run))
 
 
 @router.get("/storage", response_model=StorageOverviewOut)

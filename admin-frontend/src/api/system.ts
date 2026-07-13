@@ -1,5 +1,7 @@
 import { api } from "./client";
 import type {
+  BackupRun,
+  BackupTarget,
   BackupsOverview,
   PaginatedServerEvents,
   ServerEvent,
@@ -15,6 +17,10 @@ export const systemApi = {
 
   backups: (signal?: AbortSignal) =>
     api.get<BackupsOverview>("/system/backups", undefined, signal),
+
+  // Queues a forced backup: the backup service performs it, so the run comes back
+  // "pending" and its outcome shows up in the overview a few seconds later.
+  runBackup: (target: BackupTarget) => api.post<BackupRun>("/system/backups/run", { target }),
 
   storage: (signal?: AbortSignal) =>
     api.get<StorageOverview>("/system/storage", undefined, signal),

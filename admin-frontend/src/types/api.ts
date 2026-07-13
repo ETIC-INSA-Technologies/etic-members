@@ -700,6 +700,24 @@ export interface BackupFile {
   created_at: string;
 }
 
+/** What « Sauvegarder maintenant » can force. */
+export type BackupTarget = "database" | "media";
+
+/**
+ * A forced backup. It is taken by the backup service, not by the API, so it runs
+ * asynchronously: the request returns a `pending` run whose status then walks
+ * pending -> running -> success | failed within a few seconds.
+ */
+export interface BackupRun {
+  id: string;
+  target: BackupTarget;
+  status: "pending" | "running" | "success" | "failed";
+  requested_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  message: string | null;
+}
+
 export interface DbBackupsInfo {
   available: boolean;
   directory: string;
@@ -711,6 +729,8 @@ export interface DbBackupsInfo {
   total_size_bytes: number;
   last_backup_at: string | null;
   overdue: boolean | null;
+  /** Last forced backup (« Sauvegarder maintenant »); null if never forced. */
+  last_run: BackupRun | null;
   backups: BackupFile[];
 }
 
@@ -733,6 +753,8 @@ export interface MediaBackupsInfo {
   snapshots: MediaSnapshot[];
   last_snapshot_at: string | null;
   overdue: boolean | null;
+  /** Last forced backup (« Sauvegarder maintenant »); null if never forced. */
+  last_run: BackupRun | null;
   /** True bytes consumed (hardlinked snapshot files counted once). */
   real_disk_usage_bytes: number;
 }

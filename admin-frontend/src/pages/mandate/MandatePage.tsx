@@ -338,7 +338,11 @@ function MandatePageContent() {
                       />
                       <SortableHeader label="Pôle" sortKey="pole" sort={sort} onSort={sortBy} />
                       <PermissionGate permission="eticmembers.org.manage">
-                        <th style={{ width: 1 }}>Actions</th>
+                        {/* Kept in the DOM (the column must exist) but unlabelled: the bin
+                            icons below speak for themselves. */}
+                        <th style={{ width: 1 }}>
+                          <span className="sr-only">Actions</span>
+                        </th>
                       </PermissionGate>
                     </tr>
                   </thead>

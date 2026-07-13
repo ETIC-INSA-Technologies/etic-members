@@ -15,7 +15,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
 import { DeleteButton } from "../../components/DeleteButton";
-import { PlusIcon } from "../../components/Icons";
+import { ArrowLeftIcon, PlusIcon } from "../../components/Icons";
 import { FileUploadButton } from "../../components/FileUploadButton";
 import { BackButton } from "../../components/BackButton";
 import { AvatarEditor } from "../../components/AvatarEditor";
@@ -153,8 +153,9 @@ function MemberDetailPageContent() {
     return (
       <div className="page">
         <ErrorBanner error={memberQuery.error ?? new Error("Membre introuvable.")} />
-        <Link className="btn" to="/members">
-          ← Retour à la liste
+        <Link className="btn btn-icon" to="/members">
+          <ArrowLeftIcon size={14} />
+          Retour à la liste
         </Link>
       </div>
     );
@@ -191,6 +192,7 @@ function MemberDetailPageContent() {
           <PermissionGate permission="eticmembers.members.manage">
             <DeleteButton
               size="md"
+              withLabel
               label="ce membre"
               onClick={() => setConfirmAction("delete")}
             />

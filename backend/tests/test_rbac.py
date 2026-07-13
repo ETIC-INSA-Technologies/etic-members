@@ -89,34 +89,70 @@ def test_authz_check_endpoint(client, make_member, grant_permission):
     assert denied.json() == {"allowed": False, "permission": "eticmembers.members.manage"}
 
 
-def test_require_permission_denies_and_audits(make_member, grant_permission):
+def _guarded_app():
+    """Minimal app exposing the same guarded resource under a read and a write method."""
     from fastapi import Depends, FastAPI
     from fastapi.testclient import TestClient
 
     from app.auth.deps import require_permission
     from app.core.errors import register_exception_handlers
-    from app.models import Log, Member
+    from app.models import Member
 
     app = FastAPI()
     register_exception_handlers(app)
+    guard = require_permission("eticmembers.members.manage")
 
     @app.get("/protected")
-    def protected(current: Member = Depends(require_permission("eticmembers.members.manage"))):
+    def read(current: Member = Depends(guard)):
         return {"ok": True}
 
-    tc = TestClient(app)
-    m = make_member(groups=["membre"])  # no members.delete
-    resp = tc.get("/protected", headers=auth_headers(m.google_sub, m.email))
-    assert resp.status_code == 403
-    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.manage"
+    @app.post("/protected")
+    def write(current: Member = Depends(guard)):
+        return {"ok": True}
+
+    return TestClient(app)
+
+
+def _denials():
+    from app.models import Log
 
     session = SessionLocal()
     try:
-        denials = session.query(Log).filter_by(action="authz.denied").all()
-        assert len(denials) == 1
-        assert denials[0].new_value == {"required_permission": "eticmembers.members.manage"}
+        return session.query(Log).filter_by(action="authz.denied").all()
     finally:
         session.close()
+
+
+def test_require_permission_denies_and_audits_attempted_actions(make_member, grant_permission):
+    tc = _guarded_app()
+    m = make_member(groups=["membre"])  # no members.manage
+    resp = tc.post("/protected", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permission"] == "eticmembers.members.manage"
+
+    denials = _denials()
+    assert len(denials) == 1
+    assert denials[0].new_value == {"required_permission": "eticmembers.members.manage"}
+
+
+def test_repeated_denials_are_not_journalised_twice(make_member, grant_permission):
+    """A denied client retries; the journal keeps the event, not one row per HTTP call."""
+    tc = _guarded_app()
+    m = make_member(groups=["membre"])
+    for _ in range(3):
+        assert tc.post("/protected", headers=auth_headers(m.google_sub, m.email)).status_code == 403
+
+    assert len(_denials()) == 1
+
+
+def test_denied_reads_are_not_journalised(make_member, grant_permission):
+    """Pages the UI probes on every load must not flood the journal — only the 403 is sent."""
+    tc = _guarded_app()
+    m = make_member(groups=["membre"])
+    for _ in range(3):
+        assert tc.get("/protected", headers=auth_headers(m.google_sub, m.email)).status_code == 403
+
+    assert _denials() == []
 
 
 def test_require_permission_allows_holder(make_member, grant_permission):
