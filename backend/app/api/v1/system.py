@@ -39,6 +39,7 @@ from app.schemas.system import (
     ServerEventOut,
     StorageBulkDeleteIn,
     StorageBulkDeleteOut,
+    StorageFileDeletedOut,
     StorageOverviewOut,
     SystemMetricsOut,
 )
@@ -114,14 +115,14 @@ def get_storage_file(
     )
 
 
-@router.delete("/storage/file")
+@router.delete("/storage/file", response_model=StorageFileDeletedOut)
 def delete_storage_file(
     request: Request,
     kind: str = Query(..., description="photo | membership_form"),
     member_id: uuid.UUID = Query(..., description="Owner id (also the on-disk file stem)."),
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.system.manage")),
-) -> dict:
+) -> StorageFileDeletedOut:
     """Permanently delete a stored media file. Deleting a file still referenced by a
     member also requires ``eticmembers.members.manage`` (enforced in the service)."""
     return system_service.delete_storage_file(

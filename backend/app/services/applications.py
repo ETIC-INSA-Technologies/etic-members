@@ -247,6 +247,14 @@ def detach_permission(
 ) -> None:
     permission = get_permission_by_code_or_404(db, permission_code)
 
+    # Même autorité que pour l'attacher : dans ce modèle, accorder et révoquer sont deux faces
+    # d'un même pouvoir, et c'est un invariant tenu partout ailleurs (``groups.detach_permission``,
+    # ``require_authority_over_groups`` qui garde la différence symétrique). Retirer une permission
+    # critique à un satellite le prive brutalement de ce qu'il sait des droits de ses utilisateurs :
+    # laisser un ``access.manage`` le faire ferait de la route « application » la porte dérobée de
+    # ce que la route « groupe » protège.
+    require_authority_over_permissions(db, actor, [permission])
+
     link = db.execute(
         select(ApplicationPermission).where(
             ApplicationPermission.application_id == app.id,

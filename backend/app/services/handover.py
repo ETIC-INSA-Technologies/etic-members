@@ -528,6 +528,14 @@ def apply_due_status_changes(db: Session, today: date | None = None) -> int:
     startup), so a change lands within the hour of its day. Idempotent: applied rows are
     deleted, a member already carrying the target status only consumes the row. The
     caller commits.
+
+    NE REMPLACEZ PAS LA SUPPRESSION PAR UN DRAPEAU ``applied_at``. C'est elle — et elle seule —
+    qui rend ce balayage sûr si l'API tourne un jour en plusieurs processus (``--workers``, une
+    réplique). Le ``DELETE`` concurrent sur la même ligne se sérialise sur le verrou de ligne
+    PostgreSQL : le second processus ne supprime rien, SQLAlchemy lève ``StaleDataError``, et
+    TOUTE sa transaction est annulée — y compris son entrée d'audit. Ni double application, ni
+    double journal. Un drapeau ``applied_at`` ferait disparaître cette protection en silence : le
+    code paraîtrait équivalent, et deux processus appliqueraient le changement deux fois.
     """
     today = today or date.today()
     rows = (

@@ -119,10 +119,14 @@ def ensure_media_root() -> Path:
     installation antérieure à ce marqueur), et elle vit dans le volume : elle voyage donc avec
     lui. Le reaper refuse d'agir si la racine existe sans sentinelle (volume absent ou mal monté).
 
-    LIMITE CONNUE (assumée, hors périmètre). Un répertoire de montage vide est indiscernable d'un
-    volume neuf : dans ce cas on pose la sentinelle. Une détection stricte demanderait un
-    bootstrap explicite au démarrage (``app/main.py``) ou un ``MEDIA_ROOT_REQUIRE_SENTINEL`` dans
-    ``core/config.py`` — deux fichiers hors périmètre de ce correctif.
+    L'ANGLE MORT, ET COMMENT ON LE FERME. Un répertoire de montage vide est indiscernable d'un
+    volume neuf : sans marqueur ni contenu, rien ne dit si le volume a échoué à se monter ou si
+    c'est une première installation — et poser la sentinelle est le bon choix dans le second cas,
+    le mauvais dans le premier. C'est à l'exploitant de trancher, une fois pour toutes :
+    ``MEDIA_ROOT_REQUIRE_SENTINEL=true`` (à activer une fois le stock initialisé) fait REFUSER le
+    démarrage quand la sentinelle manque — voir :func:`bootstrap_media_root`, appelée par le
+    ``lifespan``. Après cette bascule, une sentinelle absente ne peut plus vouloir dire « volume
+    neuf », seulement « volume pas monté ».
     """
     root = Path(settings.MEDIA_ROOT)
     sentinel = root / MEDIA_SENTINEL
@@ -146,6 +150,36 @@ def ensure_media_root() -> Path:
     )
     logger.info("media: sentinelle %s posée dans %s", MEDIA_SENTINEL, root)
     return root
+
+
+class MediaRootUnavailable(RuntimeError):
+    """``MEDIA_ROOT`` n'est pas le volume média attendu : l'application doit refuser de démarrer."""
+
+
+def bootstrap_media_root() -> Path:
+    """Initialise (ou vérifie) le stock média au démarrage, avant de servir la moindre requête.
+
+    Faire ce travail au démarrage plutôt qu'à la première écriture n'est pas cosmétique : la pose
+    paresseuse de la sentinelle signifie que le diagnostic « ce n'est pas le bon volume » n'arrive
+    qu'au moment où quelqu'un téléverse une photo — c'est-à-dire trop tard, et à quelqu'un qui n'y
+    peut rien. Ici, l'exploitant l'apprend au déploiement.
+
+    En mode strict (``MEDIA_ROOT_REQUIRE_SENTINEL``), une sentinelle absente est FATALE : sur une
+    instance dont le stock est déjà initialisé, elle ne peut plus signifier « volume neuf » — elle
+    signifie que le volume n'est pas monté. Démarrer quand même reviendrait à écrire des photos
+    dans le système de fichiers éphémère du conteneur et à les perdre au redémarrage suivant, sans
+    un mot. Mieux vaut ne pas démarrer.
+    """
+    root = Path(settings.MEDIA_ROOT)
+    if settings.MEDIA_ROOT_REQUIRE_SENTINEL and not (root / MEDIA_SENTINEL).exists():
+        raise MediaRootUnavailable(
+            f"MEDIA_ROOT_REQUIRE_SENTINEL est actif mais la sentinelle {MEDIA_SENTINEL} est "
+            f"absente de {root} : le volume média n'est probablement pas monté. Démarrer "
+            f"écrirait les photos et bulletins hors du volume, pour les perdre au prochain "
+            f"redémarrage. Vérifiez le montage, ou désactivez le mode strict si ce stock est "
+            f"réellement neuf."
+        )
+    return ensure_media_root()
 
 
 def _media_root() -> Path:

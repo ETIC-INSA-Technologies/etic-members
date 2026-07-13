@@ -335,6 +335,14 @@ async def _lifespan(app: FastAPI):
     for warning in check_startup_configuration(settings):
         logger.warning("Configuration: %s", warning)
 
+    # Stock média : posé/vérifié AVANT de servir la moindre requête. En mode strict, une
+    # sentinelle absente fait échouer le démarrage — un volume non monté doit se voir au
+    # déploiement, pas au premier téléversement de photo (trop tard, et par quelqu'un qui n'y
+    # peut rien). Voir services/files.bootstrap_media_root.
+    from app.services.files import bootstrap_media_root
+
+    bootstrap_media_root()
+
     logger.info(
         "ETIC Members API starting (env=%s, auth_mode=%s)",
         settings.APP_ENV,

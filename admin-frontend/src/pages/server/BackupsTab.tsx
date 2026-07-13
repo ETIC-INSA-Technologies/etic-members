@@ -106,6 +106,9 @@ interface BackupRow {
   name: string;
   created_at: string;
   size_bytes: number;
+  /** Dump corrompu : gzip incomplet, ou marqueur de fin de pg_dump absent (dump tronqué).
+   * Absent pour les snapshots média, dont l'intégrité ne se vérifie pas de cette façon. */
+  invalid?: boolean;
 }
 
 /** Shared table for both backup lists (DB dumps and media snapshots) so they render
@@ -134,7 +137,17 @@ function BackupTable({
         <tbody>
           {rows.map((r) => (
             <tr key={r.key}>
-              <td className="mono">{r.name}</td>
+              <td className="mono">
+                {r.name}
+                {/* Un dump tronqué est gzip-valide, non vide, d'horodatage frais : rien ne le
+                    distingue dans cette liste. Sans ce marqueur, l'exploitant voit « en retard »
+                    sans savoir DEPUIS QUEL fichier il peut restaurer. */}
+                {r.invalid && (
+                  <span className="badge badge-danger" title="Dump corrompu ou tronqué : il ne restaurera rien. Ne comptez pas dessus.">
+                    illisible
+                  </span>
+                )}
+              </td>
               <td>{formatDateTime(r.created_at)}</td>
               <td className="text-muted">{formatAge(r.created_at)}</td>
               <td className="num">{formatBytes(r.size_bytes)}</td>
@@ -225,6 +238,7 @@ export function BackupsTab() {
                   name: b.filename,
                   created_at: b.created_at,
                   size_bytes: b.size_bytes,
+                  invalid: !b.valid,
                 }))}
               />
             </>

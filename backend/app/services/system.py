@@ -360,13 +360,19 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
     for p in sorted(root.glob("*.sql.gz"), key=lambda p: p.stat().st_mtime, reverse=True):
         st = p.stat()
         created_at = datetime.fromtimestamp(st.st_mtime, tz=UTC)
-        if _dump_is_valid(p) and last_valid_at is None:
+        valid = _dump_is_valid(p)
+        if valid and last_valid_at is None:
             last_valid_at = created_at
         dumps.append(
             {
                 "filename": p.name,
                 "size_bytes": st.st_size,
                 "created_at": created_at,
+                # La validité était déjà calculée ici, puis jetée : seule la date du dernier dump
+                # valide survivait. L'exploitant voyait donc « sauvegarde en retard » sans pouvoir
+                # dire QUEL fichier est corrompu — or c'est précisément ce qu'il doit savoir pour
+                # choisir depuis quel dump restaurer. Le coût est nul (résultat mémoïsé).
+                "valid": valid,
             }
         )
     info["backups"] = dumps

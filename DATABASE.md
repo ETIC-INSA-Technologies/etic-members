@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0023_backup_runs`**.
+> Révision Alembic décrite ici : **`0026_member_gender`**.
 
 SGBD : PostgreSQL 16. Les tests tournent sur SQLite via les types portables de
 `app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`, `INET` → `VARCHAR(45)`).
@@ -71,6 +71,7 @@ erDiagram
         varchar account_type "20, CHECK person|functional"
         timestamptz disabled_at
         timestamptz last_login_at "indexé"
+        integer token_version "défaut 1, révocation des sessions"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -237,6 +238,8 @@ erDiagram
         jsonb payload "état UI de la préparation"
         uuid updated_by FK "-> members.id, SET NULL"
         timestamptz completed_at "null tant que non enregistré"
+        integer version "verrou optimiste, incrémenté à chaque sauvegarde"
+        boolean singleton "constant true, UNIQUE : au plus une ligne"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -247,6 +250,8 @@ erDiagram
         jsonb payload "lignes éditées + mapping des colonnes"
         uuid updated_by FK "-> members.id, SET NULL"
         timestamptz completed_at "null tant que non importé"
+        integer version "verrou optimiste, incrémenté à chaque sauvegarde"
+        boolean singleton "constant true, UNIQUE : au plus une ligne"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -286,6 +291,13 @@ service, pas par une contrainte SQL.
 `status` (`CHECK active|alumni|disabled`) : un membre `disabled` est refusé à
 l'authentification et sur les applications satellites. `last_login_at` enregistre la
 dernière authentification (UI d'admin ou application satellite), `NULL` si jamais connecté.
+
+`token_version` est la **génération de session** du membre. Elle est inscrite dans le jeton émis
+à la connexion et relue à chaque requête : incrémenter la colonne invalide instantanément tous
+les jetons du membre, sur tous ses appareils. C'est ce qui donne un sens à la déconnexion
+(`POST /auth/logout`) et à la désactivation d'un compte — les jetons sont *stateless*, donc sans
+ce compteur un jeton volé restait valable jusqu'à son expiration, soit **30 jours** avec « rester
+connecté », et le seul remède était de changer `SESSION_SECRET`, ce qui déconnecte tout le monde.
 
 ### 2.2 `groups` — groupes métier (RBAC)
 
@@ -488,12 +500,22 @@ l'API (démarrée dans le lifespan, balayage horaire) applique les lignes échue
 
 État de préparation de la passation annuelle, sauvegardé côté serveur pour qu'un
 administrateur puisse **reprendre au même point** depuis n'importe quel navigateur. **Un seul
-brouillon existe à la fois** (le plus récent) : chaque sauvegarde remplace le précédent.
+brouillon existe à la fois — garanti par la base**, et non par convention : `singleton` est une
+colonne constamment vraie sous index UNIQUE, donc deux sauvegardes concurrentes sur une table
+vide ne peuvent pas insérer toutes les deux.
 
 - `payload` (JSONB) : état opaque de l'UI (décisions par mandat, nouvelles lignes) — la
   validation stricte n'a lieu qu'à la prévisualisation/l'enregistrement.
+- `version` : **verrou optimiste**. Chaque sauvegarde porte la version qu'elle a lue ; si elle
+  ne correspond plus, elle est refusée (409 `draft_conflict`) et le client se voit remettre la
+  version courante et le nom du dernier auteur. Sans lui, l'autosauvegarde continue de deux
+  administrateurs préparant le même import les faisait s'écraser mutuellement, en silence et
+  indéfiniment, sans qu'aucun des deux ne l'apprenne jamais.
 - `completed_at` : posé quand la passation a été enregistrée en base ; le brouillon est
-  conservé pour proposer « reprendre » ou « repartir de zéro » à la réouverture.
+  conservé pour proposer « reprendre » ou « repartir de zéro » à la réouverture. **Un brouillon
+  achevé est en lecture seule** : toute sauvegarde y est refusée (409 `draft_completed`). C'est
+  ce qui empêche l'onglet resté ouvert d'un autre administrateur de ressusciter, à sa prochaine
+  autosauvegarde, les données personnelles que l'enregistrement venait de purger.
 - La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
   (`mandate.handover_committed`) et l'annulation (`mandate.handover_cancelled`) le sont.
 
@@ -502,8 +524,9 @@ brouillon existe à la fois** (le plus récent) : chaque sauvegarde remplace le 
 État de l'**import de membres** en cours (utilitaire de la page « Membres » : plusieurs
 dizaines de membres ajoutés depuis un CSV au format Google Workspace), sauvegardé côté
 serveur pour qu'un administrateur puisse **reprendre au même point** depuis n'importe quel
-navigateur. Même règle que `handover_drafts` : **un seul brouillon à la fois**, chaque
-sauvegarde remplace le précédent.
+navigateur. Mêmes règles que `handover_drafts` : **un seul brouillon à la fois** (colonne
+`singleton` sous index UNIQUE), **verrou optimiste** sur `version` (409 `draft_conflict`), et
+**brouillon achevé en lecture seule** (409 `draft_completed`).
 
 - `payload` (JSONB) : état opaque de l'UI (lignes du tableau telles qu'éditées, décision
   par ligne — créer / mettre à jour / ignorer —, colonnes reconnues et ignorées du fichier).
@@ -513,7 +536,11 @@ sauvegarde remplace le précédent.
   jamais la table `members`. La création se fait via `services.members.create_member` /
   `update_member`, dans la transaction de la requête (tout ou rien).
 - `completed_at` : posé quand l'import a été enregistré ; le brouillon est conservé pour
-  proposer « reprendre » ou « repartir de zéro » à la réouverture.
+  proposer « reprendre » ou « repartir de zéro » à la réouverture. Le `payload` est alors
+  **purgé** : il contient une copie des données personnelles des recrues (nom, e-mail,
+  téléphone, date de naissance) tirée du CSV, qui n'a plus aucune raison d'exister une fois les
+  membres créés dans leur propre table. La purge n'est définitive que parce qu'un brouillon
+  achevé est en lecture seule (voir `handover_drafts`).
 - La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
   (`member.import_committed`, plus un `member.created` / `member.updated` par membre) et
   l'annulation (`member.import_cancelled`) le sont.

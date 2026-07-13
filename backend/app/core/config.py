@@ -196,6 +196,22 @@ class Settings(BaseSettings):
     # served as static files — always streamed through an authorized endpoint that
     # checks permissions first (see api/v1/files.py).
     MEDIA_ROOT: str = "./var/media"
+    # Mode strict de la sentinelle média (``.media-root``, cf. services/files.py).
+    #
+    # POURQUOI CE RÉGLAGE EXISTE. La sentinelle prouve que ``MEDIA_ROOT`` est bien le volume
+    # média et pas un répertoire quelconque — c'est ce qui empêche le reaper de travailler sur
+    # une arborescence qui n'est pas la bonne, et l'API d'écrire des photos dans le système de
+    # fichiers éphémère du conteneur. Mais elle a un angle mort : **un point de montage vide est
+    # indiscernable d'un volume neuf**. Sans marqueur ni contenu, on ne peut pas deviner si le
+    # volume a échoué à se monter ou s'il s'agit d'une première installation — alors on pose la
+    # sentinelle, ce qui est le bon choix pour la première installation et le mauvais pour un
+    # volume absent.
+    #
+    # Le passer à ``true`` lève l'ambiguïté : le démarrage est REFUSÉ si la sentinelle manque.
+    # C'est le réglage à activer UNE FOIS le stock média initialisé (donc après le premier
+    # démarrage) — à partir de là, une sentinelle absente ne peut plus signifier « volume neuf »,
+    # seulement « volume pas monté », et il vaut mieux ne pas démarrer que perdre des fichiers.
+    MEDIA_ROOT_REQUIRE_SENTINEL: bool = False
     # Per-file caps: generous enough to never bother a legitimate user, small enough to
     # stop abuse. A membership form is a 1-2 page scanned PDF without photos, so it
     # needs no more headroom than a profile photo.

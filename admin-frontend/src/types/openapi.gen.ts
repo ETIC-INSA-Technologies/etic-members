@@ -1410,6 +1410,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Valid */
+            valid: boolean;
         };
         /** BackupFreshness */
         BackupFreshness: {
@@ -3502,6 +3504,32 @@ export interface components {
         StorageBulkDeleteOut: {
             /** Deleted */
             deleted: number;
+        };
+        /**
+         * StorageFileDeletedOut
+         * @description Réponse de ``DELETE /system/storage/file``.
+         *
+         *     Cette route était la SEULE de l'API sans ``response_model`` : son corps n'apparaissait donc
+         *     pas dans l'OpenAPI, et échappait au contrat typé du frontend (généré depuis ce même OpenAPI).
+         *     Un champ renommé ici serait passé inaperçu — exactement la classe de bug que la génération
+         *     des types a supprimée partout ailleurs.
+         *
+         *     ``was_referenced`` dit si le fichier était encore rattaché à une fiche membre : sa suppression
+         *     exige alors ``members.manage`` en plus de ``system.manage``, et l'appelant a besoin de le
+         *     savoir pour l'annoncer.
+         */
+        StorageFileDeletedOut: {
+            /** Deleted */
+            deleted: boolean;
+            /** Kind */
+            kind: string;
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Was Referenced */
+            was_referenced: boolean;
         };
         /**
          * StorageFileRef
@@ -6000,9 +6028,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["StorageFileDeletedOut"];
                 };
             };
             /** @description Validation Error */
