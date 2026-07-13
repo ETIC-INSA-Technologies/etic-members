@@ -1,11 +1,63 @@
-"""Application settings loaded from the environment / .env file (pydantic-settings)."""
+"""Application settings loaded from the environment / .env file (pydantic-settings).
+
+Deux invariants de sûreté vivent ici, et ils sont volontairement « pénibles ».
+
+1. **``APP_ENV`` est une énumération fermée dont le défaut est ``production``.**
+   Historiquement le défaut était ``development`` : quatre gardes (refus des secrets
+   placeholder, refus de ``AUTH_MODE=mock``, fermeture de ``/docs``, refus des
+   ``redirect_uri`` en ``http://``) dépendaient toutes de cette seule variable. Une
+   variable oubliée ou mal orthographiée chez l'hébergeur, et les quatre tombaient
+   *silencieusement* : le système passait de « correct » à « forgeable » sans un mot
+   dans les journaux. Désormais l'absence de la variable retombe sur le mode le plus
+   strict (échec sûr) et une valeur inconnue fait échouer la validation au démarrage
+   (échec bruyant). Il n'existe plus de chemin où une faute de frappe *relâche* une garde.
+
+2. **:func:`check_startup_configuration` refuse le démarrage sur un secret manquant ou
+   placeholder, QUEL QUE SOIT ``APP_ENV``.** C'est le corollaire du point 1 : ne plus
+   faire reposer la sûreté sur une seule variable. Même si quelqu'un déploie avec
+   ``APP_ENV=development``, l'application ne démarrera pas avec ``SESSION_SECRET=change-me``
+   — un secret qui est, lui, publié dans le dépôt (``.env.example``) et permettrait donc à
+   n'importe qui de forger la session du superadmin.
+
+Ne « simplifiez » ni l'un ni l'autre : le défaut permissif et la garde absente sont
+exactement ce qui a été corrigé ici.
+"""
 
 from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Environnements reconnus. Fermé : toute autre valeur est une erreur de configuration,
+# jamais un silencieux « pas la production ».
+AppEnv = Literal["development", "test", "production"]
+
+# Alias tolérés (frappe courante) -> valeur canonique. La comparaison est faite en
+# minuscules et sans espaces autour.
+_APP_ENV_ALIASES = {
+    "dev": "development",
+    "development": "development",
+    "test": "test",
+    "testing": "test",
+    "prod": "production",
+    "production": "production",
+}
+
+# Valeurs de secret publiées dans ``.env.example`` : les accepter reviendrait à accepter
+# un secret public. Refusées quel que soit l'environnement (voir le module docstring).
+PLACEHOLDER_SECRETS = frozenset({"change-me", "changeme", "change_me"})
+
+# En dessous, un secret HS256 est trop court pour être sérieux (``openssl rand -hex 32``
+# en produit 64). Simple avertissement : bloquer un déploiement existant sur ce seul
+# critère ferait plus de dégâts que le risque qu'il couvre.
+_MIN_RECOMMENDED_SECRET_LENGTH = 32
+
+
+class StartupConfigurationError(RuntimeError):
+    """Configuration inutilisable : l'application doit refuser de démarrer."""
 
 
 class Settings(BaseSettings):
@@ -22,7 +74,10 @@ class Settings(BaseSettings):
     )
 
     # --- Core / runtime -------------------------------------------------------
-    APP_ENV: str = "development"
+    # Défaut = production : une variable absente doit FERMER les gardes, pas les ouvrir.
+    # Le développement local est le cas où l'on peut demander une variable explicite ;
+    # la production est le cas où l'oubli doit être sans conséquence.
+    APP_ENV: AppEnv = "production"
     LOG_LEVEL: str = "info"
 
     # --- Database -------------------------------------------------------------
@@ -30,6 +85,11 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://etic:etic@localhost:5432/etic"
 
     # --- Google OpenID Connect ------------------------------------------------
+    # Timeout de l'appel sortant vers le point de terminaison de jeton de Google
+    # (api/v1/auth.py). Cet appel est BLOQUANT et part d'un endpoint non authentifié :
+    # chaque seconde d'attente est une seconde de worker du threadpool anyio confisquée
+    # par un attaquant. Court exprès ; Google répond en ~200 ms.
+    GOOGLE_TOKEN_TIMEOUT_SECONDS: float = 5.0
     GOOGLE_CLIENT_ID: str = ""
     # Confidential secret used ONLY server-side for the authorization-code exchange
     # (see api/v1/auth.py). Google requires it even with PKCE; it is never sent to
@@ -47,6 +107,11 @@ class Settings(BaseSettings):
     # --- CORS -----------------------------------------------------------------
     # Comma-separated list of allowed origins.
     ALLOWED_ORIGINS: str = ""
+
+    # --- Rate limiting (main.RateLimitMiddleware) ------------------------------
+    # Interrupteur d'urgence uniquement : le laisser à False en production revient à
+    # rouvrir le déni de service décrit dans main.RateLimitMiddleware.
+    RATE_LIMIT_ENABLED: bool = True
 
     # --- Session tokens -------------------------------------------------------
     # Lifetime of the ETIC session token minted at login (auth/session.py). The Google
@@ -138,18 +203,121 @@ class Settings(BaseSettings):
     # multipart overhead.
     MAX_REQUEST_BODY_BYTES: int = 8 * 1024 * 1024  # 8 MB
 
+    @field_validator("APP_ENV", mode="before")
+    @classmethod
+    def _normalise_app_env(cls, value: object) -> object:
+        """Canonicalise ``APP_ENV`` et refuse tout ce qui n'est pas reconnu.
+
+        « production », « PRODUCTION » et « prod » désignent la même chose ; « produciton »
+        ne désigne rien. Avant ce validateur, une faute de frappe était interprétée comme
+        « pas la production » et desserrait quatre gardes d'un coup. Elle fait maintenant
+        échouer la construction des settings, donc le démarrage.
+        """
+        if not isinstance(value, str):
+            return value
+        key = value.strip().lower()
+        if key not in _APP_ENV_ALIASES:
+            raise ValueError(
+                f"APP_ENV={value!r} inconnu. Valeurs acceptées : "
+                "development | test | production (alias : dev, prod)."
+            )
+        return _APP_ENV_ALIASES[key]
+
     @property
     def allowed_origins_list(self) -> list[str]:
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
 
     @property
     def is_production(self) -> bool:
-        return self.APP_ENV.lower() in {"production", "prod"}
+        return self.APP_ENV == "production"
+
+    @property
+    def is_test(self) -> bool:
+        return self.APP_ENV == "test"
 
     @property
     def mock_auth_enabled(self) -> bool:
         """Mock auth is only ever allowed outside production."""
         return self.AUTH_MODE == "mock" and not self.is_production
+
+
+def _secret_problem(name: str, value: str) -> str | None:
+    """Message d'erreur si le secret ``name`` est inutilisable, sinon ``None``."""
+    if not value.strip():
+        return f"{name} est vide."
+    if value.strip().lower() in PLACEHOLDER_SECRETS:
+        return (
+            f"{name} vaut encore le placeholder de .env.example — cette valeur est publique, "
+            "n'importe qui pourrait forger une session. Générez-en une : openssl rand -hex 32."
+        )
+    return None
+
+
+def check_startup_configuration(settings: Settings) -> list[str]:
+    """Valide la configuration au démarrage. Lève sur une erreur fatale.
+
+    Appelée depuis le ``lifespan`` de l'application (main.py) : une exception ici fait
+    échouer le démarrage d'uvicorn, ce qui est le but. Sans cette garde, une API avec un
+    secret vide démarrait, répondait ``/health`` — et personne ne pouvait se connecter ;
+    on le découvrait au premier login (500 ``server_misconfigured``). Un service qui ne
+    peut pas remplir sa fonction doit refuser de démarrer, pas prétendre être en bonne santé.
+
+    Les contrôles sur les SECRETS ne regardent pas ``APP_ENV`` : c'est délibéré. Faire
+    dépendre la sûreté d'une seule variable d'environnement est précisément la faille que
+    cette fonction ferme (voir le docstring du module). Les contrôles qui n'ont de sens
+    qu'en production (mode mock, identifiants Google, CORS) restent, eux, conditionnels.
+
+    Retourne la liste des avertissements non bloquants ; l'appelant les journalise.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for name in ("SESSION_SECRET", "INTERNAL_JWT_SECRET"):
+        value = getattr(settings, name)
+        problem = _secret_problem(name, value)
+        if problem:
+            errors.append(problem)
+        elif len(value.strip()) < _MIN_RECOMMENDED_SECRET_LENGTH:
+            warnings.append(
+                f"{name} fait moins de {_MIN_RECOMMENDED_SECRET_LENGTH} caractères : "
+                "générez-le avec `openssl rand -hex 32`."
+            )
+
+    # Deux familles de jetons, deux clés : c'est ce qui garantit qu'un jeton applicatif ne
+    # peut jamais se vérifier comme un jeton de session (auth/app_tokens.py). Une clé
+    # partagée annulerait cette séparation sans qu'aucun test ne s'en aperçoive.
+    if (
+        settings.SESSION_SECRET.strip()
+        and settings.SESSION_SECRET.strip() == settings.INTERNAL_JWT_SECRET.strip()
+    ):
+        errors.append(
+            "SESSION_SECRET et INTERNAL_JWT_SECRET sont identiques : les deux familles de "
+            "jetons doivent être signées par des clés distinctes."
+        )
+
+    if settings.is_production:
+        if settings.AUTH_MODE != "google":
+            errors.append("AUTH_MODE doit valoir 'google' en production (mode mock interdit).")
+        if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
+            errors.append(
+                "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET manquants : aucune connexion "
+                "ne pourrait aboutir."
+            )
+        if not settings.allowed_origins_list:
+            warnings.append(
+                "ALLOWED_ORIGINS est vide : le frontend d'administration sera bloqué par CORS."
+            )
+        if not settings.RATE_LIMIT_ENABLED:
+            warnings.append(
+                "RATE_LIMIT_ENABLED=false en production : les endpoints de connexion ne sont "
+                "plus protégés contre la saturation du threadpool."
+            )
+
+    if errors:
+        raise StartupConfigurationError(
+            "Configuration invalide, démarrage refusé :\n  - " + "\n  - ".join(errors)
+        )
+    return warnings
 
 
 @lru_cache

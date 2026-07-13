@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, String, Text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, uuid_pk
@@ -53,6 +53,13 @@ class Member(Base, TimestampMixin):
         String(20), default="person", nullable=False, index=True
     )
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Génération de session. Reprise dans le jeton de session (claim ``tv``) et comparée à
+    # chaque requête : l'incrémenter invalide instantanément TOUS les jetons de ce membre
+    # (déconnexion, désactivation, suppression, jeton volé) sans toucher à ceux des autres.
+    # C'est le seul état serveur d'une session par ailleurs stateless — voir auth/session.py.
+    token_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
     # Last time this account authenticated (admin view or satellite app); NULL if never.
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 

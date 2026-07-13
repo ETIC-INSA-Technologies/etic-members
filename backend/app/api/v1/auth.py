@@ -9,18 +9,31 @@ Google's ID token stops here: it is verified once and discarded. What goes back 
 frontend is an ETIC session token (app.auth.session), because Google fixes its own tokens
 at a one-hour lifetime and "rester connecté" needs thirty days.
 
-Unauthenticated by design: this is the entry point that mints the first token.
+Unauthenticated by design: this is the entry point that mints the first token. C'est aussi
+ce qui en fait une cible : ``POST /auth/google/token`` est joignable sans compte, s'exécute
+dans le threadpool anyio (endpoint synchrone) et y fait un appel HTTP SORTANT bloquant vers
+Google. Sans garde, quelques centaines de requêtes par seconde avec un ``code`` bidon
+occupent les 40 workers du threadpool — et comme le reste de l'API est synchrone aussi,
+c'est l'API ENTIÈRE qui devient indisponible, pas seulement la connexion. Deux mesures :
+``RateLimitMiddleware`` (main.py) plafonne les rafales, et ``GOOGLE_TOKEN_TIMEOUT_SECONDS``
+borne le temps qu'un worker peut passer à attendre Google.
 """
 
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_member
-from app.auth.google import TokenVerificationError, verify_google_id_token
-from app.auth.session import SessionSecretUnavailable, mint_session_token
+from app.auth.google import GoogleIdentity, TokenVerificationError, verify_google_id_token
+from app.auth.session import (
+    DEFAULT_TOKEN_VERSION,
+    SessionSecretUnavailable,
+    bump_token_version,
+    mint_session_token,
+)
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import AppError
@@ -41,8 +54,31 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _current_token_version(db: Session, identity: GoogleIdentity) -> int:
+    """Version de session à graver dans le jeton qu'on s'apprête à émettre.
+
+    Le membre peut ne pas exister encore : un compte « bootstrap » n'est relié à son
+    ``google_sub`` qu'au premier login (deps._try_bootstrap_relink) et l'auto-enroll crée
+    la ligne à la première requête authentifiée. Dans les deux cas la ligne naîtra avec
+    ``token_version = DEFAULT_TOKEN_VERSION`` : émettre cette valeur est donc cohérent.
+    """
+    member = db.execute(
+        select(Member).where(Member.google_sub == identity.sub)
+    ).scalar_one_or_none()
+    if member is None and identity.email and identity.email_verified:
+        # Compte bootstrap : la ligne existe, avec un google_sub placeholder.
+        member = db.execute(
+            select(Member).where(Member.email == identity.email)
+        ).scalar_one_or_none()
+    if member is None:
+        return DEFAULT_TOKEN_VERSION
+    return member.token_version or DEFAULT_TOKEN_VERSION
+
+
 @router.post("/google/token", response_model=SessionTokenResponse)
-def exchange_google_code(body: GoogleTokenRequest) -> SessionTokenResponse:
+def exchange_google_code(
+    body: GoogleTokenRequest, db: Session = Depends(get_db)
+) -> SessionTokenResponse:
     """Exchange a Google authorization code (+ PKCE verifier) for an ETIC session token."""
     if settings.AUTH_MODE != "google":
         raise AppError("bad_request", "L'échange OAuth Google est désactivé (mode mock).", 400)
@@ -66,7 +102,9 @@ def exchange_google_code(body: GoogleTokenRequest) -> SessionTokenResponse:
                 "client_secret": settings.GOOGLE_CLIENT_SECRET,
             },
             headers={"Accept": "application/json"},
-            timeout=10.0,
+            # Volontairement court : cet appel bloque un worker du threadpool et part d'un
+            # endpoint non authentifié (voir le docstring du module).
+            timeout=settings.GOOGLE_TOKEN_TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
         logger.warning("Google token endpoint unreachable: %s", exc)
@@ -109,7 +147,10 @@ def exchange_google_code(body: GoogleTokenRequest) -> SessionTokenResponse:
 
     try:
         access_token, expires_in = mint_session_token(
-            identity, settings, remember_me=body.remember_me
+            identity,
+            settings,
+            remember_me=body.remember_me,
+            token_version=_current_token_version(db, identity),
         )
     except SessionSecretUnavailable as exc:
         logger.error("Cannot mint a session token: %s", exc)
@@ -121,6 +162,28 @@ def exchange_google_code(body: GoogleTokenRequest) -> SessionTokenResponse:
 
     logger.info("Session minted for sub %s (remember_me=%s)", identity.sub, body.remember_me)
     return SessionTokenResponse(access_token=access_token, expires_in=expires_in)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    current: Member = Depends(get_current_member),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Déconnexion côté SERVEUR : invalide tous les jetons de session du membre appelant.
+
+    Jusqu'ici ``logout()`` était purement côté client (vidage du localStorage) : le jeton
+    restait valide jusqu'à son ``exp``, soit trente jours avec « rester connecté ». Un jeton
+    récupéré entre-temps (XSS, poste partagé, sauvegarde de navigateur) restait exploitable.
+
+    Incrémenter ``token_version`` invalide TOUS les jetons de ce membre — donc aussi ses
+    autres appareils. C'est assumé : sans identifiant de jeton stocké, la granularité est
+    le membre. « Se déconnecter » veut dire « plus aucun de mes jetons actuels n'est valide ».
+
+    Idempotent du point de vue de l'appelant (204 même si le jeton est déjà le dernier), et
+    volontairement sans corps : le client vide son stockage local dans tous les cas.
+    """
+    bump_token_version(db, current)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/sso/authorize", response_model=SsoAuthorizeResponse)

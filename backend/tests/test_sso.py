@@ -320,6 +320,21 @@ def test_exchange_requires_valid_app_credentials(client, make_member, make_app):
     assert resp.status_code == 401
 
 
+def test_exchange_burst_is_rate_limited(client, make_app):
+    """L'échange SSO est joignable par n'importe qui : présenter un secret d'application ne
+    coûte rien à l'attaquant mais déclenche hachage + requêtes SQL chez nous. Le limiteur
+    (main.RateLimitMiddleware) plafonne la rafale bien avant que ça devienne un levier de
+    déni de service — et il compte les échecs, sinon un bruteforce passerait sous le radar.
+    """
+    app, _secret = make_app()
+    statuses = [redeem(client, app, "wrong-secret", "no-such-code").status_code for _ in range(35)]
+    assert 429 in statuses
+    assert statuses[:30] == [401] * 30  # les 30 premières sont bien traitées, puis coupées
+
+    resp = redeem(client, app, "wrong-secret", "no-such-code")
+    assert resp.json()["error"]["code"] == "rate_limited"
+
+
 def test_app_revoked_between_code_and_exchange(client, make_member, make_app):
     app, secret = make_app()
     code = obtain_code(client, make_member())

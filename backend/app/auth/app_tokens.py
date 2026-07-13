@@ -29,7 +29,7 @@ from typing import Any
 from jose import jwt
 from jose.exceptions import JWTError
 
-from app.core.config import Settings
+from app.core.config import PLACEHOLDER_SECRETS, Settings
 from app.core.logging import get_logger
 from app.models import Application, Member
 
@@ -37,9 +37,6 @@ logger = get_logger("app.auth.app_tokens")
 
 ISSUER = "etic-members-sso"
 ALGORITHM = "HS256"
-
-# Placeholder shipped in .env.example — a real deployment must replace it.
-_PLACEHOLDER_SECRETS = {"change-me"}
 
 
 class InternalSecretUnavailable(RuntimeError):
@@ -51,10 +48,16 @@ class AppTokenError(Exception):
 
 
 def _signing_key(settings: Settings) -> str:
+    """La clé de signature, ou une erreur — jamais vide, jamais le placeholder.
+
+    Comme pour ``SESSION_SECRET`` (auth/session.py), le refus du placeholder ne dépend plus
+    de ``APP_ENV`` : ``change-me`` est une valeur publique du dépôt. Signer avec elle
+    laisserait forger des jetons applicatifs pour n'importe quel satellite.
+    """
     secret = settings.INTERNAL_JWT_SECRET
     if not secret:
         raise InternalSecretUnavailable("INTERNAL_JWT_SECRET is not set.")
-    if settings.is_production and secret in _PLACEHOLDER_SECRETS:
+    if secret.strip().lower() in PLACEHOLDER_SECRETS:
         raise InternalSecretUnavailable("INTERNAL_JWT_SECRET is still the example placeholder.")
     return secret
 
