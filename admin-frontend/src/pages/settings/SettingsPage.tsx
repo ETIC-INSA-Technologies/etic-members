@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { useBlocker } from "react-router-dom";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import type { AppSettingsValues } from "../../types/api";
 import { PageHeader } from "../../components/PageHeader";
 import { SectionCard } from "../../components/SectionCard";
 import { Field } from "../../components/Field";
 import { Button } from "../../components/Button";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { RequirePermission } from "../../components/RequirePermission";
@@ -236,6 +238,31 @@ function SettingsPageContent() {
   );
   const hasErrors = Object.values(errors).some(Boolean);
 
+  // --- Garde des modifications non enregistrées ------------------------------------------
+  // Le formulaire savait déjà qu'il était modifié — il pilote le bouton « Enregistrer » — mais
+  // ne le disait à personne : quitter la page ou fermer l'onglet emportait la saisie sans un mot.
+  const dirty = serverValues !== null && JSON.stringify(form) !== JSON.stringify(serverValues);
+
+  useEffect(() => {
+    if (!dirty) return;
+    function beforeUnload(e: BeforeUnloadEvent) {
+      e.preventDefault();
+    }
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [dirty]);
+
+  // `beforeunload` ne couvre que la fermeture de l'onglet : une navigation interne (un clic dans
+  // le menu) ne le déclenche pas. C'est `useBlocker` qui la retient — d'où le routeur « data »
+  // dans App.tsx, seul à le fournir.
+  const blocker = useBlocker(
+    useCallback(
+      ({ currentLocation, nextLocation }) =>
+        dirty && currentLocation.pathname !== nextLocation.pathname,
+      [dirty],
+    ),
+  );
+
   if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data) {
     return (
       <div className="page page-narrow">
@@ -246,7 +273,6 @@ function SettingsPageContent() {
   }
 
   const defaults = settingsQuery.data.defaults;
-  const dirty = serverValues !== null && JSON.stringify(form) !== JSON.stringify(serverValues);
 
   function set<K extends keyof AppSettingsValues>(key: K, value: AppSettingsValues[K]) {
     setSaved(false);
@@ -466,6 +492,16 @@ function SettingsPageContent() {
           {updateMutation.isPending ? "Enregistrement…" : "Enregistrer"}
         </Button>
       </div>
+
+      {blocker.state === "blocked" ? (
+        <ConfirmDialog
+          title="Modifications non enregistrées"
+          confirmLabel="Quitter sans enregistrer"
+          message="Les paramètres modifiés ne sont pas enregistrés. Si vous quittez la page, ils seront perdus."
+          onConfirm={() => blocker.proceed()}
+          onCancel={() => blocker.reset()}
+        />
+      ) : null}
     </form>
   );
 }

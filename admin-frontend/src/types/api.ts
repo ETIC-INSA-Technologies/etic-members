@@ -24,6 +24,20 @@ export interface ErrorEnvelope {
   };
 }
 
+/**
+ * Codes d'erreur 409 des utilitaires à brouillon (import CSV, passation). Les trois disent la
+ * même chose sous trois angles : ce que l'écran affiche n'est plus ce que le serveur détient.
+ */
+export const DRAFT_CONFLICT = "draft_conflict"; // quelqu'un d'autre a écrit depuis notre lecture
+export const DRAFT_COMPLETED = "draft_completed"; // le brouillon a déjà été commité
+export const PLAN_CHANGED = "plan_changed"; // le plan validé ne correspond plus à la base
+
+/** `details` d'un 409 `draft_conflict`. */
+export interface DraftConflictDetails {
+  current_version: number;
+  updated_by_label: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // /me
 // ---------------------------------------------------------------------------
@@ -900,6 +914,11 @@ export interface HandoverDraft {
   completed_at: string | null;
   updated_at: string;
   updated_by: string | null;
+  /** Qui l'a enregistré en dernier. Le brouillon est partagé : le reprendre, c'est reprendre
+   *  le travail de quelqu'un. */
+  updated_by_label: string | null;
+  /** Verrou optimiste : renvoyée par le GET, portée par le PUT, incrémentée à chaque écriture. */
+  version: number;
 }
 
 export interface HandoverDraftResponse {
@@ -1033,6 +1052,8 @@ export interface MemberImportDraft {
   updated_by: string | null;
   /** Who last saved it. The draft is shared: resuming one means resuming somebody's work. */
   updated_by_label: string | null;
+  /** Verrou optimiste : renvoyée par le GET, portée par le PUT, incrémentée à chaque écriture. */
+  version: number;
 }
 
 export interface MemberImportDraftResponse {

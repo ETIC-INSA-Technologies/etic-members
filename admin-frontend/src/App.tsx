@@ -1,6 +1,7 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
@@ -45,44 +46,81 @@ function HomeRedirect() {
   return <Navigate to={home} replace />;
 }
 
+/** Les fournisseurs qui doivent voir le routeur (l'authentification navigue). */
+function Root() {
+  return (
+    <AuthProvider>
+      <Outlet />
+    </AuthProvider>
+  );
+}
+
+/**
+ * Le filet des erreurs de rendu, monté *sous* le Layout : une page qui lève garde la barre de
+ * navigation et laisse le reste de l'application utilisable, au lieu de vider tout le DOM.
+ * Remonté à chaque changement de route, sans quoi une page cassée le resterait pour la session.
+ */
+function PageBoundary() {
+  const location = useLocation();
+  return (
+    <ErrorBoundary resetKey={location.pathname} scope="la page">
+      <Outlet />
+    </ErrorBoundary>
+  );
+}
+
+// Routeur « data » (et non `<BrowserRouter>`) : c'est ce que réclame `useBlocker`, par lequel les
+// formulaires modifiés (paramètres…) retiennent une navigation qui perdrait la saisie.
+const router = createBrowserRouter([
+  {
+    element: <Root />,
+    children: [
+      { path: "/login", element: <LoginPage /> },
+      { path: "/auth/callback", element: <AuthCallbackPage /> },
+      // SSO entry for satellite apps — handles the anonymous case itself.
+      { path: "/authorize", element: <AuthorizePage /> },
+      {
+        element: <ProtectedRoute />,
+        children: [
+          {
+            element: <Layout />,
+            children: [
+              {
+                element: <PageBoundary />,
+                children: [
+                  { path: "/", element: <HomeRedirect /> },
+                  { path: "/members", element: <MembersListPage /> },
+                  // Declared before /members/:id so "import" is not read as a member id.
+                  { path: "/members/import", element: <MemberImportPage /> },
+                  { path: "/functional-accounts", element: <FunctionalAccountsPage /> },
+                  { path: "/members/:id", element: <MemberDetailPage /> },
+                  // Any authenticated member: no permission guard (see backend GET /me).
+                  { path: "/profile", element: <ProfilePage /> },
+                  { path: "/groups", element: <GroupsListPage /> },
+                  { path: "/groups/:id", element: <GroupDetailPage /> },
+                  { path: "/permissions", element: <PermissionsListPage /> },
+                  { path: "/applications", element: <ApplicationsListPage /> },
+                  { path: "/mandate", element: <MandatePage /> },
+                  { path: "/mandate/handover", element: <HandoverPage /> },
+                  { path: "/poles", element: <PolesPage /> },
+                  { path: "/logs", element: <LogsPage /> },
+                  { path: "/server", element: <ServerPage /> },
+                  { path: "/settings", element: <SettingsPage /> },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      { path: "*", element: <NotFoundPage /> },
+    ],
+  },
+]);
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AuthProvider>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/auth/callback" element={<AuthCallbackPage />} />
-            {/* SSO entry for satellite apps — handles the anonymous case itself. */}
-            <Route path="/authorize" element={<AuthorizePage />} />
-
-            <Route element={<ProtectedRoute />}>
-              <Route element={<Layout />}>
-                <Route path="/" element={<HomeRedirect />} />
-                <Route path="/members" element={<MembersListPage />} />
-                {/* Declared before /members/:id so "import" is not read as a member id. */}
-                <Route path="/members/import" element={<MemberImportPage />} />
-                <Route path="/functional-accounts" element={<FunctionalAccountsPage />} />
-                <Route path="/members/:id" element={<MemberDetailPage />} />
-                {/* Any authenticated member: no permission guard (see backend GET /me). */}
-                <Route path="/profile" element={<ProfilePage />} />
-                <Route path="/groups" element={<GroupsListPage />} />
-                <Route path="/groups/:id" element={<GroupDetailPage />} />
-                <Route path="/permissions" element={<PermissionsListPage />} />
-                <Route path="/applications" element={<ApplicationsListPage />} />
-                <Route path="/mandate" element={<MandatePage />} />
-                <Route path="/mandate/handover" element={<HandoverPage />} />
-                <Route path="/poles" element={<PolesPage />} />
-                <Route path="/logs" element={<LogsPage />} />
-                <Route path="/server" element={<ServerPage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-              </Route>
-            </Route>
-
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </AuthProvider>
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   );
 }

@@ -2,6 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from "react";
 import { meApi } from "../api/me";
 import { AUTH_EVENT, ApiError } from "../api/client";
+import { Button } from "../components/Button";
+import { ErrorBanner } from "../components/ErrorBanner";
+import { Modal } from "../components/Modal";
 import { clearToken, getToken, setToken } from "./tokenStorage";
 import { clearProfilePromptDismissal } from "../utils/profileCompletion";
 import type { MeResponse } from "../types/api";
@@ -11,10 +14,13 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
   error: string | null;
+  /** La session a expiré alors qu'une page était ouverte : elle reste montée, un dialogue de
+   *  reconnexion s'affiche par-dessus (voir {@link SessionExpiredDialog}). */
+  sessionExpired: boolean;
   /** Store the ETIC session token and load /me. `rememberMe` keeps the session across
    * browser restarts (localStorage) rather than only across page refreshes. */
   loginWithToken: (token: string, rememberMe?: boolean) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   /** True when `me.permissions` includes the given code (or the wildcard `*`). Server
    * remains authoritative. */
   hasPermission: (permission: string) => boolean;
@@ -29,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   const loadMe = useCallback(async () => {
     setError(null);
@@ -66,12 +73,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handleUnauthorized = () => {
-      setMe(null);
-      setError("Session expirée. Merci de vous reconnecter.");
+      if (me) {
+        // Une session déjà ouverte qui expire : on **ne démonte pas** la page. Remettre `me` à
+        // null enverrait ProtectedRoute rediriger vers /login, ce qui démonterait l'import ou la
+        // passation en cours — avec ses lignes, qui ne sont nulle part ailleurs. Et le 401 est
+        // précisément ce qui vient de faire échouer l'écriture du brouillon : l'éjection
+        // emporterait justement le travail que cette écriture aurait sauvé.
+        setSessionExpired(true);
+      } else {
+        setMe(null);
+        setError("Session expirée. Merci de vous reconnecter.");
+      }
     };
     window.addEventListener(AUTH_EVENT, handleUnauthorized);
     return () => window.removeEventListener(AUTH_EVENT, handleUnauthorized);
-  }, []);
+  }, [me]);
 
   const loginWithToken = useCallback(
     async (token: string, rememberMe = false) => {
@@ -82,11 +98,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loadMe],
   );
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    // Le logout était purement client : oublier le jeton dans ce navigateur ne l'invalidait pas,
+    // et un jeton volé restait acceptable jusqu'à trente jours. Le serveur, lui, incrémente un
+    // `token_version` qui coupe immédiatement toutes les sessions du membre.
+    try {
+      await meApi.logout();
+    } catch {
+      // Jeton déjà expiré ou API injoignable : on purge quand même le stockage local, se
+      // déconnecter ne doit jamais échouer.
+    }
     clearToken();
     // "Ignorer" on the profile-completion dialog only holds for the login session.
     clearProfilePromptDismissal();
     setMe(null);
+    setError(null);
+    setSessionExpired(false);
+  }, []);
+
+  /** Reprend la session sans quitter la page (le jeton a pu être renouvelé dans un autre onglet). */
+  const resumeSession = useCallback(async () => {
+    const response = await meApi.get();
+    setMe(response);
+    setSessionExpired(false);
     setError(null);
   }, []);
 
@@ -105,16 +139,94 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAuthenticated: !!me,
       isLoading,
       error,
+      sessionExpired,
       loginWithToken,
       logout,
       hasPermission,
       isSuperadmin,
       refresh: loadMe,
     }),
-    [me, isLoading, error, loginWithToken, logout, hasPermission, isSuperadmin, loadMe],
+    [me, isLoading, error, sessionExpired, loginWithToken, logout, hasPermission, isSuperadmin, loadMe],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+      {sessionExpired && me ? (
+        <SessionExpiredDialog onResume={resumeSession} onLogout={logout} />
+      ) : null}
+    </AuthContext.Provider>
+  );
+}
+
+/**
+ * Session expirée, par-dessus la page — qui reste montée, avec ce qu'elle contient.
+ *
+ * Se reconnecter passe par une redirection Google : elle emporte la page et tout ce qui n'a pas
+ * été enregistré. On ne l'impose donc pas. On propose de se reconnecter dans un **autre onglet**
+ * (la session « Rester connecté » est partagée entre les onglets), puis de revenir ici et de
+ * reprendre : l'autosauvegarde du brouillon repart alors, et le travail est écrit.
+ */
+function SessionExpiredDialog({
+  onResume,
+  onLogout,
+}: {
+  onResume: () => Promise<void>;
+  onLogout: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<unknown>(null);
+
+  async function resume() {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await onResume();
+    } catch (err) {
+      setFailed(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Session expirée"
+      onClose={() => undefined}
+      footer={
+        <>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={async () => {
+              await onLogout();
+              window.location.assign("/login");
+            }}
+          >
+            Se reconnecter maintenant
+          </Button>
+          <Button disabled={busy} onClick={() => window.open("/login", "_blank", "noopener")}>
+            Se reconnecter dans un nouvel onglet
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={resume}>
+            {busy ? "Vérification…" : "Reprendre ici"}
+          </Button>
+        </>
+      }
+    >
+      <p>
+        Votre session a expiré. La page est restée telle quelle : rien de ce que vous aviez à
+        l'écran n'a été perdu, mais plus rien ne peut être enregistré tant que vous n'êtes pas
+        reconnecté.
+      </p>
+      <p>
+        <strong>Se reconnecter dans un nouvel onglet</strong>, puis revenir ici et{" "}
+        <strong>reprendre</strong> : votre travail en cours repart d'où il en était. Se reconnecter
+        dans <em>cet</em> onglet recharge l'application et perd ce qui n'a pas été enregistré.
+      </p>
+      {failed ? <ErrorBanner error={failed} /> : null}
+    </Modal>
+  );
 }
 
 export function useAuth(): AuthContextValue {

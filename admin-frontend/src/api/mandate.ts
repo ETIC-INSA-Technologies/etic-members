@@ -34,10 +34,12 @@ export const mandateApi = {
   // Annual handover utility (« passation »).
   handoverContext: () => api.get<HandoverContextResponse>("/mandate/handover/context"),
   handoverDraft: () => api.get<HandoverDraftResponse>("/mandate/handover/draft"),
-  saveHandoverDraft: (targetYear: string, payload: HandoverDraftPayload) =>
+  /** `version` = celle lue au chargement (verrou optimiste) ; la réponse porte la nouvelle. */
+  saveHandoverDraft: (targetYear: string, payload: HandoverDraftPayload, version: number) =>
     api.put<HandoverDraftResponse>("/mandate/handover/draft", {
       target_year: targetYear,
       payload,
+      version,
     }),
   deleteHandoverDraft: () => api.delete<void>("/mandate/handover/draft"),
   previewHandover: (plan: HandoverPlanRequest) =>

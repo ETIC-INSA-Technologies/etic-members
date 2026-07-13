@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { mandateApi } from "../../../api/mandate";
@@ -21,10 +21,10 @@ import { SegmentedControl } from "../../../components/SegmentedControl";
 import type { SegmentedOption } from "../../../components/SegmentedControl";
 import { BoardBadge, StatusBadge } from "../../../components/StatusBadge";
 import { useColumnPrefs } from "../../../hooks/useColumnPrefs";
-import { useDraftAutosave } from "../../../hooks/useDraftAutosave";
+import { useDraftUtility } from "../../../hooks/useDraftUtility";
 import { HandoverSummaryDialog } from "./HandoverSummaryDialog";
 import type {
-  HandoverContextResponse,
+  ExistingFutureMandate,
   HandoverDecisionKind,
   HandoverDraft,
   HandoverDraftPayload,
@@ -33,6 +33,7 @@ import type {
   HandoverRow,
   Member,
   MemberStatus,
+  Position,
 } from "../../../types/api";
 
 // --- Local state shapes ----------------------------------------------------------
@@ -137,8 +138,6 @@ function HandoverPageContent() {
     () => new Map((polesQuery.data?.items ?? []).map((p) => [p.code, p.name])),
     [polesQuery.data],
   );
-  const poleLabel = (code: string | null | undefined) =>
-    code ? (poleNameByCode.get(code) ?? code) : "—";
   const boardIds = useMemo(() => new Set(ctx?.board_member_ids ?? []), [ctx]);
   const existingNextByMember = useMemo(
     () => new Map((ctx?.existing_next ?? []).map((m) => [m.member_id, m])),
@@ -146,127 +145,109 @@ function HandoverPageContent() {
   );
 
   // --- Working state ---------------------------------------------------------------
-  const [initialized, setInitialized] = useState(false);
-  const [resumePrompt, setResumePrompt] = useState<HandoverDraft | null>(null);
   const [decisions, setDecisions] = useState<Record<string, RowDecision>>({});
   const [additions, setAdditions] = useState<AdditionRow[]>([]);
 
-  // Default planned status: stay -> actif; leave -> alumni for anyone who ever held a
-  // board (CA) position, désactivé otherwise (cahier de la passation, §6).
-  function defaultStatusFor(kind: HandoverDecisionKind, memberId: string): MemberStatus {
-    if (kind === "leave") return boardIds.has(memberId) ? "alumni" : "disabled";
-    return "active";
-  }
-
   // --- Draft <-> state -------------------------------------------------------------
 
-  function buildDraftPayload(): HandoverDraftPayload {
-    return { decisions, additions };
-  }
-
-  function applyDraftPayload(payload: HandoverDraftPayload, context: HandoverContextResponse) {
-    const known = new Set(context.rows.map((r) => r.mandate_id));
-    const cleaned: Record<string, RowDecision> = {};
-    for (const [mandateId, value] of Object.entries(payload.decisions ?? {})) {
-      if (!known.has(mandateId)) continue; // mandate deleted since the draft was saved
-      cleaned[mandateId] = {
-        decision: value.decision ?? null,
-        position_id: value.position_id ?? null,
-        planned_status: value.planned_status ?? null,
-      };
-    }
-    setDecisions(cleaned);
-    setAdditions(
-      (payload.additions ?? []).map((a) => ({
-        key: a.key || nextAdditionKey(),
-        member_id: a.member_id ?? null,
-        member_label: a.member_label ?? null,
-        position_id: a.position_id ?? null,
-        planned_status: a.planned_status ?? "active",
-      })),
-    );
-  }
-
-  // --- Initialisation: fresh start or resume the stored draft -----------------------
-  useEffect(() => {
-    if (initialized || !ctx || draftQuery.data === undefined) return;
-    const draft = draftQuery.data.draft;
-    if (draft) {
-      setResumePrompt(draft);
-    } else {
-      setInitialized(true);
-    }
-  }, [initialized, ctx, draftQuery.data]);
-
-  // --- Draft autosave -----------------------------------------------------------------
-  // Saved in the background as the table is filled in; the rules (debounce, dedup, silent
-  // failure, beforeunload guard) live in the hook, shared with the member import.
-  const draftAutosave = useDraftAutosave<HandoverDraftPayload>({
-    payload: initialized && ctx ? buildDraftPayload() : null,
-    save: (payload) => mandateApi.saveHandoverDraft(ctx!.next_year, payload),
-  });
-
-  function resumeDraft(draft: HandoverDraft) {
-    if (ctx) applyDraftPayload(draft.payload, ctx);
-    // What we just loaded is exactly what the server holds, but the payload only matches
-    // it once it has passed through buildDraftPayload: leave it dirty rather than claim a
-    // save that would not be byte-identical.
-    draftAutosave.markUnsaved();
-    setResumePrompt(null);
-    setInitialized(true);
-  }
-
-  const restartMutation = useMutation({
-    mutationFn: () => {
-      // Drop the debounced save first: firing after the DELETE, it would recreate the
-      // very draft we are deleting.
-      draftAutosave.cancel();
-      return mandateApi.deleteHandoverDraft();
+  const applyDraft = useCallback(
+    (stored: HandoverDraft) => {
+      if (!ctx) return;
+      const known = new Set(ctx.rows.map((r) => r.mandate_id));
+      const cleaned: Record<string, RowDecision> = {};
+      for (const [mandateId, value] of Object.entries(stored.payload.decisions ?? {})) {
+        if (!known.has(mandateId)) continue; // mandate deleted since the draft was saved
+        cleaned[mandateId] = {
+          decision: value.decision ?? null,
+          position_id: value.position_id ?? null,
+          planned_status: value.planned_status ?? null,
+        };
+      }
+      setDecisions(cleaned);
+      setAdditions(
+        (stored.payload.additions ?? []).map((a) => ({
+          key: a.key || nextAdditionKey(),
+          member_id: a.member_id ?? null,
+          member_label: a.member_label ?? null,
+          position_id: a.position_id ?? null,
+          planned_status: a.planned_status ?? "active",
+        })),
+      );
     },
-    onSuccess: () => {
-      setDecisions({});
-      setAdditions([]);
-      draftAutosave.markUnsaved();
-      setResumePrompt(null);
-      setInitialized(true);
-    },
+    [ctx],
+  );
+
+  const resetState = useCallback(() => {
+    setDecisions({});
+    setAdditions([]);
+  }, []);
+
+  // --- Brouillon serveur ---------------------------------------------------------------
+  // Reprise à l'ouverture, autosauvegarde (débouncée, dédupliquée, sérialisée, versionnée),
+  // sortie qui attend l'écriture, conflit d'écriture : tout est dans useDraftUtility, partagé
+  // mot pour mot avec l'import de membres.
+  const draft = useDraftUtility<HandoverDraft, HandoverDraftPayload>({
+    draftQuery,
+    ready: ctx !== null,
+    payload: ctx ? { decisions, additions } : null,
+    save: (payload, version) => mandateApi.saveHandoverDraft(ctx!.next_year, payload, version),
+    remove: () => mandateApi.deleteHandoverDraft(),
+    applyDraft,
+    resetState,
+    exitTo: "/mandate",
+    restartLabel: "Repartir de zéro",
   });
+  const initialized = draft.initialized;
 
   // --- Row mutations -----------------------------------------------------------------
+  // Ces quatre-là sont des props de lignes mémoïsées : leur identité doit être stable, sans quoi
+  // toute la table se re-rendrait à chaque frappe — exactement ce que la mémoïsation évite (voir
+  // le commentaire de HandoverRowLine). D'où `useCallback` + les `set…` fonctionnels, qui n'ont
+  // besoin d'aucune dépendance sur l'état courant.
 
-  function setDecision(mandateId: string, memberId: string, kind: HandoverDecisionKind) {
-    setDecisions((prev) => {
-      const current = prev[mandateId] ?? EMPTY_DECISION;
-      return {
-        ...prev,
-        [mandateId]: {
-          decision: kind,
-          // Switching away from "change" drops the picked position; the planned status
-          // is (re)prefilled from the decision, then stays freely editable.
-          position_id: kind === "change" ? current.position_id : null,
-          planned_status: defaultStatusFor(kind, memberId),
-        },
-      };
-    });
-  }
+  const setDecision = useCallback(
+    (mandateId: string, memberId: string, kind: HandoverDecisionKind) => {
+      setDecisions((prev) => {
+        const current = prev[mandateId] ?? EMPTY_DECISION;
+        return {
+          ...prev,
+          [mandateId]: {
+            decision: kind,
+            // Switching away from "change" drops the picked position; the planned status
+            // is (re)prefilled from the decision, then stays freely editable.
+            position_id: kind === "change" ? current.position_id : null,
+            // Default planned status: stay -> actif; leave -> alumni for anyone who ever held
+            // a board (CA) position, désactivé otherwise (cahier de la passation, §6).
+            planned_status:
+              kind === "leave" ? (boardIds.has(memberId) ? "alumni" : "disabled") : "active",
+          },
+        };
+      });
+    },
+    [boardIds],
+  );
 
-  function setRowPosition(mandateId: string, positionId: string) {
+  const setRowPosition = useCallback((mandateId: string, positionId: string) => {
     setDecisions((prev) => ({
       ...prev,
       [mandateId]: { ...(prev[mandateId] ?? EMPTY_DECISION), position_id: positionId || null },
     }));
-  }
+  }, []);
 
-  function setRowStatus(mandateId: string, status: MemberStatus) {
+  const setRowStatus = useCallback((mandateId: string, status: MemberStatus) => {
     setDecisions((prev) => ({
       ...prev,
       [mandateId]: { ...(prev[mandateId] ?? EMPTY_DECISION), planned_status: status },
     }));
-  }
+  }, []);
 
-  function patchAddition(key: string, patch: Partial<AdditionRow>) {
+  const patchAddition = useCallback((key: string, patch: Partial<AdditionRow>) => {
     setAdditions((prev) => prev.map((a) => (a.key === key ? { ...a, ...patch } : a)));
-  }
+  }, []);
+
+  const removeAddition = useCallback((key: string) => {
+    setAdditions((prev) => prev.filter((a) => a.key !== key));
+  }, []);
 
   // --- Derived row states ---------------------------------------------------------------
 
@@ -345,44 +326,13 @@ function HandoverPageContent() {
     ["position", "pole", "member_status", "email", "category", "future_pole"],
     ["position", "member_status"],
   );
-  const refColumns = prefs.order.filter(
-    (k) => k !== "future_pole" && prefs.visible.includes(k),
+  // Mémoïsé : c'est une prop de chaque ligne (mémoïsée), et un tableau reconstruit à chaque
+  // rendu suffirait à toutes les re-rendre à chaque frappe.
+  const refColumns = useMemo(
+    () => prefs.order.filter((k) => k !== "future_pole" && prefs.visible.includes(k)),
+    [prefs.order, prefs.visible],
   );
   const showFuturePole = prefs.visible.includes("future_pole");
-
-  function refCell(row: HandoverRow | null, key: string) {
-    // `row === null` on an added line: it has no current mandate, so every reference cell
-    // is empty — except the position, which says so.
-    if (row === null) {
-      return (
-        <td key={key} className="text-muted">
-          {key === "position" ? "Aucun mandat" : "—"}
-        </td>
-      );
-    }
-    switch (key) {
-      case "position":
-        return <td key={key}>{row.position}</td>;
-      case "pole":
-        return <td key={key}>{poleLabel(row.pole)}</td>;
-      case "member_status":
-        return (
-          <td key={key}>
-            <StatusBadge status={row.member_status} />
-          </td>
-        );
-      case "email":
-        return <td key={key}>{row.email}</td>;
-      case "category":
-        return (
-          <td key={key}>
-            <BoardBadge isBoard={row.is_board} />
-          </td>
-        );
-      default:
-        return <td key={key} />;
-    }
-  }
 
   // --- Counters & validation --------------------------------------------------------------
 
@@ -441,7 +391,7 @@ function HandoverPageContent() {
     mutationFn: async (request: HandoverPlanRequest) => {
       // Save the draft first: the commit flags the *stored* draft as completed, so a
       // stale one would be the version offered on a later "reprendre".
-      await draftAutosave.flush();
+      await draft.flushBeforeCommit();
       return mandateApi.commitHandover(request);
     },
     onSuccess: () => {
@@ -452,7 +402,7 @@ function HandoverPageContent() {
       queryClient.invalidateQueries({ queryKey: ["members"] });
       queryClient.invalidateQueries({ queryKey: ["handover-context"] });
       queryClient.invalidateQueries({ queryKey: ["handover-draft"] });
-      draftAutosave.markSaved(); // committed: nothing left to autosave
+      draft.markCommitted(); // committed: nothing left to autosave
       setCommitted(plan);
       setPlan(null);
     },
@@ -474,14 +424,6 @@ function HandoverPageContent() {
     setValidationMessage(null);
     previewMutation.mutate(buildPlanRequest());
   }
-
-  // Leaving the utility waits for the draft to be on the server: the last edits may still
-  // be sitting in the debounce window, and losing them silently is the one thing the
-  // stored draft exists to prevent. On failure the dialog stays open with the error.
-  const quitMutation = useMutation({
-    mutationFn: () => draftAutosave.flush(),
-    onSuccess: () => navigate("/mandate"),
-  });
 
   return (
     <div className="page">
@@ -509,6 +451,9 @@ function HandoverPageContent() {
           </>
         }
       />
+
+      {/* Échec d'autosauvegarde et conflit d'écriture : rendus par l'utilitaire de brouillon. */}
+      {draft.banners}
 
       <QueryBoundary query={contextQuery}>
         {(context) => (
@@ -617,226 +562,46 @@ function HandoverPageContent() {
                 <tbody>
                   {/* Added lines come first: a new mandate is created at the top of the
                       table, where it stays in sight while it is being filled in. */}
-                  {visibleAdditions.map((addition) => {
-                    const state = additionState(addition);
-                    const position = addition.position_id
-                      ? positionById.get(addition.position_id)
-                      : undefined;
-                    const existing = addition.member_id
-                      ? existingNextByMember.get(addition.member_id)
-                      : undefined;
-                    return (
-                      <tr key={addition.key} className={`handover-row-${state}`}>
-                        <td>
-                          {addition.member_id ? (
-                            <span className="inline-flex">
-                              <Link to={`/members/${addition.member_id}`}>
-                                {addition.member_label}
-                              </Link>
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                aria-label="Changer de membre"
-                                title="Changer de membre"
-                                onClick={() =>
-                                  patchAddition(addition.key, {
-                                    member_id: null,
-                                    member_label: null,
-                                  })
-                                }
-                              >
-                                ✕
-                              </button>
-                            </span>
-                          ) : (
-                            <MemberSearchSelect
-                              id={`addition-member-${addition.key}`}
-                              value={null}
-                              onChange={(member: Member | null) =>
-                                member
-                                  ? patchAddition(addition.key, {
-                                      member_id: member.id,
-                                      member_label:
-                                        `${member.first_name ?? ""} ${member.last_name ?? ""}`.trim() ||
-                                        member.email,
-                                    })
-                                  : undefined
-                              }
-                            />
-                          )}
-                          {addition.member_id &&
-                          (memberIdUses.get(addition.member_id) ?? 0) > 1 ? (
-                            <div>
-                              <Badge variant="danger">Déjà présent dans la liste</Badge>
-                            </div>
-                          ) : null}
-                        </td>
-                        {refColumns.map((k) => refCell(null, k))}
-                        {/* An added line has no decision to take — it is always "Nouveau" — so
-                            the only thing left to do with it is drop it. The table is a form,
-                            not an entity list: "Supprimer" removes an unsubmitted draft row
-                            from local state, which is why it sits here rather than in a
-                            trailing RowActions cell that every reference row would carry empty. */}
-                        <td className="handover-split">
-                          <span className="inline-flex">
-                            <DeleteButton
-                              label="cette ligne"
-                              onClick={() =>
-                                setAdditions((prev) =>
-                                  prev.filter((a) => a.key !== addition.key),
-                                )
-                              }
-                            />
-                            <Badge variant="primary">Nouveau</Badge>
-                          </span>
-                        </td>
-                        <td>
-                          <PositionSearchSelect
-                            id={`addition-position-${addition.key}`}
-                            value={addition.position_id ?? ""}
-                            onChange={(id) =>
-                              patchAddition(addition.key, { position_id: id || null })
-                            }
-                          />
-                          {existing ? (
-                            <div>
-                              <Badge
-                                variant={
-                                  existing.position_id === addition.position_id
-                                    ? "neutral"
-                                    : "warning"
-                                }
-                              >
-                                {existing.position_id === addition.position_id
-                                  ? "Déjà créé"
-                                  : `Existant : ${existing.position}`}
-                              </Badge>
-                            </div>
-                          ) : null}
-                        </td>
-                        {showFuturePole ? <td>{poleLabel(position?.pole ?? null)}</td> : null}
-                        <td>
-                          <select
-                            aria-label="Statut prévu"
-                            value={addition.planned_status}
-                            onChange={(e) =>
-                              patchAddition(addition.key, {
-                                planned_status: e.target.value as MemberStatus,
-                              })
-                            }
-                          >
-                            {STATUS_OPTIONS.map((o) => (
-                              <option key={o.value} value={o.value}>
-                                {o.label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {visibleAdditions.map((addition) => (
+                    <AdditionRowLine
+                      key={addition.key}
+                      addition={addition}
+                      state={additionState(addition)}
+                      duplicate={
+                        !!addition.member_id &&
+                        (memberIdUses.get(addition.member_id) ?? 0) > 1
+                      }
+                      existing={
+                        addition.member_id
+                          ? existingNextByMember.get(addition.member_id)
+                          : undefined
+                      }
+                      refColumns={refColumns}
+                      showFuturePole={showFuturePole}
+                      poleNameByCode={poleNameByCode}
+                      positionById={positionById}
+                      onPatch={patchAddition}
+                      onRemove={removeAddition}
+                    />
+                  ))}
 
-                  {visibleRows.map((row) => {
-                    const d = decisions[row.mandate_id] ?? EMPTY_DECISION;
-                    const state = rowState(row);
-                    const targetPositionId =
-                      d.decision === "keep"
-                        ? row.position_id
-                        : d.decision === "change"
-                          ? d.position_id
-                          : null;
-                    const targetPosition = targetPositionId
-                      ? positionById.get(targetPositionId)
-                      : undefined;
-                    const existing = existingNextByMember.get(row.member_id);
-                    return (
-                      <tr key={row.mandate_id} className={`handover-row-${state}`}>
-                        <td>
-                          <Link to={`/members/${row.member_id}`}>{rowLabel(row)}</Link>
-                        </td>
-                        {refColumns.map((k) => refCell(row, k))}
-                        <td className="handover-split">
-                          <SegmentedControl<HandoverDecisionKind>
-                            ariaLabel={`Décision pour ${rowLabel(row)}`}
-                            value={d.decision}
-                            options={DECISION_OPTIONS}
-                            onChange={(kind) => setDecision(row.mandate_id, row.member_id, kind)}
-                          />
-                        </td>
-                        <td>
-                          {d.decision === "change" ? (
-                            <PositionSearchSelect
-                              id={`position-${row.mandate_id}`}
-                              value={d.position_id ?? ""}
-                              onChange={(id) => setRowPosition(row.mandate_id, id)}
-                            />
-                          ) : d.decision === "keep" ? (
-                            <span>{row.position}</span>
-                          ) : d.decision === "leave" ? (
-                            <span className="text-muted">Aucun mandat</span>
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
-                          {existing && d.decision && d.decision !== "leave" ? (
-                            <div>
-                              <Badge
-                                variant={
-                                  existing.position_id === targetPositionId
-                                    ? "neutral"
-                                    : "warning"
-                                }
-                                title={`Un mandat ${context.next_year} existe déjà pour cette personne (${existing.position}).`}
-                              >
-                                {existing.position_id === targetPositionId
-                                  ? "Déjà créé"
-                                  : `Existant : ${existing.position}`}
-                              </Badge>
-                            </div>
-                          ) : null}
-                          {existing && d.decision === "leave" ? (
-                            <div>
-                              <Badge
-                                variant="danger"
-                                title={`Un mandat ${context.next_year} existe déjà (${existing.position}) : supprimez-le depuis la page Mandats ou changez la décision.`}
-                              >
-                                Conflit : mandat {context.next_year} existant
-                              </Badge>
-                            </div>
-                          ) : null}
-                        </td>
-                        {showFuturePole ? (
-                          <td>
-                            {d.decision === "leave" ? (
-                              <span className="text-muted">—</span>
-                            ) : (
-                              poleLabel(
-                                targetPosition?.pole ?? (d.decision === "keep" ? row.pole : null),
-                              )
-                            )}
-                          </td>
-                        ) : null}
-                        <td>
-                          {d.decision ? (
-                            <select
-                              aria-label={`Statut prévu de ${rowLabel(row)}`}
-                              value={d.planned_status ?? "active"}
-                              onChange={(e) =>
-                                setRowStatus(row.mandate_id, e.target.value as MemberStatus)
-                              }
-                            >
-                              {STATUS_OPTIONS.map((o) => (
-                                <option key={o.value} value={o.value}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {visibleRows.map((row) => (
+                    <HandoverRowLine
+                      key={row.mandate_id}
+                      row={row}
+                      decision={decisions[row.mandate_id] ?? EMPTY_DECISION}
+                      state={rowState(row)}
+                      existing={existingNextByMember.get(row.member_id)}
+                      nextYear={context.next_year}
+                      refColumns={refColumns}
+                      showFuturePole={showFuturePole}
+                      poleNameByCode={poleNameByCode}
+                      positionById={positionById}
+                      onDecision={setDecision}
+                      onPosition={setRowPosition}
+                      onStatus={setRowStatus}
+                    />
+                  ))}
 
                   {visibleRows.length === 0 && visibleAdditions.length === 0 ? (
                     <tr>
@@ -862,14 +627,14 @@ function HandoverPageContent() {
         la personne a déjà occupé un poste au conseil d'administration, à « désactivé » sinon.
       </p>
 
-      {resumePrompt && ctx ? (
+      {draft.resumePrompt && ctx ? (
         <ResumeDraftDialog
-          draft={resumePrompt}
+          draft={draft.resumePrompt}
           nextYear={ctx.next_year}
-          busy={restartMutation.isPending}
-          error={restartMutation.error}
-          onResume={() => resumeDraft(resumePrompt)}
-          onRestart={() => restartMutation.mutate()}
+          busy={draft.restart.isPending}
+          error={draft.restart.error}
+          onResume={() => draft.resume(draft.resumePrompt as HandoverDraft)}
+          onRestart={() => draft.restart.mutate()}
           onQuit={() => navigate("/mandate")}
         />
       ) : null}
@@ -910,13 +675,13 @@ function HandoverPageContent() {
           title="Quitter l'utilitaire de passation"
           danger={false}
           confirmLabel="Quitter"
-          busy={quitMutation.isPending}
-          error={quitMutation.error}
+          busy={draft.quit.isPending}
+          error={draft.quit.error}
           message="Le brouillon est enregistré avant de quitter : vous pourrez reprendre la préparation au même point en rouvrant l'utilitaire."
-          onConfirm={() => quitMutation.mutate()}
+          onConfirm={() => draft.quit.mutate()}
           onCancel={() => {
             setConfirmQuit(false);
-            quitMutation.reset();
+            draft.quit.reset();
           }}
         />
       ) : null}
@@ -926,10 +691,10 @@ function HandoverPageContent() {
           title="Annuler la préparation"
           confirmLabel="Annuler la préparation"
           message="Le brouillon de préparation sera définitivement supprimé et aucun changement ne sera enregistré. Les mandats et statuts existants ne sont pas affectés."
-          busy={restartMutation.isPending}
-          error={restartMutation.error}
+          busy={draft.restart.isPending}
+          error={draft.restart.error}
           onConfirm={() =>
-            restartMutation.mutate(undefined, { onSuccess: () => navigate("/mandate") })
+            draft.restart.mutate(undefined, { onSuccess: () => navigate("/mandate") })
           }
           onCancel={() => setConfirmCancel(false)}
         />
@@ -937,6 +702,302 @@ function HandoverPageContent() {
     </div>
   );
 }
+
+// --- Lignes du tableau ------------------------------------------------------------------
+
+function poleLabelOf(poleNameByCode: Map<string, string>, code: string | null | undefined): string {
+  return code ? (poleNameByCode.get(code) ?? code) : "—";
+}
+
+/** Les colonnes « mandat actuel ». `row === null` : ligne ajoutée — elle n'a pas de mandat. */
+function RefCells({
+  row,
+  columns,
+  poleNameByCode,
+}: {
+  row: HandoverRow | null;
+  columns: string[];
+  poleNameByCode: Map<string, string>;
+}) {
+  return (
+    <>
+      {columns.map((key) => {
+        if (row === null) {
+          return (
+            <td key={key} className="text-muted">
+              {key === "position" ? "Aucun mandat" : "—"}
+            </td>
+          );
+        }
+        switch (key) {
+          case "position":
+            return <td key={key}>{row.position}</td>;
+          case "pole":
+            return <td key={key}>{poleLabelOf(poleNameByCode, row.pole)}</td>;
+          case "member_status":
+            return (
+              <td key={key}>
+                <StatusBadge status={row.member_status} />
+              </td>
+            );
+          case "email":
+            return <td key={key}>{row.email}</td>;
+          case "category":
+            return (
+              <td key={key}>
+                <BoardBadge isBoard={row.is_board} />
+              </td>
+            );
+          default:
+            return <td key={key} />;
+        }
+      })}
+    </>
+  );
+}
+
+/**
+ * Une ligne du tableau de passation.
+ *
+ * Mémoïsée pour la même raison que `ImportRow` de l'import de membres, où la mesure est
+ * documentée : sans cela, changer une seule décision re-rendait toute la table — et avec elle
+ * un `SegmentedControl` et un `PositionSearchSelect` par ligne, soit ce que la page a de plus
+ * cher à rendre.
+ *
+ * D'où la contrainte sur les props : chacune est soit une primitive, soit une valeur d'identité
+ * stable — `row` (venu du contexte, jamais recréé), `decision` (seule celle de la ligne modifiée
+ * devient un nouvel objet), les Map mémoïsées, `refColumns` mémoïsé, et les gestionnaires
+ * `useCallback`. Ajoutez une prop reconstruite à chaque rendu — un objet littéral, une flèche
+ * en ligne — et la mémoïsation cesse silencieusement de servir à quelque chose.
+ */
+const HandoverRowLine = memo(function HandoverRowLine({
+  row,
+  decision,
+  state,
+  existing,
+  nextYear,
+  refColumns,
+  showFuturePole,
+  poleNameByCode,
+  positionById,
+  onDecision,
+  onPosition,
+  onStatus,
+}: {
+  row: HandoverRow;
+  decision: RowDecision;
+  state: RowState;
+  existing: ExistingFutureMandate | undefined;
+  nextYear: string;
+  refColumns: string[];
+  showFuturePole: boolean;
+  poleNameByCode: Map<string, string>;
+  positionById: Map<string, Position>;
+  onDecision: (mandateId: string, memberId: string, kind: HandoverDecisionKind) => void;
+  onPosition: (mandateId: string, positionId: string) => void;
+  onStatus: (mandateId: string, status: MemberStatus) => void;
+}) {
+  const d = decision;
+  const targetPositionId =
+    d.decision === "keep" ? row.position_id : d.decision === "change" ? d.position_id : null;
+  const targetPosition = targetPositionId ? positionById.get(targetPositionId) : undefined;
+
+  return (
+    <tr className={`handover-row-${state}`}>
+      <td>
+        <Link to={`/members/${row.member_id}`}>{rowLabel(row)}</Link>
+      </td>
+      <RefCells row={row} columns={refColumns} poleNameByCode={poleNameByCode} />
+      <td className="handover-split">
+        <SegmentedControl<HandoverDecisionKind>
+          ariaLabel={`Décision pour ${rowLabel(row)}`}
+          value={d.decision}
+          options={DECISION_OPTIONS}
+          onChange={(kind) => onDecision(row.mandate_id, row.member_id, kind)}
+        />
+      </td>
+      <td>
+        {d.decision === "change" ? (
+          <PositionSearchSelect
+            id={`position-${row.mandate_id}`}
+            value={d.position_id ?? ""}
+            onChange={(id) => onPosition(row.mandate_id, id)}
+          />
+        ) : d.decision === "keep" ? (
+          <span>{row.position}</span>
+        ) : d.decision === "leave" ? (
+          <span className="text-muted">Aucun mandat</span>
+        ) : (
+          <span className="text-muted">—</span>
+        )}
+        {existing && d.decision && d.decision !== "leave" ? (
+          <div>
+            <Badge
+              variant={existing.position_id === targetPositionId ? "neutral" : "warning"}
+              title={`Un mandat ${nextYear} existe déjà pour cette personne (${existing.position}).`}
+            >
+              {existing.position_id === targetPositionId
+                ? "Déjà créé"
+                : `Existant : ${existing.position}`}
+            </Badge>
+          </div>
+        ) : null}
+        {existing && d.decision === "leave" ? (
+          <div>
+            <Badge
+              variant="danger"
+              title={`Un mandat ${nextYear} existe déjà (${existing.position}) : supprimez-le depuis la page Mandats ou changez la décision.`}
+            >
+              Conflit : mandat {nextYear} existant
+            </Badge>
+          </div>
+        ) : null}
+      </td>
+      {showFuturePole ? (
+        <td>
+          {d.decision === "leave" ? (
+            <span className="text-muted">—</span>
+          ) : (
+            poleLabelOf(
+              poleNameByCode,
+              targetPosition?.pole ?? (d.decision === "keep" ? row.pole : null),
+            )
+          )}
+        </td>
+      ) : null}
+      <td>
+        {d.decision ? (
+          <select
+            aria-label={`Statut prévu de ${rowLabel(row)}`}
+            value={d.planned_status ?? "active"}
+            onChange={(e) => onStatus(row.mandate_id, e.target.value as MemberStatus)}
+          >
+            {STATUS_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-muted">—</span>
+        )}
+      </td>
+    </tr>
+  );
+});
+
+/** Une ligne « futur mandat ajouté ». Mémoïsée pour les mêmes raisons (cf. HandoverRowLine). */
+const AdditionRowLine = memo(function AdditionRowLine({
+  addition,
+  state,
+  duplicate,
+  existing,
+  refColumns,
+  showFuturePole,
+  poleNameByCode,
+  positionById,
+  onPatch,
+  onRemove,
+}: {
+  addition: AdditionRow;
+  state: RowState;
+  duplicate: boolean;
+  existing: ExistingFutureMandate | undefined;
+  refColumns: string[];
+  showFuturePole: boolean;
+  poleNameByCode: Map<string, string>;
+  positionById: Map<string, Position>;
+  onPatch: (key: string, patch: Partial<AdditionRow>) => void;
+  onRemove: (key: string) => void;
+}) {
+  const position = addition.position_id ? positionById.get(addition.position_id) : undefined;
+
+  return (
+    <tr className={`handover-row-${state}`}>
+      <td>
+        {addition.member_id ? (
+          <span className="inline-flex">
+            <Link to={`/members/${addition.member_id}`}>{addition.member_label}</Link>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Changer de membre"
+              title="Changer de membre"
+              onClick={() => onPatch(addition.key, { member_id: null, member_label: null })}
+            >
+              ✕
+            </button>
+          </span>
+        ) : (
+          <MemberSearchSelect
+            id={`addition-member-${addition.key}`}
+            value={null}
+            onChange={(member: Member | null) =>
+              member
+                ? onPatch(addition.key, {
+                    member_id: member.id,
+                    member_label:
+                      `${member.first_name ?? ""} ${member.last_name ?? ""}`.trim() ||
+                      member.email,
+                  })
+                : undefined
+            }
+          />
+        )}
+        {duplicate ? (
+          <div>
+            <Badge variant="danger">Déjà présent dans la liste</Badge>
+          </div>
+        ) : null}
+      </td>
+      <RefCells row={null} columns={refColumns} poleNameByCode={poleNameByCode} />
+      {/* An added line has no decision to take — it is always "Nouveau" — so the only thing
+          left to do with it is drop it. The table is a form, not an entity list: "Supprimer"
+          removes an unsubmitted draft row from local state, which is why it sits here rather
+          than in a trailing RowActions cell that every reference row would carry empty. */}
+      <td className="handover-split">
+        <span className="inline-flex">
+          <DeleteButton label="cette ligne" onClick={() => onRemove(addition.key)} />
+          <Badge variant="primary">Nouveau</Badge>
+        </span>
+      </td>
+      <td>
+        <PositionSearchSelect
+          id={`addition-position-${addition.key}`}
+          value={addition.position_id ?? ""}
+          onChange={(id) => onPatch(addition.key, { position_id: id || null })}
+        />
+        {existing ? (
+          <div>
+            <Badge
+              variant={existing.position_id === addition.position_id ? "neutral" : "warning"}
+            >
+              {existing.position_id === addition.position_id
+                ? "Déjà créé"
+                : `Existant : ${existing.position}`}
+            </Badge>
+          </div>
+        ) : null}
+      </td>
+      {showFuturePole ? <td>{poleLabelOf(poleNameByCode, position?.pole ?? null)}</td> : null}
+      <td>
+        <select
+          aria-label="Statut prévu"
+          value={addition.planned_status}
+          onChange={(e) =>
+            onPatch(addition.key, { planned_status: e.target.value as MemberStatus })
+          }
+        >
+          {STATUS_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </td>
+    </tr>
+  );
+});
 
 /**
  * Shown when a stored draft exists on opening: resume it (« reprendre au même point »),

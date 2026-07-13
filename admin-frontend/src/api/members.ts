@@ -47,10 +47,12 @@ export const membersApi = {
   // CSV import utility. Nothing is written before `commitImport`.
   importSchema: () => api.get<MemberImportSchemaResponse>("/members/import/schema"),
   importDraft: () => api.get<MemberImportDraftResponse>("/members/import/draft"),
-  saveImportDraft: (fileName: string | null, payload: MemberImportDraftPayload) =>
+  /** `version` = celle lue au chargement (verrou optimiste) ; la réponse porte la nouvelle. */
+  saveImportDraft: (fileName: string | null, payload: MemberImportDraftPayload, version: number) =>
     api.put<MemberImportDraftResponse>("/members/import/draft", {
       file_name: fileName,
       payload,
+      version,
     }),
   deleteImportDraft: () => api.delete<void>("/members/import/draft"),
   validateImport: (plan: MemberImportPlanRequest) =>
