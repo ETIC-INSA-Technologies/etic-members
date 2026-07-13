@@ -1,0 +1,440 @@
+"""Annual mandate-handover utility tests (/mandate/handover/*).
+
+Conftest freezes nothing: with the default 01/04 changeover and today's date the current
+mandate year is computed live, so the tests derive the current/next years from the
+context endpoint instead of hardcoding them.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from app.core.db import SessionLocal
+from app.models import HandoverDraft, Log, Mandate, Member, ScheduledStatusChange
+from app.services import handover as handover_service
+from tests.conftest import auth_headers
+
+
+def _admin(make_member, grant_permission):
+    grant_permission("admin", "eticmembers.org.manage")
+    grant_permission("admin", "eticmembers.members.manage")
+    return make_member(groups=["admin"])
+
+
+def _mandate_row(member_id, position_id, mandate_year: str) -> None:
+    session = SessionLocal()
+    try:
+        session.add(
+            Mandate(member_id=member_id, position_id=position_id, mandate_year=mandate_year)
+        )
+        session.commit()
+    finally:
+        session.close()
+
+
+def _context(client, admin):
+    resp = client.get(
+        "/api/v1/mandate/handover/context", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 200
+    return resp.json()
+
+
+# --------------------------------------------------------------------------- #
+# Permissions                                                                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_handover_requires_both_permissions(client, make_member, grant_permission):
+    grant_permission("orgonly", "eticmembers.org.manage")
+    org_only = make_member(groups=["orgonly"])
+    grant_permission("membersonly", "eticmembers.members.manage")
+    members_only = make_member(groups=["membersonly"])
+
+    for member in (org_only, members_only):
+        resp = client.get(
+            "/api/v1/mandate/handover/context",
+            headers=auth_headers(member.google_sub, member.email),
+        )
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "forbidden"
+
+
+# --------------------------------------------------------------------------- #
+# Context                                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def test_context_years_rows_and_board_history(client, make_member, grant_permission, make_position):
+    admin = _admin(make_member, grant_permission)
+    holder = make_member(email="holder@etic-insa.com")
+    pos = make_position(code="resp_si", name="Responsable SI", category="board", pole="si")
+
+    ctx = _context(client, admin)
+    current_year, next_year = ctx["current_year"], ctx["next_year"]
+    assert int(next_year.split("-")[0]) == int(current_year.split("-")[0]) + 1
+    assert ctx["rows"] == []
+
+    _mandate_row(holder.id, pos.id, current_year)
+    ctx = _context(client, admin)
+    assert len(ctx["rows"]) == 1
+    row = ctx["rows"][0]
+    assert row["member_id"] == str(holder.id)
+    assert row["position"] == "Responsable SI"
+    assert row["pole"] == "si"
+    assert row["member_status"] == "active"
+    # The holder sits on a board position: flagged for the alumni prefill.
+    assert str(holder.id) in ctx["board_member_ids"]
+
+
+# --------------------------------------------------------------------------- #
+# Draft                                                                        #
+# --------------------------------------------------------------------------- #
+
+
+def test_draft_single_shared_row(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    ctx = _context(client, admin)
+
+    resp = client.get("/api/v1/mandate/handover/draft", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["draft"] is None
+
+    resp = client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {"a": 1}}},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["draft"]["payload"] == {"decisions": {"a": 1}}
+
+    # A second save replaces the previous draft (single most-recent draft rule).
+    resp = client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {"b": 2}}},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    session = SessionLocal()
+    try:
+        assert session.query(HandoverDraft).count() == 1
+    finally:
+        session.close()
+
+    resp = client.delete("/api/v1/mandate/handover/draft", headers=headers)
+    assert resp.status_code == 204
+    assert client.get("/api/v1/mandate/handover/draft", headers=headers).json()["draft"] is None
+
+
+def test_draft_rejects_bad_year(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": "2027-2029", "payload": {}},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Preview                                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def test_preview_flags_untreated_and_invalid_rows(
+    client, make_member, grant_permission, make_position
+):
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    keeper = make_member(email="keeper@etic-insa.com")
+    changer = make_member(email="changer@etic-insa.com")
+    pos = make_position(code="charge_si", name="Chargé SI", pole="si")
+
+    ctx = _context(client, admin)
+    _mandate_row(keeper.id, pos.id, ctx["current_year"])
+    _mandate_row(changer.id, pos.id, ctx["current_year"])
+    ctx = _context(client, admin)
+    by_member = {r["member_id"]: r for r in ctx["rows"]}
+
+    # Only one of the two mandates is decided, and the decided one is an invalid
+    # "change" without a target position.
+    resp = client.post(
+        "/api/v1/mandate/handover/preview",
+        json={
+            "target_year": ctx["next_year"],
+            "decisions": [
+                {
+                    "mandate_id": by_member[str(changer.id)]["mandate_id"],
+                    "decision": "change",
+                    "position_id": None,
+                    "planned_status": "active",
+                }
+            ],
+            "additions": [],
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["can_commit"] is False
+    assert any("non traitée" in err for err in body["errors"])
+    assert body["items"][0]["errors"] == ["Le futur poste doit être sélectionné."]
+    assert body["counts"]["invalid"] == 1
+
+
+def test_preview_officer_conflict_and_leave_conflict(
+    client, make_member, grant_permission, make_position
+):
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    alice = make_member(email="alice@etic-insa.com")
+    bob = make_member(email="bob@etic-insa.com")
+    pres = make_position(
+        code="president", name="Président", category="president", pole="presidence"
+    )
+    other = make_position(code="membre_si", name="Membre SI", pole="si")
+
+    ctx = _context(client, admin)
+    _mandate_row(alice.id, pres.id, ctx["current_year"])
+    _mandate_row(bob.id, other.id, ctx["current_year"])
+    # Bob already has a mandate on the next year, but is marked as leaving.
+    _mandate_row(bob.id, other.id, ctx["next_year"])
+    ctx = _context(client, admin)
+    by_member = {r["member_id"]: r for r in ctx["rows"]}
+
+    resp = client.post(
+        "/api/v1/mandate/handover/preview",
+        json={
+            "target_year": ctx["next_year"],
+            "decisions": [
+                {
+                    "mandate_id": by_member[str(alice.id)]["mandate_id"],
+                    "decision": "keep",
+                    "position_id": None,
+                    "planned_status": "active",
+                },
+                {
+                    "mandate_id": by_member[str(bob.id)]["mandate_id"],
+                    "decision": "leave",
+                    "position_id": None,
+                    "planned_status": "disabled",
+                },
+            ],
+            "additions": [
+                # Second president planned: officer-unicity conflict.
+                {
+                    "member_id": str(admin.id),
+                    "position_id": str(pres.id),
+                    "planned_status": "active",
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["can_commit"] is False
+    items = {i["member_id"]: i for i in body["items"]}
+    assert any("président" in e.lower() for e in items[str(alice.id)]["errors"])
+    assert any("président" in e.lower() for e in items[str(admin.id)]["errors"])
+    assert any("existe déjà" in e for e in items[str(bob.id)]["errors"])
+
+
+# --------------------------------------------------------------------------- #
+# Commit                                                                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_commit_executes_plan_and_schedules_statuses(
+    client, make_member, grant_permission, make_position
+):
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    keeper = make_member(email="keeper@etic-insa.com")
+    mover = make_member(email="mover@etic-insa.com")
+    leaver = make_member(email="leaver@etic-insa.com")  # board history -> alumni
+    newcomer = make_member(email="newcomer@etic-insa.com")
+    board_pos = make_position(code="resp_dsi", name="Responsable DSI", category="board", pole="si")
+    member_pos = make_position(code="membre_si", name="Membre SI", pole="si")
+    other_pos = make_position(code="membre_mkt", name="Membre Marketing", pole="marketing")
+
+    ctx = _context(client, admin)
+    current_year, next_year = ctx["current_year"], ctx["next_year"]
+    _mandate_row(keeper.id, member_pos.id, current_year)
+    _mandate_row(mover.id, member_pos.id, current_year)
+    _mandate_row(leaver.id, board_pos.id, current_year)
+    # The keeper's next-year mandate already exists with the same position: skipped.
+    _mandate_row(keeper.id, member_pos.id, next_year)
+    # The mover already has a *different* next-year mandate: retargeted, not duplicated.
+    _mandate_row(mover.id, member_pos.id, next_year)
+    ctx = _context(client, admin)
+    by_member = {r["member_id"]: r for r in ctx["rows"]}
+
+    client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": next_year, "payload": {"note": "prep"}},
+        headers=headers,
+    )
+
+    plan = {
+        "target_year": next_year,
+        "decisions": [
+            {
+                "mandate_id": by_member[str(keeper.id)]["mandate_id"],
+                "decision": "keep",
+                "position_id": None,
+                "planned_status": "active",
+            },
+            {
+                "mandate_id": by_member[str(mover.id)]["mandate_id"],
+                "decision": "change",
+                "position_id": str(other_pos.id),
+                "planned_status": "active",
+            },
+            {
+                "mandate_id": by_member[str(leaver.id)]["mandate_id"],
+                "decision": "leave",
+                "position_id": None,
+                "planned_status": "alumni",
+            },
+        ],
+        "additions": [
+            {
+                "member_id": str(newcomer.id),
+                "position_id": str(member_pos.id),
+                "planned_status": "active",
+            }
+        ],
+    }
+    resp = client.post("/api/v1/mandate/handover/commit", json=plan, headers=headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == {
+        "target_year": next_year,
+        "created": 1,  # newcomer
+        "updated": 1,  # mover retargeted
+        "skipped": 1,  # keeper already in place
+        "departures": 1,  # leaver
+        "status_scheduled": 1,  # leaver -> alumni
+    }
+
+    session = SessionLocal()
+    try:
+        next_mandates = session.query(Mandate).filter_by(mandate_year=next_year).all()
+        by_holder = {m.member_id: m for m in next_mandates}
+        assert set(by_holder) == {keeper.id, mover.id, newcomer.id}
+        assert by_holder[mover.id].position_id == other_pos.id
+        # Current-year mandates are untouched.
+        assert session.query(Mandate).filter_by(mandate_year=current_year).count() == 3
+
+        changes = session.query(ScheduledStatusChange).all()
+        assert len(changes) == 1
+        assert changes[0].member_id == leaver.id
+        assert changes[0].target_status == "alumni"
+        assert changes[0].apply_on.isoformat() == ctx["apply_on"]
+        # Nothing applied yet: the leaver keeps their access until the changeover day.
+        assert session.get(Member, leaver.id).status == "active"
+
+        draft = handover_service.get_draft(session)
+        assert draft is not None and draft.completed_at is not None
+
+        assert session.query(Log).filter_by(action="mandate.handover_committed").count() == 1
+    finally:
+        session.close()
+
+
+def test_commit_refuses_invalid_plan(client, make_member, grant_permission, make_position):
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    holder = make_member(email="holder@etic-insa.com")
+    pos = make_position(code="membre_si", name="Membre SI", pole="si")
+
+    ctx = _context(client, admin)
+    _mandate_row(holder.id, pos.id, ctx["current_year"])
+
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={"target_year": ctx["next_year"], "decisions": [], "additions": []},
+        headers=headers,
+    )
+    assert resp.status_code == 409
+    body = resp.json()["error"]
+    assert body["details"]["reason"] == "handover_invalid"
+    assert any("non traitée" in e for e in body["details"]["errors"])
+    session = SessionLocal()
+    try:
+        assert session.query(Mandate).filter_by(mandate_year=ctx["next_year"]).count() == 0
+    finally:
+        session.close()
+
+
+def test_commit_refuses_stale_target_year(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={"target_year": "2010-2011", "decisions": [], "additions": []},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 409
+    assert any("ne correspond plus" in e for e in resp.json()["error"]["details"]["errors"])
+
+
+# --------------------------------------------------------------------------- #
+# Deferred status application                                                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_apply_due_status_changes(make_member):
+    target = make_member(email="due@etic-insa.com")
+    future = make_member(email="future@etic-insa.com")
+    session = SessionLocal()
+    try:
+        session.add(
+            ScheduledStatusChange(
+                member_id=target.id, target_status="disabled", apply_on=date.today()
+            )
+        )
+        session.add(
+            ScheduledStatusChange(
+                member_id=future.id,
+                target_status="alumni",
+                apply_on=date.today() + timedelta(days=30),
+            )
+        )
+        session.commit()
+
+        applied = handover_service.apply_due_status_changes(session)
+        session.commit()
+        assert applied == 1
+
+        refreshed = session.get(Member, target.id)
+        assert refreshed.status == "disabled"
+        assert refreshed.disabled_at is not None
+        # The due row is consumed; the future one stays pending.
+        remaining = session.query(ScheduledStatusChange).all()
+        assert len(remaining) == 1 and remaining[0].member_id == future.id
+        assert session.get(Member, future.id).status == "active"
+        assert session.query(Log).filter_by(action="member.status_applied").count() == 1
+    finally:
+        session.close()
+
+
+def test_apply_due_noop_when_status_already_matches(make_member):
+    member = make_member(email="already@etic-insa.com", status="alumni")
+    session = SessionLocal()
+    try:
+        session.add(
+            ScheduledStatusChange(
+                member_id=member.id, target_status="alumni", apply_on=date.today()
+            )
+        )
+        session.commit()
+        applied = handover_service.apply_due_status_changes(session)
+        session.commit()
+        assert applied == 0
+        # Row consumed anyway (idempotent), no audit entry written.
+        assert session.query(ScheduledStatusChange).count() == 0
+        assert session.query(Log).filter_by(action="member.status_applied").count() == 0
+    finally:
+        session.close()

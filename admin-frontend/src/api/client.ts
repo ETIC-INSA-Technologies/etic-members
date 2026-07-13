@@ -142,6 +142,7 @@ export const api = {
     apiRequest<T>(path, { method: "GET", query, signal }),
   getBlob: (path: string, signal?: AbortSignal) => apiFetchBlob(path, signal),
   post: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "POST", body }),
+  put: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "PUT", body }),
   patch: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "PATCH", body }),
   // DELETE carries no body in this API; its options travel as query params
   // (e.g. `?confirm=true` on the endpoints that guard a cascading delete).

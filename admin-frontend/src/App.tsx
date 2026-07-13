@@ -15,6 +15,7 @@ import { GroupDetailPage } from "./pages/groups/GroupDetailPage";
 import { PermissionsListPage } from "./pages/permissions/PermissionsListPage";
 import { ApplicationsListPage } from "./pages/applications/ApplicationsListPage";
 import { MandatePage } from "./pages/mandate/MandatePage";
+import { HandoverPage } from "./pages/mandate/handover/HandoverPage";
 import { PolesPage } from "./pages/poles/PolesPage";
 import { LogsPage } from "./pages/logs/LogsPage";
 import { ServerPage } from "./pages/server/ServerPage";
@@ -67,6 +68,7 @@ function App() {
                 <Route path="/permissions" element={<PermissionsListPage />} />
                 <Route path="/applications" element={<ApplicationsListPage />} />
                 <Route path="/mandate" element={<MandatePage />} />
+                <Route path="/mandate/handover" element={<HandoverPage />} />
                 <Route path="/poles" element={<PolesPage />} />
                 <Route path="/logs" element={<LogsPage />} />
                 <Route path="/server" element={<ServerPage />} />

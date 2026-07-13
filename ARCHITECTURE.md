@@ -130,7 +130,7 @@ Ces signatures sont le contrat entre le socle (`core/`, `auth/`) et les features
 
 > Full schema, per-table reference and ERD: **`DATABASE.md`**. Keep it in sync with every migration.
 
-Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `poles`, `positions`, `position_groups`, `mandates`, `applications`, `application_permissions`, `logs`, `server_events`, `app_settings`.
+Tables: `members`, `groups`, `permissions`, `member_groups`, `group_permissions`, `poles`, `positions`, `position_groups`, `mandates`, `applications`, `application_permissions`, `logs`, `server_events`, `app_settings`, `scheduled_status_changes`, `handover_drafts`.
 
 Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/`updated_at` via mixin, JSONB for audit `old_value`/`new_value` and `server_events.context`, `INET` for `ip_address`. (`app_settings` is the one exception: its PK is the `key` string.)
 
@@ -142,6 +142,7 @@ Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/
 - **`logs`**: append-only audit trail of user actions (table renamed from `audit_logs`; the network path stays `/audit-logs`, see §4).
 - **`server_events`**: technical incidents (unhandled exceptions, failed backups, task failures), written on their own transaction so they survive a rolled-back request. Distinct from `logs`.
 - **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default".
+- **`scheduled_status_changes`** / **`handover_drafts`**: annual mandate handover (« passation », page Mandat). Statuses decided during the handover are deferred: one pending row per member, applied on the changeover day by an hourly background task started in the API lifespan (`services/handover.apply_due_status_changes`). The draft is the single shared in-progress preparation (JSONB payload, replaced on save; `completed_at` marks a committed run so it can be resumed or restarted).
 
 `is_system` groups/permissions/poles are not deletable/modifiable via the standard API.
 

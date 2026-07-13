@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -60,9 +62,7 @@ class BodySizeLimitMiddleware:
 
         max_bytes = self._max_bytes()
 
-        declared = next(
-            (v for k, v in scope.get("headers", []) if k == b"content-length"), None
-        )
+        declared = next((v for k, v in scope.get("headers", []) if k == b"content-length"), None)
         if declared is not None:
             try:
                 if int(declared) > max_bytes:
@@ -106,6 +106,39 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+# Scheduled member-status changes (mandate handover) are applied on their due day by
+# this in-process sweep: once at startup, then hourly, so a change lands within the
+# hour of the changeover day without any external scheduler.
+_STATUS_SWEEP_SECONDS = 3600.0
+
+
+def _apply_due_status_changes_once() -> None:
+    from app.core.db import SessionLocal
+    from app.services import handover
+
+    with SessionLocal() as db:
+        applied = handover.apply_due_status_changes(db)
+        db.commit()
+    if applied:
+        logger.info("Applied %d scheduled member status change(s)", applied)
+
+
+async def _status_change_sweeper() -> None:
+    from app.services import server_events
+
+    while True:
+        try:
+            _apply_due_status_changes_once()
+        except Exception as exc:  # noqa: BLE001 — the sweep must survive to retry
+            logger.exception("Scheduled status sweep failed")
+            server_events.record(
+                source="handover",
+                message="Échec de l'application des changements de statut programmés",
+                detail=str(exc),
+            )
+        await asyncio.sleep(_STATUS_SWEEP_SECONDS)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     logger.info(
@@ -124,7 +157,11 @@ async def _lifespan(app: FastAPI):
             app_settings.ensure_defaults(db)
     except Exception:  # startup must not crash if the DB is briefly unavailable
         logger.exception("Failed to ensure default application settings")
+    sweeper = asyncio.create_task(_status_change_sweeper())
     yield
+    sweeper.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await sweeper
     logger.info("ETIC Members API shutting down")
 
 

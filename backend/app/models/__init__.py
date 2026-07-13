@@ -11,6 +11,7 @@ from app.models.associations import (
 )
 from app.models.base import Base
 from app.models.group import Group
+from app.models.handover import HandoverDraft, ScheduledStatusChange
 from app.models.log import Log
 from app.models.mandate import Mandate
 from app.models.member import Member
@@ -31,6 +32,8 @@ __all__ = [
     "ApplicationPermission",
     "PositionGroup",
     "Mandate",
+    "HandoverDraft",
+    "ScheduledStatusChange",
     "Application",
     "Log",
     "Pole",

@@ -1847,3 +1847,175 @@ tr.is-clickable:hover {
 td.num {
   font-variant-numeric: tabular-nums;
 }
+
+/* --- Passation annuelle (handover) ------------------------------------------------ */
+
+/* Filter bar: search + pole/position/state selects + column picker on one line. */
+.handover-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.handover-controls input[type="search"] {
+  min-width: 220px;
+}
+
+/* Net visual split between the read-only current mandate and the future mandate. */
+.handover-table th.handover-split,
+.handover-table td.handover-split {
+  border-left: 2px solid var(--color-border);
+}
+
+.handover-table thead th.handover-side-current,
+.handover-table thead th.handover-side-next {
+  text-align: center;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  background: var(--color-neutral-bg);
+}
+
+.handover-table thead th.handover-side-next {
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text);
+}
+
+/* Row tint by processing state. Left border carries the strong colour so the tint can
+   stay subtle enough to keep the text readable in both themes. */
+.handover-table tr.handover-row-keep > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-success);
+}
+.handover-table tr.handover-row-keep {
+  background: color-mix(in srgb, var(--color-success-bg) 45%, transparent);
+}
+.handover-table tr.handover-row-change > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+.handover-table tr.handover-row-change {
+  background: color-mix(in srgb, var(--color-accent-bg) 45%, transparent);
+}
+.handover-table tr.handover-row-leave > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-warning);
+}
+.handover-table tr.handover-row-leave {
+  background: color-mix(in srgb, var(--color-warning-bg) 45%, transparent);
+}
+.handover-table tr.handover-row-new > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+.handover-table tr.handover-row-new {
+  background: color-mix(in srgb, var(--color-neutral-bg) 45%, transparent);
+}
+.handover-table tr.handover-row-invalid > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-danger);
+}
+.handover-table tr.handover-row-invalid {
+  background: color-mix(in srgb, var(--color-danger-bg) 55%, transparent);
+}
+
+/* Segmented Conserver / Changer / Départ control. */
+.handover-decision {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.handover-seg {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.handover-seg + .handover-seg {
+  border-left: none;
+}
+
+/* first/last-of-type: the optional fill handle is a <span>, the segments <button>s, so
+   the last *button* keeps its rounded corners whether the handle is present or not. */
+.handover-seg:first-of-type {
+  border-radius: 6px 0 0 6px;
+}
+
+.handover-seg:last-of-type {
+  border-radius: 0 6px 6px 0;
+}
+
+.handover-seg:hover {
+  background: var(--color-neutral-bg);
+}
+
+.handover-seg.is-active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-contrast);
+}
+
+.handover-seg.is-active.is-leave {
+  background: var(--color-warning);
+  border-color: var(--color-warning);
+  color: var(--color-primary-contrast);
+}
+
+.handover-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Spreadsheet-style fill handle: press then sweep across rows to repeat a value. */
+.fill-handle {
+  width: 11px;
+  height: 11px;
+  margin-left: 6px;
+  border-radius: 3px;
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary);
+  opacity: 0.55;
+  cursor: crosshair;
+  flex: none;
+  display: inline-block;
+}
+
+.fill-handle:hover {
+  opacity: 1;
+}
+
+/* Pre-commit recap dialog. */
+.handover-warning {
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning);
+  color: var(--color-text);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.handover-summary-section {
+  margin-bottom: 14px;
+}
+
+.handover-summary-section h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+
+.handover-summary-section ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.handover-summary-section li {
+  margin: 2px 0;
+}
+
+.handover-summary-errors {
+  background: var(--color-danger-bg);
+  border: 1px solid var(--color-danger);
+  border-radius: 8px;
+  padding: 10px 12px;
+}

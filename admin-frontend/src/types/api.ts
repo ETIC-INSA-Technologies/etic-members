@@ -804,3 +804,147 @@ export interface AppSettings extends AppSettingsValues {
 }
 
 export type AppSettingsUpdate = Partial<AppSettingsValues>;
+
+// --- Annual mandate handover (« passation ») -----------------------------------------
+
+export type HandoverDecisionKind = "keep" | "change" | "leave";
+
+/** A current-year mandate: the read-only reference half of the handover table. */
+export interface HandoverRow {
+  mandate_id: string;
+  member_id: string;
+  first_name: string | null;
+  last_name: string | null;
+  email: string;
+  member_status: MemberStatus;
+  position_id: string;
+  position: string;
+  category: MandateType;
+  is_board: boolean;
+  pole: string;
+}
+
+/** A target-year mandate already in base (created earlier or by a previous run). */
+export interface ExistingFutureMandate {
+  mandate_id: string;
+  member_id: string;
+  position_id: string;
+  position: string;
+  pole: string;
+}
+
+export interface PendingStatusChange {
+  member_id: string;
+  target_status: MemberStatus;
+  apply_on: string; // ISO date
+}
+
+export interface HandoverContextResponse {
+  current_year: string;
+  next_year: string;
+  /** Day the next mandate year begins = day the planned statuses will be applied. */
+  apply_on: string; // ISO date
+  rows: HandoverRow[];
+  existing_next: ExistingFutureMandate[];
+  /** Members having ever held a board position: they leave as alumni, others disabled. */
+  board_member_ids: string[];
+  pending_status_changes: PendingStatusChange[];
+}
+
+/** UI state persisted server-side as the single shared draft (opaque for the API). */
+export interface HandoverDraftPayload {
+  /** Decision per current-year mandate id; absent = not treated yet. */
+  decisions: Record<
+    string,
+    {
+      decision: HandoverDecisionKind | null;
+      position_id: string | null;
+      planned_status: MemberStatus | null;
+    }
+  >;
+  /** Rows added for members without a current mandate. */
+  additions: {
+    key: string;
+    member_id: string | null;
+    member_label: string | null;
+    position_id: string | null;
+    planned_status: MemberStatus;
+  }[];
+}
+
+export interface HandoverDraft {
+  target_year: string;
+  payload: HandoverDraftPayload;
+  completed_at: string | null;
+  updated_at: string;
+  updated_by: string | null;
+}
+
+export interface HandoverDraftResponse {
+  draft: HandoverDraft | null;
+}
+
+export interface HandoverDecisionIn {
+  mandate_id: string;
+  decision: HandoverDecisionKind;
+  position_id: string | null;
+  planned_status: MemberStatus;
+}
+
+export interface HandoverAdditionIn {
+  member_id: string;
+  position_id: string;
+  planned_status: MemberStatus;
+}
+
+export interface HandoverPlanRequest {
+  target_year: string;
+  decisions: HandoverDecisionIn[];
+  additions: HandoverAdditionIn[];
+}
+
+export interface HandoverPlanItem {
+  member_id: string;
+  member_label: string;
+  email: string;
+  kind: HandoverDecisionKind | "new";
+  /** DB effect on the target year: create/update/skip a mandate, none for a departure. */
+  action: "create" | "update" | "skip" | "none";
+  position_id: string | null;
+  position: string | null;
+  pole: string | null;
+  current_position: string | null;
+  status_from: MemberStatus;
+  status_to: MemberStatus;
+  status_scheduled: boolean;
+  errors: string[];
+}
+
+export interface HandoverCounts {
+  total: number;
+  kept: number;
+  changed: number;
+  departures: number;
+  additions: number;
+  to_disable: number;
+  to_alumni: number;
+  invalid: number;
+}
+
+export interface HandoverPreviewResponse {
+  target_year: string;
+  apply_on: string; // ISO date
+  items: HandoverPlanItem[];
+  counts: HandoverCounts;
+  errors: string[];
+  can_commit: boolean;
+}
+
+export interface HandoverCommitResponse {
+  target_year: string;
+  created: number;
+  updated: number;
+  skipped: number;
+  departures: number;
+  status_scheduled: number;
+}

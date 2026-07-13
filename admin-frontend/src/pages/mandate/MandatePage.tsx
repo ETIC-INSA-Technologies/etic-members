@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCurrentOfficers, useMandatesByYear, useMandateYears } from "../../hooks/useMandate";
 import { usePoles } from "../../hooks/usePoles";
@@ -50,6 +50,43 @@ function OfficerCard({ title, officer }: { title: string; officer: Officer | nul
   );
 }
 
+/**
+ * Short introduction shown before entering the handover utility: states which mandate
+ * year is current and which one is about to be prepared, and asks to proceed.
+ */
+function HandoverIntroDialog({
+  currentYear,
+  onConfirm,
+  onCancel,
+}: {
+  currentYear: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const nextYear = `${Number(currentYear.split("-")[0]) + 1}-${Number(currentYear.split("-")[1]) + 1}`;
+  return (
+    <ConfirmDialog
+      title="Passation annuelle"
+      danger={false}
+      confirmLabel="Poursuivre"
+      message={
+        <>
+          Cet utilitaire prépare les mandats de l'année suivante pour l'ensemble des membres :
+          pour chacun, indiquez s'il reste dans la structure et, le cas échéant, le poste qu'il
+          occupera. Rien n'est enregistré avant la confirmation finale.
+          <br />
+          <br />
+          Année de mandat actuelle : <strong>{currentYear}</strong>
+          <br />
+          Année de mandat à préparer : <strong>{nextYear}</strong>
+        </>
+      }
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
+
 /** Columns the mandates table can sort on. "Actions" holds buttons, not data. */
 type MandateSortKey = "name" | "position" | "pole";
 
@@ -60,8 +97,13 @@ function MandatePageContent() {
   const positionsQuery = usePositions();
   const groupsQuery = useGroups();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("eticmembers.org.manage");
+  // The handover utility creates mandates AND schedules member status changes, so it is
+  // gated on both domain permissions (mirrors the backend guard).
+  const canHandover = canManage && hasPermission("eticmembers.members.manage");
+  const [showHandoverIntro, setShowHandoverIntro] = useState(false);
 
   // Mandates store the pole *code*; show its human label (fall back to the code).
   const poleNameByCode = useMemo(
@@ -197,11 +239,16 @@ function MandatePageContent() {
         title="Mandat"
         subtitle="Bureau actuel et historique des mandats par année de mandat."
         actions={
-          <PermissionGate permission="eticmembers.org.manage">
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
-              + Ajouter un mandat
-            </Button>
-          </PermissionGate>
+          <>
+            {canHandover ? (
+              <Button onClick={() => setShowHandoverIntro(true)}>Passation annuelle</Button>
+            ) : null}
+            <PermissionGate permission="eticmembers.org.manage">
+              <Button variant="primary" onClick={() => setShowCreate(true)}>
+                + Ajouter un mandat
+              </Button>
+            </PermissionGate>
+          </>
         }
       />
 
@@ -373,6 +420,14 @@ function MandatePageContent() {
             updateMutation.reset();
           }}
           onSubmit={(values) => updateMutation.mutate(values)}
+        />
+      ) : null}
+
+      {showHandoverIntro ? (
+        <HandoverIntroDialog
+          currentYear={mandateYearsQuery.data?.current ?? getCurrentMandateYear()}
+          onConfirm={() => navigate("/mandate/handover")}
+          onCancel={() => setShowHandoverIntro(false)}
         />
       ) : null}
 

@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0020_sso`**.
+> Révision Alembic décrite ici : **`0021_handover`**.
 
 SGBD : PostgreSQL 16. Les tests tournent sur SQLite via les types portables de
 `app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`, `INET` → `VARCHAR(45)`).
@@ -45,6 +45,10 @@ erDiagram
     members      ||--o{ logs : "acteur de"
     applications ||--o{ logs : "origine de"
     members      ||--o{ server_events : "résolu par"
+
+    members ||--o| scheduled_status_changes : "statut programmé pour"
+    members ||--o{ scheduled_status_changes : "programmé par"
+    members ||--o{ handover_drafts : "modifié par"
 
     members {
         uuid id PK
@@ -210,6 +214,26 @@ erDiagram
     app_settings {
         varchar key PK "100"
         text value
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    scheduled_status_changes {
+        uuid id PK
+        uuid member_id FK "-> members.id, CASCADE, UK"
+        varchar target_status "20, CHECK active-alumni-disabled"
+        date apply_on "indexé"
+        uuid created_by FK "-> members.id, SET NULL"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    handover_drafts {
+        uuid id PK
+        varchar target_year "9, format YYYY-YYYY"
+        jsonb payload "état UI de la préparation"
+        uuid updated_by FK "-> members.id, SET NULL"
+        timestamptz completed_at "null tant que non enregistré"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -415,6 +439,35 @@ valeurs sont stockées en texte et converties vers leur type réel par le regist
 Cette table est lue **hors requête HTTP** : les services `backup` et `media-backup` y relisent
 leur cadence CRON et leur rétention avant chaque cycle (`app.maintenance.schedule`). Une valeur
 écrite ici change donc le comportement réel des sauvegardes, sans redémarrage des conteneurs.
+
+### 2.15 `scheduled_status_changes` — changements de statut programmés (passation)
+
+Porte les statuts décidés lors de la **passation annuelle** (utilitaire de la page
+« Mandat ») : ils ne sont **pas appliqués à l'enregistrement**, mais le jour de la bascule
+de mandat (`apply_on` = date de début de l'année de mandat préparée). Une tâche de fond de
+l'API (démarrée dans le lifespan, balayage horaire) applique les lignes échues via
+`app.services.handover.apply_due_status_changes`, journalise `member.status_applied` (acteur :
+`created_by`) puis **consomme la ligne**.
+
+- Une seule ligne en attente par membre (`member_id` unique) : re-planifier remplace.
+- `target_status` : liste contrôlée (`CHECK`), mêmes valeurs que `members.status`.
+- Passage à `disabled` : `members.disabled_at` est posé (l'accès est coupé dès la requête
+  suivante, les sessions relisant le statut en base) ; réactivation : remis à `NULL`.
+- Ligne dont le statut cible est déjà porté par le membre : consommée sans effet ni audit
+  (idempotent).
+
+### 2.16 `handover_drafts` — brouillon partagé de la passation
+
+État de préparation de la passation annuelle, sauvegardé côté serveur pour qu'un
+administrateur puisse **reprendre au même point** depuis n'importe quel navigateur. **Un seul
+brouillon existe à la fois** (le plus récent) : chaque sauvegarde remplace le précédent.
+
+- `payload` (JSONB) : état opaque de l'UI (décisions par mandat, nouvelles lignes) — la
+  validation stricte n'a lieu qu'à la prévisualisation/l'enregistrement.
+- `completed_at` : posé quand la passation a été enregistrée en base ; le brouillon est
+  conservé pour proposer « reprendre » ou « repartir de zéro » à la réouverture.
+- La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
+  (`mandate.handover_committed`) et l'annulation (`mandate.handover_cancelled`) le sont.
 
 ## 3. Tenir ce document à jour
 

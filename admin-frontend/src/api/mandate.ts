@@ -3,6 +3,12 @@ import type {
   CurrentBoardResponse,
   CurrentOfficersResponse,
   CurrentPresidentResponse,
+  HandoverCommitResponse,
+  HandoverContextResponse,
+  HandoverDraftPayload,
+  HandoverDraftResponse,
+  HandoverPlanRequest,
+  HandoverPreviewResponse,
   MandateCreateRequest,
   MandateListItem,
   MandateListResponse,
@@ -24,4 +30,18 @@ export const mandateApi = {
   updateMandate: (id: string, payload: MandateUpdateRequest) =>
     api.patch<MandateListItem>(`/mandate/mandates/${id}`, payload),
   deleteMandate: (id: string) => api.delete<void>(`/mandate/mandates/${id}`),
+
+  // Annual handover utility (« passation »).
+  handoverContext: () => api.get<HandoverContextResponse>("/mandate/handover/context"),
+  handoverDraft: () => api.get<HandoverDraftResponse>("/mandate/handover/draft"),
+  saveHandoverDraft: (targetYear: string, payload: HandoverDraftPayload) =>
+    api.put<HandoverDraftResponse>("/mandate/handover/draft", {
+      target_year: targetYear,
+      payload,
+    }),
+  deleteHandoverDraft: () => api.delete<void>("/mandate/handover/draft"),
+  previewHandover: (plan: HandoverPlanRequest) =>
+    api.post<HandoverPreviewResponse>("/mandate/handover/preview", plan),
+  commitHandover: (plan: HandoverPlanRequest) =>
+    api.post<HandoverCommitResponse>("/mandate/handover/commit", plan),
 };

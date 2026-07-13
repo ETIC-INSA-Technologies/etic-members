@@ -1,4 +1,5 @@
-"""Mandate router — mandates, current officers, current board (cahier §15)."""
+"""Mandate router — mandates, current officers, current board (cahier §15),
+and the annual handover utility (``/mandate/handover/*``)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,20 @@ from sqlalchemy.orm import Session
 from app.auth.deps import require_permission
 from app.core.db import get_db
 from app.models import Mandate, Member
+from app.schemas.handover import (
+    ExistingFutureMandate,
+    HandoverCommitResponse,
+    HandoverContextResponse,
+    HandoverCounts,
+    HandoverDraftOut,
+    HandoverDraftPut,
+    HandoverDraftResponse,
+    HandoverPlanItemOut,
+    HandoverPlanRequest,
+    HandoverPreviewResponse,
+    HandoverRow,
+    PendingStatusChangeOut,
+)
 from app.schemas.mandate import (
     BoardMemberItem,
     CurrentBoardResponse,
@@ -24,9 +39,14 @@ from app.schemas.mandate import (
     MandateYearsResponse,
     OfficerItem,
 )
+from app.services import handover as handover_service
 from app.services import mandates as mandates_service
 
 router = APIRouter(prefix="/mandate", tags=["mandate"])
+
+# The handover utility creates mandates AND schedules member status changes, so every
+# one of its endpoints requires both domain permissions (org + members).
+_HANDOVER_GUARDS = [Depends(require_permission("eticmembers.members.manage"))]
 
 
 def _officer_item(member: Member, mandate: Mandate) -> OfficerItem:
@@ -194,3 +214,166 @@ def delete_mandate(
     mandates_service.delete_mandate(
         db, actor_member_id=current.id, mandate_id=mandate_id, request=request
     )
+
+
+# --- Annual handover utility ---------------------------------------------------------
+
+
+@router.get(
+    "/handover/context", response_model=HandoverContextResponse, dependencies=_HANDOVER_GUARDS
+)
+def get_handover_context(
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
+) -> HandoverContextResponse:
+    current_year, next_year = handover_service.target_years(db)
+    return HandoverContextResponse(
+        current_year=current_year,
+        next_year=next_year,
+        apply_on=handover_service.status_apply_date(db, next_year),
+        rows=[
+            HandoverRow(
+                mandate_id=mandate.id,
+                member_id=member.id,
+                first_name=member.first_name,
+                last_name=member.last_name,
+                email=member.email,
+                member_status=member.status,
+                position_id=mandate.position_id,
+                position=mandate.position.name,
+                category=mandate.position.category,
+                is_board=mandate.position.is_board,
+                pole=mandate.pole,
+            )
+            for member, mandate in mandates_service.list_mandates(db, current_year)
+        ],
+        existing_next=[
+            ExistingFutureMandate(
+                mandate_id=mandate.id,
+                member_id=member.id,
+                position_id=mandate.position_id,
+                position=mandate.position.name,
+                pole=mandate.pole,
+            )
+            for member, mandate in mandates_service.list_mandates(db, next_year)
+        ],
+        board_member_ids=handover_service.board_member_ids(db),
+        pending_status_changes=[
+            PendingStatusChangeOut(
+                member_id=row.member_id, target_status=row.target_status, apply_on=row.apply_on
+            )
+            for row in handover_service.pending_status_changes(db)
+        ],
+    )
+
+
+def _draft_out(draft) -> HandoverDraftOut:
+    return HandoverDraftOut(
+        target_year=draft.target_year,
+        payload=draft.payload,
+        completed_at=draft.completed_at,
+        updated_at=draft.updated_at,
+        updated_by=draft.updated_by,
+    )
+
+
+@router.get("/handover/draft", response_model=HandoverDraftResponse, dependencies=_HANDOVER_GUARDS)
+def get_handover_draft(
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
+) -> HandoverDraftResponse:
+    draft = handover_service.get_draft(db)
+    return HandoverDraftResponse(draft=_draft_out(draft) if draft is not None else None)
+
+
+@router.put("/handover/draft", response_model=HandoverDraftResponse, dependencies=_HANDOVER_GUARDS)
+def put_handover_draft(
+    payload: HandoverDraftPut,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
+) -> HandoverDraftResponse:
+    draft = handover_service.save_draft(
+        db,
+        actor_member_id=current.id,
+        target_year=payload.target_year,
+        payload=payload.payload,
+    )
+    return HandoverDraftResponse(draft=_draft_out(draft))
+
+
+@router.delete(
+    "/handover/draft", status_code=status.HTTP_204_NO_CONTENT, dependencies=_HANDOVER_GUARDS
+)
+def delete_handover_draft(
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
+) -> None:
+    handover_service.delete_draft(db, actor_member_id=current.id, request=request)
+
+
+def _plan_response(plan) -> HandoverPreviewResponse:
+    items = [
+        HandoverPlanItemOut(
+            member_id=item.member.id,
+            member_label=item.member.display_label,
+            email=item.member.email,
+            kind=item.kind,
+            action=item.action,
+            position_id=item.position.id if item.position is not None else None,
+            position=item.position.name if item.position is not None else None,
+            pole=item.position.pole.code if item.position is not None else None,
+            current_position=(
+                item.current_mandate.position.name if item.current_mandate is not None else None
+            ),
+            status_from=item.member.status,
+            status_to=item.planned_status,
+            status_scheduled=item.planned_status != item.member.status,
+            errors=item.errors,
+        )
+        for item in plan.items
+    ]
+    counts = HandoverCounts(
+        total=len(items),
+        kept=sum(1 for i in items if i.kind == "keep"),
+        changed=sum(1 for i in items if i.kind == "change"),
+        departures=sum(1 for i in items if i.kind == "leave"),
+        additions=sum(1 for i in items if i.kind == "new"),
+        to_disable=sum(1 for i in items if i.status_scheduled and i.status_to == "disabled"),
+        to_alumni=sum(1 for i in items if i.status_scheduled and i.status_to == "alumni"),
+        invalid=sum(1 for i in items if i.errors),
+    )
+    return HandoverPreviewResponse(
+        target_year=plan.target_year,
+        apply_on=plan.apply_on,
+        items=items,
+        counts=counts,
+        errors=plan.errors,
+        can_commit=plan.can_commit,
+    )
+
+
+@router.post(
+    "/handover/preview", response_model=HandoverPreviewResponse, dependencies=_HANDOVER_GUARDS
+)
+def preview_handover(
+    payload: HandoverPlanRequest,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
+) -> HandoverPreviewResponse:
+    return _plan_response(handover_service.preview(db, payload))
+
+
+@router.post(
+    "/handover/commit", response_model=HandoverCommitResponse, dependencies=_HANDOVER_GUARDS
+)
+def commit_handover(
+    payload: HandoverPlanRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.org.manage")),
+) -> HandoverCommitResponse:
+    summary = handover_service.commit(
+        db, actor_member_id=current.id, payload=payload, request=request
+    )
+    return HandoverCommitResponse(**summary)  # type: ignore[arg-type]

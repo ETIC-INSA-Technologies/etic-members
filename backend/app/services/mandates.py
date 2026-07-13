@@ -125,6 +125,16 @@ def current_mandate_year(db: Session, today: date | None = None) -> str:
     return f"{start_year}-{start_year + 1}"
 
 
+def changeover_date(db: Session, start_year: int) -> date:
+    """The day mandate year ``start_year-(start_year+1)`` begins (changeover setting).
+
+    A ``02-29`` setting is clamped to the last day of February on non-leap years.
+    """
+    changeover = app_settings.get_value(db, "mandate_changeover")  # validated "MM-DD"
+    month, day = (int(part) for part in changeover.split("-"))
+    return _clamp_date(start_year, month, day)
+
+
 def current_positions_by_member(
     db: Session, member_ids: Iterable[uuid.UUID]
 ) -> dict[uuid.UUID, list[str]]:
