@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useMember } from "../hooks/useMembers";
 import { Button } from "./Button";
@@ -136,10 +136,12 @@ export function Layout() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="sidebar-brand">
+        {/* Points at the landing route, which redirects to members or profile depending on
+            permissions — the brand must not duplicate that decision. */}
+        <Link className="sidebar-brand" to="/">
           ETIC Members
           <span>Administration</span>
-        </div>
+        </Link>
         <nav className="sidebar-nav">
           {visibleSections.map((section) => (
             <div className="sidebar-section" key={section.title}>

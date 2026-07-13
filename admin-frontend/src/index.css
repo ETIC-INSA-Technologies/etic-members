@@ -101,8 +101,8 @@ a {
 
 /* Anchors that are chrome, not prose links — a link styled as a button, a sidebar entry —
    keep their own look and must never sprout an underline. */
-a:hover:not(.btn, .sidebar-link, .sidebar-user),
-a:focus-visible:not(.btn, .sidebar-link, .sidebar-user) {
+a:hover:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand),
+a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
   text-decoration: underline;
 }
 
@@ -136,13 +136,26 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user) {
   height: 100vh;
 }
 
+/* A link (to the landing route), but styled as branding: it keeps the text colour and
+   never sprouts the prose-link underline. */
 .sidebar-brand {
+  display: block;
   font-weight: 700;
   font-size: 15px;
   padding: 0 10px 16px;
   color: var(--color-text);
+  text-decoration: none;
+  cursor: pointer;
   /* App name/subtitle are branding, not selectable text. */
   user-select: none;
+}
+
+.sidebar-brand:hover {
+  color: var(--color-primary);
+}
+
+.sidebar-brand:hover span {
+  color: var(--color-primary);
 }
 
 .sidebar-brand span {
@@ -462,9 +475,13 @@ td.row-actions {
   position: relative;
 }
 
+/* The summary renders as a `.btn`, whose 13px font makes it shorter than the selects and
+   search fields it sits next to in a filter row (those keep the browser's default font
+   size). Pin the shared control height so it never reads as a smaller control. */
 .column-picker > summary {
   list-style: none;
   cursor: pointer;
+  min-height: var(--control-height);
 }
 
 .column-picker > summary::-webkit-details-marker {
@@ -1848,7 +1865,7 @@ td.num {
   font-variant-numeric: tabular-nums;
 }
 
-/* --- Passation annuelle (handover) ------------------------------------------------ */
+/* --- Utilitaire de passation (handover) -------------------------------------------- */
 
 /* Filter bar: search + pole/position/state selects + column picker on one line. */
 .handover-controls {
@@ -1935,13 +1952,11 @@ td.num {
   border-left: none;
 }
 
-/* first/last-of-type: the optional fill handle is a <span>, the segments <button>s, so
-   the last *button* keeps its rounded corners whether the handle is present or not. */
-.handover-seg:first-of-type {
+.handover-seg:first-child {
   border-radius: 6px 0 0 6px;
 }
 
-.handover-seg:last-of-type {
+.handover-seg:last-child {
   border-radius: 0 6px 6px 0;
 }
 
@@ -1949,9 +1964,23 @@ td.num {
   background: var(--color-neutral-bg);
 }
 
+/* The selected segment takes the colour its row will be tinted with, so the decision
+   button and the line it produces always tell the same story. */
 .handover-seg.is-active {
   background: var(--color-primary);
   border-color: var(--color-primary);
+  color: var(--color-primary-contrast);
+}
+
+.handover-seg.is-active.is-keep {
+  background: var(--color-success);
+  border-color: var(--color-success);
+  color: var(--color-primary-contrast);
+}
+
+.handover-seg.is-active.is-change {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
   color: var(--color-primary-contrast);
 }
 
@@ -1965,24 +1994,6 @@ td.num {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Spreadsheet-style fill handle: press then sweep across rows to repeat a value. */
-.fill-handle {
-  width: 11px;
-  height: 11px;
-  margin-left: 6px;
-  border-radius: 3px;
-  border: 1px solid var(--color-primary);
-  background: var(--color-primary);
-  opacity: 0.55;
-  cursor: crosshair;
-  flex: none;
-  display: inline-block;
-}
-
-.fill-handle:hover {
-  opacity: 1;
 }
 
 /* Pre-commit recap dialog. */

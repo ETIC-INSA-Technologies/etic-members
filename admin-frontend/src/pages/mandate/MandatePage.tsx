@@ -66,14 +66,16 @@ function HandoverIntroDialog({
   const nextYear = `${Number(currentYear.split("-")[0]) + 1}-${Number(currentYear.split("-")[1]) + 1}`;
   return (
     <ConfirmDialog
-      title="Passation annuelle"
+      title="Utilitaire de passation"
       danger={false}
       confirmLabel="Poursuivre"
       message={
         <>
-          Cet utilitaire prépare les mandats de l'année suivante pour l'ensemble des membres :
-          pour chacun, indiquez s'il reste dans la structure et, le cas échéant, le poste qu'il
-          occupera. Rien n'est enregistré avant la confirmation finale.
+          Cet utilitaire permet de préparer la passation en indiquant pour chaque membre s'il 
+          reste dans la structure et, le cas échéant, le poste qu'il occupera. 
+          <br />
+          Il est possible de revenir en arrière pour corriger les informations avant de confirmer
+          la passation. Rien n'est enregistré avant la confirmation finale.
           <br />
           <br />
           Année de mandat actuelle : <strong>{currentYear}</strong>
@@ -241,7 +243,7 @@ function MandatePageContent() {
         actions={
           <>
             {canHandover ? (
-              <Button onClick={() => setShowHandoverIntro(true)}>Passation annuelle</Button>
+              <Button onClick={() => setShowHandoverIntro(true)}>Utilitaire passation</Button>
             ) : null}
             <PermissionGate permission="eticmembers.org.manage">
               <Button variant="primary" onClick={() => setShowCreate(true)}>

@@ -104,7 +104,7 @@ export function HandoverPage() {
       <div className="page">
         <div className="alert alert-info">
           Vous n'avez pas les permissions nécessaires (eticmembers.org.manage et
-          eticmembers.members.manage) pour accéder à la passation annuelle.
+          eticmembers.members.manage) pour accéder à l'utilitaire de passation.
         </div>
       </div>
     );
@@ -284,30 +284,6 @@ function HandoverPageContent() {
     setAdditions((prev) => prev.map((a) => (a.key === key ? { ...a, ...patch } : a)));
   }
 
-  // --- Click-and-drag fill -------------------------------------------------------------
-  // Press the fill handle of a decision/status cell, then sweep over other lines to give
-  // them the same value (spreadsheet-style). Released on window mouseup.
-  const [paint, setPaint] = useState<
-    { column: "decision"; value: HandoverDecisionKind } | { column: "status"; value: MemberStatus } | null
-  >(null);
-
-  useEffect(() => {
-    if (!paint) return;
-    const stop = () => setPaint(null);
-    window.addEventListener("mouseup", stop);
-    return () => window.removeEventListener("mouseup", stop);
-  }, [paint]);
-
-  function paintRow(row: HandoverRow) {
-    if (!paint) return;
-    if (paint.column === "decision") setDecision(row.mandate_id, row.member_id, paint.value);
-    else setRowStatus(row.mandate_id, paint.value);
-  }
-
-  function paintAddition(addition: AdditionRow) {
-    if (paint?.column === "status") patchAddition(addition.key, { planned_status: paint.value });
-  }
-
   // --- Derived row states ---------------------------------------------------------------
 
   const memberIdUses = useMemo(() => {
@@ -368,19 +344,26 @@ function HandoverPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [additions, search, poleFilter, positionFilter, stateFilter, memberIdUses, positionById]);
 
-  // --- Optional reference columns (show/hide, like the members list) ---------------------
+  // --- Optional columns (show/hide, like the members list) --------------------------------
+  // All but `future_pole` describe the current mandate and are rendered, in the picker's
+  // order, on the left side of the table; `future_pole` belongs to the future mandate and
+  // keeps its fixed place there — the picker only decides whether it shows at all.
   const COLUMN_LABELS: Record<string, string> = {
     pole: "Pôle actuel",
     member_status: "Statut actuel",
     email: "E-mail",
     category: "CA",
+    future_pole: "Futur pôle",
   };
   const { prefs, toggle, reorder } = useColumnPrefs(
     "handover-columns",
-    ["pole", "member_status", "email", "category"],
+    ["pole", "member_status", "email", "category", "future_pole"],
     ["pole", "member_status"],
   );
-  const refColumns = prefs.order.filter((k) => prefs.visible.includes(k));
+  const refColumns = prefs.order.filter(
+    (k) => k !== "future_pole" && prefs.visible.includes(k),
+  );
+  const showFuturePole = prefs.visible.includes("future_pole");
 
   function refCell(row: HandoverRow | null, key: string) {
     if (row === null) return <td key={key} className="text-muted">—</td>;
@@ -504,7 +487,7 @@ function HandoverPageContent() {
   return (
     <div className="page">
       <PageHeader
-        title="Passation annuelle"
+        title="Utilitaire de passation"
         subtitle={
           ctx
             ? `Mandat actuel ${ctx.current_year} → préparation du mandat ${ctx.next_year}. ` +
@@ -516,14 +499,14 @@ function HandoverPageContent() {
             {saveIndicator ? <span className="text-muted">{saveIndicator}</span> : null}
             <Button onClick={() => setConfirmQuit(true)}>Quitter</Button>
             <Button variant="danger" onClick={() => setConfirmCancel(true)}>
-              Annuler la passation
+              Annuler
             </Button>
             <Button
               variant="primary"
               onClick={openSummary}
               disabled={previewMutation.isPending || !initialized}
             >
-              {previewMutation.isPending ? "Validation…" : "Enregistrer…"}
+              {previewMutation.isPending ? "Validation…" : "Enregistrer"}
             </Button>
           </>
         }
@@ -542,13 +525,22 @@ function HandoverPageContent() {
                   <Badge variant="danger">{invalidCount} invalide(s)</Badge>
                 ) : null}
               </h2>
-              <Button onClick={() => setAdditions((prev) => [...prev, {
-                key: nextAdditionKey(),
-                member_id: null,
-                member_label: null,
-                position_id: null,
-                planned_status: "active",
-              }])}>
+              <Button
+                onClick={() =>
+                  setAdditions((prev) => [
+                    // Prepended, not appended: the new line appears at the top of the table,
+                    // in sight, instead of below several dozen rows.
+                    {
+                      key: nextAdditionKey(),
+                      member_id: null,
+                      member_label: null,
+                      position_id: null,
+                      planned_status: "active",
+                    },
+                    ...prev,
+                  ])
+                }
+              >
                 + Ajouter un futur mandat
               </Button>
             </div>
@@ -619,7 +611,7 @@ function HandoverPageContent() {
                     <th colSpan={2 + refColumns.length} className="handover-side-current">
                       Mandat actuel — {context.current_year}
                     </th>
-                    <th colSpan={4} className="handover-side-next">
+                    <th colSpan={showFuturePole ? 4 : 3} className="handover-side-next">
                       Mandat suivant — {context.next_year}
                     </th>
                   </tr>
@@ -631,145 +623,13 @@ function HandoverPageContent() {
                     ))}
                     <th className="handover-split">Décision</th>
                     <th>Futur poste</th>
-                    <th>Futur pôle</th>
+                    {showFuturePole ? <th>Futur pôle</th> : null}
                     <th>Statut prévu</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.map((row) => {
-                    const d = decisions[row.mandate_id] ?? EMPTY_DECISION;
-                    const state = rowState(row);
-                    const targetPositionId =
-                      d.decision === "keep"
-                        ? row.position_id
-                        : d.decision === "change"
-                          ? d.position_id
-                          : null;
-                    const targetPosition = targetPositionId
-                      ? positionById.get(targetPositionId)
-                      : undefined;
-                    const existing = existingNextByMember.get(row.member_id);
-                    return (
-                      <tr
-                        key={row.mandate_id}
-                        className={`handover-row-${state}`}
-                        onMouseEnter={() => paintRow(row)}
-                      >
-                        <td>
-                          <Link to={`/members/${row.member_id}`}>{rowLabel(row)}</Link>
-                        </td>
-                        <td>{row.position}</td>
-                        {refColumns.map((k) => refCell(row, k))}
-                        <td className="handover-split handover-fill-cell">
-                          <div className="handover-decision">
-                            {(Object.keys(DECISION_LABEL) as HandoverDecisionKind[]).map(
-                              (kind) => (
-                                <button
-                                  key={kind}
-                                  type="button"
-                                  className={`handover-seg${d.decision === kind ? " is-active" : ""}${kind === "leave" && d.decision === kind ? " is-leave" : ""}`}
-                                  onClick={() => setDecision(row.mandate_id, row.member_id, kind)}
-                                >
-                                  {DECISION_LABEL[kind]}
-                                </button>
-                              ),
-                            )}
-                            {d.decision ? (
-                              <span
-                                className="fill-handle"
-                                title="Glisser pour appliquer la même décision aux lignes survolées"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  setPaint({ column: "decision", value: d.decision as HandoverDecisionKind });
-                                }}
-                              />
-                            ) : null}
-                          </div>
-                        </td>
-                        <td>
-                          {d.decision === "change" ? (
-                            <PositionSearchSelect
-                              id={`position-${row.mandate_id}`}
-                              value={d.position_id ?? ""}
-                              onChange={(id) => setRowPosition(row.mandate_id, id)}
-                            />
-                          ) : d.decision === "keep" ? (
-                            <span>{row.position}</span>
-                          ) : d.decision === "leave" ? (
-                            <span className="text-muted">Aucun mandat</span>
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
-                          {existing && d.decision && d.decision !== "leave" ? (
-                            <div>
-                              <Badge
-                                variant={
-                                  existing.position_id === targetPositionId
-                                    ? "neutral"
-                                    : "warning"
-                                }
-                                title={`Un mandat ${context.next_year} existe déjà pour cette personne (${existing.position}).`}
-                              >
-                                {existing.position_id === targetPositionId
-                                  ? "Déjà créé"
-                                  : `Existant : ${existing.position}`}
-                              </Badge>
-                            </div>
-                          ) : null}
-                          {existing && d.decision === "leave" ? (
-                            <div>
-                              <Badge
-                                variant="danger"
-                                title={`Un mandat ${context.next_year} existe déjà (${existing.position}) : supprimez-le depuis la page Mandats ou changez la décision.`}
-                              >
-                                Conflit : mandat {context.next_year} existant
-                              </Badge>
-                            </div>
-                          ) : null}
-                        </td>
-                        <td>
-                          {d.decision === "leave" ? (
-                            <span className="text-muted">—</span>
-                          ) : (
-                            poleLabel(targetPosition?.pole ?? (d.decision === "keep" ? row.pole : null))
-                          )}
-                        </td>
-                        <td className="handover-fill-cell">
-                          {d.decision ? (
-                            <div className="handover-status">
-                              <select
-                                aria-label={`Statut prévu de ${rowLabel(row)}`}
-                                value={d.planned_status ?? "active"}
-                                onChange={(e) =>
-                                  setRowStatus(row.mandate_id, e.target.value as MemberStatus)
-                                }
-                              >
-                                {STATUS_OPTIONS.map((o) => (
-                                  <option key={o.value} value={o.value}>
-                                    {o.label}
-                                  </option>
-                                ))}
-                              </select>
-                              <span
-                                className="fill-handle"
-                                title="Glisser pour appliquer le même statut aux lignes survolées"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  setPaint({
-                                    column: "status",
-                                    value: (d.planned_status ?? "active") as MemberStatus,
-                                  });
-                                }}
-                              />
-                            </div>
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-
+                  {/* Added lines come first: a new mandate is created at the top of the
+                      table, where it stays in sight while it is being filled in. */}
                   {visibleAdditions.map((addition) => {
                     const state = additionState(addition);
                     const position = addition.position_id
@@ -779,11 +639,7 @@ function HandoverPageContent() {
                       ? existingNextByMember.get(addition.member_id)
                       : undefined;
                     return (
-                      <tr
-                        key={addition.key}
-                        className={`handover-row-${state === "untreated" ? "untreated" : state}`}
-                        onMouseEnter={() => paintAddition(addition)}
-                      >
+                      <tr key={addition.key} className={`handover-row-${state}`}>
                         <td>
                           {addition.member_id ? (
                             <span className="inline-flex">
@@ -857,8 +713,8 @@ function HandoverPageContent() {
                             </div>
                           ) : null}
                         </td>
-                        <td>{poleLabel(position?.pole ?? null)}</td>
-                        <td className="handover-fill-cell">
+                        {showFuturePole ? <td>{poleLabel(position?.pole ?? null)}</td> : null}
+                        <td>
                           <div className="handover-status">
                             <select
                               aria-label="Statut prévu"
@@ -875,14 +731,6 @@ function HandoverPageContent() {
                                 </option>
                               ))}
                             </select>
-                            <span
-                              className="fill-handle"
-                              title="Glisser pour appliquer le même statut aux lignes survolées"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setPaint({ column: "status", value: addition.planned_status });
-                              }}
-                            />
                             <Button
                               size="sm"
                               variant="danger"
@@ -898,9 +746,123 @@ function HandoverPageContent() {
                     );
                   })}
 
+                  {visibleRows.map((row) => {
+                    const d = decisions[row.mandate_id] ?? EMPTY_DECISION;
+                    const state = rowState(row);
+                    const targetPositionId =
+                      d.decision === "keep"
+                        ? row.position_id
+                        : d.decision === "change"
+                          ? d.position_id
+                          : null;
+                    const targetPosition = targetPositionId
+                      ? positionById.get(targetPositionId)
+                      : undefined;
+                    const existing = existingNextByMember.get(row.member_id);
+                    return (
+                      <tr key={row.mandate_id} className={`handover-row-${state}`}>
+                        <td>
+                          <Link to={`/members/${row.member_id}`}>{rowLabel(row)}</Link>
+                        </td>
+                        <td>{row.position}</td>
+                        {refColumns.map((k) => refCell(row, k))}
+                        <td className="handover-split">
+                          <div className="handover-decision">
+                            {(Object.keys(DECISION_LABEL) as HandoverDecisionKind[]).map(
+                              (kind) => (
+                                <button
+                                  key={kind}
+                                  type="button"
+                                  // The active segment takes the colour of the row state it
+                                  // produces (kept = green, départ = orange…), so the button
+                                  // and its line always read as the same decision.
+                                  className={`handover-seg${d.decision === kind ? ` is-active is-${kind}` : ""}`}
+                                  onClick={() => setDecision(row.mandate_id, row.member_id, kind)}
+                                >
+                                  {DECISION_LABEL[kind]}
+                                </button>
+                              ),
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          {d.decision === "change" ? (
+                            <PositionSearchSelect
+                              id={`position-${row.mandate_id}`}
+                              value={d.position_id ?? ""}
+                              onChange={(id) => setRowPosition(row.mandate_id, id)}
+                            />
+                          ) : d.decision === "keep" ? (
+                            <span>{row.position}</span>
+                          ) : d.decision === "leave" ? (
+                            <span className="text-muted">Aucun mandat</span>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                          {existing && d.decision && d.decision !== "leave" ? (
+                            <div>
+                              <Badge
+                                variant={
+                                  existing.position_id === targetPositionId
+                                    ? "neutral"
+                                    : "warning"
+                                }
+                                title={`Un mandat ${context.next_year} existe déjà pour cette personne (${existing.position}).`}
+                              >
+                                {existing.position_id === targetPositionId
+                                  ? "Déjà créé"
+                                  : `Existant : ${existing.position}`}
+                              </Badge>
+                            </div>
+                          ) : null}
+                          {existing && d.decision === "leave" ? (
+                            <div>
+                              <Badge
+                                variant="danger"
+                                title={`Un mandat ${context.next_year} existe déjà (${existing.position}) : supprimez-le depuis la page Mandats ou changez la décision.`}
+                              >
+                                Conflit : mandat {context.next_year} existant
+                              </Badge>
+                            </div>
+                          ) : null}
+                        </td>
+                        {showFuturePole ? (
+                          <td>
+                            {d.decision === "leave" ? (
+                              <span className="text-muted">—</span>
+                            ) : (
+                              poleLabel(
+                                targetPosition?.pole ?? (d.decision === "keep" ? row.pole : null),
+                              )
+                            )}
+                          </td>
+                        ) : null}
+                        <td>
+                          {d.decision ? (
+                            <select
+                              aria-label={`Statut prévu de ${rowLabel(row)}`}
+                              value={d.planned_status ?? "active"}
+                              onChange={(e) =>
+                                setRowStatus(row.mandate_id, e.target.value as MemberStatus)
+                              }
+                            >
+                              {STATUS_OPTIONS.map((o) => (
+                                <option key={o.value} value={o.value}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+
                   {visibleRows.length === 0 && visibleAdditions.length === 0 ? (
                     <tr>
-                      <td colSpan={6 + refColumns.length} className="text-muted">
+                      <td colSpan={5 + refColumns.length + (showFuturePole ? 1 : 0)} className="text-muted">
                         {totalCount === 0
                           ? `Aucun mandat sur l'année ${context.current_year}. Utilisez « Ajouter un futur mandat » pour créer les mandats ${context.next_year}.`
                           : "Aucune ligne ne correspond aux filtres."}
@@ -959,7 +921,7 @@ function HandoverPageContent() {
 
       {confirmQuit ? (
         <ConfirmDialog
-          title="Quitter la passation"
+          title="Quitter l'utilitaire de passation"
           danger={false}
           confirmLabel="Quitter"
           message="Le brouillon reste enregistré : vous pourrez reprendre la préparation au même point en rouvrant l'utilitaire."
@@ -970,8 +932,8 @@ function HandoverPageContent() {
 
       {confirmCancel ? (
         <ConfirmDialog
-          title="Annuler la passation"
-          confirmLabel="Annuler la passation"
+          title="Annuler la préparation"
+          confirmLabel="Annuler la préparation"
           message="Le brouillon de préparation sera définitivement supprimé et aucun changement ne sera enregistré. Les mandats et statuts existants ne sont pas affectés."
           busy={restartMutation.isPending}
           error={restartMutation.error}
