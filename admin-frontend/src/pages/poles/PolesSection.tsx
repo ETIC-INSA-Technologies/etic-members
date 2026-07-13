@@ -3,6 +3,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePoles } from "../../hooks/usePoles";
 import { polesApi } from "../../api/poles";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { PlusIcon } from "../../components/Icons";
 import { RowActions } from "../../components/RowActions";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -56,8 +58,9 @@ export function PolesSection() {
       <div className="card-header">
         <h2>Pôles</h2>
         <PermissionGate permission="eticmembers.org.manage">
-          <Button variant="primary" onClick={() => setShowCreate(true)}>
-            + Ajouter un pôle
+          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
+            <PlusIcon />
+            Ajouter un pôle
           </Button>
         </PermissionGate>
       </div>
@@ -86,9 +89,7 @@ export function PolesSection() {
                     <td className="mono">{p.code}</td>
                     <PermissionGate permission="eticmembers.org.manage">
                       <RowActions>
-                        <Button size="sm" variant="danger" onClick={() => setToDelete(p)}>
-                          Supprimer
-                        </Button>
+                        <DeleteButton label="ce pôle" onClick={() => setToDelete(p)} />
                       </RowActions>
                     </PermissionGate>
                   </tr>

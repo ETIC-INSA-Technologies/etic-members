@@ -354,8 +354,15 @@ def create_mandate(
     position_id: uuid.UUID,
     mandate_year: str,
     request: Request | None = None,
+    enforce_officer_unicity: bool = True,
 ) -> Mandate:
-    """Create a mandate (cahier §15.3, §19.1, §22.6). The pole comes with the position."""
+    """Create a mandate (cahier §15.3, §19.1, §22.6). The pole comes with the position.
+
+    ``enforce_officer_unicity`` may only be turned off by a caller that validates the final
+    state of the whole mandate year itself — the handover, which writes several mandates in
+    one transaction and would otherwise trip on a seat that a later write frees (see
+    ``services.handover.commit``). Nothing else may bypass the rule.
+    """
     mandate_year = validate_mandate_year(mandate_year)
     position = _resolve_position(db, position_id)
 
@@ -382,7 +389,9 @@ def create_mandate(
         raise _member_year_conflict_error(existing, mandate_year)
 
     # Enforce a single holder per mandate year for officer roles (cahier §8.7, §22.6).
-    if _officer_conflict(db, category=position.category, mandate_year=mandate_year):
+    if enforce_officer_unicity and _officer_conflict(
+        db, category=position.category, mandate_year=mandate_year
+    ):
         raise conflict(
             f"Un {_officer_label(position.category).lower()} est déjà défini pour cette "
             "année de mandat.",
@@ -429,8 +438,12 @@ def update_mandate(
     position_id: uuid.UUID,
     mandate_year: str,
     request: Request | None = None,
+    enforce_officer_unicity: bool = True,
 ) -> Mandate:
-    """Update every field of an existing mandate (cahier §15.3)."""
+    """Update every field of an existing mandate (cahier §15.3).
+
+    ``enforce_officer_unicity``: same contract as :func:`create_mandate`.
+    """
     mandate_year = validate_mandate_year(mandate_year)
     position = _resolve_position(db, position_id)
 
@@ -464,7 +477,7 @@ def update_mandate(
     if existing is not None:
         raise _member_year_conflict_error(existing, mandate_year)
 
-    if _officer_conflict(
+    if enforce_officer_unicity and _officer_conflict(
         db, category=position.category, mandate_year=mandate_year, exclude_id=mandate_id
     ):
         raise conflict(

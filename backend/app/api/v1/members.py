@@ -292,13 +292,17 @@ def get_import_schema(
     )
 
 
-def _import_draft_out(draft) -> MemberImportDraftOut:
+def _import_draft_out(db: Session, draft) -> MemberImportDraftOut:
+    # The draft is shared: reopening the utility, an admin has to be told whose work they are
+    # about to resume — or overwrite. The id alone would say nothing, so the name comes along.
+    author = db.get(Member, draft.updated_by) if draft.updated_by is not None else None
     return MemberImportDraftOut(
         file_name=draft.file_name,
         payload=draft.payload,
         completed_at=draft.completed_at,
         updated_at=draft.updated_at,
         updated_by=draft.updated_by,
+        updated_by_label=author.display_label if author is not None else None,
     )
 
 
@@ -308,7 +312,9 @@ def get_import_draft(
     db: Session = Depends(get_db),
 ) -> MemberImportDraftResponse:
     draft = member_import_service.get_draft(db)
-    return MemberImportDraftResponse(draft=_import_draft_out(draft) if draft is not None else None)
+    return MemberImportDraftResponse(
+        draft=_import_draft_out(db, draft) if draft is not None else None
+    )
 
 
 @router.put("/import/draft", response_model=MemberImportDraftResponse)
@@ -323,7 +329,7 @@ def put_import_draft(
         file_name=body.file_name,
         payload=body.payload,
     )
-    return MemberImportDraftResponse(draft=_import_draft_out(draft))
+    return MemberImportDraftResponse(draft=_import_draft_out(db, draft))
 
 
 @router.delete("/import/draft", status_code=204)
@@ -369,7 +375,6 @@ def _import_plan_response(plan) -> MemberImportPreviewResponse:
         unchanged=sum(1 for r in rows if r.action == "unchanged"),
         skipped=sum(1 for r in rows if r.action == "skip"),
         invalid=sum(1 for r in rows if r.action == "none"),
-        conflicts=sum(1 for r in plan.rows if r.existing is not None and r.mode != "skip"),
         duplicates=sum(1 for r in plan.rows if r.is_duplicate),
     )
     return MemberImportPreviewResponse(

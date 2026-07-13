@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapColumns, normaliseHeader, parseCsv, rowValues, toCsv } from "./csv";
+import { mapColumns, normaliseHeader, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
 import { duplicateKeys, validateRow } from "./validate";
 import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
 
@@ -160,7 +160,7 @@ describe("validateRow", () => {
 });
 
 describe("duplicateKeys", () => {
-  const row = (key: string, email: string, mode: MemberImportRowIn["mode"] = "create") => ({
+  const row = (key: string, email: string, mode: MemberImportRowIn["mode"] = "import") => ({
     key,
     mode,
     values: { email },
@@ -181,5 +181,26 @@ describe("duplicateKeys", () => {
       row("b", "dup@etic-insa.com", "skip"),
     ]);
     expect(keys.size).toBe(0);
+  });
+});
+
+describe("readCsvFile", () => {
+  it("reads a UTF-8 file", async () => {
+    const file = new File(["Prénom\nNoé"], "membres.csv", { type: "text/csv" });
+    expect(await readCsvFile(file)).toBe("Prénom\nNoé");
+  });
+
+  it("falls back to CP1252 — what French Excel calls « CSV »", async () => {
+    // « Prénom;Noé » encoded the way Excel writes it on a French Windows: the accented
+    // characters are single CP1252 bytes, which are not valid UTF-8. Decoded as UTF-8 they
+    // would come out as « Pr�nom », and that is what would land in the members table.
+    const cp1252 = new Uint8Array([
+      0x50, 0x72, 0xe9, 0x6e, 0x6f, 0x6d, 0x3b, 0x4e, 0x6f, 0xe9,
+    ]);
+    const file = new File([cp1252], "membres.csv", { type: "text/csv" });
+
+    const text = await readCsvFile(file);
+    expect(text).toBe("Prénom;Noé");
+    expect(text).not.toContain("\uFFFD");
   });
 });

@@ -2002,7 +2002,7 @@ td.num {
 }
 
 /* Segmented exclusive choice inside a table row (components/SegmentedControl.tsx):
-   « Conserver / Changer / Départ » on the passation, « Créer / Mettre à jour » on the import. */
+   « Conserver / Changer / Départ » on the passation. */
 .seg {
   display: inline-flex;
   align-items: center;
@@ -2043,15 +2043,13 @@ td.num {
   color: var(--color-primary-contrast);
 }
 
-.seg-btn.is-active.is-keep,
-.seg-btn.is-active.is-create {
+.seg-btn.is-active.is-keep {
   background: var(--color-success);
   border-color: var(--color-success);
   color: var(--color-primary-contrast);
 }
 
-.seg-btn.is-active.is-change,
-.seg-btn.is-active.is-update {
+.seg-btn.is-active.is-change {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-primary-contrast);
@@ -2140,6 +2138,24 @@ td.num {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Icon-only button (see <DeleteButton>): square, so a column of them reads as a tidy strip
+   rather than a ragged edge. The horizontal padding of `.btn`/`.btn-sm` is dropped — with no
+   label there is nothing to pad — and the box is squared off the height it would have had. */
+.btn-square {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: var(--control-height);
+  height: var(--control-height);
+  flex-shrink: 0;
+}
+
+.btn-square.btn-sm {
+  width: 28px;
+  height: 28px;
 }
 
 /* The two downloadable models, secondary to the "Choisir un fichier" call to action. */
@@ -2240,13 +2256,14 @@ td.num {
   opacity: 0.55;
 }
 
-/* Pinned columns: état + e-mail stay in place while the file's other columns scroll under
-   them. A wide import (every field mapped) is otherwise unreadable — you lose track of which
-   line, and which state, the cell you are correcting belongs to. */
+/* The actions column stays pinned to the right edge while the file's columns scroll under it:
+   with every field mapped, « Ignorer » and « Supprimer » would otherwise sit past the end of a
+   long horizontal scroll, out of reach of the line you are looking at. */
 .import-table .import-sticky {
   position: sticky;
+  right: 0;
   z-index: 1;
-  /* Opaque, and following the row's own tint — the columns scroll *under* these cells. */
+  /* Opaque, and following the row's own tint — the columns scroll *under* this cell. */
   background: var(--row-bg, var(--color-surface));
 }
 
@@ -2256,37 +2273,27 @@ td.num {
   background: var(--color-surface);
 }
 
-/* Fixed widths: the e-mail column's `left` offset is the state column's width, so the two must
-   not be free to size themselves from their content. The state column is sized on its widest
-   badge (« Mise à jour ») and nothing else — the notes it may carry under the badge wrap. */
-.import-table .import-col-state {
-  left: 0;
-  width: 130px;
-  min-width: 130px;
+.import-table .import-col-actions {
+  width: 1%; /* shrink-to-fit: the two buttons, and no more of the scroll area than that */
+  white-space: nowrap;
 }
 
-.import-table .import-col-email {
-  left: 130px;
-  width: 240px;
-  min-width: 240px;
+/* Hairline marking where the scrolling block ends and the pinned one begins. Drawn on the
+   cell's left edge (it is `position: sticky`, so it is the containing block here), which reads
+   as the seam rather than as one more column border. */
+.import-table .import-col-actions::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border);
 }
 
 /* The badge names the state on one line; the full wording is in its tooltip and in the filter. */
 .import-table .import-col-state .badge {
   white-space: nowrap;
-}
-
-/* Hairline marking where the pinned block ends and the scrolling one begins. Drawn on the
-   cell's right edge (it is `position: sticky`, so it is the containing block here), which
-   reads as the seam rather than as one more column border. */
-.import-table .import-col-email::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--color-border);
 }
 .import-table tr.import-row-skipped input,
 .import-table tr.import-row-skipped select {

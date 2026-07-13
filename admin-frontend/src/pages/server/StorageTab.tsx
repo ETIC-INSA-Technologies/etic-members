@@ -7,6 +7,8 @@ import { systemApi } from "../../api/system";
 import { useAuth } from "../../auth/AuthContext";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { DownloadIcon, TrashIcon } from "../../components/Icons";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
@@ -109,7 +111,8 @@ function StoragePreviewModal({ file, onClose }: { file: StoredFile; onClose: () 
   const title = `${KIND_LABELS[file.kind]} — ${file.member_label ?? file.filename}`;
 
   const footer = objectUrl ? (
-    <a className="btn" href={objectUrl} download={file.filename}>
+    <a className="btn btn-icon" href={objectUrl} download={file.filename}>
+      <DownloadIcon />
       Télécharger
     </a>
   ) : null;
@@ -315,12 +318,17 @@ export function StorageTab() {
           </>
         }
       >
+        {/* Keeps its label, unlike the per-row buttons: this one acts on a selection whose
+            size the wording carries, and an unlabelled bin in a toolbar would not say what
+            it deletes. */}
         <Button
+          className="btn-icon"
           variant="danger"
           size="sm"
           disabled={bulkDeleteMutation.isPending}
           onClick={() => setConfirmBulk(true)}
         >
+          <TrashIcon size={14} />
           Supprimer la sélection
         </Button>
       </BulkActionBar>
@@ -427,9 +435,7 @@ export function StorageTab() {
                     </td>
                     <RowActions>
                       {canDelete(f) ? (
-                        <Button variant="danger" size="sm" onClick={() => setToDelete(f)}>
-                          Supprimer
-                        </Button>
+                        <DeleteButton label="ce fichier" onClick={() => setToDelete(f)} />
                       ) : null}
                     </RowActions>
                   </tr>

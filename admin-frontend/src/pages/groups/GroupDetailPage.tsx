@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useGroup, useGroupMembers, useGroupPermissions } from "../../hooks/useGroups";
 import { groupsApi } from "../../api/groups";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -133,10 +134,11 @@ function GroupDetailPageContent() {
           >
             Modifier
           </Button>
-          <Button
-            variant="danger"
+          <DeleteButton
+            size="md"
+            label="ce groupe"
             disabled={group.is_system || group.is_core}
-            title={
+            lockedReason={
               group.is_core
                 ? "Groupe indispensable à l'application : suppression impossible"
                 : group.is_system
@@ -144,9 +146,7 @@ function GroupDetailPageContent() {
                   : undefined
             }
             onClick={() => setShowDelete(true)}
-          >
-            Supprimer
-          </Button>
+          />
         </div>
       </div>
 

@@ -98,12 +98,13 @@ export function MemberImportSummaryDialog({
         {plan.counts.to_update > 0 ? (
           <>
             {" "}
-            et <strong>{plan.counts.to_update}</strong> membre(s) existant(s) seront mis à jour
+            et <strong>{plan.counts.to_update}</strong> membre(s) déjà enregistré(s) seront
+            complété(s) — leur adresse e-mail figure dans le fichier. Seuls les champs que le
+            fichier renseigne sont écrits ; les cellules vides ne modifient rien
           </>
         ) : null}
         . {plan.counts.skipped} ligne(s) ignorée(s), {plan.counts.duplicates} doublon(s) dans le
-        fichier, {plan.counts.conflicts} conflit(s) avec un membre existant,{" "}
-        {plan.counts.invalid} ligne(s) en erreur.
+        fichier, {plan.counts.invalid} ligne(s) en erreur.
         <div className="import-summary-fields">
           Champs renseignés pour les nouveaux membres :{" "}
           {plan.filled_fields.length > 0 ? (

@@ -1,16 +1,19 @@
 """CSV member-import utility tests (/members/import/*).
 
-The invariants worth protecting: nothing is written before the commit, an imported member
-is exactly what the creation form would have produced, and an existing member is never
-touched without an explicit per-row decision.
+The invariants worth protecting: nothing is written before the commit, an imported member is
+exactly what the creation form would have produced, create-vs-update is derived from the
+e-mail (never asked, never guessed), and an update writes only what the file carries — it can
+neither duplicate a member nor erase a field the file leaves empty.
 """
 
 from __future__ import annotations
 
 from app.core.db import SessionLocal
 from app.models import Log, Member, MemberImportDraft
+from app.schemas.member_import import HARD_ROW_CAP
 from app.services.member_import import (
     ETIC_SAMPLE_HEADERS,
+    FIELD_SPECS,
     IMPORT_FIELDS,
     NON_IMPORTABLE_FIELDS,
 )
@@ -22,7 +25,7 @@ def _admin(make_member, grant_permission):
     return make_member(sub="admin-import", email="admin.import@etic-insa.com", groups=["importer"])
 
 
-def _row(key: str, email: str, mode: str = "create", **values):
+def _row(key: str, email: str, mode: str = "import", **values):
     return {"key": key, "mode": mode, "values": {"email": email, **values}}
 
 
@@ -112,6 +115,30 @@ def test_every_member_column_is_importable_or_explicitly_excluded():
     assert not classified - columns, sorted(classified - columns)
 
 
+def test_field_specs_mirror_the_column_widths():
+    """``FIELD_SPECS.max_length`` is a hand-copy of the ``members`` column widths, and the
+    import relies on it to reject an over-long value with a field-level message instead of
+    letting PostgreSQL raise an opaque error at commit time. A column narrowed in the model
+    without the spec following would reopen exactly that hole — so the copy is checked here
+    rather than trusted."""
+    for spec in FIELD_SPECS:
+        column = Member.__table__.columns[spec.key]
+        width = getattr(column.type, "length", None)
+        if spec.max_length is None:
+            # A field may legitimately declare no length — but only when its accepted values
+            # are bounded by something else entirely (a date, a closed list of statuses).
+            assert spec.kind in ("date", "enum"), (
+                f"Champ « {spec.key} » : aucune max_length alors que la colonne "
+                f"`members.{spec.key}` en impose une ({width})."
+            )
+            continue
+        assert spec.max_length == width, (
+            f"Champ « {spec.key} » : FIELD_SPECS annonce max_length={spec.max_length} alors que "
+            f"la colonne `members.{spec.key}` fait {width} caractères. Alignez la spec sur le "
+            "modèle, sinon l'import laissera passer une valeur que la base refusera au commit."
+        )
+
+
 def test_the_etic_sample_stays_the_complete_one():
     """The ETIC sample must carry every importable field: it is the model an admin downloads
     to fill in *all* the information about a member (cahier §17.4)."""
@@ -185,7 +212,7 @@ def test_etic_sample_covers_every_importable_field(client, make_member, grant_pe
     # And it must import: the rows are valid members.
     keys = [f["key"] for f in body["fields"]]
     plan = [
-        {"key": f"r{i}", "mode": "create", "values": dict(zip(keys, row, strict=True))}
+        {"key": f"r{i}", "mode": "import", "values": dict(zip(keys, row, strict=True))}
         for i, row in enumerate(rows)
     ]
     preview = _validate(client, admin, plan)
@@ -220,7 +247,8 @@ def test_validate_normalises_values_and_writes_nothing(client, make_member, gran
     row = body["rows"][0]
     assert row["field_errors"] == {} and row["errors"] == []
     assert row["action"] == "create"
-    assert row["values"]["email"] == "Camille.Durand@etic-insa.com"
+    # Lower-cased, not just trimmed: see test_an_imported_email_is_stored_lower_case.
+    assert row["values"]["email"] == "camille.durand@etic-insa.com"
     assert row["values"]["first_name"] == "Camille"
     assert row["values"]["phone"] == "+33612345678"  # E.164, as the form would store it
     assert row["values"]["birth_date"] == "1999-05-04"  # ISO, as the column stores it
@@ -294,7 +322,6 @@ def test_skipped_rows_never_block_the_import(client, make_member, grant_permissi
         "unchanged": 0,
         "skipped": 1,
         "invalid": 0,
-        "conflicts": 0,
         "duplicates": 0,
     }
 
@@ -311,37 +338,40 @@ def test_empty_import_cannot_commit(client, make_member, grant_permission):
 # --------------------------------------------------------------------------- #
 
 
-def test_existing_email_blocks_a_create_row_and_shows_the_member(
+def test_an_existing_email_updates_that_member_without_being_asked(
     client, make_member, grant_permission
 ):
+    """The e-mail is the member's unique identifier: it alone decides create vs update."""
     admin = _admin(make_member, grant_permission)
     existing = make_member(
         email="camille.durand@etic-insa.com", first_name="Camille", last_name="Durand"
     )
 
-    body = _validate(
-        client, admin, [_row("r1", "Camille.Durand@etic-insa.com", phone="0612345678")]
-    )
+    # Note the differing case: the same person, hence the same member.
+    rows = [_row("r1", "Camille.Durand@etic-insa.com", phone="0612345678")]
+    body = _validate(client, admin, rows)
     row = body["rows"][0]
 
-    assert row["action"] == "none"  # blocking: never a silent overwrite
-    assert row["errors"] and "existe déjà" in row["errors"][0]
+    assert row["action"] == "update"  # derived, nothing to arbitrate
+    assert row["errors"] == []
     assert row["existing"]["id"] == str(existing.id)
     assert row["existing"]["label"] == "Camille Durand"
-    # The file's value that would change the member, and what it currently holds.
+    # Announced before the commit: exactly what the update would change on them.
     assert row["conflicts"] == [{"field": "phone", "current": None, "incoming": "+33612345678"}]
-    assert body["counts"]["conflicts"] == 1
-    assert body["can_commit"] is False
+    assert body["can_commit"] is True
+    assert body["counts"]["to_update"] == 1 and body["counts"]["to_create"] == 0
+
+    assert _commit(client, admin, rows).status_code == 200
+    assert _count_members() == 2  # the admin + Camille: no second account for her
+    assert _member("camille.durand@etic-insa.com").phone == "+33612345678"
 
 
-def test_update_mode_only_fills_the_fields_the_file_carries(client, make_member, grant_permission):
+def test_an_update_only_fills_the_fields_the_file_carries(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     existing = make_member(email="noe.lefevre@etic-insa.com", first_name="Noé", last_name="Lefèvre")
 
-    rows = [_row("r1", "noe.lefevre@etic-insa.com", mode="update", phone="0698765432")]
-    body = _validate(client, admin, rows)
-    assert body["rows"][0]["action"] == "update"
-    assert body["can_commit"] is True
+    rows = [_row("r1", "noe.lefevre@etic-insa.com", phone="0698765432")]
+    assert _validate(client, admin, rows)["rows"][0]["action"] == "update"
 
     resp = _commit(client, admin, rows)
     assert resp.status_code == 200, resp.text
@@ -354,24 +384,25 @@ def test_update_mode_only_fills_the_fields_the_file_carries(client, make_member,
     assert member.id == existing.id  # the same member, not a second one
 
 
-def test_update_row_with_nothing_to_change_is_reported_unchanged(
+def test_a_row_matching_an_up_to_date_member_is_reported_unchanged(
     client, make_member, grant_permission
 ):
     admin = _admin(make_member, grant_permission)
     make_member(email="ines.bernard@etic-insa.com", first_name="Inès", last_name="Bernard")
 
     rows = [
-        _row("r1", "ines.bernard@etic-insa.com", mode="update", first_name="Inès"),
+        _row("r1", "ines.bernard@etic-insa.com", first_name="Inès"),
         _row("r2", "camille.durand@etic-insa.com", first_name="Camille"),
         _row("r3", "ignored@etic-insa.com", mode="skip"),
     ]
     body = _validate(client, admin, rows)
     assert body["rows"][0]["action"] == "unchanged"
+    assert body["rows"][1]["action"] == "create"
 
     resp = _commit(client, admin, rows)
     assert resp.status_code == 200
     summary = resp.json()
-    assert summary["unchanged"] == 1 and summary["updated"] == 0
+    assert summary["unchanged"] == 1 and summary["updated"] == 0 and summary["created"] == 1
     # created + updated + unchanged + skipped accounts for every line of the file; the
     # already-up-to-date member is reported as not-imported without inflating "skipped".
     assert summary["skipped"] == 1
@@ -381,14 +412,11 @@ def test_update_row_with_nothing_to_change_is_reported_unchanged(
     assert len(summary["skipped_rows"]) == 2  # the ignored line + the unchanged member
 
 
-def test_update_row_without_an_existing_member_is_blocking(client, make_member, grant_permission):
-    admin = _admin(make_member, grant_permission)
-    body = _validate(client, admin, [_row("r1", "ghost@etic-insa.com", mode="update")])
-    assert body["rows"][0]["action"] == "none"
-    assert "mise à jour" in body["rows"][0]["errors"][0]
-
-
-def test_functional_account_cannot_be_updated_by_an_import(client, make_member, grant_permission):
+def test_a_functional_account_is_the_one_match_the_import_refuses(
+    client, make_member, grant_permission
+):
+    """A functional account is a role mailbox: the import only ever deals with persons, so a
+    line landing on one is blocking rather than silently converting it."""
     admin = _admin(make_member, grant_permission)
     make_member(
         email="responsable.dsi@etic-insa.com",
@@ -396,11 +424,21 @@ def test_functional_account_cannot_be_updated_by_an_import(client, make_member, 
         first_name=None,
         last_name=None,
     )
-    body = _validate(
-        client, admin, [_row("r1", "responsable.dsi@etic-insa.com", mode="update", first_name="X")]
-    )
+    body = _validate(client, admin, [_row("r1", "responsable.dsi@etic-insa.com", first_name="X")])
     assert body["rows"][0]["action"] == "none"
     assert "fonctionnel" in body["rows"][0]["errors"][0]
+    assert body["can_commit"] is False
+
+    # Ignoring the line unblocks the import, and leaves the account untouched.
+    body = _validate(
+        client,
+        admin,
+        [
+            _row("r1", "responsable.dsi@etic-insa.com", mode="skip", first_name="X"),
+            _row("r2", "camille.durand@etic-insa.com", first_name="Camille"),
+        ],
+    )
+    assert body["can_commit"] is True
 
 
 # --------------------------------------------------------------------------- #
@@ -452,6 +490,116 @@ def test_commit_creates_members_exactly_like_the_form(client, make_member, grant
     assert "member.import_committed" in actions
 
 
+def test_an_imported_email_is_stored_lower_case(client, make_member, grant_permission):
+    """A capitalised address in the CSV must not create a member nobody can ever log in as.
+
+    The Google account is bound on first login by matching the *verified* e-mail Google sends,
+    which is always lower-case (auth/deps._try_bootstrap_relink, an exact comparison). Stored
+    verbatim, « Camille.Durand@… » would therefore never be matched: the member would exist,
+    look perfectly created, and be refused at the door — silently, with nothing at import time
+    to hint at it. Spreadsheets capitalise addresses all the time, so the import normalises.
+    """
+    admin = _admin(make_member, grant_permission)
+    rows = [_row("r1", "Camille.DURAND@Etic-Insa.com", first_name="Camille")]
+    resp = _commit(client, admin, rows)
+    assert resp.status_code == 200, resp.text
+
+    assert _member("Camille.DURAND@Etic-Insa.com") is None
+    member = _member("camille.durand@etic-insa.com")
+    assert member is not None
+    # The bootstrap sub is derived from the e-mail: it has to match too, or the relink fails.
+    assert member.google_sub == "bootstrap:camille.durand@etic-insa.com"
+
+
+def test_a_disabled_member_created_by_an_import_records_since_when(
+    client, make_member, grant_permission
+):
+    """``disabled_at`` is derived from the status on creation as on update — the file may carry
+    « disabled », and a member disabled since nobody-knows-when is a hole in the audit trail."""
+    admin = _admin(make_member, grant_permission)
+    resp = _commit(client, admin, [_row("r1", "alumni@etic-insa.com", status="disabled")])
+    assert resp.status_code == 200, resp.text
+
+    member = _member("alumni@etic-insa.com")
+    assert member.status == "disabled"
+    assert member.disabled_at is not None
+
+
+def test_the_commit_audit_names_the_members_it_wrote(client, make_member, grant_permission):
+    """The per-member entries (``member.created`` / ``member.updated``) do not say they came
+    from an import, and the import entry used to hold nothing but counters: « qu'a changé cet
+    import ? » could only be answered by correlating timestamps. It now names them."""
+    admin = _admin(make_member, grant_permission)
+    make_member(sub="existing", email="ines.bernard@etic-insa.com", first_name="Inès")
+
+    resp = client.post(
+        "/api/v1/members/import/commit",
+        json={
+            "rows": [
+                _row("r1", "camille.durand@etic-insa.com", first_name="Camille"),
+                _row("r2", "ines.bernard@etic-insa.com", phone="0612345678"),
+            ],
+            "file_name": "recrutement-2026.csv",
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200, resp.text
+
+    session = SessionLocal()
+    try:
+        entry = session.query(Log).filter(Log.action == "member.import_committed").one()
+        recorded = entry.new_value
+    finally:
+        session.close()
+
+    assert recorded["file_name"] == "recrutement-2026.csv"
+    by_email = {m["email"]: m for m in recorded["members"]}
+    assert by_email["camille.durand@etic-insa.com"]["action"] == "created"
+    updated = by_email["ines.bernard@etic-insa.com"]
+    assert updated["action"] == "updated"
+    # And *what* the file rewrote on the existing member — the per-member entry cannot say
+    # that the change was the import's doing.
+    assert updated["fields"] == "phone"
+
+
+def test_committing_purges_the_personal_data_the_draft_held(client, make_member, grant_permission):
+    """The draft payload is a copy of every recruit's name, e-mail, phone and birth date. Once
+    the members exist in their own table it has no reason to survive — and nothing but an
+    explicit « repartir de zéro » would ever have cleared it. The row itself is kept: reopening
+    the utility must still be able to say the import was carried through."""
+    admin = _admin(make_member, grant_permission)
+    rows = [_row("r1", "camille.durand@etic-insa.com", first_name="Camille", phone="0612345678")]
+    client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "recrutement.csv", "payload": {"rows": rows}},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+
+    assert _commit(client, admin, rows).status_code == 200
+
+    session = SessionLocal()
+    try:
+        draft = session.query(MemberImportDraft).one()
+        assert draft.completed_at is not None
+        assert draft.file_name == "recrutement.csv"
+        assert draft.payload == {}, "les données personnelles du brouillon doivent être purgées"
+    finally:
+        session.close()
+
+
+def test_a_draft_beyond_the_hard_row_cap_is_refused(client, make_member, grant_permission):
+    """The payload is opaque UI state, which is not the same as unbounded: it is persisted
+    verbatim, so an oversized one would otherwise land in the database as-is."""
+    admin = _admin(make_member, grant_permission)
+    rows = [_row(f"r{i}", f"m{i}@etic-insa.com") for i in range(HARD_ROW_CAP + 1)]
+    resp = client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "trop.csv", "payload": {"rows": rows}},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422, resp.text
+
+
 def test_commit_refuses_and_writes_nothing_when_a_row_is_invalid(
     client, make_member, grant_permission
 ):
@@ -470,23 +618,40 @@ def test_commit_refuses_and_writes_nothing_when_a_row_is_invalid(
     assert _member("valid@etic-insa.com") is None
 
 
-def test_commit_rolls_back_when_a_row_conflicts_mid_flight(client, make_member, grant_permission):
-    """A member created between the validation and the commit must not leave a half import."""
+def test_a_member_appearing_mid_flight_is_updated_not_duplicated(
+    client, make_member, grant_permission
+):
+    """The commit re-derives create/update from the *live* database, never from the preview.
+
+    Someone adding the same person through the form between the validation and the commit
+    used to make the whole import fail; now the row simply lands on them as an update. What
+    must never happen — and is what this pins — is a second account for the same e-mail.
+    """
     admin = _admin(make_member, grant_permission)
     rows = [
         _row("r1", "first@etic-insa.com", first_name="First"),
-        _row("r2", "second@etic-insa.com", first_name="Second"),
+        _row("r2", "second@etic-insa.com", first_name="Second", phone="0612345678"),
     ]
-    assert _validate(client, admin, rows)["can_commit"] is True
+    # At preview time, both rows create.
+    assert _validate(client, admin, rows)["counts"]["to_create"] == 2
 
     # The race: someone adds "second" through the form before we commit.
-    make_member(email="second@etic-insa.com")
-    before = _count_members()
+    make_member(email="second@etic-insa.com", first_name="Second", last_name="Bis")
 
     resp = _commit(client, admin, rows)
-    assert resp.status_code == 409
-    assert _count_members() == before
-    assert _member("first@etic-insa.com") is None
+    assert resp.status_code == 200, resp.text
+    summary = resp.json()
+    assert summary["created"] == 1 and summary["updated"] == 1
+
+    # One account per e-mail, and the racing member was filled in, not overwritten.
+    session = SessionLocal()
+    try:
+        assert session.query(Member).filter_by(email="second@etic-insa.com").count() == 1
+    finally:
+        session.close()
+    second = _member("second@etic-insa.com")
+    assert second.phone == "+33612345678"  # brought by the file
+    assert second.last_name == "Bis"  # absent from the file: left alone
 
 
 def test_row_cap_is_enforced_server_side(client, make_member, grant_permission):

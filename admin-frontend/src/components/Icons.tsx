@@ -7,6 +7,46 @@ interface IconProps {
   size?: number;
 }
 
+/** A plus sign: creating or adding something. Replaces the literal "+" that create buttons
+ * used to prefix their label with — a glyph whose weight and alignment follow the font
+ * rather than the icon set. */
+export function PlusIcon({ size = 16 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 3.25v9.5M3.25 8h9.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** A waste bin: deleting something for good. Drawn on the same 16px grid as the rest of the
+ * set, so it lines up with the other icons at the same `size`. */
+export function TrashIcon({ size = 16 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.75 4.25h10.5M6.25 4.25V3a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v1.25"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12.25 4.25v8A1.75 1.75 0 0 1 10.5 14h-5a1.75 1.75 0 0 1-1.75-1.75v-8"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M6.5 7v4M9.5 7v4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 /** Tray with an arrow coming *in*: sending a file to the application (import, upload). */
 export function UploadIcon({ size = 16 }: IconProps) {
   return (

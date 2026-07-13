@@ -5,6 +5,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useGroups } from "../../hooks/useGroups";
 import { groupsApi } from "../../api/groups";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { PlusIcon } from "../../components/Icons";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -87,8 +89,9 @@ function GroupsListPageContent() {
         title="Groupes"
         subtitle="Groupes de droits et rattachement des membres."
         actions={
-          <Button variant="primary" onClick={() => setShowCreate(true)}>
-            + Créer un groupe
+          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
+            <PlusIcon />
+            Créer un groupe
           </Button>
         }
       />
@@ -131,11 +134,10 @@ function GroupsListPageContent() {
                             onToggle={() => criticalMutation.mutate(g)}
                           />
                         ) : null}
-                        <Button
-                          size="sm"
-                          variant="danger"
+                        <DeleteButton
+                          label="ce groupe"
                           disabled={g.is_system || g.is_core}
-                          title={
+                          lockedReason={
                             g.is_core
                               ? "Groupe indispensable à l'application : suppression impossible"
                               : g.is_system
@@ -143,9 +145,7 @@ function GroupsListPageContent() {
                                 : undefined
                           }
                           onClick={() => setToDelete(g)}
-                        >
-                          Supprimer
-                        </Button>
+                        />
                       </RowActions>
                     </tr>
                   ))}

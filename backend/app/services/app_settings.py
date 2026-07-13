@@ -333,4 +333,25 @@ def update(
         )
         invalidate_cache()
 
+    if "mandate_changeover" in new_value:
+        # The changeover day *is* the day the next mandate year begins, so the statuses a
+        # committed handover deferred to that day must follow it. Imported here: the
+        # handover service reads settings, so the dependency only holds one way at import.
+        from app.services import handover
+
+        moved = handover.resync_pending_apply_dates(db)
+        if moved:
+            audit.record(
+                db,
+                actor_member_id=actor_member_id,
+                action="mandate.status_changes_rescheduled",
+                resource_type="handover",
+                old_value={"mandate_changeover": old_value["mandate_changeover"]},
+                new_value={
+                    "mandate_changeover": new_value["mandate_changeover"],
+                    "rescheduled": moved,
+                },
+                request=request,
+            )
+
     return get_all(db)

@@ -369,6 +369,175 @@ def test_commit_refuses_invalid_plan(client, make_member, grant_permission, make
         session.close()
 
 
+def test_commit_frees_an_officer_seat_held_on_the_target_year(
+    client, make_member, grant_permission, make_position
+):
+    """A target-year officer mandate already in base must not break a legitimate swap.
+
+    Xavier was recorded ahead of time as next year's president; the passation keeps him
+    vice-president and gives the presidency to Yann. Committing Yann's creation before
+    Xavier's retargeting used to trip the per-mandate officer check and roll the whole
+    passation back, although the plan's final state holds a single president.
+    """
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    xavier = make_member(email="xavier@etic-insa.com")
+    yann = make_member(email="yann@etic-insa.com")
+    pres = make_position(
+        code="president", name="Président", category="president", pole="presidence"
+    )
+    vp = make_position(code="vp", name="Vice-président", category="board", pole="presidence")
+
+    ctx = _context(client, admin)
+    next_year = ctx["next_year"]
+    _mandate_row(xavier.id, vp.id, ctx["current_year"])
+    _mandate_row(yann.id, pres.id, ctx["current_year"])
+    _mandate_row(xavier.id, pres.id, next_year)  # recorded ahead of the passation
+    ctx = _context(client, admin)
+    by_member = {r["member_id"]: r for r in ctx["rows"]}
+
+    plan = {
+        "target_year": next_year,
+        "decisions": [
+            # Yann first in the payload: the creation is *submitted* before the update.
+            {
+                "mandate_id": by_member[str(yann.id)]["mandate_id"],
+                "decision": "keep",  # stays president
+                "planned_status": "active",
+            },
+            {
+                "mandate_id": by_member[str(xavier.id)]["mandate_id"],
+                "decision": "keep",  # stays vice-president, freeing the presidency
+                "planned_status": "active",
+            },
+        ],
+        "additions": [],
+    }
+    preview = client.post("/api/v1/mandate/handover/preview", json=plan, headers=headers).json()
+    assert preview["can_commit"] is True
+
+    resp = client.post("/api/v1/mandate/handover/commit", json=plan, headers=headers)
+    assert resp.status_code == 200, resp.json()
+    assert resp.json()["created"] == 1 and resp.json()["updated"] == 1
+
+    session = SessionLocal()
+    try:
+        held = {
+            m.member_id: m.position_id
+            for m in session.query(Mandate).filter_by(mandate_year=next_year).all()
+        }
+        assert held == {xavier.id: vp.id, yann.id: pres.id}
+    finally:
+        session.close()
+
+
+def test_recommit_prunes_the_status_change_of_a_dropped_addition(
+    client, make_member, grant_permission, make_position
+):
+    """Dropping an addition and re-committing must cancel the status change it scheduled."""
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    keeper = make_member(email="keeper@etic-insa.com")
+    newcomer = make_member(email="newcomer@etic-insa.com", status="alumni")
+    pos = make_position(code="membre_si", name="Membre SI", pole="si")
+    other = make_position(code="membre_mkt", name="Membre Marketing", pole="marketing")
+
+    ctx = _context(client, admin)
+    next_year = ctx["next_year"]
+    _mandate_row(keeper.id, pos.id, ctx["current_year"])
+    ctx = _context(client, admin)
+    decisions = [
+        {
+            "mandate_id": ctx["rows"][0]["mandate_id"],
+            "decision": "keep",
+            "planned_status": "active",
+        }
+    ]
+
+    with_addition = {
+        "target_year": next_year,
+        "decisions": decisions,
+        "additions": [
+            {
+                "member_id": str(newcomer.id),
+                "position_id": str(other.id),
+                "planned_status": "active",  # alumni -> active on the changeover day
+            }
+        ],
+    }
+    resp = client.post("/api/v1/mandate/handover/commit", json=with_addition, headers=headers)
+    assert resp.status_code == 200 and resp.json()["status_scheduled"] == 1
+
+    # The addition was a mistake: it is removed from the plan and the passation re-committed.
+    without_addition = {"target_year": next_year, "decisions": decisions, "additions": []}
+    resp = client.post("/api/v1/mandate/handover/commit", json=without_addition, headers=headers)
+    assert resp.status_code == 200 and resp.json()["status_scheduled"] == 0
+
+    session = SessionLocal()
+    try:
+        assert session.query(ScheduledStatusChange).count() == 0
+        handover_service.apply_due_status_changes(session, today=date.today() + timedelta(days=400))
+        session.commit()
+        # The dropped member keeps their status; only their mandate survives (never deleted).
+        assert session.get(Member, newcomer.id).status == "alumni"
+    finally:
+        session.close()
+
+
+def test_moving_the_changeover_setting_reschedules_pending_status_changes(
+    client, make_member, grant_permission, make_position
+):
+    """The deferred statuses follow the changeover day when the setting is moved."""
+    admin = _admin(make_member, grant_permission)
+    grant_permission("admin", "eticmembers.settings.manage")
+    headers = auth_headers(admin.google_sub, admin.email)
+    leaver = make_member(email="leaver@etic-insa.com")
+    pos = make_position(code="membre_si", name="Membre SI", pole="si")
+
+    ctx = _context(client, admin)
+    next_year = ctx["next_year"]
+    _mandate_row(leaver.id, pos.id, ctx["current_year"])
+    ctx = _context(client, admin)
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={
+            "target_year": next_year,
+            "decisions": [
+                {
+                    "mandate_id": ctx["rows"][0]["mandate_id"],
+                    "decision": "leave",
+                    "planned_status": "disabled",
+                }
+            ],
+            "additions": [],
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    start_year = int(next_year.split("-")[0])
+    session = SessionLocal()
+    try:
+        assert session.query(ScheduledStatusChange).one().apply_on == date(start_year, 4, 1)
+    finally:
+        session.close()
+
+    resp = client.patch("/api/v1/settings", json={"mandate_changeover": "12-01"}, headers=headers)
+    assert resp.status_code == 200
+
+    session = SessionLocal()
+    try:
+        # Re-anchored on the new changeover day of the same mandate year, not left on 04-01.
+        assert session.query(ScheduledStatusChange).one().apply_on == date(start_year, 12, 1)
+        assert (
+            session.query(Log).filter_by(action="mandate.status_changes_rescheduled").count() == 1
+        )
+        # The member is untouched until that day comes.
+        assert session.get(Member, leaver.id).status == "active"
+    finally:
+        session.close()
+
+
 def test_commit_refuses_stale_target_year(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     resp = client.post(

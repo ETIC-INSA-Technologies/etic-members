@@ -4,6 +4,8 @@ import { mandateApi } from "../../api/mandate";
 import { Badge } from "../../components/Badge";
 import { BoardBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { PlusIcon } from "../../components/Icons";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -88,8 +90,9 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     <div>
       <PermissionGate permission="eticmembers.org.manage">
         <div style={{ marginBottom: 12 }}>
-          <Button size="sm" onClick={() => setShowCreate(true)}>
-            + Ajouter un mandat
+          <Button className="btn-icon" size="sm" onClick={() => setShowCreate(true)}>
+            <PlusIcon />
+            Ajouter un mandat
           </Button>
         </div>
       </PermissionGate>
@@ -119,9 +122,7 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
                         <Button size="sm" onClick={() => setEditing(mandate)}>
                           Modifier
                         </Button>
-                        <Button size="sm" variant="danger" onClick={() => setDeleting(mandate)}>
-                          Supprimer
-                        </Button>
+                        <DeleteButton label="ce mandat" onClick={() => setDeleting(mandate)} />
                       </span>
                     </PermissionGate>
                   </div>

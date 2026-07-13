@@ -14,6 +14,8 @@ import { PermissionGroups } from "../../components/PermissionGroups";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { PlusIcon } from "../../components/Icons";
 import { FileUploadButton } from "../../components/FileUploadButton";
 import { BackButton } from "../../components/BackButton";
 import { AvatarEditor } from "../../components/AvatarEditor";
@@ -187,9 +189,11 @@ function MemberDetailPageContent() {
             </Button>
           </PermissionGate>
           <PermissionGate permission="eticmembers.members.manage">
-            <Button variant="danger" onClick={() => setConfirmAction("delete")}>
-              Supprimer
-            </Button>
+            <DeleteButton
+              size="md"
+              label="ce membre"
+              onClick={() => setConfirmAction("delete")}
+            />
           </PermissionGate>
         </div>
       </div>
@@ -313,8 +317,9 @@ function MemberDetailPageContent() {
       <SectionCard title="Groupes">
         <PermissionGate permission="eticmembers.access.manage">
           <div style={{ marginBottom: 12 }}>
-            <Button size="sm" onClick={() => setShowGroups(true)}>
-              + Ajouter des groupes
+            <Button className="btn-icon" size="sm" onClick={() => setShowGroups(true)}>
+              <PlusIcon />
+              Ajouter des groupes
             </Button>
           </div>
         </PermissionGate>

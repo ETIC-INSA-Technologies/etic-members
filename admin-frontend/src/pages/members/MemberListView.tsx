@@ -21,6 +21,7 @@ import { ColumnPicker } from "../../components/ColumnPicker";
 import { SortableHeader } from "../../components/SortableHeader";
 import { NO_AUTOFILL } from "../../utils/noAutofill";
 import { PermissionGate } from "../../components/PermissionGate";
+import { PlusIcon } from "../../components/Icons";
 import { MemberFormModal } from "./MemberFormModal";
 import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
 
@@ -197,7 +198,12 @@ export function MemberListView({
         actions={
           <PermissionGate permission="eticmembers.members.manage">
             {extraActions}
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
+            <Button
+              className="btn-icon"
+              variant="primary"
+              onClick={() => setShowCreate(true)}
+            >
+              <PlusIcon />
               {createLabel}
             </Button>
           </PermissionGate>

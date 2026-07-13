@@ -120,7 +120,10 @@ export function HandoverSummaryDialog({
           ) : null}
           {plan.counts.to_alumni > 0 ? (
             <>
-              <strong>{plan.counts.to_alumni}</strong> personne(s) recevront le statut alumni.{" "}
+              <strong>{plan.counts.to_alumni}</strong> personne(s) recevront le statut alumni — ce
+              statut ne révoque pas l'accès : elles pourront toujours se connecter, et
+              conserveront les groupes qui leur ont été attribués directement (leurs droits liés
+              au mandat, eux, expirent avec l'année).{" "}
             </>
           ) : null}
           Les statuts ne seront appliqués qu'à la date du changement de mandat, pas à

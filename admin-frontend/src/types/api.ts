@@ -951,10 +951,17 @@ export interface HandoverCommitResponse {
 
 // --- CSV member import (« Importer des membres ») --------------------------------------
 
-/** What the admin decided for one row of the file. `update` is always an explicit opt-in. */
-export type MemberImportMode = "create" | "update" | "skip";
+/**
+ * The only decision left to the admin on a row: import it, or leave it out. Whether importing
+ * it *creates* or *updates* is not a choice — it follows from the e-mail (see below).
+ */
+export type MemberImportMode = "import" | "skip";
 
-/** What the commit would do with the row. `none` = the row carries a blocking error. */
+/**
+ * What the commit would do with the row — derived server-side from the e-mail, the member's
+ * unique identifier: `update` when someone already carries it, `create` otherwise.
+ * `unchanged` = that member already holds every value the file brings; `none` = blocking error.
+ */
 export type MemberImportAction = "create" | "update" | "unchanged" | "skip" | "none";
 
 /** An ETIC Members field an imported row may fill. Served by the API so the CSV mapping,
@@ -996,10 +1003,14 @@ export interface MemberImportDraftPayload {
 
 export interface MemberImportDraft {
   file_name: string | null;
-  payload: MemberImportDraftPayload;
+  /** Emptied once the import is committed: it held a copy of the recruits' personal data, which
+   *  has no reason to outlive the members it created. Hence `Partial`. */
+  payload: Partial<MemberImportDraftPayload>;
   completed_at: string | null;
   updated_at: string;
   updated_by: string | null;
+  /** Who last saved it. The draft is shared: resuming one means resuming somebody's work. */
+  updated_by_label: string | null;
 }
 
 export interface MemberImportDraftResponse {
@@ -1015,6 +1026,9 @@ export interface MemberImportRowIn {
 
 export interface MemberImportPlanRequest {
   rows: MemberImportRowIn[];
+  /** Echoed at commit time so the audit entry names the file the members actually came from,
+   *  rather than whatever the stored draft last happened to hold. */
+  file_name?: string | null;
 }
 
 /** The member a row collides with — shown before any decision is taken. */
@@ -1051,7 +1065,6 @@ export interface MemberImportCounts {
   unchanged: number;
   skipped: number;
   invalid: number;
-  conflicts: number;
   duplicates: number;
 }
 

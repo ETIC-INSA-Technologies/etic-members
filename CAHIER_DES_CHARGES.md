@@ -680,7 +680,7 @@ Stocker la valeur **vivante** des réglages qu’un administrateur peut modifier
 ### Rôle
 
 Stocker l’**import CSV de membres en cours** (§17.4) : les lignes du fichier telles qu’éditées
-dans le tableau, la décision prise sur chacune (créer / mettre à jour / ignorer) et les colonnes
+dans le tableau, la décision prise sur chacune (importer / ignorer) et les colonnes
 reconnues ou ignorées du fichier. Le brouillon est côté serveur pour qu’un administrateur puisse
 reprendre l’import **au même point depuis n’importe quel navigateur**.
 
@@ -1384,7 +1384,7 @@ eticmembers.members.manage
 | -------- | ---- |
 | `GET /members/import/schema` | Liste des **champs importables** et de leurs règles (obligatoire, type, longueur maximale, valeurs autorisées, en-têtes CSV reconnus), plafond de lignes, et contenu des deux fichiers d’exemple. |
 | `GET`/`PUT`/`DELETE /members/import/draft` | Brouillon partagé unique de l’import en cours (reprise depuis n’importe quel navigateur). |
-| `POST /members/import/validate` | Validation de l’ensemble du tableau : formats, contraintes de la base, doublons internes au fichier, conflits avec les membres existants. **N’écrit rien.** |
+| `POST /members/import/validate` | Validation de l’ensemble du tableau : formats, contraintes de la base, doublons internes au fichier, et **rapprochement de chaque ligne avec les membres existants** (création ou mise à jour, déduite de l’e-mail). **N’écrit rien.** |
 | `POST /members/import/commit` | Enregistrement effectif, en une transaction (tout ou rien). Refuse (409) tant qu’une ligne porte une erreur bloquante. |
 
 `GET /members/import/schema` est la **source unique** de la liste des champs importables : le
@@ -2029,20 +2029,30 @@ main, et le second doit rester importable tel quel dans les deux systèmes.
 3. tableau éditable : correction ligne à ligne, erreurs affichées **au niveau du champ concerné**,
    recherche, filtres par état, compteurs, suppression ou exclusion d’une ligne ;
 4. validation (front pour la correction immédiate, **serveur faisant foi**) : champs obligatoires,
-   formats, valeurs autorisées, longueurs maximales, doublons internes au fichier, conflits avec
-   les membres existants ;
-5. récapitulatif explicite (membres créés, mis à jour, ignorés, doublons, conflits, erreurs
-   restantes, **champs qui seront renseignés**) ;
+   formats, valeurs autorisées, longueurs maximales, doublons internes au fichier, et
+   rapprochement de chaque ligne avec les membres déjà enregistrés ;
+5. récapitulatif explicite (membres créés, membres complétés — avec, pour chacun, **les valeurs
+   qui changeront** —, lignes ignorées, doublons, erreurs restantes, **champs qui seront
+   renseignés**) ;
 6. confirmation explicite, puis enregistrement en une transaction.
 
 ### Règles métier
 
 * **Rien n’est écrit en base avant la confirmation finale.** L’import en cours vit dans un
   brouillon serveur unique (§8.16), reprenable depuis n’importe quel navigateur.
-* **Un membre existant n’est jamais écrasé silencieusement.** Une ligne dont l’e-mail correspond à
-  un membre en base est un **conflit bloquant** : l’administrateur doit explicitement choisir de
-  **mettre à jour** ce membre ou d’**ignorer** la ligne. Une mise à jour ne fait que *remplir* :
-  une cellule vide vaut « non fourni », jamais « effacer ».
+* **Création ou mise à jour est déduit, jamais demandé.** L’e-mail est l’identifiant unique d’un
+  membre (§7.2, §8.2) : une ligne dont l’adresse est déjà en base **complète ce membre**, toute
+  autre ligne **en crée un**. L’administrateur n’arbitre rien — la seule décision qui lui reste
+  sur une ligne est de l’**importer** ou de l’**ignorer**.
+* **Une mise à jour ne fait que remplir.** Seuls les champs que le fichier renseigne sont écrits ;
+  une cellule vide vaut « non fourni », jamais « effacer ». Un import ne peut donc ni créer de
+  doublon, ni supprimer une information existante.
+* **Rien n’est pour autant silencieux** : le tableau nomme, sur chaque ligne concernée, le membre
+  qui sera complété, et le récapitulatif détaille valeur par valeur ce qui changera — avant la
+  confirmation.
+* Une ligne tombant sur un **compte fonctionnel** est **bloquante** : l’import ne traite que des
+  personnes (§8.2), et ne convertit pas un compte de fonction. Il faut l’ignorer ou corriger
+  l’adresse.
 * L’import est **impossible tant qu’une ligne porte une erreur bloquante**.
 * L’enregistrement est **tout ou rien** : une erreur annule l’ensemble de l’opération.
 * Chaque membre créé ou modifié est journalisé comme s’il l’avait été à la main, plus une entrée
@@ -2623,7 +2633,9 @@ Les tokens ou identifiants sensibles présents accidentellement dans des headers
 * La suppression logique d’un membre conserve l’historique.
 * Un administrateur autorisé peut importer plusieurs membres depuis un CSV (§17.4), et aucun
   membre n’est créé avant la confirmation finale.
-* Un import ne peut ni créer de doublon, ni écraser un membre existant sans décision explicite.
+* Un import ne peut pas créer de doublon : une ligne dont l’e-mail est déjà en base complète le
+  membre correspondant au lieu d’en créer un second.
+* Un import ne peut pas effacer une information : une cellule vide du fichier ne modifie rien.
 * **Toute information ajoutée à un membre est soit importable — champ du tableau d’import et
   colonne du fichier d’exemple ETIC Members — soit explicitement déclarée non importable avec sa
   raison** (règle d’évolution du §8.2).

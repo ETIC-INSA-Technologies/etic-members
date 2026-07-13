@@ -131,11 +131,18 @@ async def _status_change_sweeper() -> None:
             _apply_due_status_changes_once()
         except Exception as exc:  # noqa: BLE001 — the sweep must survive to retry
             logger.exception("Scheduled status sweep failed")
-            server_events.record(
-                source="handover",
-                message="Échec de l'application des changements de statut programmés",
-                detail=str(exc),
-            )
+            try:
+                # Reporting the failure must not become the failure: this write hits the
+                # very database whose unavailability is the likeliest cause of the sweep
+                # error, and an exception escaping here would kill the loop for good —
+                # the deferred statuses would then never be applied until a restart.
+                server_events.record(
+                    source="handover",
+                    message="Échec de l'application des changements de statut programmés",
+                    detail=str(exc),
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("Could not record the scheduled status sweep failure")
         await asyncio.sleep(_STATUS_SWEEP_SECONDS)
 
 

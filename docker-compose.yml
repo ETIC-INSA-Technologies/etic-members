@@ -42,6 +42,11 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     env_file: .env
+    environment:
+      # The mandate year and the deferred status changes are computed from the server's
+      # civil date (`date.today()`): without a zone the container runs in UTC and the
+      # changeover would land two hours into the previous day, French time.
+      TZ: ${TZ:-Europe/Paris}
     depends_on:
       postgres:
         condition: service_healthy

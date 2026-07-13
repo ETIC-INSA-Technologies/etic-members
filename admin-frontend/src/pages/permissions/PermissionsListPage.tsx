@@ -6,6 +6,8 @@ import { useAppLabel } from "../../hooks/useAppLabel";
 import { usePagination } from "../../hooks/usePagination";
 import { permissionsApi } from "../../api/permissions";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { PlusIcon } from "../../components/Icons";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -106,8 +108,9 @@ function PermissionsListPageContent() {
         title="Permissions"
         subtitle="Permissions disponibles dans le système RBAC."
         actions={
-          <Button variant="primary" onClick={() => setShowCreate(true)}>
-            + Créer une permission
+          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
+            <PlusIcon />
+            Créer une permission
           </Button>
         }
       />
@@ -174,11 +177,10 @@ function PermissionsListPageContent() {
                             onToggle={() => criticalMutation.mutate(p)}
                           />
                         ) : null}
-                        <Button
-                          size="sm"
-                          variant="danger"
+                        <DeleteButton
+                          label="cette permission"
                           disabled={p.is_system || p.is_core}
-                          title={
+                          lockedReason={
                             p.is_core
                               ? "Permission indispensable à l'application : suppression impossible"
                               : p.is_system
@@ -186,9 +188,7 @@ function PermissionsListPageContent() {
                                 : undefined
                           }
                           onClick={() => setToDelete(p)}
-                        >
-                          Supprimer
-                        </Button>
+                        />
                       </RowActions>
                     </tr>
                   ))}

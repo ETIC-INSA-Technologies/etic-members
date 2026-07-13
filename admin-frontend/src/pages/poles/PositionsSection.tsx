@@ -4,6 +4,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usePositions } from "../../hooks/usePositions";
 import { positionsApi } from "../../api/positions";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { PlusIcon } from "../../components/Icons";
 import { BoardBadge, CriticalLock } from "../../components/StatusBadge";
 import { RowActions } from "../../components/RowActions";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -204,19 +206,16 @@ export function PositionsSection() {
       case "actions":
         return (
           <RowActions key={key}>
-            <Button
-              size="sm"
-              variant="danger"
+            <DeleteButton
+              label="ce poste"
               disabled={p.is_critical}
-              title={
+              lockedReason={
                 p.is_critical
                   ? "Poste critique : retirez ses groupes critiques pour le supprimer"
                   : undefined
               }
               onClick={() => setToDelete(p)}
-            >
-              Supprimer
-            </Button>
+            />
           </RowActions>
         );
       default:
@@ -229,8 +228,9 @@ export function PositionsSection() {
       <div className="card-header">
         <h2>Postes</h2>
         <PermissionGate permission="eticmembers.org.manage">
-          <Button variant="primary" onClick={() => setShowCreate(true)}>
-            + Ajouter un poste
+          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
+            <PlusIcon />
+            Ajouter un poste
           </Button>
         </PermissionGate>
       </div>

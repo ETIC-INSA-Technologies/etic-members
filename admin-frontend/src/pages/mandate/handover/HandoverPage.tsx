@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { mandateApi } from "../../../api/mandate";
@@ -8,6 +8,8 @@ import { usePositions } from "../../../hooks/usePositions";
 import { useAuth } from "../../../auth/AuthContext";
 import { Badge } from "../../../components/Badge";
 import { Button } from "../../../components/Button";
+import { DeleteButton } from "../../../components/DeleteButton";
+import { PlusIcon } from "../../../components/Icons";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { Modal } from "../../../components/Modal";
@@ -19,6 +21,7 @@ import { SegmentedControl } from "../../../components/SegmentedControl";
 import type { SegmentedOption } from "../../../components/SegmentedControl";
 import { BoardBadge, StatusBadge } from "../../../components/StatusBadge";
 import { useColumnPrefs } from "../../../hooks/useColumnPrefs";
+import { useDraftAutosave } from "../../../hooks/useDraftAutosave";
 import { HandoverSummaryDialog } from "./HandoverSummaryDialog";
 import type {
   HandoverContextResponse,
@@ -195,14 +198,20 @@ function HandoverPageContent() {
     }
   }, [initialized, ctx, draftQuery.data]);
 
-  const lastSavedRef = useRef<string | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
+  // --- Draft autosave -----------------------------------------------------------------
+  // Saved in the background as the table is filled in; the rules (debounce, dedup, silent
+  // failure, beforeunload guard) live in the hook, shared with the member import.
+  const draftAutosave = useDraftAutosave<HandoverDraftPayload>({
+    payload: initialized && ctx ? buildDraftPayload() : null,
+    save: (payload) => mandateApi.saveHandoverDraft(ctx!.next_year, payload),
+  });
 
   function resumeDraft(draft: HandoverDraft) {
     if (ctx) applyDraftPayload(draft.payload, ctx);
-    // What we just loaded is exactly what the server holds: no autosave needed yet. The
-    // payload passes through JSON to match buildDraftPayload's serialization.
-    lastSavedRef.current = null;
+    // What we just loaded is exactly what the server holds, but the payload only matches
+    // it once it has passed through buildDraftPayload: leave it dirty rather than claim a
+    // save that would not be byte-identical.
+    draftAutosave.markUnsaved();
     setResumePrompt(null);
     setInitialized(true);
   }
@@ -211,69 +220,17 @@ function HandoverPageContent() {
     mutationFn: () => {
       // Drop the debounced save first: firing after the DELETE, it would recreate the
       // very draft we are deleting.
-      cancelPendingSave();
+      draftAutosave.cancel();
       return mandateApi.deleteHandoverDraft();
     },
     onSuccess: () => {
       setDecisions({});
       setAdditions([]);
-      lastSavedRef.current = null;
+      draftAutosave.markUnsaved();
       setResumePrompt(null);
       setInitialized(true);
     },
   });
-
-  // --- Draft autosave (debounced) ----------------------------------------------------
-  // The draft is saved in the background as the table is filled in. There is no status
-  // indicator: the actions that end the preparation (quitter, enregistrer) wait for the
-  // save to land instead, so the user never has to watch it.
-
-  const payloadJson = JSON.stringify(initialized ? buildDraftPayload() : null);
-
-  function cancelPendingSave() {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-  }
-
-  /** Save the draft now if the last edits are not on the server yet; awaits the write. */
-  async function flushDraft(): Promise<void> {
-    if (!initialized || !ctx) return;
-    if (payloadJson === lastSavedRef.current) return;
-    cancelPendingSave();
-    const payload = JSON.parse(payloadJson) as HandoverDraftPayload;
-    await mandateApi.saveHandoverDraft(ctx.next_year, payload);
-    lastSavedRef.current = payloadJson;
-  }
-
-  useEffect(() => {
-    if (!initialized || !ctx) return;
-    if (payloadJson === lastSavedRef.current) return;
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      const payload = JSON.parse(payloadJson) as HandoverDraftPayload;
-      mandateApi
-        .saveHandoverDraft(ctx.next_year, payload)
-        .then(() => {
-          lastSavedRef.current = payloadJson;
-        })
-        // A failed autosave is not surfaced: the retry happens on the next edit, and the
-        // actions that leave the page save again and do report an error.
-        .catch(() => undefined);
-    }, 1200);
-    return cancelPendingSave;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [payloadJson, initialized]);
-
-  // A tab close / hard reload with a save still in flight would lose the last edits.
-  useEffect(() => {
-    function beforeUnload(e: BeforeUnloadEvent) {
-      if (initialized && payloadJson !== lastSavedRef.current) e.preventDefault();
-    }
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [initialized, payloadJson]);
 
   // --- Row mutations -----------------------------------------------------------------
 
@@ -484,7 +441,7 @@ function HandoverPageContent() {
     mutationFn: async (request: HandoverPlanRequest) => {
       // Save the draft first: the commit flags the *stored* draft as completed, so a
       // stale one would be the version offered on a later "reprendre".
-      await flushDraft();
+      await draftAutosave.flush();
       return mandateApi.commitHandover(request);
     },
     onSuccess: () => {
@@ -495,7 +452,7 @@ function HandoverPageContent() {
       queryClient.invalidateQueries({ queryKey: ["members"] });
       queryClient.invalidateQueries({ queryKey: ["handover-context"] });
       queryClient.invalidateQueries({ queryKey: ["handover-draft"] });
-      lastSavedRef.current = payloadJson; // committed: nothing left to autosave
+      draftAutosave.markSaved(); // committed: nothing left to autosave
       setCommitted(plan);
       setPlan(null);
     },
@@ -522,7 +479,7 @@ function HandoverPageContent() {
   // be sitting in the debounce window, and losing them silently is the one thing the
   // stored draft exists to prevent. On failure the dialog stays open with the error.
   const quitMutation = useMutation({
-    mutationFn: () => flushDraft(),
+    mutationFn: () => draftAutosave.flush(),
     onSuccess: () => navigate("/mandate"),
   });
 
@@ -567,6 +524,7 @@ function HandoverPageContent() {
                 ) : null}
               </h2>
               <Button
+                className="btn-icon"
                 onClick={() =>
                   setAdditions((prev) => [
                     // Prepended, not appended: the new line appears at the top of the table,
@@ -582,7 +540,8 @@ function HandoverPageContent() {
                   ])
                 }
               >
-                + Ajouter un futur mandat
+                <PlusIcon />
+                Ajouter un futur mandat
               </Button>
             </div>
 
@@ -720,17 +679,14 @@ function HandoverPageContent() {
                             trailing RowActions cell that every reference row would carry empty. */}
                         <td className="handover-split">
                           <span className="inline-flex">
-                            <Button
-                              size="sm"
-                              variant="danger"
+                            <DeleteButton
+                              label="cette ligne"
                               onClick={() =>
                                 setAdditions((prev) =>
                                   prev.filter((a) => a.key !== addition.key),
                                 )
                               }
-                            >
-                              Supprimer
-                            </Button>
+                            />
                             <Badge variant="primary">Nouveau</Badge>
                           </span>
                         </td>
@@ -902,8 +858,8 @@ function HandoverPageContent() {
       </QueryBoundary>
 
       <p className="page-footnote">
-        Départ : le statut prévu est prérempli à « alumni » si la personne a déjà occupé un poste
-        au conseil d'administration, à « désactivé » sinon.
+        Le statut d'une personne qui quitte la structure est automatiquement mis à « alumni » si 
+        la personne a déjà occupé un poste au conseil d'administration, à « désactivé » sinon.
       </p>
 
       {resumePrompt && ctx ? (

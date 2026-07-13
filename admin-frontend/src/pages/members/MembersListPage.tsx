@@ -12,7 +12,7 @@ export function MembersListPage() {
         accountType="person"
         title="Comptes membres"
         subtitle="Rechercher, filtrer et administrer les membres de l'association."
-        createLabel="+ Ajouter un membre"
+        createLabel="Ajouter un membre"
         extraActions={
           <Button
             className="btn-icon"

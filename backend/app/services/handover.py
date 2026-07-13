@@ -35,8 +35,9 @@ from app.core.constants import MANDATE_TYPE_LABELS
 from app.core.errors import conflict
 from app.models import HandoverDraft, Mandate, Member, Position, ScheduledStatusChange
 from app.models.member import MEMBER_STATUSES
-from app.services import audit
+from app.services import audit, drafts
 from app.services import mandates as mandates_service
+from app.services import members as members_service
 
 HANDOVER_DECISIONS = ("keep", "change", "leave")
 
@@ -77,10 +78,8 @@ def pending_status_changes(db: Session) -> list[ScheduledStatusChange]:
 
 
 def get_draft(db: Session) -> HandoverDraft | None:
-    """The single stored draft, or ``None``. Most recent wins if legacy extras exist."""
-    return db.execute(
-        select(HandoverDraft).order_by(HandoverDraft.updated_at.desc()).limit(1)
-    ).scalar_one_or_none()
+    """The single stored draft, or ``None`` (see :mod:`app.services.drafts`)."""
+    return drafts.get_single(db, HandoverDraft)
 
 
 def save_draft(
@@ -90,28 +89,14 @@ def save_draft(
     target_year: str,
     payload: dict[str, Any],
 ) -> HandoverDraft:
-    """Store the in-progress preparation, replacing any previous draft (single-draft rule).
-
-    The payload is opaque UI state — a draft may be arbitrarily incomplete, so the strict
-    validation only happens at preview/commit time. Saving is deliberately not audited:
-    the UI autosaves continuously and the commit/cancel actions are the audited events.
-    """
-    target_year = mandates_service.validate_mandate_year(target_year)
-    rows = list(db.execute(select(HandoverDraft)).scalars().all())
-    draft = rows[0] if rows else None
-    for extra in rows[1:]:
-        db.delete(extra)
-    if draft is None:
-        draft = HandoverDraft(target_year=target_year, payload=payload)
-        db.add(draft)
-    else:
-        draft.target_year = target_year
-        draft.payload = payload
-        # A new save reopens a completed draft: the admin resumed the process.
-        draft.completed_at = None
-    draft.updated_by = actor_member_id
-    db.flush()
-    return draft
+    """Store the in-progress preparation (single-draft rules in :mod:`app.services.drafts`)."""
+    return drafts.save_single(
+        db,
+        HandoverDraft,
+        actor_member_id=actor_member_id,
+        payload=payload,
+        fields={"target_year": mandates_service.validate_mandate_year(target_year)},
+    )
 
 
 def delete_draft(
@@ -121,11 +106,8 @@ def delete_draft(
     request: Request | None = None,
 ) -> None:
     """Drop the stored draft (« annuler le processus » / « repartir de zéro »)."""
-    rows = list(db.execute(select(HandoverDraft)).scalars().all())
-    for row in rows:
-        db.delete(row)
+    rows = drafts.delete_all(db, HandoverDraft)
     if rows:
-        db.flush()
         audit.record(
             db,
             actor_member_id=actor_member_id,
@@ -173,6 +155,36 @@ class _Plan:
         return not self.errors and not any(item.errors for item in self.items)
 
 
+def _load_positions(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, Position]:
+    """The referenced positions in one query, groups and pole included.
+
+    Eager-loading is not a micro-optimisation here: ``create_mandate`` / ``update_mandate``
+    read ``position.groups`` (the RBAC guard) and ``position.pole`` (the audit entry) for
+    *every* mandate they write, so a lazily-loaded position costs two extra round trips per
+    member of the board.
+    """
+    if not ids:
+        return {}
+    rows = (
+        db.execute(
+            select(Position)
+            .where(Position.id.in_(set(ids)))
+            .options(selectinload(Position.groups), selectinload(Position.pole))
+        )
+        .scalars()
+        .all()
+    )
+    return {position.id: position for position in rows}
+
+
+def _load_members(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, Member]:
+    """The members of the « ajouter un futur mandat » lines, in one query."""
+    if not ids:
+        return {}
+    rows = db.execute(select(Member).where(Member.id.in_(set(ids)))).scalars().all()
+    return {member.id: member for member in rows}
+
+
 def _validated_status(value: str | None, errors: list[str]) -> str:
     if value not in MEMBER_STATUSES:
         errors.append("Statut prévu invalide ou manquant.")
@@ -212,6 +224,18 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
         for _member, mandate in mandates_service.list_mandates(db, target_year)
     }
 
+    # Every position and member the payload points at, in one query each instead of one per
+    # line: a passation carries the whole board, so a per-row ``db.get`` was a textbook N+1.
+    # The positions come with their groups and pole — the RBAC guard of each mandate write
+    # reads ``position.groups`` and the audit entry reads ``position.pole``, which would
+    # otherwise lazy-load once per row *again* at commit time.
+    positions_by_id = _load_positions(
+        db,
+        [d.position_id for d in payload.decisions if d.position_id]
+        + [a.position_id for a in payload.additions if a.position_id],
+    )
+    members_by_id = _load_members(db, [a.member_id for a in payload.additions if a.member_id])
+
     items: list[_PlanItem] = []
     seen_members: set[uuid.UUID] = set()
     seen_mandates: set[uuid.UUID] = set()
@@ -235,7 +259,7 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
         if decision.decision == "keep":
             position = mandate.position
         elif decision.decision == "change":
-            position = db.get(Position, decision.position_id) if decision.position_id else None
+            position = positions_by_id.get(decision.position_id)  # type: ignore[arg-type]
             if position is None:
                 item_errors.append("Le futur poste doit être sélectionné.")
         elif decision.decision != "leave":
@@ -268,7 +292,7 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
 
     for addition in payload.additions:
         item_errors: list[str] = []
-        member = db.get(Member, addition.member_id) if addition.member_id else None
+        member = members_by_id.get(addition.member_id)
         if member is None:
             errors.append("Nouvelle ligne sans membre valide.")
             continue
@@ -282,7 +306,7 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
         if member.is_functional:
             item_errors.append("Un compte fonctionnel ne peut pas avoir de mandat.")
 
-        position = db.get(Position, addition.position_id) if addition.position_id else None
+        position = positions_by_id.get(addition.position_id)
         if position is None:
             item_errors.append("Le futur poste doit être sélectionné.")
 
@@ -366,19 +390,20 @@ def commit(
             errors=details,
         )
 
+    # Warm the positions the writes are about to read (the kept ones come from the current
+    # mandates, whose ``groups`` the plan never had to look at): one query for the whole
+    # board instead of ``position.groups`` + ``position.pole`` lazy-loading per member.
+    _load_positions(db, [item.position.id for item in plan.items if item.position is not None])
+
     created = updated = skipped = 0
-    for item in plan.items:
-        if item.action == "create":
-            mandates_service.create_mandate(
-                db,
-                actor_member_id=actor_member_id,
-                member_id=item.member.id,
-                position_id=item.position.id,  # type: ignore[union-attr]
-                mandate_year=plan.target_year,
-                request=request,
-            )
-            created += 1
-        elif item.action == "update":
+    # Retarget the target-year mandates already in base before creating the new ones: an
+    # update frees the officer seat its holder is leaving, which a creation may need. The
+    # per-mandate officer check is switched off here because the plan-wide
+    # ``_check_officer_unicity`` above already validated the *final* state of the year —
+    # keeping it on would reject a legitimate swap on the transient mid-commit state (two
+    # presidents for the time of one statement), and no DB constraint enforces it either.
+    for item in sorted(plan.items, key=lambda i: i.action != "update"):
+        if item.action == "update":
             mandates_service.update_mandate(
                 db,
                 actor_member_id=actor_member_id,
@@ -386,17 +411,27 @@ def commit(
                 position_id=item.position.id,  # type: ignore[union-attr]
                 mandate_year=plan.target_year,
                 request=request,
+                enforce_officer_unicity=False,
             )
             updated += 1
+        elif item.action == "create":
+            mandates_service.create_mandate(
+                db,
+                actor_member_id=actor_member_id,
+                member_id=item.member.id,
+                position_id=item.position.id,  # type: ignore[union-attr]
+                mandate_year=plan.target_year,
+                request=request,
+                enforce_officer_unicity=False,
+            )
+            created += 1
         elif item.action == "skip":
             skipped += 1
 
     scheduled = _sync_status_changes(db, plan=plan, actor_member_id=actor_member_id)
 
     # The committed draft is kept (flagged) so the utility can later offer to resume it.
-    draft = get_draft(db)
-    if draft is not None:
-        draft.completed_at = datetime.now(UTC)
+    drafts.mark_completed(db, HandoverDraft, datetime.now(UTC))
 
     summary: dict[str, int | str] = {
         "target_year": plan.target_year,
@@ -421,9 +456,21 @@ def _sync_status_changes(db: Session, *, plan: _Plan, actor_member_id: uuid.UUID
     """Upsert one :class:`ScheduledStatusChange` per member whose planned status differs
     from the current one; drop a pending change made obsolete (planned == current).
 
+    A second commit is authoritative: a member dropped from the plan since the previous one
+    (an addition removed, typically) must not keep the status change that commit scheduled,
+    so the rows this handover owns — same ``apply_on`` — are pruned when their member is no
+    longer planned. Rows of another changeover day belong to another handover and are left
+    alone. The mandate created by the previous commit is *not* removed (the commit never
+    deletes a mandate): it stays visible in « Futurs mandats » and on the Mandats page.
+
     Returns the number of members with a scheduled change after the sync.
     """
     pending = {row.member_id: row for row in pending_status_changes(db)}
+    planned_members = {item.member.id for item in plan.items}
+    for member_id, row in pending.items():
+        if member_id not in planned_members and row.apply_on == plan.apply_on:
+            db.delete(row)
+
     scheduled = 0
     for item in plan.items:
         member = item.member
@@ -448,6 +495,30 @@ def _sync_status_changes(db: Session, *, plan: _Plan, actor_member_id: uuid.UUID
         scheduled += 1
     db.flush()
     return scheduled
+
+
+def resync_pending_apply_dates(db: Session) -> int:
+    """Re-anchor every pending status change on the (possibly new) changeover date.
+
+    ``apply_on`` is frozen when the handover is committed, but the ``mandate_changeover``
+    setting can be moved afterwards — and moving it moves the day the target mandate year
+    begins, i.e. the day these statuses are meant to take effect. Left alone, the rows would
+    fire on the old day: members disabled while still in office (date pushed back), or still
+    active after the changeover (date brought forward).
+
+    A row's mandate year is read back from ``apply_on.year``: mandate ``YYYY-(YYYY+1)``
+    always begins on the changeover day *of year YYYY*, so only the month/day part moves.
+    Called by ``services.app_settings.update``; returns the number of rows moved.
+    """
+    moved = 0
+    for row in pending_status_changes(db):
+        new_apply_on = mandates_service.changeover_date(db, row.apply_on.year)
+        if new_apply_on != row.apply_on:
+            row.apply_on = new_apply_on
+            moved += 1
+    if moved:
+        db.flush()
+    return moved
 
 
 # --- Deferred status application ------------------------------------------------------
@@ -475,14 +546,9 @@ def apply_due_status_changes(db: Session, today: date | None = None) -> int:
     for row in rows:
         member = row.member
         if member is not None and member.status != row.target_status:
-            old_status = member.status
-            # Same rule as the member admin update: disabling cuts access (stateless
-            # sessions re-read the status on every request), reactivating clears it.
-            if row.target_status == "disabled":
-                member.disabled_at = datetime.now(UTC)
-            elif member.status == "disabled":
-                member.disabled_at = None
-            member.status = row.target_status
+            # Same helper as the admin edit: it owns the ``disabled_at`` bookkeeping, so a
+            # status deferred to the changeover day cuts access exactly like a manual one.
+            old_status = members_service.set_status(member, row.target_status)
             audit.record(
                 db,
                 actor_member_id=row.created_by,

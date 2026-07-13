@@ -5,9 +5,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { membersApi } from "../../../api/members";
 import { useMemberImportDraft, useMemberImportSchema } from "../../../hooks/useMemberImport";
 import { useColumnPrefs } from "../../../hooks/useColumnPrefs";
+import { useDraftAutosave } from "../../../hooks/useDraftAutosave";
 import { useAuth } from "../../../auth/AuthContext";
 import { Badge } from "../../../components/Badge";
 import { Button } from "../../../components/Button";
+import { DeleteButton } from "../../../components/DeleteButton";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ErrorBanner } from "../../../components/ErrorBanner";
@@ -16,10 +18,8 @@ import { Modal } from "../../../components/Modal";
 import { PageHeader } from "../../../components/PageHeader";
 import { QueryBoundary } from "../../../components/QueryBoundary";
 import { RequiredMark } from "../../../components/RequiredMark";
-import { SegmentedControl } from "../../../components/SegmentedControl";
-import type { SegmentedOption } from "../../../components/SegmentedControl";
 import { NO_AUTOFILL } from "../../../utils/noAutofill";
-import { mapColumns, parseCsv, rowValues, toCsv } from "./csv";
+import { MAX_FILE_BYTES, mapColumns, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
 import { duplicateKeys, validateRow } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
 import type {
@@ -37,43 +37,35 @@ import type {
 
 // --- Row state -------------------------------------------------------------------------
 
-/** Visual state of a line, also used by the « état » filter and by the counters. */
-type RowState = "ready" | "update" | "conflict" | "duplicate" | "invalid" | "skipped";
+/**
+ * Visual state of a line, also used by the « état » filter and by the counters.
+ *
+ * `ready` and `update` are not a choice the admin makes: the e-mail is the member's unique
+ * identifier, so a line whose address is already in base updates that member and any other
+ * creates one. The state only *reports* which of the two the commit will do.
+ */
+type RowState = "ready" | "update" | "duplicate" | "invalid" | "skipped";
 
 /** Spelled out in the « état » filter, where there is room and the wording must be unambiguous. */
 const STATE_LABEL: Record<RowState, string> = {
-  ready: "Prêt à importer",
+  ready: "Nouveau membre à créer",
   update: "Mise à jour d'un membre existant",
-  conflict: "Conflit avec un membre existant",
   duplicate: "Doublon dans le fichier",
   invalid: "Ligne invalide",
   skipped: "Ligne ignorée",
 };
 
 /**
- * One word per state for the in-table badge: the column is pinned, so its width is paid for on
- * every screen — sizing it for « Conflit avec un membre existant » would waste half the pinned
- * area on the line that says « Prêt ». The full wording stays one hover away (the badge's title)
- * and in the filter, and the row's colour carries the meaning anyway.
+ * One word per state for the in-table badge: the full wording stays one hover away (the badge's
+ * title) and in the filter, and the row's colour carries the meaning anyway.
  */
 const STATE_BADGE_LABEL: Record<RowState, string> = {
-  ready: "Prêt",
+  ready: "Création",
   update: "Mise à jour",
-  conflict: "Conflit",
   duplicate: "Doublon",
   invalid: "Invalide",
   skipped: "Ignorée",
 };
-
-const MODE_OPTIONS: SegmentedOption<Exclude<MemberImportMode, "skip">>[] = [
-  { value: "create", label: "Créer", activeClass: "is-create", title: "Créer un nouveau membre" },
-  {
-    value: "update",
-    label: "Mettre à jour",
-    activeClass: "is-update",
-    title: "Compléter la fiche du membre existant avec les valeurs du fichier",
-  },
-];
 
 let rowSeq = 0;
 function nextRowKey(): string {
@@ -136,21 +128,33 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     else setInitialized(true);
   }, [initialized, draftQuery.data]);
 
-  const lastSavedRef = useRef<string | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
+  // --- Draft autosave -------------------------------------------------------------------
+  // Saved in the background as the table is corrected; the rules (debounce, dedup, silent
+  // failure, beforeunload guard) live in the hook, shared with the mandate handover. An
+  // empty table is not a draft worth storing: nothing is saved before a file is read.
+  const hasRows = rows.length > 0;
+  const draftAutosave = useDraftAutosave<MemberImportDraftPayload>({
+    payload:
+      initialized && hasRows
+        ? { rows, mapped_columns: mappedColumns, ignored_columns: ignoredColumns }
+        : null,
+    save: (payload) => membersApi.saveImportDraft(fileName, payload),
+  });
 
   function resumeDraft(draft: MemberImportDraft) {
     setRows(
       (draft.payload.rows ?? []).map((row) => ({
         key: row.key || nextRowKey(),
-        mode: row.mode ?? "create",
+        // A draft saved back when the admin picked « créer » / « mettre à jour » by hand
+        // carries those modes: they are now derived, so anything but « ignorer » imports.
+        mode: row.mode === "skip" ? "skip" : "import",
         values: row.values ?? {},
       })),
     );
     setFileName(draft.file_name);
     setMappedColumns(draft.payload.mapped_columns ?? {});
     setIgnoredColumns(draft.payload.ignored_columns ?? []);
-    lastSavedRef.current = null;
+    draftAutosave.markUnsaved();
     setResumePrompt(null);
     setInitialized(true);
   }
@@ -159,7 +163,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     mutationFn: () => {
       // Drop the debounced save first: firing after the DELETE, it would recreate the
       // very draft we are deleting.
-      cancelPendingSave();
+      draftAutosave.cancel();
       return membersApi.deleteImportDraft();
     },
     onSuccess: () => {
@@ -167,71 +171,11 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       setFileName(null);
       setMappedColumns({});
       setIgnoredColumns([]);
-      lastSavedRef.current = null;
+      draftAutosave.markUnsaved();
       setResumePrompt(null);
       setInitialized(true);
     },
   });
-
-  // --- Draft autosave (debounced) --------------------------------------------------------
-  // The draft is saved in the background as the table is corrected. There is no status
-  // indicator: the actions that end the import (quitter, enregistrer) wait for the save to
-  // land instead, so the user never has to watch it.
-
-  const hasRows = rows.length > 0;
-  const payloadJson = JSON.stringify(
-    initialized && hasRows
-      ? ({
-          rows,
-          mapped_columns: mappedColumns,
-          ignored_columns: ignoredColumns,
-        } satisfies MemberImportDraftPayload)
-      : null,
-  );
-
-  function cancelPendingSave() {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-  }
-
-  /** Save the draft now if the last edits are not on the server yet; awaits the write. */
-  async function flushDraft(): Promise<void> {
-    if (!initialized || !hasRows) return;
-    if (payloadJson === lastSavedRef.current) return;
-    cancelPendingSave();
-    await membersApi.saveImportDraft(fileName, JSON.parse(payloadJson) as MemberImportDraftPayload);
-    lastSavedRef.current = payloadJson;
-  }
-
-  useEffect(() => {
-    // An empty table is not a draft worth storing: nothing to save before a file is read.
-    if (!initialized || !hasRows) return;
-    if (payloadJson === lastSavedRef.current) return;
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      membersApi
-        .saveImportDraft(fileName, JSON.parse(payloadJson) as MemberImportDraftPayload)
-        .then(() => {
-          lastSavedRef.current = payloadJson;
-        })
-        // A failed autosave is not surfaced: the retry happens on the next edit, and the
-        // actions that leave the page save again and do report an error.
-        .catch(() => undefined);
-    }, 1200);
-    return cancelPendingSave;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [payloadJson, initialized]);
-
-  // A tab close / hard reload with a save still in flight would lose the last edits.
-  useEffect(() => {
-    function beforeUnload(e: BeforeUnloadEvent) {
-      if (initialized && hasRows && payloadJson !== lastSavedRef.current) e.preventDefault();
-    }
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [initialized, payloadJson, hasRows]);
 
   // --- Column preferences (show/hide, like the members list) ------------------------------
   // The e-mail is the key of every line: it is always shown and never offered in the picker.
@@ -250,9 +194,28 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   async function handleFile(file: File) {
     setFileError(null);
+    // `accept` only constrains the file picker — a drag-and-drop bypasses it entirely. Without
+    // this, dropping the .xlsx sitting next to the .csv would decode to binary noise and fail
+    // several steps later with a puzzling « aucune colonne d'e-mail reconnue ».
+    if (!/\.csv$/i.test(file.name)) {
+      setFileError(
+        `« ${file.name} » n'est pas un fichier CSV. Depuis un tableur, utilisez « Enregistrer sous » ` +
+          "puis choisissez le format CSV.",
+      );
+      return;
+    }
+    // Checked before reading a single byte: the row cap only speaks once the file is decoded
+    // and parsed, which on a huge (or simply wrong) file means freezing the tab first.
+    if (file.size > MAX_FILE_BYTES) {
+      setFileError(
+        `Fichier trop volumineux (${(file.size / 1024 / 1024).toFixed(1)} Mo, maximum ${MAX_FILE_BYTES / 1024 / 1024} Mo). ` +
+          "Un import de membres pèse quelques dizaines de kilo-octets : vérifiez qu'il s'agit bien du bon fichier.",
+      );
+      return;
+    }
     let table: string[][];
     try {
-      table = parseCsv(await file.text());
+      table = parseCsv(await readCsvFile(file));
     } catch {
       setFileError("Fichier illisible : vérifiez qu'il s'agit bien d'un CSV.");
       return;
@@ -282,7 +245,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     setRows(
       dataRows.map((cells) => ({
         key: nextRowKey(),
-        mode: "create" as const,
+        mode: "import" as const,
         values: rowValues(cells, mapping, fields),
       })),
     );
@@ -326,15 +289,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   function setValue(key: string, field: string, value: string) {
     setRows((prev) =>
-      prev.map((row) => {
-        if (row.key !== key) return row;
-        const next = { ...row, values: { ...row.values, [field]: value || null } };
-        // Changing the e-mail changes *who* the row is: a « mise à jour » decided against
-        // the previous address must not carry over to another member.
-        if (field === "email" && row.mode === "update") next.mode = "create";
-        return next;
-      }),
+      prev.map((row) =>
+        row.key === key ? { ...row, values: { ...row.values, [field]: value || null } } : row,
+      ),
     );
+    // Editing the e-mail changes *who* the row designates, so whether it creates or updates
+    // may flip: the next validation (debounced below) re-derives it against the database.
   }
 
   function setMode(key: string, mode: MemberImportMode) {
@@ -360,12 +320,17 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   const duplicates = useMemo(() => duplicateKeys(rows), [rows]);
 
-  const planRequest: MemberImportPlanRequest = useMemo(() => ({ rows }), [rows]);
+  // `file_name` travels with the rows: the commit audits the file the members actually came
+  // from, which the stored draft cannot be trusted to still be holding.
+  const planRequest: MemberImportPlanRequest = useMemo(
+    () => ({ rows, file_name: fileName }),
+    [rows, fileName],
+  );
   const rowsJson = JSON.stringify(rows);
 
   // The response is kept together with the rows it describes: once a cell is edited, the
-  // previous verdict (and the conflict it reported) is stale and must stop driving the UI
-  // until the next validation lands — a conflict answered for another e-mail is a lie.
+  // previous verdict is stale and must stop driving the UI until the next validation lands —
+  // « met à jour Camille Durand », answered for an address since edited, would be a lie.
   const [validation, setValidation] = useState<{
     plan: MemberImportPreviewResponse;
     rowsJson: string;
@@ -402,16 +367,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     if (duplicates.has(row.key)) return "duplicate";
 
     const server = serverRow(row.key);
-    if (server) {
-      if (Object.keys(server.field_errors).length > 0) return "invalid";
-      if (server.errors.length > 0) {
-        // An existing member + « Créer » is the conflict the admin has to arbitrate; every
-        // other server error is a plain invalid line.
-        return server.existing && row.mode === "create" ? "conflict" : "invalid";
-      }
-    }
-    if (row.mode === "update") return "update";
-    return "ready";
+    if (!server) return "ready";
+    if (Object.keys(server.field_errors).length > 0 || server.errors.length > 0) return "invalid";
+    // The server matched the e-mail against the database: it, not the admin, decides.
+    return server.existing ? "update" : "ready";
   }
 
   const states = useMemo(() => {
@@ -422,12 +381,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   }, [rows, clientErrors, duplicates, serverRows, isStale]);
 
   const counts = useMemo(() => {
-    const tally = { ready: 0, update: 0, conflict: 0, duplicate: 0, invalid: 0, skipped: 0 };
+    const tally = { ready: 0, update: 0, duplicate: 0, invalid: 0, skipped: 0 };
     for (const state of states.values()) tally[state] += 1;
     return tally;
   }, [states]);
 
-  const blocking = counts.conflict + counts.duplicate + counts.invalid;
+  const blocking = counts.duplicate + counts.invalid;
   const importable = counts.ready + counts.update;
   const readyToSave = rows.length > 0 && blocking === 0 && importable > 0;
 
@@ -471,13 +430,13 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     mutationFn: async (request: MemberImportPlanRequest) => {
       // Save the draft first: the commit flags the *stored* draft as completed, so a stale
       // one would be the version offered on a later "reprendre".
-      await flushDraft();
+      await draftAutosave.flush();
       return membersApi.commitImport(request);
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["members"] });
       queryClient.invalidateQueries({ queryKey: ["member-import-draft"] });
-      lastSavedRef.current = payloadJson; // committed: nothing left to autosave
+      draftAutosave.markSaved(); // committed: nothing left to autosave
       setCommitted(data);
       setPlan(null);
     },
@@ -487,7 +446,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     if (!readyToSave) {
       setValidationMessage(
         blocking > 0
-          ? `${blocking} ligne(s) bloquent l'import (invalides, doublons ou conflits) : corrigez-les, ignorez-les ou supprimez-les.`
+          ? `${blocking} ligne(s) bloquent l'import (invalides ou en double) : corrigez-les, ignorez-les ou supprimez-les.`
           : "Aucune ligne à importer.",
       );
       return;
@@ -500,7 +459,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // sitting in the debounce window, and losing them silently is the one thing the stored
   // draft exists to prevent. On failure the dialog stays open with the error.
   const quitMutation = useMutation({
-    mutationFn: () => flushDraft(),
+    mutationFn: () => draftAutosave.flush(),
     onSuccess: () => navigate("/members"),
   });
 
@@ -546,11 +505,16 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
           <div className="card-header">
             <h2>
               {rows.length} ligne(s){" "}
-              <Badge variant={blocking === 0 ? "success" : "warning"}>
-                {importable} valide(s)
-              </Badge>{" "}
+              {counts.ready > 0 ? (
+                <Badge variant="success">{counts.ready} création(s)</Badge>
+              ) : null}{" "}
+              {counts.update > 0 ? (
+                <Badge variant="primary">{counts.update} mise(s) à jour</Badge>
+              ) : null}{" "}
               {blocking > 0 ? <Badge variant="danger">{blocking} à corriger</Badge> : null}{" "}
-              {counts.skipped > 0 ? <Badge variant="neutral">{counts.skipped} ignorée(s)</Badge> : null}
+              {counts.skipped > 0 ? (
+                <Badge variant="neutral">{counts.skipped} ignorée(s)</Badge>
+              ) : null}
             </h2>
             <span className="text-muted">
               {validateMutation.isPending || isStale ? "Vérification…" : null}
@@ -603,10 +567,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
             <table className="import-table">
               <thead>
                 <tr>
-                  {/* État + e-mail stay pinned while the other columns scroll: with a wide
-                      file, a cell in view must always say whose line it is and how it fares. */}
-                  <th className="import-sticky import-col-state">État</th>
-                  <th className="import-sticky import-col-email">
+                  <th>État</th>
+                  <th>
                     E-mail
                     <RequiredMark />
                   </th>
@@ -616,7 +578,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                       {field.required ? <RequiredMark /> : null}
                     </th>
                   ))}
-                  <th>Actions</th>
+                  {/* Pinned to the right edge: with a wide file the actions would otherwise sit
+                      past the end of a long horizontal scroll, out of reach of the line you are
+                      looking at. */}
+                  <th className="import-sticky import-col-actions">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -629,16 +594,18 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                   };
                   return (
                     <tr key={row.key} className={`import-row-${state}`}>
-                      <td className="import-sticky import-col-state">
+                      <td className="import-col-state">
                         <Badge variant={BADGE_VARIANT[state]} title={STATE_LABEL[state]}>
                           {STATE_BADGE_LABEL[state]}
                         </Badge>
                         {server?.existing ? (
                           <p className="import-row-messages">
-                            Membre existant :{" "}
+                            Complète la fiche de{" "}
                             <Link to={`/members/${server.existing.id}`}>
                               {server.existing.label}
-                            </Link>
+                            </Link>{" "}
+                            (cette adresse est déjà enregistrée). Les cellules vides du fichier
+                            ne modifient rien.
                           </p>
                         ) : null}
                         {row.mode !== "skip" && duplicates.has(row.key) ? (
@@ -654,7 +621,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                       </td>
 
                       <td
-                        className={`import-sticky import-col-email${errors.email ? " is-invalid" : ""}`}
+                        className={errors.email ? "is-invalid" : undefined}
                       >
                         <input
                           type="search"
@@ -692,19 +659,13 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                         </td>
                       ))}
 
-                      <td>
+                      <td className="import-sticky import-col-actions">
                         <div className="import-actions">
-                          {server?.existing && row.mode !== "skip" ? (
-                            <SegmentedControl
-                              ariaLabel="Créer ou mettre à jour"
-                              value={row.mode as Exclude<MemberImportMode, "skip">}
-                              options={MODE_OPTIONS}
-                              onChange={(mode) => setMode(row.key, mode)}
-                            />
-                          ) : null}
                           <Button
                             size="sm"
-                            onClick={() => setMode(row.key, row.mode === "skip" ? "create" : "skip")}
+                            onClick={() =>
+                              setMode(row.key, row.mode === "skip" ? "import" : "skip")
+                            }
                             title={
                               row.mode === "skip"
                                 ? "Réintégrer la ligne dans l'import"
@@ -713,14 +674,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                           >
                             {row.mode === "skip" ? "Réintégrer" : "Ignorer"}
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => removeRow(row.key)}
-                            title="Retirer la ligne du tableau"
-                          >
-                            Supprimer
-                          </Button>
+                          <DeleteButton label="cette ligne" onClick={() => removeRow(row.key)} />
                         </div>
                       </td>
                     </tr>
@@ -838,7 +792,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 const BADGE_VARIANT: Record<RowState, "success" | "primary" | "warning" | "danger" | "neutral"> = {
   ready: "success",
   update: "primary",
-  conflict: "warning",
   duplicate: "warning",
   invalid: "danger",
   skipped: "neutral",
@@ -1094,11 +1047,19 @@ function ResumeDraftDialog({
   onRestart: () => void;
   onQuit: () => void;
 }) {
+  // A committed import has nothing left to resume: its rows were dropped with the personal data
+  // they carried, once the members they describe existed in their own table.
   const completed = draft.completed_at !== null;
   const rowCount = draft.payload.rows?.length ?? 0;
+  const author = draft.updated_by_label;
+  const when = new Date(draft.updated_at).toLocaleString("fr-FR", {
+    dateStyle: "long",
+    timeStyle: "short",
+  });
+
   return (
     <Modal
-      title="Import en cours"
+      title={completed ? "Import déjà enregistré" : "Import en cours"}
       onClose={onQuit}
       footer={
         <>
@@ -1106,30 +1067,42 @@ function ResumeDraftDialog({
             Quitter
           </Button>
           <Button variant="danger" onClick={onRestart} disabled={busy}>
-            {busy ? "…" : "Repartir de zéro"}
+            {busy ? "…" : completed ? "Commencer un nouvel import" : "Repartir de zéro"}
           </Button>
-          <Button variant="primary" onClick={onResume} disabled={busy}>
-            Reprendre au même point
-          </Button>
+          {completed ? null : (
+            <Button variant="primary" onClick={onResume} disabled={busy}>
+              Reprendre au même point
+            </Button>
+          )}
         </>
       }
     >
       {error ? <div className="alert alert-error">Échec de la suppression du brouillon.</div> : null}
-      <p>
-        {completed
-          ? `Un import${draft.file_name ? ` (« ${draft.file_name} »)` : ""} a déjà été mené à son terme et enregistré `
-          : `Un import${draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} est en cours (${rowCount} ligne(s)) `}
-        (dernière modification le{" "}
-        {new Date(draft.updated_at).toLocaleString("fr-FR", {
-          dateStyle: "long",
-          timeStyle: "short",
-        })}
-        ).
-      </p>
-      <p>
-        Vous pouvez reprendre le tableau au même point, ou repartir de zéro (le brouillon sera
-        supprimé — les membres déjà enregistrés ne sont pas affectés).
-      </p>
+      {completed ? (
+        <>
+          <p>
+            L'import{draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} a été mené à son
+            terme et enregistré le {when}
+            {author ? ` par ${author}` : ""}. Les membres qu'il décrivait existent désormais dans
+            leur propre fiche : le contenu du tableau, lui, n'a pas été conservé.
+          </p>
+          <p>Vous pouvez commencer un nouvel import à partir d'un autre fichier.</p>
+        </>
+      ) : (
+        <>
+          <p>
+            Un import{draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} est en cours (
+            {rowCount} ligne(s)), modifié pour la dernière fois le {when}
+            {author ? ` par ${author}` : ""}.
+          </p>
+          {/* The draft is a single shared row: two admins preparing an import at the same time
+              overwrite one another. Naming the last author is what lets the second one notice. */}
+          <p>
+            Vous pouvez reprendre le tableau au même point, ou repartir de zéro (le brouillon sera
+            supprimé — les membres déjà enregistrés ne sont pas affectés).
+          </p>
+        </>
+      )}
     </Modal>
   );
 }

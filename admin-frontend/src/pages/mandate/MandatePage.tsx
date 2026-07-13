@@ -9,6 +9,8 @@ import { useGroups } from "../../hooks/useGroups";
 import { mandateApi } from "../../api/mandate";
 import { BoardBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
+import { PlusIcon } from "../../components/Icons";
 import { DetailItem } from "../../components/DetailItem";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -248,8 +250,9 @@ function MandatePageContent() {
               <Button onClick={() => setShowHandoverIntro(true)}>Utilitaire de passation</Button>
             ) : null}
             <PermissionGate permission="eticmembers.org.manage">
-              <Button variant="primary" onClick={() => setShowCreate(true)}>
-                + Ajouter un mandat
+              <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
+                <PlusIcon />
+                Ajouter un mandat
               </Button>
             </PermissionGate>
           </>
@@ -360,9 +363,7 @@ function MandatePageContent() {
                         <td>{poleLabel(m.pole)}</td>
                         <PermissionGate permission="eticmembers.org.manage">
                           <RowActions>
-                            <Button size="sm" variant="danger" onClick={() => setDeleting(m)}>
-                              Supprimer
-                            </Button>
+                            <DeleteButton label="ce mandat" onClick={() => setDeleting(m)} />
                           </RowActions>
                         </PermissionGate>
                       </tr>

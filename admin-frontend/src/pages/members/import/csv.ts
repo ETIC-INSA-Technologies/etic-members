@@ -10,6 +10,34 @@ import type { MemberImportFieldSpec } from "../../../types/api";
  * Google's header names ("First Name [Required]", "Mobile Phone"…) rather than ours.
  */
 
+// --- Reading -------------------------------------------------------------------------
+
+/** Files above this are not a member list — they are a mistake, and reading one would freeze
+ *  the tab (the whole text is decoded, then walked character by character) long before the row
+ *  cap could ever say so. 500 members weigh a few dozen kilobytes. */
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Decode a dropped file to text.
+ *
+ * `File.text()` is not enough: it always decodes as UTF-8, silently turning every byte it
+ * cannot make sense of into « � ». Excel, in a French locale, exports CSV as CP1252 by
+ * default — so « Noé Lefèvre » would import as « No�  Lef�vre », with no error anywhere and
+ * nothing but a careful eye between that and the members table. We already accommodate that
+ * same French Excel elsewhere (it separates with « ; », it prepends a BOM); the encoding is
+ * the last piece. So: decode strictly as UTF-8, and on failure fall back to CP1252 — the two
+ * agree on all of ASCII, so a plain file reads the same either way.
+ */
+export async function readCsvFile(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    // Not valid UTF-8 — almost certainly what Excel calls « CSV » on a French Windows.
+    return new TextDecoder("windows-1252").decode(buffer);
+  }
+}
+
 // --- Parsing -------------------------------------------------------------------------
 
 /**

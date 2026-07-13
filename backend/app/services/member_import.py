@@ -12,10 +12,15 @@ mandate-handover utility:
   blocking error, and it reuses ``services.members.create_member`` / ``update_member`` so
   an imported member is byte-for-byte what the « Ajouter un membre » form would have
   produced — same validators, same person/functional invariant, same audit entries.
-* **An existing member is never silently overwritten.** A row whose e-mail already exists
-  is a *conflict*: it blocks the import until the admin explicitly picks « mettre à jour »
-  or « ignorer » on that line. Even then an update only ever *fills* fields — an empty CSV
-  cell means "not provided", never "erase".
+* **Create or update is derived, never chosen.** The e-mail is the member's unique
+  identifier: a row whose e-mail is already in base updates that member, any other row
+  creates one. The admin arbitrates nothing — the only decision left on a line is to import
+  it or to leave it out (``mode``). On an update **the file is authoritative for every field
+  it carries**: a value present in the CSV and different from the member's replaces it —
+  ``status`` included, so an import can move somebody back to ``active`` or ``disabled``.
+  What the file does *not* carry it does not touch: an empty cell means "not provided",
+  never "erase". Nothing is written blind — the preview lists every value that would change
+  (:func:`field_conflicts`), member by member, before the commit.
 * **All or nothing.** The commit runs in the request transaction, so a failure anywhere
   (a race creating the same e-mail, a DB constraint…) rolls the whole import back.
 
@@ -26,6 +31,7 @@ field names and re-validates every value — the file is never trusted.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -45,7 +51,7 @@ from app.schemas.member import (
     validate_status,
 )
 from app.schemas.member_import import MemberImportFieldSpec
-from app.services import audit
+from app.services import audit, drafts
 from app.services import members as members_service
 
 # Cap on a single import. Comfortably above a recruitment wave (a few dozen), low enough
@@ -273,10 +279,8 @@ ETIC_SAMPLE_ROWS: list[list[str]] = [
 
 
 def get_draft(db: Session) -> MemberImportDraft | None:
-    """The single stored draft, or ``None``. Most recent wins if legacy extras exist."""
-    return db.execute(
-        select(MemberImportDraft).order_by(MemberImportDraft.updated_at.desc()).limit(1)
-    ).scalar_one_or_none()
+    """The single stored draft, or ``None`` (see :mod:`app.services.drafts`)."""
+    return drafts.get_single(db, MemberImportDraft)
 
 
 def save_draft(
@@ -286,27 +290,14 @@ def save_draft(
     file_name: str | None,
     payload: dict[str, Any],
 ) -> MemberImportDraft:
-    """Store the in-progress import, replacing any previous draft (single-draft rule).
-
-    The payload is opaque UI state — a draft may be arbitrarily incomplete, so the strict
-    validation only happens at preview/commit time. Saving is deliberately not audited:
-    the UI autosaves continuously, and the commit/cancel actions are the audited events.
-    """
-    rows = list(db.execute(select(MemberImportDraft)).scalars().all())
-    draft = rows[0] if rows else None
-    for extra in rows[1:]:
-        db.delete(extra)
-    if draft is None:
-        draft = MemberImportDraft(file_name=file_name, payload=payload)
-        db.add(draft)
-    else:
-        draft.file_name = file_name
-        draft.payload = payload
-        # A new save reopens a completed draft: the admin resumed the process.
-        draft.completed_at = None
-    draft.updated_by = actor_member_id
-    db.flush()
-    return draft
+    """Store the in-progress import (single-draft rules in :mod:`app.services.drafts`)."""
+    return drafts.save_single(
+        db,
+        MemberImportDraft,
+        actor_member_id=actor_member_id,
+        payload=payload,
+        fields={"file_name": file_name},
+    )
 
 
 def delete_draft(
@@ -316,11 +307,8 @@ def delete_draft(
     request: Request | None = None,
 ) -> None:
     """Drop the stored draft (« annuler l'import » / « repartir de zéro »)."""
-    rows = list(db.execute(select(MemberImportDraft)).scalars().all())
-    for row in rows:
-        db.delete(row)
+    rows = drafts.delete_all(db, MemberImportDraft)
     if rows:
-        db.flush()
         audit.record(
             db,
             actor_member_id=actor_member_id,
@@ -337,12 +325,12 @@ def delete_draft(
 @dataclass
 class _PlanRow:
     key: str
-    mode: str  # create | update | skip
+    mode: str  # import | skip
     values: dict[str, str | None]  # normalised
     existing: Member | None = None
     field_errors: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
-    # Fields whose imported value differs from the existing member's (update rows).
+    # Fields whose imported value differs from the existing member's (matched rows).
     changes: dict[str, str | None] = field(default_factory=dict)
     # This row's e-mail appears on another (non-skipped) row of the same file.
     is_duplicate: bool = False
@@ -353,13 +341,16 @@ class _PlanRow:
 
     @property
     def action(self) -> str:
+        """Create or update is *derived* from the e-mail, never chosen: the e-mail is the
+        member's unique identifier, so a row either designates somebody already in base — and
+        fills in what the file brings — or it designates a new member."""
         if self.mode == "skip":
             return "skip"
         if not self.is_valid:
             return "none"
-        if self.mode == "update":
-            return "update" if self.changes else "unchanged"
-        return "create"
+        if self.existing is None:
+            return "create"
+        return "update" if self.changes else "unchanged"
 
 
 @dataclass
@@ -420,7 +411,13 @@ def _validate_values(values: dict[str, str | None]) -> tuple[dict[str, str | Non
             continue
         try:
             if spec.kind == "email":
-                clean[key] = validate_email(value)
+                # Lower-cased, and not merely validated: the e-mail is the account's identity
+                # anchor. It is stored verbatim, and the Google sub is bound on first login by
+                # matching the *verified* address Google sends — always lower-case. A CSV cell
+                # reading "Camille.Durand@…" would therefore create a member no Google account
+                # can ever bind to, silently. The duplicate/conflict lookups below already
+                # compare case-insensitively; writing the address that way closes the loop.
+                clean[key] = validate_email(value).lower()
             elif spec.kind == "phone":
                 # Normalised to E.164 — same as a member typed into the form.
                 clean[key] = validate_phone(value)
@@ -445,6 +442,16 @@ def _existing_by_email(db: Session, emails: list[str]) -> dict[str, Member]:
         return {}
     rows = db.execute(select(Member).where(func.lower(Member.email).in_(emails))).scalars().all()
     return {member.email.lower(): member for member in rows}
+
+
+def _row_email(row: _PlanRow) -> str:
+    """The row's e-mail, lower-cased — ``""`` when the cell is empty (an invalid row).
+
+    Everything that identifies a member is keyed on this form: the duplicate detection inside
+    the file and the lookup of existing members, which is case-insensitive because
+    ``members.email`` is unique verbatim (see :func:`_existing_by_email`).
+    """
+    return (row.values.get("email") or "").lower()
 
 
 def _member_value(member: Member, key: str) -> str | None:
@@ -488,64 +495,47 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
     considered = [row for row in plan_rows if row.mode != "skip"]
 
     # --- Duplicates inside the file ---------------------------------------------------
-    seen: dict[str, int] = {}
+    seen = Counter(email for row in considered if (email := _row_email(row)))
     for row in considered:
-        email = (row.values.get("email") or "").lower()
-        if email:
-            seen[email] = seen.get(email, 0) + 1
-    for row in considered:
-        email = (row.values.get("email") or "").lower()
-        if email and seen.get(email, 0) > 1:
+        if seen[_row_email(row)] > 1:
             row.is_duplicate = True
             row.errors.append(
                 "Cette adresse e-mail apparaît sur plusieurs lignes du fichier : ne gardez "
                 "qu'une seule ligne (supprimez ou ignorez les autres)."
             )
 
-    # --- Conflicts with members already in base ---------------------------------------
-    # Looked up for every row, skipped ones included: an ignored line is usually ignored
-    # *because* it collides with someone, and the table keeps showing who.
-    existing = _existing_by_email(
-        db,
-        [(row.values.get("email") or "").lower() for row in plan_rows if row.values.get("email")],
-    )
+    # --- Matching members already in base ---------------------------------------------
+    # The e-mail is the member's unique identifier, so it alone decides create vs update —
+    # there is nothing for the admin to arbitrate. Looked up for every row, skipped ones
+    # included, so the table keeps naming the member an ignored line would have updated.
+    existing = _existing_by_email(db, [email for row in plan_rows if (email := _row_email(row))])
     for row in plan_rows:
-        email = (row.values.get("email") or "").lower()
-        row.existing = existing.get(email) if email else None
-
-    for row in considered:
-        member = row.existing
-
+        member = existing.get(_row_email(row))
+        row.existing = member
         if member is None:
-            if row.mode == "update":
-                row.errors.append(
-                    "Aucun membre existant ne porte cette adresse e-mail : cette ligne ne peut "
-                    "pas être une mise à jour. Repassez-la en « Créer »."
-                )
-            continue
+            continue  # nobody carries this e-mail: the row creates a member
 
-        if row.mode == "create":
-            row.errors.append(
-                f"Un membre existe déjà avec cette adresse e-mail : « {member.display_label} » "
-                f"({member.email}). Choisissez « Mettre à jour » pour compléter sa fiche, ou "
-                "ignorez la ligne."
-            )
-            continue
-
-        # mode == "update": the admin explicitly asked to touch this member.
-        if member.is_functional:
-            row.errors.append(
-                "Le membre existant est un compte fonctionnel : l'import de membres ne peut pas "
-                "le modifier. Ignorez la ligne."
-            )
-            continue
-        # An empty cell means "not provided": only a value actually present in the file, and
-        # actually different, is written. Nothing is ever erased by an import.
+        # What the file would change on that member. The single definition of it: the commit
+        # hands exactly this to ``update_member``, and the preview shows exactly this
+        # (:func:`field_conflicts`) — the two can never drift apart. An empty cell means "not
+        # provided": only a value actually present in the file, and actually different, is
+        # written. An import fills a member in, it never erases them. Computed for every
+        # matched row, ignored ones included, so the table keeps showing what a line left out
+        # *would have* changed.
         row.changes = {
             key: value
             for key, value in row.values.items()
             if key != "email" and value is not None and value != _member_value(member, key)
         }
+
+    for row in considered:
+        # The one match the import cannot honour: a functional account is a role mailbox, and
+        # this utility only ever deals with persons. Refuse the line rather than convert it.
+        if row.existing is not None and row.existing.is_functional:
+            row.errors.append(
+                f"« {row.existing.email} » est un compte fonctionnel : l'import de membres ne "
+                "peut pas le modifier. Ignorez la ligne, ou corrigez l'adresse."
+            )
 
     if not considered:
         errors.append(
@@ -561,20 +551,20 @@ def preview(db: Session, payload: Any) -> _Plan:
 
 def field_conflicts(row: _PlanRow) -> list[tuple[str, str | None, str | None]]:
     """``(field, current value, incoming value)`` for every field of an existing member the
-    file would change — what the UI shows as « les données du fichier qui entrent en conflit »."""
+    file would change — what the preview shows before the commit writes it.
+
+    Read straight from ``row.changes``, which is what the commit hands to ``update_member``:
+    the preview cannot promise something else than what will be written, and there is a
+    single definition of "the file changes this field" (in :func:`_build_plan`) to keep true.
+    Ordered by ``IMPORT_FIELDS`` so the list reads in the table's column order.
+    """
     if row.existing is None:
         return []
-    out: list[tuple[str, str | None, str | None]] = []
-    for key in IMPORT_FIELDS:
-        if key == "email":
-            continue
-        incoming = row.values.get(key)
-        if incoming is None:
-            continue
-        current = _member_value(row.existing, key)
-        if incoming != current:
-            out.append((key, current, incoming))
-    return out
+    return [
+        (key, _member_value(row.existing, key), row.changes[key])
+        for key in IMPORT_FIELDS
+        if key in row.changes
+    ]
 
 
 # --- Commit ---------------------------------------------------------------------------
@@ -607,6 +597,11 @@ def commit(
 
     created = updated = unchanged = 0
     skipped_rows: list[dict[str, str | None]] = []
+    # The members this batch actually wrote. Each one also gets its own ``member.created`` /
+    # ``member.updated`` entry (the services record those), but nothing would tie them back to
+    # the import: answering « qu'a changé cet import ? » would mean correlating on timestamp
+    # and actor. The commit entry therefore names them.
+    touched: list[dict[str, str]] = []
 
     for row in plan.rows:
         if row.action == "skip":
@@ -627,25 +622,28 @@ def commit(
             )
             continue
         if row.action == "create":
-            members_service.create_member(
+            member = members_service.create_member(
                 db,
+                # Built from ``IMPORT_FIELDS``, not from a hand-written argument list: adding a
+                # field to ``FIELD_SPECS`` must be enough to make it importable everywhere, as
+                # this module's docstring promises. A field listed there but forgotten here
+                # would validate and preview perfectly, then silently not be written.
                 data=MemberCreate(
-                    email=row.values["email"],  # type: ignore[arg-type]
-                    first_name=row.values.get("first_name"),
-                    last_name=row.values.get("last_name"),
-                    phone=row.values.get("phone"),
-                    birth_date=row.values.get("birth_date"),  # type: ignore[arg-type]
-                    status=row.values.get("status") or "active",
+                    **{key: row.values.get(key) for key in IMPORT_FIELDS if key != "status"},
+                    status=row.values.get("status") or "active",  # the model's default
+                    # The import only ever creates persons (see ``NON_IMPORTABLE_FIELDS``).
                     account_type="person",
-                    hubspot_id=row.values.get("hubspot_id"),
-                    slack_id=row.values.get("slack_id"),
                 ),
                 actor=actor,
                 request=request,
             )
             created += 1
+            touched.append({"action": "created", "id": str(member.id), "email": member.email})
         elif row.action == "update":
-            member = members_service.get_member_or_404(db, row.existing.id)  # type: ignore[union-attr]
+            # ``row.existing`` was read from this very session by ``_build_plan``: it is the
+            # live instance, no need to fetch it again.
+            member = row.existing
+            assert member is not None  # noqa: S101 — an "update" action implies a match
             members_service.update_member(
                 db,
                 member=member,
@@ -654,11 +652,26 @@ def commit(
                 request=request,
             )
             updated += 1
+            touched.append(
+                {
+                    "action": "updated",
+                    "id": str(member.id),
+                    "email": member.email,
+                    # The fields this import actually rewrote on an existing member — the one
+                    # thing the per-member entry cannot say was *the file's* doing.
+                    "fields": ", ".join(sorted(row.changes)),
+                }
+            )
 
-    # The committed draft is kept (flagged) so the utility can later offer to resume it.
-    draft = get_draft(db)
-    if draft is not None:
-        draft.completed_at = datetime.now(UTC)
+    # The committed draft is kept (flagged) so reopening the utility can say the import was
+    # already carried through — but its payload, a copy of every recruit's personal data, is
+    # dropped: the members now live in their own table, and nothing else would ever clear it.
+    draft = drafts.mark_completed(db, MemberImportDraft, datetime.now(UTC), purge_payload=True)
+
+    # The file the audit names is the one the *committed* table came from, which the request
+    # carries: the stored draft may lag behind it (the commit re-validates the rows it is
+    # sent, not the ones last autosaved) or be absent entirely.
+    file_name = payload.file_name or (draft.file_name if draft is not None else None)
 
     # ``skipped`` counts the lines the admin left out; ``skipped_rows`` also lists the
     # already-up-to-date ones, since the final report is about everything *not* written.
@@ -680,7 +693,8 @@ def commit(
             "updated": updated,
             "unchanged": unchanged,
             "skipped": summary["skipped"],
-            "file_name": draft.file_name if draft is not None else None,
+            "file_name": file_name,
+            "members": touched,
         },
         request=request,
     )

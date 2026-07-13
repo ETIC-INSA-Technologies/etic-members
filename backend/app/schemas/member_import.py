@@ -12,17 +12,19 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-# What the admin decided for one row of the file.
-#   create — add a new member (the default)
-#   update — the row matches an existing member: apply the file's values to it (opt-in,
-#            never automatic: an existing member is never silently overwritten)
-#   skip   — leave the row out of the import entirely
-MemberImportMode = Literal["create", "update", "skip"]
+# The only decision left to the admin on a row: import it, or leave it out.
+#   import — take the row into the import (the default)
+#   skip   — leave the row out entirely
+# Whether importing it *creates* or *updates* is not a choice: it follows from the e-mail,
+# the member's unique identifier (see :data:`MemberImportAction`).
+MemberImportMode = Literal["import", "skip"]
 
-# What the commit will actually do with the row.
-#   unchanged — an update whose values all already match the existing member
+# What the commit will actually do with the row — derived, never chosen:
+#   create    — no member carries this e-mail yet
+#   update    — a member does: the row fills in what the file brings
+#   unchanged — a member does, and already holds every value the file brings
 #   none      — the row carries a blocking error and would not be written
 MemberImportAction = Literal["create", "update", "unchanged", "skip", "none"]
 
@@ -68,19 +70,43 @@ class MemberImportSchemaResponse(BaseModel):
 
 class MemberImportDraftOut(BaseModel):
     file_name: str | None = None
+    # Emptied once the import is committed: it holds a copy of the recruits' personal data,
+    # which has no reason to outlive the members it created (services/drafts.mark_completed).
     payload: dict[str, Any]
     completed_at: datetime | None = None
     updated_at: datetime
     updated_by: uuid.UUID | None = None
+    # The draft is shared by every admin: resuming one means resuming *somebody's* work, so
+    # the utility names them rather than showing a bare timestamp.
+    updated_by_label: str | None = None
 
 
 class MemberImportDraftResponse(BaseModel):
     draft: MemberImportDraftOut | None = None
 
 
+# Nothing an import request can carry may exceed this. It sits above ``MAX_IMPORT_ROWS`` (the
+# functional limit, which answers with a sentence telling the admin to split the file) because
+# the two say different things: this one is the structural bound past which a body is not a
+# plausible import at all, and it is what keeps an arbitrarily large payload from reaching the
+# database — the draft is stored as opaque JSON, so without it the only ceiling would be the
+# global request-size limit.
+HARD_ROW_CAP = 1000
+
+
 class MemberImportDraftPut(BaseModel):
     file_name: str | None = Field(None, max_length=255)
     payload: dict[str, Any]
+
+    @field_validator("payload")
+    @classmethod
+    def _payload_stays_a_plausible_import(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """The payload is deliberately opaque UI state — but « opaque » is not « unbounded »:
+        it is persisted verbatim, so its one row count still has to be a sane one."""
+        rows = value.get("rows")
+        if isinstance(rows, list) and len(rows) > HARD_ROW_CAP:
+            raise ValueError(f"Brouillon trop volumineux : maximum {HARD_ROW_CAP} lignes.")
+        return value
 
 
 # --- Plan (validation preview + commit) -----------------------------------------------
@@ -94,17 +120,20 @@ class MemberImportRowIn(BaseModel):
 
     # Client-side row id, echoed back so the UI can attach errors to the right line.
     key: str = Field(..., max_length=64)
-    mode: MemberImportMode = "create"
+    mode: MemberImportMode = "import"
     values: dict[str, str | None] = Field(default_factory=dict)
 
 
 class MemberImportPlanRequest(BaseModel):
     # Hard cap on one import; the UI refuses a bigger file up front with a clearer message.
-    rows: list[MemberImportRowIn] = Field(default_factory=list, max_length=1000)
+    rows: list[MemberImportRowIn] = Field(default_factory=list, max_length=HARD_ROW_CAP)
+    # The file the rows came from, echoed back at commit time so the audit entry names what
+    # was actually imported rather than whatever the stored draft last happened to hold.
+    file_name: str | None = Field(None, max_length=255)
 
 
 class ExistingMemberBrief(BaseModel):
-    """The member a row collides with, so the UI can show *who* it is before deciding."""
+    """The member a row matches, so the UI can show *who* is about to be updated."""
 
     id: uuid.UUID
     label: str
@@ -114,7 +143,8 @@ class ExistingMemberBrief(BaseModel):
 
 
 class FieldConflict(BaseModel):
-    """One field whose imported value differs from the existing member's."""
+    """One field whose imported value differs from the existing member's: exactly what the
+    update would change on them, shown before the commit."""
 
     field: str
     current: str | None
@@ -130,7 +160,7 @@ class MemberImportRowOut(BaseModel):
     values: dict[str, str | None]
     # Blocking, per-field: "obligatoire", "format invalide", "trop long"…
     field_errors: dict[str, str]
-    # Blocking, whole-row: duplicate in the file, conflict with an existing member…
+    # Blocking, whole-row: duplicate inside the file, functional account…
     errors: list[str]
     existing: ExistingMemberBrief | None = None
     conflicts: list[FieldConflict] = []
@@ -144,8 +174,6 @@ class MemberImportCounts(BaseModel):
     unchanged: int
     skipped: int
     invalid: int
-    # Rows matching a member already in base (whatever the chosen mode).
-    conflicts: int
     # Rows whose e-mail appears more than once in the file.
     duplicates: int
 

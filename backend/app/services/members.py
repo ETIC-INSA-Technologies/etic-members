@@ -56,6 +56,26 @@ def _clear_foreign_type_fields(member: Member) -> dict[str, object]:
     return cleared
 
 
+def set_status(member: Member, status: str) -> str:
+    """Move ``member`` to ``status``, keeping the ``disabled_at`` bookkeeping straight.
+
+    The single place that knows what a status change *means* (cahier §12.4): disabling cuts
+    access — sessions are stateless and re-read the status on every request, so the moment
+    ``disabled_at`` is stamped the member is out — and reactivating clears the stamp. Every
+    path that moves a status goes through here: the admin edit, the disable and delete
+    endpoints, and the handover applying a status it deferred to the changeover day.
+
+    Returns the previous status (what the callers audit as ``old_value``).
+    """
+    old_status = member.status
+    if status == "disabled":
+        member.disabled_at = datetime.now(UTC)
+    elif member.status == "disabled":
+        member.disabled_at = None
+    member.status = status
+    return old_status
+
+
 def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
     member = db.get(Member, member_id)
     if member is None:
@@ -274,6 +294,10 @@ def create_member(
         hubspot_id=data.hubspot_id,
         slack_id=data.slack_id,
         status=status,
+        # ``disabled_at`` is derived from the status, on creation as on update: a member added
+        # straight as « disabled » (the CSV import can, its file carries a status column) would
+        # otherwise be disabled with no record of since when.
+        disabled_at=datetime.now(UTC) if status == "disabled" else None,
         account_type=data.account_type or "person",
     )
     # Drop any field that does not belong to the chosen account type (person vs functional).
@@ -368,14 +392,8 @@ def update_member(
     if "status" in provided and data.status != member.status:
         if data.status not in MEMBER_STATUSES:
             raise AppError("validation_error", "Statut invalide.", 422, {"field": "status"})
-        old_value["status"] = member.status
         new_value["status"] = data.status
-        # Status -> disabled must cut off access (cahier §12.4); reactivating clears it.
-        if data.status == "disabled":
-            member.disabled_at = datetime.now(UTC)
-        elif member.status == "disabled":
-            member.disabled_at = None
-        member.status = data.status
+        old_value["status"] = set_status(member, data.status)
 
     if "account_type" in provided and data.account_type != member.account_type:
         # A functional account is a role/position mailbox: it must have neither a mandate
@@ -472,8 +490,7 @@ def disable_member(db: Session, *, member: Member, actor: Member, request=None) 
     """``POST /members/{id}/disable`` (cahier §12.6)."""
     old_status = member.status
     if member.status != "disabled":
-        member.status = "disabled"
-        member.disabled_at = datetime.now(UTC)
+        set_status(member, "disabled")
         db.flush()
 
     audit.record(
@@ -493,8 +510,7 @@ def delete_member(db: Session, *, member: Member, actor: Member, request=None) -
     """Logical delete (cahier §12.5): status -> disabled, history preserved."""
     old_status = member.status
     if member.status != "disabled":
-        member.status = "disabled"
-        member.disabled_at = datetime.now(UTC)
+        set_status(member, "disabled")
         db.flush()
 
     audit.record(

@@ -23,8 +23,7 @@ interface SegmentedControlProps<T extends string> {
 /**
  * A row of joined buttons acting as one exclusive choice — the in-table alternative to a
  * `<select>` when there are two or three options and the decision must be readable at a
- * glance. Shared by the handover utility (« Conserver / Changer / Départ ») and the CSV
- * import (« Créer / Mettre à jour »).
+ * glance. Used by the handover utility (« Conserver / Changer / Départ »).
  */
 export function SegmentedControl<T extends string>({
   value,

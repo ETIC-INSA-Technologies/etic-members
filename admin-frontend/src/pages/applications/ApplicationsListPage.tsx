@@ -5,6 +5,7 @@ import { useApplications } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
 import { BoolBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
+import { DeleteButton } from "../../components/DeleteButton";
 import { RowActions } from "../../components/RowActions";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -121,9 +122,7 @@ function ApplicationsListPageContent() {
                         >
                           {a.is_active ? "Révoquer" : "Réactiver"}
                         </Button>
-                        <Button size="sm" variant="danger" onClick={() => setToDelete(a)}>
-                          Supprimer
-                        </Button>
+                        <DeleteButton label="cette application" onClick={() => setToDelete(a)} />
                       </RowActions>
                     </tr>
                   ))}
