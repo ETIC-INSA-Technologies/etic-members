@@ -32,6 +32,7 @@ SORTABLE_FIELDS: dict[str, tuple] = {
     "name": (Member.first_name, Member.last_name),
     "first_name": (Member.first_name,),
     "last_name": (Member.last_name,),
+    "gender": (Member.gender,),
     "email": (Member.email,),
     "status": (Member.status,),
     "account_type": (Member.account_type,),

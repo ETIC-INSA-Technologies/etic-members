@@ -138,15 +138,17 @@ function BackupTable({
           {rows.map((r) => (
             <tr key={r.key}>
               <td className="mono">
-                {r.name}
-                {/* Un dump tronqué est gzip-valide, non vide, d'horodatage frais : rien ne le
-                    distingue dans cette liste. Sans ce marqueur, l'exploitant voit « en retard »
-                    sans savoir DEPUIS QUEL fichier il peut restaurer. */}
-                {r.invalid && (
-                  <span className="badge badge-danger" title="Dump corrompu ou tronqué : il ne restaurera rien. Ne comptez pas dessus.">
-                    illisible
-                  </span>
-                )}
+                <span className="inline-flex">
+                  {r.name}
+                  {/* Un dump tronqué est gzip-valide, non vide, d'horodatage frais : rien ne le
+                      distingue dans cette liste. Sans ce marqueur, l'exploitant voit « en retard »
+                      sans savoir DEPUIS QUEL fichier il peut restaurer. */}
+                  {r.invalid && (
+                    <span className="badge badge-danger" title="Dump corrompu ou tronqué : il ne restaurera rien. Ne comptez pas dessus.">
+                      illisible
+                    </span>
+                  )}
+                </span>
               </td>
               <td>{formatDateTime(r.created_at)}</td>
               <td className="text-muted">{formatAge(r.created_at)}</td>

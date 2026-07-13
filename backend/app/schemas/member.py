@@ -83,6 +83,7 @@ class MemberListItem(BaseModel):
     email_verified: bool
     first_name: str | None = None
     last_name: str | None = None
+    gender: str | None = None
     phone: str | None = None
     birth_date: date | None = None
     status: str

@@ -2184,18 +2184,18 @@ td.num {
 }
 
 /* Le couvercle de la poubelle s'entrouvre au survol du bouton : un retour visuel qui confirme
-   qu'on vise bien une suppression avant de cliquer. Pivot sur l'extrémité gauche de la barre
-   (coordonnées du viewBox de <TrashIcon>, d'où `transform-box: view-box`). Rien ne bouge sur un
-   bouton désactivé : l'action n'est pas offerte. */
+   qu'on vise bien une suppression avant de cliquer. Pivot sur l'extrémité DROITE de la barre
+   (coordonnées du viewBox de <TrashIcon>, d'où `transform-box: view-box`) : le couvercle se
+   soulève donc par la gauche. Rien ne bouge sur un bouton désactivé : l'action n'est pas offerte. */
 .trash-icon-lid {
   transform-box: view-box;
-  transform-origin: 2.75px 4.25px;
+  transform-origin: 13.25px 4.25px;
   transition: transform 160ms ease-out;
 }
 
 .btn:not(:disabled):hover .trash-icon-lid,
 .btn:not(:disabled):focus-visible .trash-icon-lid {
-  transform: rotate(-18deg) translateY(-0.5px);
+  transform: rotate(18deg) translateY(-0.5px);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2267,8 +2267,12 @@ td.num {
 
 /* L'anse du cadenas joue au survol le geste que le clic va accomplir — comme le couvercle de la
    corbeille. Le sens dépend donc de l'état : tag posé, elle se soulève (le clic va déverrouiller) ;
-   tag absent, elle claque vers le corps (le clic va verrouiller). Pivot sur le pied droit de
-   l'anse, dans le repère du viewBox de <LockIcon>, d'où `transform-box: view-box`. */
+   tag absent, elle retombe en place (le clic va verrouiller).
+
+   Repère : le viewBox de <LockIcon> (d'où `transform-box: view-box`). L'anse va de x=5.75 à
+   x=10.25 et repose sur le haut du corps (y=6.75). Le pivot est son pied DROIT, donc une rotation
+   positive — sens horaire, mais l'axe y descend en SVG — soulève le pied gauche hors du corps.
+   C'est bien ce dégagement du pied gauche qui fait lire « ouvert ». */
 .btn-critical .lock-icon-shackle {
   transform-box: view-box;
   transform-origin: 10.25px 6.75px;
@@ -2277,17 +2281,31 @@ td.num {
 
 .btn-critical[aria-pressed="true"]:not(:disabled):hover .lock-icon-shackle,
 .btn-critical[aria-pressed="true"]:not(:disabled):focus-visible .lock-icon-shackle {
-  transform: rotate(-16deg) translateY(-0.5px);
+  transform: rotate(18deg) translateY(-0.5px);
 }
 
+/* Fermeture : l'anse ne peut pas s'enfoncer, elle est déjà posée sur le corps — la pousser vers
+   le bas la ferait passer sous la ligne du cadre. Le geste part donc de plus haut et retombe :
+   au repos comme à l'arrivée, l'anse reste exactement sur le corps. D'où une animation jouée une
+   fois, et non une transition vers un état déplacé. */
 .btn-critical[aria-pressed="false"]:not(:disabled):hover .lock-icon-shackle,
 .btn-critical[aria-pressed="false"]:not(:disabled):focus-visible .lock-icon-shackle {
-  transform: translateY(1px);
+  animation: lock-snap-shut 220ms ease-out;
+}
+
+@keyframes lock-snap-shut {
+  from {
+    transform: rotate(18deg) translateY(-0.5px);
+  }
+  to {
+    transform: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .btn-critical .lock-icon-shackle {
     transition: none;
+    animation: none;
   }
 }
 

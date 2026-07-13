@@ -23,6 +23,7 @@ import { NO_AUTOFILL } from "../../utils/noAutofill";
 import { PermissionGate } from "../../components/PermissionGate";
 import { PlusIcon } from "../../components/Icons";
 import { MemberFormModal } from "./MemberFormModal";
+import { GENDER_LABELS } from "../../types/api";
 import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
 
 /** Columns the user can add next to the always-present Nom / E-mail / Statut. */
@@ -38,6 +39,11 @@ interface OptionalColumn {
 const OPTIONAL_COLUMNS: OptionalColumn[] = [
   { key: "first_name", label: "Prénom", render: (m) => m.first_name || "—" },
   { key: "last_name", label: "Nom de famille", render: (m) => m.last_name || "—" },
+  {
+    key: "gender",
+    label: "Civilité",
+    render: (m) => (m.gender ? GENDER_LABELS[m.gender] : "—"),
+  },
   { key: "email", label: "E-mail", render: (m) => m.email },
   {
     key: "current_positions",
@@ -76,15 +82,16 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
 
 const ALL_KEYS = OPTIONAL_COLUMNS.map((c) => c.key);
 const COLUMN_BY_KEY = new Map(OPTIONAL_COLUMNS.map((c) => [c.key, c]));
-// Shown by default: who they are (e-mail), what they do (poste) and where they stand
-// (statut, date de naissance). The rest — timestamps, IDs externes — is opt-in.
-const DEFAULT_VISIBLE = ["email", "current_positions", "status", "birth_date"];
+// Shown by default: who they are (civilité, e-mail), what they do (poste) and where they
+// stand (statut, date de naissance). The rest — timestamps, IDs externes — is opt-in.
+const DEFAULT_VISIBLE = ["gender", "email", "current_positions", "status", "birth_date"];
 
 // Functional accounts have no person identity: their role is the primary column, so
 // the name/person-specific columns are neither offered nor selectable for that tab.
 const FUNCTIONAL_HIDDEN_KEYS = new Set([
   "first_name",
   "last_name",
+  "gender",
   "phone",
   "birth_date",
   "current_positions",

@@ -477,6 +477,7 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
         "email_verified",
         "first_name",
         "last_name",
+        "gender",
         "phone",
         "birth_date",
         "role",

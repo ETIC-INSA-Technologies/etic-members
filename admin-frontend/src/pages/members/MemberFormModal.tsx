@@ -181,18 +181,8 @@ export function MemberFormModal({
               </select>
             </Field>
           ) : null}
-        </div>
-        {isFunctional ? (
-          <Field label="Rôle" htmlFor="role" help="Intitulé du poste rattaché à ce compte.">
-            <input
-              id="role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              placeholder="ex. Responsable DSI"
-            />
-          </Field>
-        ) : (
-          <div className="field-row">
+          {/* La civilité n'a de sens que pour une personne : un compte fonctionnel n'en a pas. */}
+          {isFunctional ? null : (
             <Field label="Civilité" htmlFor="gender" required>
               <select
                 id="gender"
@@ -208,6 +198,19 @@ export function MemberFormModal({
                 ))}
               </select>
             </Field>
+          )}
+        </div>
+        {isFunctional ? (
+          <Field label="Rôle" htmlFor="role" help="Intitulé du poste rattaché à ce compte.">
+            <input
+              id="role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              placeholder="ex. Responsable DSI"
+            />
+          </Field>
+        ) : (
+          <div className="field-row">
             <Field label="Prénom" htmlFor="first_name">
               <input
                 id="first_name"

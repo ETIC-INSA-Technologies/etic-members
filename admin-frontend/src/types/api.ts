@@ -187,7 +187,7 @@ export type AuthzCheckResponse = Res<Schemas["AuthzCheckResponse"]>;
 /** Ligne de la liste des membres (`MemberListItem` côté serveur). */
 export type Member = NarrowFields<
   Res<Schemas["MemberListItem"]>,
-  { status: MemberStatus; account_type: AccountType }
+  { status: MemberStatus; account_type: AccountType; gender: Gender | null }
 >;
 
 export type Mandate = NarrowFields<Res<Schemas["MandateBrief"]>, { category: MandateType }>;
