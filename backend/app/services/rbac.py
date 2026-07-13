@@ -37,6 +37,18 @@ from app.models import (
 # covers the server-management actions of the "Système" section.
 SYSTEM_OVERRIDE_PERMISSION = "eticmembers.critical.manage"
 
+# Permissions that make their holder a *protected member*: the wildcard (superadministrateur)
+# and the system-override authority itself. Whoever holds one of these two codes is, by
+# construction, the only kind of account able to disarm the other administrators — so a member
+# holding one may not be touched (edited, disabled, deleted, re-grouped, re-emailed) by an
+# actor who does not hold the system-override authority. Without this rule ``members.manage``
+# alone is a full escalation: it can move a superadmin's identity anchor (their e-mail) onto an
+# attacker-controlled Google account, or simply disable every superadmin and decapitate the
+# instance — neither of which crosses a critical gate today.
+PROTECTED_MEMBER_PERMISSIONS: frozenset[str] = frozenset(
+    {WILDCARD_PERMISSION, SYSTEM_OVERRIDE_PERMISSION}
+)
+
 
 def _inherited_group_ids_subquery(db: Session, member_ids: Iterable[uuid.UUID] | None):
     """SELECT of group ids inherited from positions held on the *current* mandate.
@@ -172,6 +184,18 @@ def require_authority_over_groups(
         require_system_authority(db, actor, critical_groups=critical)
 
 
+def require_authority_over_permissions(
+    db: Session, actor: Member | uuid.UUID, permissions: Iterable[Permission]
+) -> None:
+    """Same invariant as :func:`require_authority_over_groups`, one level down: an RBAC edge
+    whose endpoint is a critical *permission* may not be created nor destroyed without the
+    system-override authority — however many edges the single call destroys (deleting a group
+    detaches all of its permissions at once)."""
+    critical = sorted({p.code for p in permissions if p.is_system})
+    if critical:
+        require_system_authority(db, actor, critical_permissions=critical)
+
+
 def require_no_self_escalation(
     db: Session,
     actor: Member | uuid.UUID,
@@ -180,20 +204,44 @@ def require_no_self_escalation(
     *,
     via: str,
 ) -> None:
-    """Invariant 2 — *no self-escalation*: nobody grants themselves rights they lack.
+    """Invariant 2 — *nemo dat quod non habet*: nobody hands out rights they do not hold —
+    **to themselves nor to anybody else**.
 
-    A no-op when the actor is not the target. Otherwise the groups about to reach the actor
-    (directly, or inherited from a position they are being given) may neither be critical nor
-    carry a permission the actor does not already hold. ``via`` names the vector ("group",
-    "position") and lands in the error payload."""
-    if _actor_id(actor) != target_member_id:
-        return
-    # A superadministrateur holds the wildcard: no group can raise their effective rights,
-    # and ``granted <= {"*"}`` would spuriously fail below.
-    if is_superadmin(db, target_member_id):
-        return
+    The name is historical: the guard used to return immediately when the target was not the
+    actor, which made it a no-op precisely where it mattered. Identity is forgeable — nothing
+    stops a ``members.manage`` holder from *creating* the "somebody else" at their own Gmail
+    address, handing it a powerful (non-critical, hence ungated) group and logging back in with
+    it. So the comparison is on permission *sets*, never on ids:
+
+    * target == actor: the groups about to reach them may be neither critical nor carry a
+      permission they lack (``reason="self_escalation"``);
+    * target != actor: the actor must already hold every permission the granted groups carry
+      (``reason="grant_escalation"``). A critical group is separately gated by
+      :func:`require_authority_over_groups`.
+
+    ``via`` names the vector ("group", "position" — a position hands its groups to its holder)
+    and lands in the error payload. A superadministrateur holds everything: nothing can be
+    granted, to anyone, that they lack."""
     groups = list(groups)
     granted = {p.code for g in groups for p in g.permissions}
+    if is_superadmin(db, _actor_id(actor)):
+        return
+
+    if _actor_id(actor) != target_member_id:
+        require_permissions_held(
+            db,
+            actor,
+            granted,
+            message=(
+                "Vous ne pouvez pas accorder à un membre un groupe portant des permissions "
+                "que vous ne détenez pas vous-même."
+            ),
+            reason="grant_escalation",
+            via=via,
+            group_codes=sorted(g.code for g in groups),
+        )
+        return
+
     if any(g.is_system for g in groups) or not granted <= effective_permissions(
         db, target_member_id
     ):
@@ -203,6 +251,111 @@ def require_no_self_escalation(
             via=via,
             group_codes=sorted(g.code for g in groups),
         )
+
+
+def require_permissions_held(
+    db: Session,
+    actor: Member | uuid.UUID,
+    codes: Iterable[str],
+    *,
+    message: str,
+    reason: str,
+    **details: object,
+) -> None:
+    """The set comparison behind invariant 2, reused by every path that transfers rights: a
+    group given to a third party, a permission attached to a group one belongs to, an unclaimed
+    identity anchor re-pointed at a new e-mail. Raises with the missing codes in the payload.
+
+    A superadministrateur holds everything — and holds it as the raw ``"*"`` code, which no
+    literal ``code in permissions`` test would ever match."""
+    if is_superadmin(db, _actor_id(actor)):
+        return
+    missing = sorted(set(codes) - effective_permissions(db, _actor_id(actor)))
+    if missing:
+        raise forbidden(message, reason=reason, missing_permissions=missing, **details)
+
+
+def holds_protected_rights(db: Session, member_id: uuid.UUID) -> bool:
+    """True when the member holds ``*`` or the system-override permission — i.e. when they are
+    one of the accounts the instance cannot be taken over without."""
+    return bool(effective_permissions(db, member_id) & PROTECTED_MEMBER_PERMISSIONS)
+
+
+def require_authority_over_member(
+    db: Session, actor: Member | uuid.UUID, target: Member | uuid.UUID, *, action: str
+) -> None:
+    """Invariant 3 — *authority over the target*: any mutation aimed at a member who holds
+    ``*`` or ``eticmembers.critical.manage`` requires the system-override authority.
+
+    ``members.manage`` is the permission to administer *members*, not the permission to
+    administer *administrators*. Without this rule its holder can, with no critical gate ever
+    crossed: re-point a superadmin's e-mail (the identity anchor of an unclaimed bootstrap row)
+    at their own Google account and inherit ``*``; or simply disable every superadmin — the API
+    even tells them which ones (``is_superadmin``) — leaving nobody able to grant anything.
+
+    A protected member is always allowed to act on themselves: holding ``*`` or the override
+    permission *is* holding the override authority."""
+    target_id = _actor_id(target)
+    if holds_protected_rights(db, target_id):
+        require_system_authority(
+            db,
+            actor,
+            reason="protected_member",
+            action=action,
+            target_member_id=str(target_id),
+        )
+
+
+def active_superadmin_ids(db: Session) -> set[uuid.UUID]:
+    """Ids of the superadministrateurs who can still log in (status != disabled)."""
+    ids = db.execute(select(Member.id).where(Member.status != "disabled")).scalars().all()
+    return superadmin_member_ids(db, ids)
+
+
+def require_not_last_superadmin(
+    db: Session, target: Member | uuid.UUID, *, action: str, **details: object
+) -> None:
+    """Invariant 4 — *at least one active superadministrateur*.
+
+    The ``superadministrateur`` group is protected as an object (not deletable, cannot lose the
+    wildcard), but the member↔group edge was not: the last superadmin could remove their own
+    group, or be disabled/deleted, and the instance would be permanently locked — nobody left
+    to grant anything, the wildcard being the only way back in. Refused for everyone,
+    superadmins included: this is a liveness invariant, not a permission check."""
+    target_id = _actor_id(target)
+    actives = active_superadmin_ids(db)
+    if actives == {target_id}:
+        raise forbidden(
+            "Cette action retirerait le dernier superadministrateur actif : l'application "
+            "deviendrait inadministrable. Désignez d'abord un autre superadministrateur.",
+            reason="last_superadmin",
+            action=action,
+            member_id=str(target_id),
+            **details,
+        )
+
+
+def remains_superadmin_without_group(
+    db: Session, member_id: uuid.UUID, group_id: uuid.UUID
+) -> bool:
+    """Would the member still hold the wildcard if ``group_id`` were taken away from them?
+
+    Lets the callers of :func:`require_not_last_superadmin` fire only on a removal that really
+    strips the wildcard — a member holding it through a second group (or through their current
+    mandate's position) loses nothing."""
+    group_ids = effective_group_ids(db, member_id) - {group_id}
+    if not group_ids:
+        return False
+    stmt = (
+        select(Permission.id)
+        .join(GroupPermission, GroupPermission.permission_id == Permission.id)
+        .where(
+            GroupPermission.group_id.in_(group_ids),
+            Permission.code == WILDCARD_PERMISSION,
+        )
+        .limit(1)
+    )
+    return db.execute(stmt).first() is not None
 
 
 def is_superadmin(db: Session, member_id: uuid.UUID) -> bool:

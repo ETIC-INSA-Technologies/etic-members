@@ -155,6 +155,171 @@ def test_denied_reads_are_not_journalised(make_member, grant_permission):
     assert _denials() == []
 
 
+def test_no_escalation_by_seating_a_third_party_on_a_powerful_position(
+    client, make_member, grant_permission, make_position
+):
+    """T2, position vector — a mandate hands its position's groups to its holder, so it is the
+    same escalation as a direct group grant: create a member at one's own Gmail, seat it on a
+    position carrying rights one lacks, log back in with it. ``org.manage`` is not a way to
+    mint permissions one does not hold."""
+    grant_permission("admin", "eticmembers.org.manage")
+    grant_permission("admin", "eticmembers.members.manage")
+    grant_permission("puissant", "eticmembers.system.manage")  # not is_system: no critical gate
+    actor = make_member(groups=["admin"], email="admin@etic-insa.com")
+    h = auth_headers(actor.google_sub, actor.email)
+
+    decoy = client.post(
+        "/api/v1/members",
+        json={"email": "attacker.perso@gmail.com", "first_name": "A"},
+        headers=h,
+    ).json()
+    pos = make_position(code="resp_si", groups=["puissant"])
+
+    resp = client.post(
+        "/api/v1/mandate/mandates",
+        json={
+            "member_id": decoy["id"],
+            "position_id": str(pos.id),
+            "mandate_year": "2026-2027",
+        },
+        headers=h,
+    )
+    assert resp.status_code == 403
+    details = resp.json()["error"]["details"]
+    assert details["reason"] == "grant_escalation"
+    assert details["via"] == "position"
+    assert details["missing_permissions"] == ["eticmembers.system.manage"]
+
+
+# --------------------------------------------------------------------------- #
+# Authority over a protected member, on the deferred (handover) path            #
+# --------------------------------------------------------------------------- #
+
+
+def _handover_admin(make_member, grant_permission):
+    grant_permission("admin", "eticmembers.org.manage")
+    grant_permission("admin", "eticmembers.members.manage")
+    return make_member(groups=["admin"], email="passation@etic-insa.com")
+
+
+def _superadmin(make_member, grant_permission, email):
+    grant_permission("superadministrateur", "*")
+    return make_member(groups=["superadministrateur"], email=email)
+
+
+def _seat(member_id, position_id, mandate_year: str) -> None:
+    from app.models import Mandate
+
+    session = SessionLocal()
+    try:
+        session.add(
+            Mandate(member_id=member_id, position_id=position_id, mandate_year=mandate_year)
+        )
+        session.commit()
+    finally:
+        session.close()
+
+
+def _leave_plan(client, admin, victim, status: str = "disabled") -> dict:
+    """A handover plan that schedules ``status`` for ``victim`` on the changeover day."""
+    ctx = client.get(
+        "/api/v1/mandate/handover/context", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    row = next(r for r in ctx["rows"] if r["member_id"] == str(victim.id))
+    return {
+        "target_year": ctx["next_year"],
+        "decisions": [
+            {
+                "mandate_id": row["mandate_id"],
+                "decision": "leave",
+                "position_id": None,
+                "planned_status": status,
+            }
+        ],
+        "additions": [],
+    }
+
+
+def test_handover_cannot_schedule_the_disabling_of_a_superadmin(
+    client, make_member, grant_permission, make_position
+):
+    """The deferred status changes are the handover's back door to ``set_status``: the sweeper
+    that applies them months later has no actor, so nothing downstream can check who disabled
+    whom. The authority is therefore verified at COMMIT time — and ``members.manage`` +
+    ``org.manage`` must no more be able to disable a superadmin here than on /members."""
+    admin = _handover_admin(make_member, grant_permission)
+    _superadmin(make_member, grant_permission, "sa2@etic-insa.com")  # a spare: not the last one
+    victim = _superadmin(make_member, grant_permission, "sa@etic-insa.com")
+    pos = make_position(code="tresorier_ca", category="treasurer", pole="tresorerie")
+
+    ctx = client.get(
+        "/api/v1/mandate/handover/context", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    _seat(victim.id, pos.id, ctx["current_year"])
+
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json=_leave_plan(client, admin, victim),
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "protected_member"
+
+    session = SessionLocal()
+    try:
+        from app.models import ScheduledStatusChange
+
+        assert session.query(ScheduledStatusChange).count() == 0
+    finally:
+        session.close()
+
+
+def test_handover_cannot_schedule_the_disabling_of_the_last_superadmin(
+    client, make_member, grant_permission, make_position
+):
+    """Even with the system-override authority: the liveness invariant (at least one active
+    superadministrateur) holds for the deferred path too."""
+    grant_permission("admin", "eticmembers.critical.manage")
+    admin = _handover_admin(make_member, grant_permission)
+    victim = _superadmin(make_member, grant_permission, "sa@etic-insa.com")
+    pos = make_position(code="president_ca", category="president", pole="bureau")
+
+    ctx = client.get(
+        "/api/v1/mandate/handover/context", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    _seat(victim.id, pos.id, ctx["current_year"])
+
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json=_leave_plan(client, admin, victim),
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "last_superadmin"
+
+
+def test_handover_may_still_schedule_an_ordinary_departure(
+    client, make_member, grant_permission, make_position
+):
+    """The guard is about protected members only: an ordinary leaver is still scheduled."""
+    admin = _handover_admin(make_member, grant_permission)
+    leaver = make_member(email="leaver@etic-insa.com")
+    pos = make_position(code="charge_com", pole="com")
+
+    ctx = client.get(
+        "/api/v1/mandate/handover/context", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    _seat(leaver.id, pos.id, ctx["current_year"])
+
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json=_leave_plan(client, admin, leaver, status="alumni"),
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["status_scheduled"] == 1
+
+
 def test_require_permission_allows_holder(make_member, grant_permission):
     from fastapi import Depends, FastAPI
     from fastapi.testclient import TestClient

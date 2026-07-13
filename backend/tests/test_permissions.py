@@ -341,6 +341,37 @@ def test_is_core_exposed_in_listing(client, make_member, grant_permission):
     assert by_code["eticmembers.access.manage"]["is_core"] is True
 
 
+def test_attach_critical_permission_to_an_application_requires_system_authority(
+    client, make_member, grant_permission
+):
+    """T8 — ``applications.attach_permission`` never called the system-authority gate its
+    ``groups`` homologue calls: widening a satellite's scope to a critical permission (it then
+    sees and acts on that code for every member holding it) went through on ``access.manage``
+    alone."""
+    perm = _make_system_permission("eticmembers.members.manage")
+    admin = _manager(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    app = client.post(
+        "/api/v1/applications", json={"code": "eticdocs", "name": "EticDocs"}, headers=h
+    ).json()
+
+    denied = client.post(
+        f"/api/v1/applications/{app['id']}/permissions",
+        json={"permission_code": perm.code},
+        headers=h,
+    )
+    assert denied.status_code == 403
+    assert denied.json()["error"]["details"]["required_permission"] == "eticmembers.critical.manage"
+
+    grant_permission("perm_admin", "eticmembers.critical.manage")
+    allowed = client.post(
+        f"/api/v1/applications/{app['id']}/permissions",
+        json={"permission_code": perm.code},
+        headers=h,
+    )
+    assert allowed.status_code == 200
+
+
 def test_core_set_is_consistent_with_code_and_seed():
     """Drift guards: the system-override gate is core, and the seed provides every core
     permission (its module-level assert would fail the import otherwise)."""

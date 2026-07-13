@@ -326,6 +326,41 @@ def create_member(
     return member
 
 
+def _reanchor_identity(
+    db: Session, *, member: Member, actor: Member, new_email: str
+) -> tuple[str, str] | None:
+    """Guard (and follow) the identity anchor when a member's e-mail changes.
+
+    A member whose ``google_sub`` is still a ``bootstrap:`` placeholder is an *unclaimed*
+    identity: the first Google account presenting that verified e-mail takes the row over —
+    groups included (auth.deps._try_bootstrap_relink). Its e-mail is therefore not a contact
+    field, it is a bearer token for the row's rights: changing it to one's own Gmail is the
+    grant of everything that row holds. So the same rule as any other rights transfer applies —
+    the actor must already hold every permission the target holds — and the anchor is rewritten
+    to follow the new e-mail, so no stale ``bootstrap:<ancienne adresse>`` claim is left behind.
+
+    Returns the ``(old, new)`` google_sub for the audit entry, or None for a linked member
+    (whose sub is the real Google one: their e-mail claims nothing).
+    """
+    if not member.google_sub.startswith(BOOTSTRAP_SUB_PREFIX):
+        return None
+    rbac.require_permissions_held(
+        db,
+        actor,
+        rbac.effective_permissions(db, member.id),
+        message=(
+            "Ce compte n'a jamais été lié à un compte Google : son adresse e-mail vaut titre "
+            "d'accès à ses droits. Vous ne pouvez pas la modifier sans détenir vous-même "
+            "toutes les permissions de ce membre."
+        ),
+        reason="identity_anchor_escalation",
+        member_id=str(member.id),
+    )
+    old_sub = member.google_sub
+    member.google_sub = f"{BOOTSTRAP_SUB_PREFIX}{new_email}"
+    return old_sub, member.google_sub
+
+
 def update_member(
     db: Session,
     *,
@@ -334,7 +369,14 @@ def update_member(
     actor: Member,
     request=None,
 ) -> Member:
-    """Apply a partial update (cahier §12.4). Journalises changed fields only."""
+    """Apply a partial update (cahier §12.4). Journalises changed fields only.
+
+    Editing a *protected* member (holder of ``*`` or of the system-override authority) requires
+    the system-override authority: their e-mail is an identity anchor and their status is what
+    keeps the instance administrable — neither is ordinary member data (rbac §Invariant 3).
+    """
+    rbac.require_authority_over_member(db, actor, member, action="member.updated")
+
     old_value: dict = {}
     new_value: dict = {}
 
@@ -350,6 +392,9 @@ def update_member(
         ).scalar_one_or_none()
         if existing is not None:
             raise conflict("Cette adresse e-mail est déjà utilisée.", field="email")
+        resub = _reanchor_identity(db, member=member, actor=actor, new_email=data.email)
+        if resub is not None:
+            old_value["google_sub"], new_value["google_sub"] = resub
         old_value["email"] = member.email
         new_value["email"] = data.email
         member.email = data.email
@@ -392,6 +437,8 @@ def update_member(
     if "status" in provided and data.status != member.status:
         if data.status not in MEMBER_STATUSES:
             raise AppError("validation_error", "Statut invalide.", 422, {"field": "status"})
+        if data.status == "disabled":
+            rbac.require_not_last_superadmin(db, member, action="member.updated")
         new_value["status"] = data.status
         old_value["status"] = set_status(member, data.status)
 
@@ -487,7 +534,14 @@ def update_own_profile(db: Session, *, member: Member, data: MeUpdate, request=N
 
 
 def disable_member(db: Session, *, member: Member, actor: Member, request=None) -> Member:
-    """``POST /members/{id}/disable`` (cahier §12.6)."""
+    """``POST /members/{id}/disable`` (cahier §12.6).
+
+    Disabling cuts access, so it is the shortest way to disarm an administrator: it needs the
+    system-override authority on a protected member, and never applies to the last active
+    superadministrateur (rbac §Invariants 3 & 4)."""
+    rbac.require_authority_over_member(db, actor, member, action="member.disabled")
+    rbac.require_not_last_superadmin(db, member, action="member.disabled")
+
     old_status = member.status
     if member.status != "disabled":
         set_status(member, "disabled")
@@ -507,7 +561,13 @@ def disable_member(db: Session, *, member: Member, actor: Member, request=None) 
 
 
 def delete_member(db: Session, *, member: Member, actor: Member, request=None) -> Member:
-    """Logical delete (cahier §12.5): status -> disabled, history preserved."""
+    """Logical delete (cahier §12.5): status -> disabled, history preserved.
+
+    A logical delete *is* a disabling: same two guards as :func:`disable_member`, or the
+    « supprimer » button would be the unguarded twin of the « désactiver » one."""
+    rbac.require_authority_over_member(db, actor, member, action="member.deleted")
+    rbac.require_not_last_superadmin(db, member, action="member.deleted")
+
     old_status = member.status
     if member.status != "disabled":
         set_status(member, "disabled")
@@ -537,8 +597,9 @@ def assign_group(
     """``POST /members/{id}/groups`` (cahier §13.5).
 
     Anti-privilege-escalation (ARCHITECTURE.md §10, cahier §18.3): granting a critical group
-    to anyone needs the system-override authority, and a member acting on themselves may not
-    be added to any group that would raise their own effective permissions.
+    to anyone needs the system-override authority; re-grouping a *protected* member needs it
+    too; and nobody may hand out — to themselves or to a third party they created — a group
+    carrying permissions they do not already hold.
     """
     group = get_group_by_code_or_404(db, group_code)
 
@@ -550,6 +611,7 @@ def assign_group(
     if existing_link is not None:
         raise conflict("Le membre appartient déjà à ce groupe.", group_code=group_code)
 
+    rbac.require_authority_over_member(db, actor, member, action="member_group.added")
     rbac.require_authority_over_groups(db, actor, [group])
     rbac.require_no_self_escalation(db, actor, member.id, [group], via="group")
 
@@ -583,9 +645,16 @@ def remove_group(
     """``DELETE /members/{id}/groups/{group_code}`` (cahier §13.6).
 
     Symmetric with :func:`assign_group`: revoking a critical group is a rights change and
-    needs the system-override authority — it is how one would disarm an administrator."""
+    needs the system-override authority — it is how one would disarm an administrator. And a
+    removal that would strip the wildcard from the last active superadministrateur is refused
+    outright, self-demotion included: it would lock the instance for good."""
     group = get_group_by_code_or_404(db, group_code)
+    rbac.require_authority_over_member(db, actor, member, action="member_group.removed")
     rbac.require_authority_over_groups(db, actor, [group])
+    if not rbac.remains_superadmin_without_group(db, member.id, group.id):
+        rbac.require_not_last_superadmin(
+            db, member, action="member_group.removed", group_code=group.code
+        )
 
     link = db.execute(
         select(MemberGroup).where(
