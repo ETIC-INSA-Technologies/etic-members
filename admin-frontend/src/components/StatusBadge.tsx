@@ -1,6 +1,6 @@
 import type { AccountType, MemberStatus } from "../types/api";
 import { Badge } from "./Badge";
-import { LockIcon } from "./LockIcon";
+import { LockIcon, ShieldIcon } from "./Icons";
 import type { BadgeVariant } from "./Badge";
 
 const STATUS_LABEL: Record<MemberStatus, string> = {
@@ -105,14 +105,7 @@ export function CoreShield() {
     "Élément indispensable au fonctionnement de l'application — suppression impossible";
   return (
     <span className="core-shield" role="img" aria-label={title} title={title}>
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path
-          d="M8 1.75 3.25 3.5v3.75c0 2.9 1.95 5.15 4.75 6.25 2.8-1.1 4.75-3.35 4.75-6.25V3.5L8 1.75Z"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-      </svg>
+      <ShieldIcon />
     </span>
   );
 }

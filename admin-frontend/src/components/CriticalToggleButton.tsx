@@ -1,5 +1,5 @@
 import { Button } from "./Button";
-import { LockIcon } from "./LockIcon";
+import { LockIcon } from "./Icons";
 
 interface CriticalToggleButtonProps {
   /** Whether the entity currently carries the "critical" (is_system) tag. */

@@ -1,6 +1,14 @@
 /**
  * Line icons drawn in `currentColor`, so the caller's colour and font-size carry the
- * meaning. Same shape as {@link LockIcon}: a bare `<svg>`, `aria-hidden`, sized in px.
+ * meaning. Each is a bare `<svg>`, `aria-hidden`, sized in px: the sense is carried by the
+ * caller's label, never by the icon alone.
+ *
+ * Most are drawn on a 16px grid with a 1.5 stroke. {@link PencilIcon} keeps the 24px/2
+ * grid of the sidebar glyphs it was drawn with — redrawing it would gain nothing a reader
+ * could see, so the grid is documented rather than forced.
+ *
+ * Google's logo is *not* here: it is a third party's mark, its colours are deliberately
+ * hardcoded rather than themed, and it lives with the login button that uses it.
  */
 
 interface IconProps {
@@ -148,6 +156,69 @@ export function ArrowLeftIcon({ size = 16 }: IconProps) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </svg>
+  );
+}
+
+/**
+ * The padlock glyph, shared by everything that marks something as locked: a critical
+ * permission or group (`CriticalLock`), a group inherited from a position and therefore not
+ * removable by hand. Defaults to 12px — it is read inside badges, not next to button labels.
+ */
+export function LockIcon({ size = 12 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect
+        x="3.25"
+        y="6.75"
+        width="9.5"
+        height="7"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path
+        d="M5.75 6.75V4.75a2.25 2.25 0 0 1 4.5 0v2"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** A shield: an item the application cannot function without. Sits beside {@link LockIcon}
+ * in the badges, hence the same 12px default. */
+export function ShieldIcon({ size = 12 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M8 1.75 3.25 3.5v3.75c0 2.9 1.95 5.15 4.75 6.25 2.8-1.1 4.75-3.35 4.75-6.25V3.5L8 1.75Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** A pencil: editing in place (the overlay on a clickable avatar). Drawn on the 24px/2 grid
+ * of the sidebar glyphs, not the 16px/1.5 one of the icons above — see the module docstring. */
+export function PencilIcon({ size = 20 }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z" />
     </svg>
   );
 }
