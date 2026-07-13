@@ -361,10 +361,7 @@ function MemberDetailPageContent() {
         <PermissionGroups permissions={member.permissions} />
       </SectionCard>
 
-      <div
-        className="text-muted"
-        style={{ marginTop: 24, textAlign: "center", fontSize: "0.7rem", opacity: 0.6 }}
-      >
+      <div className="page-footnote">
         {isBootstrapSub(member.google_sub) ? (
           "Compte Google non lié"
         ) : (

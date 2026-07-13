@@ -309,6 +309,33 @@ disabled
 * Un compte Google non associé à un membre actif doit être refusé.
 * Les champs propres à un type de compte doivent rester `NULL` sur l’autre type.
 
+### Règle d’évolution — toute nouvelle information sur un membre
+
+Les informations d’un membre sont exposées par plusieurs surfaces qui doivent rester
+**cohérentes entre elles** : le formulaire de création, l’utilitaire d’import CSV (§17.4) et le
+fichier d’exemple qu’il propose au téléchargement. Un champ ajouté au modèle sans être répercuté
+sur l’import produirait le défaut suivant : deux façons de créer un membre, l’une capable de
+renseigner le champ, l’autre non.
+
+**Toute colonne ajoutée à `members` doit donc, dans le même commit :**
+
+1. être **ajoutée à la liste des champs importables** (§17.4) — donc au tableau éditable, à sa
+   validation, à la reconnaissance des colonnes du CSV et au récapitulatif d’import ;
+2. apparaître comme **une colonne du fichier d’exemple ETIC Members**, avec un en-tête explicite
+   et une valeur d’exemple représentative ;
+3. **ou bien** être déclarée **non importable**, avec sa raison, dans la liste des exclusions du
+   §17.4 (c’est le cas légitime de `google_sub`, des fichiers, et de tout champ qu’un CSV ne peut
+   pas porter ou qu’un import ne doit pas pouvoir fixer).
+
+Il n’existe pas de troisième possibilité : un champ est importable et documenté comme tel, ou il
+est explicitement exclu et la raison en est écrite.
+
+La liste des champs importables est **unique et servie par l’API** (`GET /members/import/schema`,
+§12.7) : elle pilote à la fois la reconnaissance des colonnes du CSV, la validation dans le
+tableau et la génération des deux fichiers d’exemple. Ajouter un champ à cette liste suffit donc à
+le propager partout ; c’est cette unicité qui rend la règle ci-dessus tenable, et elle doit être
+préservée par toute évolution.
+
 ---
 
 ## 8.3 Table `groups`
@@ -645,6 +672,27 @@ Stocker la valeur **vivante** des réglages qu’un administrateur peut modifier
   redéploiement, et une surcharge d’administrateur persiste.
 * Les valeurs sont validées à l’écriture et converties vers leur type réel par le registre de
   réglages (`services/app_settings.py`), unique point de vérité de la liste des réglages.
+
+---
+
+## 8.16 Table `member_import_drafts`
+
+### Rôle
+
+Stocker l’**import CSV de membres en cours** (§17.4) : les lignes du fichier telles qu’éditées
+dans le tableau, la décision prise sur chacune (créer / mettre à jour / ignorer) et les colonnes
+reconnues ou ignorées du fichier. Le brouillon est côté serveur pour qu’un administrateur puisse
+reprendre l’import **au même point depuis n’importe quel navigateur**.
+
+### Règles de cohérence
+
+* **un seul brouillon existe à la fois** : chaque sauvegarde remplace le précédent ;
+* le contenu est un état d’interface **opaque** (JSONB) : un brouillon peut être arbitrairement
+  incomplet, la validation stricte n’a lieu qu’à la validation et à l’enregistrement ;
+* **un brouillon n’est jamais un membre** : cette table ne touche pas `members`, et aucune ligne
+  n’est créée avant la confirmation explicite de l’import ;
+* `completed_at` marque un import mené à son terme ; le brouillon est conservé pour proposer
+  « reprendre » ou « repartir de zéro » à la réouverture de l’utilitaire.
 
 ---
 
@@ -1323,6 +1371,27 @@ Réponse :
 
 ---
 
+## 12.7 `/members/import/*` — import CSV de membres
+
+Endpoints de l’utilitaire d’import en masse (comportement et règles métier : §17.4). Tous exigent
+la même permission que la création manuelle d’un membre :
+
+```text
+eticmembers.members.manage
+```
+
+| Endpoint | Rôle |
+| -------- | ---- |
+| `GET /members/import/schema` | Liste des **champs importables** et de leurs règles (obligatoire, type, longueur maximale, valeurs autorisées, en-têtes CSV reconnus), plafond de lignes, et contenu des deux fichiers d’exemple. |
+| `GET`/`PUT`/`DELETE /members/import/draft` | Brouillon partagé unique de l’import en cours (reprise depuis n’importe quel navigateur). |
+| `POST /members/import/validate` | Validation de l’ensemble du tableau : formats, contraintes de la base, doublons internes au fichier, conflits avec les membres existants. **N’écrit rien.** |
+| `POST /members/import/commit` | Enregistrement effectif, en une transaction (tout ou rien). Refuse (409) tant qu’une ligne porte une erreur bloquante. |
+
+`GET /members/import/schema` est la **source unique** de la liste des champs importables : le
+front n’en tient pas de copie (voir la règle d’évolution du §8.2).
+
+---
+
 # 13. Endpoints de gestion des groupes
 
 ## 13.1 `GET /groups`
@@ -1825,6 +1894,7 @@ Les pôles sont des entités métier d’organisation des membres, distinctes de
 * afficher la liste des membres ;
 * rechercher un membre ;
 * ajouter un membre ;
+* **importer plusieurs membres depuis un fichier CSV** (utilitaire dédié, voir §17.4) ;
 * modifier un membre ;
 * désactiver un membre ;
 * supprimer logiquement un membre ;
@@ -1894,6 +1964,89 @@ Règles métier :
 
 Ce mécanisme est la réponse au changement de mandat annuel : reconduire le bureau se fait en
 créant les mandats de la nouvelle année, sans toucher aux groupes de qui que ce soit.
+
+---
+
+## 17.4 Utilitaire d’import CSV de membres
+
+Accessible depuis la page « Membres » (bouton « Importer un CSV », page dédiée `/members/import`,
+permission `eticmembers.members.manage`). Il sert principalement aux **recrutements** : ajouter
+plusieurs dizaines de membres d’un coup. Endpoints : §12.7.
+
+### Champs importables
+
+La liste ci-dessous est la **spécification servie par l’API** (`GET /members/import/schema`) ;
+elle pilote la reconnaissance des colonnes, la validation et les fichiers d’exemple. Les règles
+(obligatoire, format, valeurs autorisées, longueur maximale) sont **exactement** celles de la
+création manuelle d’un membre (§12.3) : un membre importé est indiscernable d’un membre créé au
+formulaire, et l’import réutilise le même service de création.
+
+| Champ | Obligatoire | Règles |
+| ----- | ----------- | ------ |
+| `email` | **oui** | Identifiant unique du membre. Unicité vérifiée en base ; le compte Google est lié à la première connexion. |
+| `first_name` | non | 255 caractères max. |
+| `last_name` | non | 255 caractères max. |
+| `phone` | non | Normalisé en E.164 (`+33…`). |
+| `birth_date` | non | `JJ/MM/AAAA` ou `AAAA-MM-JJ`, stocké en ISO. |
+| `status` | non | Liste contrôlée (`active`, `alumni`, `disabled`). Défaut : `active`. |
+| `hubspot_id` | non | 64 caractères max. |
+| `slack_id` | non | 64 caractères max. |
+
+### Champs volontairement **non** importables
+
+| Champ | Raison |
+| ----- | ------ |
+| `google_sub` | Complété automatiquement à la première connexion, à partir de l’e-mail vérifié. Un CSV ne doit pas pouvoir fixer l’identité Google d’un compte. |
+| `account_type`, `role` | L’import ne crée que des **personnes**. Un compte fonctionnel est une boîte de fonction, créée à la main (§8.2). |
+| `profile_picture_url`, `membership_form_url` | Fichiers : non exprimables dans un CSV (voir §18.8). |
+| `email_verified`, `disabled_at`, horodatages | Dérivés du cycle de vie du compte, jamais fournis par un appelant. |
+
+Toute évolution de ces deux listes suit la règle d’évolution du §8.2.
+
+### Fichiers d’exemple
+
+Deux modèles sont proposés au téléchargement, et **doivent le rester** :
+
+* **Exemple ETIC Members** — une colonne par champ importable, en-têtes explicites (« E-mail »,
+  « Date de naissance »…). C’est le seul modèle qui couvre **tous** les champs, et donc celui que
+  la règle du §8.2 impose de compléter à chaque ajout d’information sur un membre.
+* **Exemple Google Workspace** — le modèle d’import en masse d’utilisateurs Google, **à la colonne
+  près**, afin que le même fichier crée les comptes Google des recrues *et* les importe ici. Il ne
+  peut donc porter que les champs auxquels Google associe une colonne : la date de naissance, le
+  statut et les identifiants HubSpot/Slack en sont absents et se saisissent dans le tableau.
+  **Aucune colonne ne doit y être ajoutée** : Google refuse un fichier dont il ne reconnaît pas
+  les en-têtes.
+
+Les deux fichiers sont **générés à partir de la spécification des champs**, jamais maintenus à la
+main, et le second doit rester importable tel quel dans les deux systèmes.
+
+### Déroulement
+
+1. dépôt du fichier (glisser-déposer ou sélection) ; les colonnes reconnues du format Google sont
+   associées automatiquement aux champs, les colonnes inconnues sont **ignorées sans bloquer** ;
+2. l’interface indique les colonnes reconnues, les colonnes ignorées et les champs qu’aucune
+   colonne ne renseigne ;
+3. tableau éditable : correction ligne à ligne, erreurs affichées **au niveau du champ concerné**,
+   recherche, filtres par état, compteurs, suppression ou exclusion d’une ligne ;
+4. validation (front pour la correction immédiate, **serveur faisant foi**) : champs obligatoires,
+   formats, valeurs autorisées, longueurs maximales, doublons internes au fichier, conflits avec
+   les membres existants ;
+5. récapitulatif explicite (membres créés, mis à jour, ignorés, doublons, conflits, erreurs
+   restantes, **champs qui seront renseignés**) ;
+6. confirmation explicite, puis enregistrement en une transaction.
+
+### Règles métier
+
+* **Rien n’est écrit en base avant la confirmation finale.** L’import en cours vit dans un
+  brouillon serveur unique (§8.16), reprenable depuis n’importe quel navigateur.
+* **Un membre existant n’est jamais écrasé silencieusement.** Une ligne dont l’e-mail correspond à
+  un membre en base est un **conflit bloquant** : l’administrateur doit explicitement choisir de
+  **mettre à jour** ce membre ou d’**ignorer** la ligne. Une mise à jour ne fait que *remplir* :
+  une cellule vide vaut « non fourni », jamais « effacer ».
+* L’import est **impossible tant qu’une ligne porte une erreur bloquante**.
+* L’enregistrement est **tout ou rien** : une erreur annule l’ensemble de l’opération.
+* Chaque membre créé ou modifié est journalisé comme s’il l’avait été à la main, plus une entrée
+  de synthèse pour l’import.
 
 ---
 
@@ -2468,6 +2621,12 @@ Les tokens ou identifiants sensibles présents accidentellement dans des headers
 * Deux membres ne peuvent pas avoir le même `google_sub`.
 * Deux membres ne peuvent pas avoir la même adresse e-mail.
 * La suppression logique d’un membre conserve l’historique.
+* Un administrateur autorisé peut importer plusieurs membres depuis un CSV (§17.4), et aucun
+  membre n’est créé avant la confirmation finale.
+* Un import ne peut ni créer de doublon, ni écraser un membre existant sans décision explicite.
+* **Toute information ajoutée à un membre est soit importable — champ du tableau d’import et
+  colonne du fichier d’exemple ETIC Members — soit explicitement déclarée non importable avec sa
+  raison** (règle d’évolution du §8.2).
 
 ---
 

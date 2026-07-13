@@ -52,15 +52,33 @@ from app.services import members as members_service
 # that the whole plan stays one snappy request.
 MAX_IMPORT_ROWS = 500
 
-# The importable fields, i.e. every member column that a valid manual creation could set
-# and that a CSV can carry. Deliberately NOT importable:
-#   * ``google_sub``    — completed on first login from the verified e-mail (bootstrap),
-#   * ``account_type``  — the import only creates *persons* (a functional account is a
-#                         role mailbox, created by hand),
-#   * ``role``          — functional accounts only, hence never set here,
-#   * the uploaded files (photo, bulletin d'adhésion) — not expressible in a CSV.
-# ``max_length`` mirrors the column widths in ``models/member.py``: PostgreSQL would
-# refuse a longer value, so the import must reject it with a field-level message instead.
+# Every column of ``members`` that an import must NOT be able to set, and why. Together with
+# ``FIELD_SPECS`` below it partitions the table: each column is either importable or listed
+# here (``tests/test_member_import.py`` asserts it, so adding a column to the model fails the
+# suite until it is classified — see the "règle d'évolution" of the cahier, §8.2).
+NON_IMPORTABLE_FIELDS: dict[str, str] = {
+    "id": "Clé primaire générée par l'application.",
+    "google_sub": (
+        "Complété à la première connexion à partir de l'e-mail vérifié : un CSV ne doit pas "
+        "pouvoir fixer l'identité Google d'un compte."
+    ),
+    "account_type": "L'import ne crée que des personnes ; un compte fonctionnel se crée à la main.",
+    "role": "Propre aux comptes fonctionnels, que l'import ne crée pas.",
+    "profile_picture_url": "Fichier : non exprimable dans un CSV.",
+    "membership_form_url": "Fichier : non exprimable dans un CSV.",
+    "email_verified": "Dérivé de l'authentification Google, jamais fourni par un appelant.",
+    "disabled_at": "Dérivé du passage au statut « disabled ».",
+    "last_login_at": "Dérivé de l'authentification.",
+    "created_at": "Horodatage de la base.",
+    "updated_at": "Horodatage de la base.",
+}
+
+# The importable fields: every member column a valid manual creation could set and that a CSV
+# can carry. This list is the single source of truth — it drives the CSV column mapping, the
+# in-table validation *and* both sample files (served by ``GET /members/import/schema``), so a
+# new member field becomes importable everywhere by being added here, and nowhere else.
+# ``max_length`` mirrors the column widths in ``models/member.py``: PostgreSQL would refuse a
+# longer value, so the import must reject it with a field-level message instead.
 FIELD_SPECS: list[MemberImportFieldSpec] = [
     MemberImportFieldSpec(
         key="email",

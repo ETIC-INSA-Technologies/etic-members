@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from app.core.db import SessionLocal
 from app.models import Log, Member, MemberImportDraft
+from app.services.member_import import (
+    ETIC_SAMPLE_HEADERS,
+    IMPORT_FIELDS,
+    NON_IMPORTABLE_FIELDS,
+)
 from tests.conftest import auth_headers
 
 
@@ -78,6 +83,39 @@ def test_import_requires_members_manage(client, make_member, grant_permission):
     resp = client.put("/api/v1/members/import/draft", json={"payload": {}}, headers=headers)
     assert resp.status_code == 403
     assert client.delete("/api/v1/members/import/draft", headers=headers).status_code == 403
+
+
+# --------------------------------------------------------------------------- #
+# Model evolution (cahier §8.2, « règle d'évolution »)                          #
+# --------------------------------------------------------------------------- #
+
+
+def test_every_member_column_is_importable_or_explicitly_excluded():
+    """A new column on ``members`` must be classified, not silently forgotten.
+
+    The import, the editable table and the ETIC sample file all derive from ``FIELD_SPECS``,
+    so a field added to the model but not here would be settable through the creation form
+    and unreachable through the import — two ways of creating a member that do not produce
+    the same one. This test is the enforcement of the cahier's rule: adding a column fails
+    the suite until it is either made importable or excluded *with its reason*.
+    """
+    columns = {column.key for column in Member.__table__.columns}
+    classified = set(IMPORT_FIELDS) | set(NON_IMPORTABLE_FIELDS)
+
+    unclassified = columns - classified
+    assert not unclassified, (
+        f"Colonne(s) de `members` non classée(s) : {sorted(unclassified)}. Ajoutez-la aux champs "
+        "importables (FIELD_SPECS — elle apparaîtra dans le tableau d'import et dans le fichier "
+        "d'exemple ETIC Members) ou à NON_IMPORTABLE_FIELDS avec sa raison. Voir cahier §8.2."
+    )
+    # Symmetrically, nothing may be classified that is not a real column any more.
+    assert not classified - columns, sorted(classified - columns)
+
+
+def test_the_etic_sample_stays_the_complete_one():
+    """The ETIC sample must carry every importable field: it is the model an admin downloads
+    to fill in *all* the information about a member (cahier §17.4)."""
+    assert len(ETIC_SAMPLE_HEADERS) == len(IMPORT_FIELDS)
 
 
 # --------------------------------------------------------------------------- #

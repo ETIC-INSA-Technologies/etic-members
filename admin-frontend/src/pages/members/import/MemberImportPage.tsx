@@ -41,7 +41,8 @@ import type {
 type RowState = "ready" | "update" | "conflict" | "duplicate" | "invalid" | "skipped";
 
 const STATE_LABEL: Record<RowState, string> = {
-  ready: "Prêt à importer",
+  // Kept short: it is the most frequent badge, and a two-word label wrapped its cell.
+  ready: "Prêt",
   update: "Mise à jour d'un membre existant",
   conflict: "Conflit avec un membre existant",
   duplicate: "Doublon dans le fichier",
@@ -587,8 +588,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
             <table className="import-table">
               <thead>
                 <tr>
-                  <th>État</th>
-                  <th>
+                  {/* État + e-mail stay pinned while the other columns scroll: with a wide
+                      file, a cell in view must always say whose line it is and how it fares. */}
+                  <th className="import-sticky import-col-state">État</th>
+                  <th className="import-sticky import-col-email">
                     E-mail
                     <RequiredMark />
                   </th>
@@ -611,7 +614,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                   };
                   return (
                     <tr key={row.key} className={`import-row-${state}`}>
-                      <td>
+                      <td className="import-sticky import-col-state">
                         <Badge variant={BADGE_VARIANT[state]}>{STATE_LABEL[state]}</Badge>
                         {server?.existing ? (
                           <p className="import-row-messages">
@@ -633,7 +636,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                         ))}
                       </td>
 
-                      <td className={errors.email ? "is-invalid" : undefined}>
+                      <td
+                        className={`import-sticky import-col-email${errors.email ? " is-invalid" : ""}`}
+                      >
                         <input
                           type="search"
                           inputMode="email"

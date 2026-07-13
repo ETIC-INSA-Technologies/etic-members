@@ -448,7 +448,7 @@ export function StorageTab() {
         onOffsetChange={setOffset}
       />
 
-      <p className="help-text" style={{ textAlign: "center" }}>
+      <p className="page-footnote">
         répertoire : <span className="mono">{data.directory}</span>
       </p>
 

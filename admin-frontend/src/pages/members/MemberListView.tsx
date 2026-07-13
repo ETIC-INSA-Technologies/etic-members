@@ -35,17 +35,9 @@ interface OptionalColumn {
 
 // Every column is optional and reorderable — only the name and the action link are fixed.
 const OPTIONAL_COLUMNS: OptionalColumn[] = [
-  { key: "email", label: "E-mail", render: (m) => m.email },
-  { key: "status", label: "Statut", render: (m) => <StatusBadge status={m.status} /> },
   { key: "first_name", label: "Prénom", render: (m) => m.first_name || "—" },
   { key: "last_name", label: "Nom de famille", render: (m) => m.last_name || "—" },
-  {
-    key: "email_verified",
-    label: "E-mail vérifié",
-    render: (m) => <BoolBadge value={m.email_verified} trueLabel="Vérifié" falseLabel="Non vérifié" />,
-  },
-  { key: "phone", label: "Téléphone", render: (m) => m.phone || "—" },
-  { key: "birth_date", label: "Date de naissance", render: (m) => formatDate(m.birth_date) },
+  { key: "email", label: "E-mail", render: (m) => m.email },
   {
     key: "current_positions",
     label: "Poste",
@@ -53,6 +45,14 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
     sortable: false,
     render: (m) => (m.current_positions.length > 0 ? m.current_positions.join(", ") : "—"),
   },
+  { key: "status", label: "Statut", render: (m) => <StatusBadge status={m.status} /> },
+  {
+    key: "email_verified",
+    label: "E-mail vérifié",
+    render: (m) => <BoolBadge value={m.email_verified} trueLabel="Vérifié" falseLabel="Non vérifié" />,
+  },
+  { key: "phone", label: "Téléphone", render: (m) => m.phone || "—" },
+  { key: "birth_date", label: "Date de naissance", render: (m) => formatDate(m.birth_date) },
   {
     key: "hubspot_id",
     label: "ID HubSpot",
@@ -75,8 +75,9 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
 
 const ALL_KEYS = OPTIONAL_COLUMNS.map((c) => c.key);
 const COLUMN_BY_KEY = new Map(OPTIONAL_COLUMNS.map((c) => [c.key, c]));
-// Shown by default: the historical E-mail / Statut plus the two account timestamps.
-const DEFAULT_VISIBLE = ["email", "status", "created_at", "last_login_at"];
+// Shown by default: who they are (e-mail), what they do (poste) and where they stand
+// (statut, date de naissance). The rest — timestamps, IDs externes — is opt-in.
+const DEFAULT_VISIBLE = ["email", "current_positions", "status", "birth_date"];
 
 // Functional accounts have no person identity: their role is the primary column, so
 // the name/person-specific columns are neither offered nor selectable for that tab.

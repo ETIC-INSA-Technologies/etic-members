@@ -901,7 +901,7 @@ function HandoverPageContent() {
         )}
       </QueryBoundary>
 
-      <p className="help-text">
+      <p className="page-footnote">
         Départ : le statut prévu est prérempli à « alumni » si la personne a déjà occupé un poste
         au conseil d'administration, à « désactivé » sinon.
       </p>

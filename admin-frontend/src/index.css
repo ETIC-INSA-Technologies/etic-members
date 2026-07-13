@@ -1028,6 +1028,17 @@ tbody tr:hover {
   min-width: 200px;
 }
 
+/* Every control on a list header shares one height, so the row reads as a single band.
+   Left to themselves these sizes only *nearly* agree — a select, a text field and a .btn each
+   derive their height from a different font size — and the mismatch is visible. This is the
+   same reason `.modal-body .field > *` pins the height inside dialogs. */
+.list-filters input,
+.list-filters select,
+.page-size select,
+.list-controls-actions .btn {
+  min-height: var(--control-height);
+}
+
 .list-count strong {
   color: var(--color-text);
 }
@@ -1048,9 +1059,9 @@ tbody tr:hover {
   margin-bottom: 0;
 }
 
-/* Match the select's box to .btn so both controls are the same height. A native
-   <select> has an intrinsic minimum height that ignores line-height, so drop the
-   native appearance and draw our own caret — height then comes from padding + border. */
+/* Height comes from the shared rule above. A native <select> has an intrinsic minimum height
+   that ignores line-height, so the native appearance is dropped and the caret drawn by hand —
+   otherwise the browser's own chrome would fight the pinned height. */
 .page-size select {
   appearance: none;
   -webkit-appearance: none;
@@ -1690,6 +1701,17 @@ tr.is-clickable:hover {
   margin: 4px 0 0;
 }
 
+/* Discreet footnote closing a page, set off from the content above it: the `google_sub`
+   line under a member's detail, the media directory under the storage table, the departure
+   rule under the handover table. Single definition so the three read identically. */
+.page-footnote {
+  margin-top: 24px;
+  text-align: center;
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+  opacity: 0.6;
+}
+
 /* --- Settings page --- */
 
 /* Narrower, more readable column for form-style pages (settings). */
@@ -2172,40 +2194,93 @@ td.num {
 }
 
 /* Row tint by state, same language as the passation: a strong left border plus a subtle
-   background, so several dozen lines stay readable in both themes. */
+   background, so several dozen lines stay readable in both themes.
+
+   The tint is carried by `--row-bg` rather than applied straight to the `<tr>`, because the
+   two pinned cells must repaint it themselves — a sticky cell is out of the row's paint flow,
+   and a translucent one would let the scrolling columns show through it. Hence colours mixed
+   into `--color-surface` (opaque) and not into `transparent`. */
+.import-table tbody tr {
+  --row-bg: var(--color-surface);
+  background: var(--row-bg);
+}
 .import-table tr.import-row-ready > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-success);
 }
 .import-table tr.import-row-ready {
-  background: color-mix(in srgb, var(--color-success-bg) 35%, transparent);
+  --row-bg: color-mix(in srgb, var(--color-success-bg) 35%, var(--color-surface));
 }
 .import-table tr.import-row-update > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-accent);
 }
 .import-table tr.import-row-update {
-  background: color-mix(in srgb, var(--color-accent-bg) 45%, transparent);
+  --row-bg: color-mix(in srgb, var(--color-accent-bg) 45%, var(--color-surface));
 }
 .import-table tr.import-row-conflict > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-warning);
 }
 .import-table tr.import-row-conflict {
-  background: color-mix(in srgb, var(--color-warning-bg) 45%, transparent);
+  --row-bg: color-mix(in srgb, var(--color-warning-bg) 45%, var(--color-surface));
 }
 .import-table tr.import-row-duplicate > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-warning);
 }
 .import-table tr.import-row-duplicate {
-  background: color-mix(in srgb, var(--color-warning-bg) 30%, transparent);
+  --row-bg: color-mix(in srgb, var(--color-warning-bg) 30%, var(--color-surface));
 }
 .import-table tr.import-row-invalid > td:first-child {
   box-shadow: inset 3px 0 0 var(--color-danger);
 }
 .import-table tr.import-row-invalid {
-  background: color-mix(in srgb, var(--color-danger-bg) 55%, transparent);
+  --row-bg: color-mix(in srgb, var(--color-danger-bg) 55%, var(--color-surface));
 }
-/* An ignored line is greyed out and struck through: present, but out of the import. */
+/* An ignored line is greyed out and struck through: present, but out of the import.
+   `opacity` on the row fades the pinned cells with it, so they stay in step. */
 .import-table tr.import-row-skipped {
   opacity: 0.55;
+}
+
+/* Pinned columns: état + e-mail stay in place while the file's other columns scroll under
+   them. A wide import (every field mapped) is otherwise unreadable — you lose track of which
+   line, and which state, the cell you are correcting belongs to. */
+.import-table .import-sticky {
+  position: sticky;
+  z-index: 1;
+  /* Opaque, and following the row's own tint — the columns scroll *under* these cells. */
+  background: var(--row-bg, var(--color-surface));
+}
+
+.import-table thead .import-sticky {
+  /* Above the body's pinned cells, which scroll vertically past the header. */
+  z-index: 2;
+  background: var(--color-surface);
+}
+
+/* Fixed widths: the e-mail column's `left` offset is the state column's width, so the two
+   must not be free to size themselves from their content. */
+.import-table .import-col-state {
+  left: 0;
+  width: 150px;
+  min-width: 150px;
+}
+
+.import-table .import-col-email {
+  left: 150px;
+  width: 240px;
+  min-width: 240px;
+}
+
+/* Hairline marking where the pinned block ends and the scrolling one begins. Drawn on the
+   cell's right edge (it is `position: sticky`, so it is the containing block here), which
+   reads as the seam rather than as one more column border. */
+.import-table .import-col-email::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border);
 }
 .import-table tr.import-row-skipped input,
 .import-table tr.import-row-skipped select {
