@@ -34,6 +34,15 @@ La boucle d'attente sert aussi de **chien de garde** : toutes les
 ``ServerEvent`` critique en cas de retard, de dump tronqué ou de cadence impossible. Chaque
 service surveille donc aussi celle de l'autre : un conteneur ``backup`` mort est signalé par
 ``media-backup``, sans qu'aucun administrateur n'ait à ouvrir la page.
+
+Le chien de garde comme les ``ServerEvent`` supposent la base joignable — or c'est
+précisément SA disparition (conteneur postgres arrêté, DNS, réseau) qui a déjà laissé ce
+service boucler cinq jours en silence. D'où deux garde-fous qui n'en dépendent pas :
+chaque échange réussi avec la base rafraîchit ``_HEARTBEAT_FILE``, dont le healthcheck
+Docker des services backup/media-backup (docker-compose.yml) teste la fraîcheur — base
+injoignable = conteneur UNHEALTHY, visible dans ``docker ps`` et l'UI Dokploy ; et au
+rétablissement, une coupure plus longue que ``_OUTAGE_INCIDENT_SECONDS`` est enregistrée
+en ``ServerEvent`` critique (pendant la coupure même, rien ne peut être persisté).
 """
 
 from __future__ import annotations
@@ -42,11 +51,12 @@ import sys
 import time
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 from app.core import cron
 from app.core.db import SessionLocal
-from app.core.logging import get_logger
-from app.services import app_settings, backup_runs
+from app.core.logging import configure_logging, get_logger
+from app.services import app_settings, backup_runs, server_events
 
 logger = get_logger("maintenance.schedule")
 
@@ -59,15 +69,74 @@ _POLL_SECONDS = 10.0
 # une fois toutes les 10 minutes suffit largement pour une cadence hebdomadaire.
 _HEALTH_POLL_SECONDS = 600.0
 
+# Rafraîchi à chaque échange réussi avec la base ; le healthcheck des services backup et
+# media-backup (docker-compose.yml) teste sa fraîcheur. Le chemin y est répété tel quel.
+_HEARTBEAT_FILE = Path("/tmp/db-heartbeat")
+
+# En deçà, une coupure est un simple redémarrage de postgres (redéploiement) : on la
+# journalise sans en faire un incident. Au-delà, le rétablissement laisse un ``ServerEvent``
+# critique — pendant la coupure elle-même, il n'y avait nulle part où l'écrire.
+_OUTAGE_INCIDENT_SECONDS = 300.0
+
+_db_down_since: datetime | None = None
+
+
+def _db_reached() -> None:
+    """Après chaque échange réussi avec la base : heartbeat, et bilan d'une coupure close."""
+    global _db_down_since
+    try:
+        _HEARTBEAT_FILE.touch()
+    except OSError:  # un heartbeat inécrivable ne doit pas arrêter les sauvegardes
+        pass
+    if _db_down_since is None:
+        return
+    since, _db_down_since = _db_down_since, None
+    now = datetime.now(UTC)
+    duration = _fmt_duration((now - since).total_seconds())
+    logger.warning("base de nouveau joignable après %s d'indisponibilité", duration)
+    if (now - since).total_seconds() >= _OUTAGE_INCIDENT_SECONDS:
+        server_events.record(
+            level="critical",
+            source="backup",
+            message="Base de données restée injoignable (service de sauvegarde)",
+            detail=(
+                f"Le service de sauvegarde n'a pas pu joindre la base entre "
+                f"{since:%Y-%m-%d %H:%M} et {now:%Y-%m-%d %H:%M} (UTC), soit {duration}. "
+                "Aucune sauvegarde planifiée ou forcée n'a pu s'exécuter pendant cette "
+                "période — le contrôle « sauvegarde en retard » dira si un dump a été "
+                "manqué. Cet incident n'est enregistré qu'au rétablissement : pendant la "
+                "coupure, le conteneur était marqué UNHEALTHY (heartbeat périmé)."
+            ),
+        )
+
+
+def _db_unreachable() -> None:
+    global _db_down_since
+    if _db_down_since is None:
+        _db_down_since = datetime.now(UTC)
+
+
+def _fmt_duration(seconds: float) -> str:
+    days, rem = divmod(int(seconds) // 60, 1440)
+    hours, minutes = divmod(rem, 60)
+    parts = [f"{days} j"] if days else []
+    if hours:
+        parts.append(f"{hours} h")
+    parts.append(f"{minutes} min")
+    return " ".join(parts)
+
 
 def effective(key: str) -> object:
     """Effective value of a setting, falling back to the ``.env`` default on DB error."""
     try:
         with SessionLocal() as db:
-            return app_settings.get_value(db, key)
+            value = app_settings.get_value(db, key)
+        _db_reached()
+        return value
     except KeyError:
         raise
     except Exception as exc:  # noqa: BLE001 - a broken DB must not stop the backups
+        _db_unreachable()
         default = app_settings.get_defaults()[key]
         logger.warning("settings: %s unreadable (%s) — using default %r", key, exc, default)
         return default
@@ -77,9 +146,11 @@ def _claim_forced_run(target: str) -> uuid.UUID | None:
     """Claim a backup an admin forced from the UI, if any is waiting."""
     try:
         with SessionLocal() as db:
-            run = backup_runs.claim_pending(db, target)
-            return run.id if run is not None else None
+            run_id = None if (run := backup_runs.claim_pending(db, target)) is None else run.id
+        _db_reached()
+        return run_id
     except Exception as exc:  # noqa: BLE001 - a broken DB must not stop the scheduled backups
+        _db_unreachable()
         logger.warning("backup_runs: cannot poll forced runs for %s (%s)", target, exc)
         return None
 
@@ -169,6 +240,10 @@ def record(target: str, status: str, message: str | None = None) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # Sans elle, ce CLI journalisait via le handler de dernier recours de ``logging`` :
+    # message nu, sans horodatage ni niveau, et surtout SANS le filtre de redaction
+    # qu'exige le cahier (§18.6) — une erreur psycopg peut citer des morceaux de DSN.
+    configure_logging()
     if not argv or argv[0] not in ("get", "wait", "finish", "record"):
         print(__doc__, file=sys.stderr)
         return 2

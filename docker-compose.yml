@@ -142,6 +142,19 @@ services:
     # sans lui, `pg_dump | gzip` rapporte le succès de gzip et un dump tronqué passe pour
     # une sauvegarde réussie. Voir l'en-tête de scripts/backup.sh.
     entrypoint: ["/bin/bash", "/usr/local/bin/backup.sh"]
+    # La boucle d'attente (`app.maintenance.schedule`) rafraîchit /tmp/db-heartbeat à chaque
+    # échange réussi avec la base : un heartbeat périmé signifie « base injoignable » (ou
+    # boucle morte) et rend le conteneur UNHEALTHY — visible dans `docker ps` et l'UI
+    # Dokploy. Sans cela, un postgres disparu (panne du 09/07/2026) laissait ce service
+    # boucler des JOURS en silence : le chien de garde et les ServerEvent passent par la
+    # base, donc précisément par ce qui était tombé. Seuil 30 min : large devant le poll
+    # (10 s), et tolérant aux cycles de dump pendant lesquels la boucle ne bat pas.
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/db-heartbeat -mmin -30 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     mem_limit: 512m
     deploy:
       resources:
@@ -176,6 +189,15 @@ services:
     # bash : `set -e` ne rattrapait rien dans ce script (corps de fonction appelé depuis un
     # `if`), et le rsync du snapshot n'était pas testé. Voir l'en-tête de media_backup.sh.
     entrypoint: ["/bin/bash", "/usr/local/bin/media_backup.sh"]
+    # Même heartbeat que le service backup (voir son commentaire). Remplace aussi le
+    # HEALTHCHECK hérité de l'étage runtime de l'image api (curl :8000/health) : aucun
+    # serveur n'écoute ici, ce conteneur était donc marqué unhealthy en permanence.
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/db-heartbeat -mmin -30 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
     mem_limit: 512m
     deploy:
       resources:

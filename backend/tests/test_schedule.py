@@ -35,6 +35,13 @@ def clock(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def _isolated_db_state(tmp_path, monkeypatch):
+    """Heartbeat sous tmp_path (pas le /tmp réel) et suivi de coupure remis à zéro."""
+    monkeypatch.setattr(schedule, "_HEARTBEAT_FILE", tmp_path / "db-heartbeat")
+    monkeypatch.setattr(schedule, "_db_down_since", None)
+
+
 def test_wait_skips_the_minute_it_started_in(clock, monkeypatch):
     """A cycle finishing inside its own trigger minute must not immediately re-fire.
 
@@ -135,6 +142,90 @@ def test_wait_returns_at_once_when_an_admin_forces_a_backup(clock, monkeypatch):
     session = SessionLocal()
     assert session.get(BackupRun, run_id).status == "running"
     session.close()
+
+
+def test_a_successful_db_read_touches_the_heartbeat(tmp_path):
+    """C'est ce fichier que le healthcheck Docker des services de sauvegarde surveille :
+    sans battement, base injoignable = conteneur unhealthy (docker-compose.yml)."""
+    schedule.effective("db_backup_cron")
+
+    assert (tmp_path / "db-heartbeat").exists()
+
+
+def test_an_unreachable_db_leaves_the_heartbeat_stale(tmp_path, monkeypatch):
+    def boom():
+        raise RuntimeError("failed to resolve host 'postgres'")
+
+    monkeypatch.setattr(schedule, "SessionLocal", boom)
+
+    schedule.effective("db_backup_cron")  # retombe sur le défaut, sans battre
+
+    assert not (tmp_path / "db-heartbeat").exists()
+    assert schedule._db_down_since is not None
+
+
+def _flaky_sessionlocal(monkeypatch):
+    """SessionLocal cassable à la demande, pour simuler une coupure puis la fin de celle-ci."""
+    real = schedule.SessionLocal
+    state = {"broken": True}
+
+    def maybe(*args, **kwargs):
+        if state["broken"]:
+            raise RuntimeError("failed to resolve host 'postgres'")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(schedule, "SessionLocal", maybe)
+    return state
+
+
+def _open_backup_outage_events():
+    from sqlalchemy import select
+
+    from app.core.db import SessionLocal
+    from app.models import ServerEvent
+
+    with SessionLocal() as db:
+        return (
+            db.execute(
+                select(ServerEvent)
+                .where(ServerEvent.source == "backup")
+                .where(ServerEvent.level == "critical")
+                .where(ServerEvent.message.contains("injoignable"))
+            )
+            .scalars()
+            .all()
+        )
+
+
+def test_a_long_outage_becomes_a_critical_event_on_recovery(monkeypatch):
+    """La panne du 09/07/2026 : pendant la coupure rien ne peut être persisté, c'est donc
+    le RETOUR de la base qui doit laisser l'incident — durée comprise — dans l'UI."""
+    state = _flaky_sessionlocal(monkeypatch)
+
+    schedule.effective("db_backup_cron")  # premier échec : ouvre la coupure
+    monkeypatch.setattr(
+        schedule, "_db_down_since", datetime.now(UTC) - timedelta(days=4, minutes=30)
+    )
+    state["broken"] = False
+    schedule.effective("db_backup_cron")  # rétablissement
+
+    events = _open_backup_outage_events()
+    assert len(events) == 1
+    assert "4 j" in events[0].detail
+    assert schedule._db_down_since is None  # la coupure est soldée, pas re-signalée
+
+
+def test_a_postgres_restart_is_not_worth_an_incident(monkeypatch):
+    """Un redémarrage de postgres (redéploiement) coupe la base quelques secondes : cela
+    doit se journaliser, pas encombrer la vue des erreurs serveur d'un faux incident."""
+    state = _flaky_sessionlocal(monkeypatch)
+
+    schedule.effective("db_backup_cron")
+    state["broken"] = False
+    schedule.effective("db_backup_cron")
+
+    assert _open_backup_outage_events() == []
+    assert schedule._db_down_since is None
 
 
 def test_wait_ignores_forced_runs_of_the_other_target(clock, monkeypatch):
