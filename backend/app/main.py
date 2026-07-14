@@ -171,9 +171,17 @@ class RateLimitRule:
 # /api/ext/v1/sso/token : échange SSO. Authentifié par un secret d'application, mais chaque
 #   tentative déclenche un hachage et des requêtes SQL. Plafond par IP plus large — un
 #   satellite légitime appelle depuis une seule IP, pour tous ses utilisateurs.
+# /api/ext/v1/directory/* : annuaire externe. Même motif que /sso/token : chaque requête,
+#   même mal authentifiée, coûte un hachage + du SQL, et ces chemins sont une surface de
+#   brute-force du secret d'application. Plafonds par IP larges (un satellite légitime
+#   pagine depuis une seule IP). /directory/members/{id} n'est pas couvrable par ce lookup
+#   par chemin exact — même lacune acceptée que /api/ext/v1/me.
 _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/v1/auth/google/token": RateLimitRule(per_ip=10, per_endpoint=60),
     "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200),
+    "/api/ext/v1/directory/members": RateLimitRule(per_ip=60, per_endpoint=300),
+    "/api/ext/v1/directory/officers": RateLimitRule(per_ip=30, per_endpoint=120),
+    "/api/ext/v1/directory/reference": RateLimitRule(per_ip=30, per_endpoint=120),
 }
 
 # Au-delà, on considère qu'on est attaqué par une source qui fait tourner sa clé (IP

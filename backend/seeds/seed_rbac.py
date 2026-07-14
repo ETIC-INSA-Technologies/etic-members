@@ -143,6 +143,30 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
         "system",
         True,
     ),
+    # Annuaire externe (/api/ext/v1/directory) : scopes d'application par niveau de champs.
+    # Attachés aux applications satellites via application_permissions, jamais à des groupes.
+    (
+        "eticmembers.directory.read",
+        "Annuaire externe : identité et organisation",
+        "API satellites : lire l'identité de base des membres (nom, statut, civilité) "
+        "et leurs postes/mandats.",
+        "directory",
+        True,
+    ),
+    (
+        "eticmembers.directory.contact.read",
+        "Annuaire externe : coordonnées",
+        "API satellites : lire l'e-mail et le téléphone des membres via l'annuaire.",
+        "directory",
+        True,
+    ),
+    (
+        "eticmembers.directory.ids.read",
+        "Annuaire externe : identifiants techniques",
+        "API satellites : lire les identifiants Slack et Hubspot des membres via l'annuaire.",
+        "directory",
+        True,
+    ),
 ]
 
 # Drift guards: every permission the application code references (core) must be seeded —

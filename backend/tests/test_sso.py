@@ -8,14 +8,13 @@ admin API (session tokens) and the external API (app tokens).
 from __future__ import annotations
 
 import time
-import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from jose import jwt
 
-from app.auth import app_tokens, satellite
+from app.auth import app_tokens
 from app.auth.google import TokenVerificationError
 from app.auth.tokens import verify_token
 from app.core.config import settings
@@ -23,60 +22,19 @@ from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.models import (
     Application,
-    ApplicationPermission,
-    Permission,
     SsoAuthorizationCode,
 )
 from app.services import sso as sso_service
-from tests.conftest import auth_headers
+from tests.conftest import REDIRECT, app_headers, attach_app_permission, auth_headers
 
 INTERNAL_SECRET = "unit-test-internal-secret"
 SESSION_SECRET = "unit-test-session-secret"
-
-REDIRECT = "https://cave.etic-insa.com/auth/callback"
 
 
 @pytest.fixture(autouse=True)
 def _secrets(monkeypatch):
     monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", INTERNAL_SECRET)
     monkeypatch.setattr(settings, "SESSION_SECRET", SESSION_SECRET)
-
-
-@pytest.fixture()
-def make_app():
-    """Create a satellite application row directly; returns ``(app, secret)``."""
-
-    def _make(
-        code: str = "cave",
-        *,
-        sso_enabled: bool = True,
-        is_active: bool = True,
-        redirect_uris: list[str] | None = None,
-    ) -> tuple[Application, str]:
-        secret = f"secret-{uuid.uuid4().hex}"
-        session = SessionLocal()
-        try:
-            app = Application(
-                code=code,
-                name=code.title(),
-                is_active=is_active,
-                sso_enabled=sso_enabled,
-                redirect_uris="\n".join(redirect_uris or [REDIRECT]),
-                secret_hash=satellite.hash_secret(secret),
-            )
-            session.add(app)
-            session.commit()
-            session.refresh(app)
-            session.expunge(app)
-            return app, secret
-        finally:
-            session.close()
-
-    return _make
-
-
-def app_headers(app: Application, secret: str) -> dict[str, str]:
-    return {satellite.APP_CODE_HEADER: app.code, satellite.APP_SECRET_HEADER: secret}
 
 
 def authorize(client, member, *, app_code="cave", redirect_uri=REDIRECT, state="xyz"):
@@ -106,21 +64,6 @@ def introspect(client, app, secret, token):
     return client.post(
         "/api/ext/v1/sso/introspect", json={"token": token}, headers=app_headers(app, secret)
     )
-
-
-def attach_app_permission(app: Application, permission_code: str) -> None:
-    """Attach an existing permission to the app (its declared 'scope')."""
-    session = SessionLocal()
-    try:
-        perm = session.query(Permission).filter_by(code=permission_code).one_or_none()
-        if perm is None:
-            perm = Permission(code=permission_code, name=permission_code)
-            session.add(perm)
-            session.flush()
-        session.add(ApplicationPermission(application_id=app.id, permission_id=perm.id))
-        session.commit()
-    finally:
-        session.close()
 
 
 # --- Happy path ----------------------------------------------------------------

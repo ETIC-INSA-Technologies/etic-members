@@ -21,9 +21,12 @@ os.environ.setdefault("GOOGLE_CLIENT_ID", "test-client-id")
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.auth import satellite  # noqa: E402
 from app.core.db import SessionLocal, engine  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.models import (  # noqa: E402
+    Application,
+    ApplicationPermission,
     Base,
     Group,
     GroupPermission,
@@ -212,6 +215,62 @@ def make_position():
             session.close()
 
     return _make
+
+
+#: Default SSO callback whitelisted by ``make_app``.
+REDIRECT = "https://cave.etic-insa.com/auth/callback"
+
+
+@pytest.fixture()
+def make_app():
+    """Create a satellite application row directly; returns ``(app, secret)``."""
+
+    def _make(
+        code: str = "cave",
+        *,
+        sso_enabled: bool = True,
+        is_active: bool = True,
+        redirect_uris: list[str] | None = None,
+    ) -> tuple[Application, str]:
+        secret = f"secret-{uuid.uuid4().hex}"
+        session = SessionLocal()
+        try:
+            app = Application(
+                code=code,
+                name=code.title(),
+                is_active=is_active,
+                sso_enabled=sso_enabled,
+                redirect_uris="\n".join(redirect_uris or [REDIRECT]),
+                secret_hash=satellite.hash_secret(secret),
+            )
+            session.add(app)
+            session.commit()
+            session.refresh(app)
+            session.expunge(app)
+            return app, secret
+        finally:
+            session.close()
+
+    return _make
+
+
+def app_headers(app: Application, secret: str) -> dict[str, str]:
+    return {satellite.APP_CODE_HEADER: app.code, satellite.APP_SECRET_HEADER: secret}
+
+
+def attach_app_permission(app: Application, permission_code: str) -> None:
+    """Attach an existing permission to the app (its declared 'scope')."""
+    session = SessionLocal()
+    try:
+        perm = session.query(Permission).filter_by(code=permission_code).one_or_none()
+        if perm is None:
+            perm = Permission(code=permission_code, name=permission_code)
+            session.add(perm)
+            session.flush()
+        session.add(ApplicationPermission(application_id=app.id, permission_id=perm.id))
+        session.commit()
+    finally:
+        session.close()
 
 
 @pytest.fixture()

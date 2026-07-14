@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import satellite
 from app.core.config import settings
+from app.core.constants import ETIC_MEMBERS_APP_CODE
 from app.core.errors import AppError, conflict, not_found
 from app.models import Application, ApplicationPermission, Member, Permission
 from app.schemas.application import ApplicationCreate, ApplicationUpdate
@@ -77,6 +78,16 @@ def _generate_secret() -> str:
 def create_application(
     db: Session, actor: Member, request: Request | None, data: ApplicationCreate
 ) -> tuple[Application, str]:
+    # rbac.app_visible_permission_codes grants every code under the app's own prefix: an
+    # application named after the central app would inherit all eticmembers.* scopes.
+    if data.code == ETIC_MEMBERS_APP_CODE:
+        raise AppError(
+            "validation_error",
+            "Ce code d'application est réservé à ETIC Members.",
+            422,
+            {"code": data.code},
+        )
+
     existing = db.execute(
         select(Application).where(Application.code == data.code)
     ).scalar_one_or_none()

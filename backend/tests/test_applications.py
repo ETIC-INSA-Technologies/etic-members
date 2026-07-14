@@ -67,6 +67,14 @@ def test_create_application_duplicate_code_409(client, make_member, grant_permis
     assert resp.status_code == 409
 
 
+def test_create_application_reserved_code_422(client, make_member, grant_permission):
+    """An app named after the central app would see every eticmembers.* scope by prefix."""
+    admin = _apps_admin(make_member, grant_permission)
+    resp = _create_app(client, admin, code="eticmembers", name="Evil Twin")
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "validation_error"
+
+
 # --- satellite authentication + revocation (acceptance §22.5) ----------------
 
 

@@ -104,3 +104,56 @@ class ExtMePermissionsResponse(BaseModel):
     member_id: uuid.UUID
     permissions: list[str]
     is_superadmin: bool
+
+
+class ExtDirectoryMember(BaseModel):
+    """One directory entry, shaped by the ``fields`` query parameter.
+
+    Every field is optional: the service only *sets* the requested fields and the routes
+    serialize with ``response_model_exclude_unset=True``, so a field that was not
+    requested is absent from the JSON while a requested-but-NULL column is an explicit
+    ``null`` (consumers must be able to tell the two apart). The exhaustive field list
+    and the scope each one requires live in ``services/directory.FIELD_PERMISSIONS``.
+    """
+
+    id: uuid.UUID | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    display_name: str | None = None
+    gender: str | None = None
+    status: str | None = None
+    account_type: str | None = None
+    #: Functional-account label (NULL on a person).
+    role: str | None = None
+    #: Position held on the mandate year the request targets (default: current year).
+    position: ExtPositionBrief | None = None
+    pole: ExtPoleBrief | None = None
+    mandate_year: str | None = None
+    # eticmembers.directory.contact.read
+    email: str | None = None
+    phone: str | None = None
+    # eticmembers.directory.ids.read
+    slack_id: str | None = None
+    hubspot_id: str | None = None
+
+
+class ExtDirectoryOfficersResponse(BaseModel):
+    """Current officers. The three seats are always emitted; a vacant one is ``null``."""
+
+    mandate_year: str
+    president: ExtDirectoryMember | None
+    secretary_general: ExtDirectoryMember | None
+    treasurer: ExtDirectoryMember | None
+
+
+class ExtDirectoryPositionRef(ExtPositionBrief):
+    pole: ExtPoleBrief
+
+
+class ExtDirectoryReferenceResponse(BaseModel):
+    """Controlled vocabularies a satellite may filter the directory with."""
+
+    poles: list[ExtPoleBrief]
+    positions: list[ExtDirectoryPositionRef]
+    position_categories: list[str]
+    statuses: list[str]

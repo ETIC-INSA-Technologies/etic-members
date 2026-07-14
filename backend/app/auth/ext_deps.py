@@ -13,6 +13,7 @@ here — the two APIs share no auth path (ARCHITECTURE.md « SSO et API externe 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
@@ -23,6 +24,7 @@ from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import AppError, forbidden
 from app.models import Application, Member
+from app.services import rbac
 
 
 def require_application(request: Request, db: Session = Depends(get_db)) -> Application:
@@ -32,6 +34,31 @@ def require_application(request: Request, db: Session = Depends(get_db)) -> Appl
     if not code or not secret:
         raise AppError("unauthenticated", "Identification application requise.", 401)
     return satellite.verify_app_secret(db, code, secret)
+
+
+def require_app_permission(code: str) -> Callable[..., tuple[Application, set[str]]]:
+    """Dependency factory for pure machine-to-machine routes (no user token).
+
+    Authenticates the calling application and requires ``code`` to figure among its
+    scopes (``rbac.app_visible_permission_codes``: own-prefix codes + codes attached via
+    ``application_permissions`` — no wildcard, by contract). Returns ``(app, scopes)`` so
+    the route can reuse the already-computed scope set (e.g. field-level gating) without
+    a second query.
+    """
+
+    def dependency(
+        db: Session = Depends(get_db),
+        app: Application = Depends(require_application),
+    ) -> tuple[Application, set[str]]:
+        visible = rbac.app_visible_permission_codes(db, app)
+        if code not in visible:
+            raise forbidden(
+                "L'application ne dispose pas de la permission requise.",
+                required_permission=code,
+            )
+        return app, visible
+
+    return dependency
 
 
 def get_ext_member(

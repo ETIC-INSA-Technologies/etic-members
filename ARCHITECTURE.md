@@ -69,6 +69,7 @@ etic_members/
         sso.py               # SSO codes issuance/exchange + token introspection
         members.py files.py groups.py permissions.py applications.py mandates.py
         poles.py positions.py app_settings.py server_events.py system.py
+        directory.py           # annuaire externe (champs/scopes, requêtes filtrées M2M)
         backup_runs.py       # file d'attente des sauvegardes forcées (bouton « Sauvegarder maintenant »)
       maintenance/
         media.py             # reaper de fond : purge des fichiers média orphelins
@@ -83,6 +84,7 @@ etic_members/
       api/ext/
         __init__.py          # aggregates the external routers into api_ext (/api/ext/v1)
         sso.py me.py         # satellite-facing endpoints (app credentials + app tokens)
+        directory.py         # annuaire externe M2M pur (identifiants d'app + scopes directory)
     tests/                   # pytest (SQLite en mémoire + AUTH_MODE=mock, voir conftest.py)
       conftest.py            # test app + db fixtures
       test_auth.py test_rbac.py ...
@@ -247,7 +249,7 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 |---|---|
 | `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
 | `POST /auth/sso/authorize` | authenticated active member (no specific perm) — émission d'un code SSO pour une app satellite (voir §13) |
-| `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*`) — API externe des satellites, voir §13 |
+| `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*` ; scopes `eticmembers.directory.*` pour `/directory/*`) — API externe des satellites, voir §13 |
 | `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) |
 | `POST /authz/check` | authenticated |
 | `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
@@ -363,12 +365,50 @@ exposé tel quel.
 | `POST /api/ext/v1/sso/introspect` | identifiants d'application |
 | `GET /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app |
 | `GET /api/ext/v1/me/permissions` | identifiants d'application + Bearer jeton d'app |
+| `GET /api/ext/v1/directory/officers` | identifiants d'application + scope `eticmembers.directory.read` |
+| `GET /api/ext/v1/directory/members`, `GET /api/ext/v1/directory/members/{id}` | identifiants d'application + scope `eticmembers.directory.read` (+ `…directory.contact.read` / `…directory.ids.read` selon les champs demandés) |
+| `GET /api/ext/v1/directory/reference` | identifiants d'application + scope `eticmembers.directory.read` |
 
 `GET /api/ext/v1/me` renvoie le profil réduit (jamais `google_sub` ni les champs
 administratifs), les groupes effectifs, le mandat courant et l'historique des mandats
 (position, catégorie, pôle), et les permissions filtrées. Les schémas vivent dans
 `schemas/ext.py`, volontairement disjoints des schémas admin : leur surface est un contrat
 avec chaque satellite.
+
+### Annuaire externe (`/api/ext/v1/directory/*`, M2M pur)
+
+Lecture seule, identifiants d'application **seuls** (aucun jeton utilisateur) : c'est la
+surface de requête des applications externes (documents légaux, automatisations n8n…).
+`api/ext/directory.py` (routeur) + `services/directory.py` (logique) + la dépendance
+`require_app_permission(code)` de `auth/ext_deps.py`, qui exige que le code figure dans les
+scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard applicatif).
+
+- **Endpoints** : `/officers` (président / secrétaire général / trésorier de l'année
+  courante ; siège vacant = `null`, jamais 404), `/members` (liste paginée filtrable :
+  `status` — défaut `active` —, `account_type`, `pole`, `position_category`,
+  `position_code`, `group` (appartenance effective), `mandate_year` — défaut `current`,
+  année contexte des filtres de poste et des champs `position`/`pole`/`mandate_year` —,
+  `slack_id`/`hubspot_id`, `search`, tri whitelisté, `limit`/`offset`), `/members/{id}`
+  (enrichir un membre connu, ex. issu de l'introspection), `/reference` (référentiels
+  filtrables : pôles, postes, catégories, statuts).
+- **Sélection de champs par scopes** : le paramètre `fields=` (CSV) choisit les colonnes
+  retournées ; chaque champ exige un des trois scopes (`services/directory.FIELD_PERMISSIONS`) —
+  `eticmembers.directory.read` (identité + organisation, champs par défaut),
+  `…directory.contact.read` (email, téléphone), `…directory.ids.read` (slack_id,
+  hubspot_id ; requis aussi pour *filtrer* par ces identifiants, et la recherche ne couvre
+  l'email qu'avec le scope contact — sinon oracle d'e-mails). Champ inconnu → 422 ; champ
+  hors scope → **403 explicite**, jamais d'omission silencieuse (une clé absente signifie
+  toujours « non demandé » : réponses sérialisées `exclude_unset`, un champ demandé mais
+  vide est un `null` explicite). `google_sub`, `birth_date`, URLs média et champs admin ne
+  sont exposés sous aucun scope.
+- **Attacher les scopes** : les trois codes sont des permissions core `is_system` semées
+  par le seed, attachées aux apps via `POST /api/v1/applications/{id}/permissions`
+  (`access.manage` **+** `critical.manage` — ouvrir la base membres à un satellite est un
+  geste critique). Le code d'application `eticmembers` est réservé à la création (une app
+  ainsi nommée hériterait de tous les scopes par la règle de préfixe).
+- **Traçabilité & débit** : une trace d'audit **dédupliquée** par app/endpoint/jeu de
+  champs (`directory.read`, acteur = application), pas une ligne par requête ; rate
+  limiting en mémoire sur les trois chemins fixes (main.py).
 
 Durcissement recommandé (hors application) : `limit_req` nginx/Traefik sur
 `/api/v1/auth/sso/authorize` et `/api/ext/v1/sso/token`.

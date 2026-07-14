@@ -237,3 +237,82 @@ def require(permission: str):
 
 Chaque émission de code, chaque jeton délivré et chaque échec (échange comme
 introspection) est journalisé dans l'audit d'ETIC Members avec l'application concernée.
+
+## 6. Annuaire (`/api/ext/v1/directory/*`)
+
+L'annuaire permet à une application (n8n, génération de documents légaux, scripts…) de
+récupérer des ensembles précis de données membres **sans utilisateur connecté** : seuls
+les identifiants d'application sont requis (`X-Application-Code` / `X-Application-Secret`).
+Le SSO n'a pas besoin d'être activé sur l'app.
+
+### 6.1 Scopes et champs
+
+L'accès est découpé en trois **scopes**, à rattacher à l'application depuis l'admin
+(onglet permissions de l'app ; ce rattachement exige `eticmembers.access.manage` **et**
+`eticmembers.critical.manage`) :
+
+| Scope | Champs ouverts |
+|---|---|
+| `eticmembers.directory.read` | `id`, `first_name`, `last_name`, `display_name`, `gender`, `status`, `account_type`, `role`, `position`, `pole`, `mandate_year` |
+| `eticmembers.directory.contact.read` | `email`, `phone` |
+| `eticmembers.directory.ids.read` | `slack_id`, `hubspot_id` (lecture **et** filtrage) |
+
+Le paramètre `fields=` (CSV) choisit les champs retournés. Sans `fields`, seuls les champs
+de `directory.read` sont servis — même si l'app détient les autres scopes : une donnée
+sensible n'est renvoyée que demandée explicitement. Un champ inconnu → `422` ; un champ
+hors scope → `403` explicite (jamais d'omission silencieuse). Dans la réponse, une clé
+absente signifie « non demandé » ; un champ demandé mais vide est un `null` explicite.
+
+### 6.2 Endpoints
+
+| Method & path | Rôle |
+|---|---|
+| `GET /directory/officers` | président / secrétaire général / trésorier de l'année courante (siège vacant = `null`) |
+| `GET /directory/members` | liste paginée filtrable (`Paginated`: `items`, `total`, `limit`, `offset`) |
+| `GET /directory/members/{id}` | un membre précis (ex. `member_id` issu de l'introspection) |
+| `GET /directory/reference` | référentiels filtrables : pôles, postes, catégories, statuts |
+
+Filtres de `/directory/members` : `status` (défaut `active` ; `alumni`, `disabled`, `all`),
+`account_type`, `pole`, `position_category`, `position_code`, `group` (appartenance
+effective), `mandate_year` (défaut `current` — année contexte des filtres de poste et des
+champs `position`/`pole`/`mandate_year`), `slack_id`/`hubspot_id` (scope ids requis),
+`search`, `sort_by`/`sort_dir`, `limit` (≤ 200)/`offset`.
+
+### 6.3 Exemples
+
+Les dirigeants actuels pour un document légal (scope `directory.read`) :
+
+```bash
+curl -H "X-Application-Code: legaldocs" -H "X-Application-Secret: $SECRET" \
+  "https://auth.etic-insa.com/api/ext/v1/directory/officers?fields=first_name,last_name,gender,position"
+```
+
+Les responsables commerciaux actuels pour n8n (scopes `directory.read` + `directory.ids.read`) :
+
+```bash
+curl -H "X-Application-Code: n8n" -H "X-Application-Secret: $SECRET" \
+  "https://auth.etic-insa.com/api/ext/v1/directory/members?position_code=responsable_commercial&fields=first_name,last_name,slack_id,hubspot_id"
+```
+
+Retrouver un membre depuis son identifiant Slack (lookup inverse) :
+
+```bash
+curl -H "X-Application-Code: n8n" -H "X-Application-Secret: $SECRET" \
+  "https://auth.etic-insa.com/api/ext/v1/directory/members?slack_id=U0XXXX&fields=first_name,last_name,email"
+```
+
+Les codes de postes/pôles filtrables se découvrent via `GET /directory/reference`.
+
+### 6.4 Erreurs et bonnes pratiques
+
+| Situation | Réponse |
+|---|---|
+| Identifiants d'app absents/faux | `401` |
+| App révoquée, scope manquant, champ ou filtre hors scope | `403` (le détail liste la permission requise) |
+| Champ inconnu, filtre invalide (`status`, `mandate_year`, tri…) | `422` |
+| Trop de requêtes | `429` + `Retry-After` |
+
+Les endpoints sont en lecture seule et **rate-limités** : paginez avec `limit`/`offset`
+plutôt que de multiplier les appels, et mettez en cache côté satellite ce qui change
+rarement (officiers, référentiels). Les lectures sont journalisées dans l'audit d'ETIC
+Members (une trace par application, endpoint et jeu de champs).
