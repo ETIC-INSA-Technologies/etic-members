@@ -67,6 +67,22 @@ function namesFromEmail(email: string): { firstName: string; lastName: string } 
   };
 }
 
+/** Le domaine de l'association : celui de la quasi-totalité des comptes saisis ici. */
+const ETIC_DOMAIN = "etic-insa.com";
+
+/**
+ * Confort de saisie : taper le « @ » d'une adresse encore sans domaine la complète en
+ * `…@etic-insa.com`. Le domaine reste éditable derrière (le curseur est en fin de champ), donc
+ * une adresse externe se saisit toujours — il suffit de continuer à taper par-dessus.
+ *
+ * Ne se déclenche que sur un « @ » final, jamais au milieu : ni un collage d'adresse complète,
+ * ni une correction en amont du texte ne doivent voir un domaine s'ajouter.
+ */
+function withEticDomain(value: string): string {
+  if (!value.endsWith("@") || value.indexOf("@") !== value.length - 1) return value;
+  return value + ETIC_DOMAIN;
+}
+
 export function MemberFormModal({
   mode,
   initial,
@@ -97,7 +113,8 @@ export function MemberFormModal({
   const isFunctional = accountType === "functional";
 
   /** Fill first/last name from the e-mail, but only fields the user hasn't touched. */
-  function handleEmailChange(value: string) {
+  function handleEmailChange(raw: string) {
+    const value = withEticDomain(raw);
     setEmail(value);
     const parsed = namesFromEmail(value);
     if (!parsed) return;

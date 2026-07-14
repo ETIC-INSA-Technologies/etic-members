@@ -128,7 +128,8 @@ export function MemberListView({
   extraActions,
 }: MemberListViewProps) {
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<MemberStatus | "">("");
+  // Only active members by default — "Tous les statuts" remains one click away.
+  const [status, setStatus] = useState<MemberStatus | "">("active");
   const [group, setGroup] = useState("");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
   const [sort, setSort] = useState<{ by: string; dir: SortDir }>({

@@ -271,8 +271,9 @@ class MemberUpdate(BaseModel):
 
 
 class MemberDisableResponse(BaseModel):
-    """Shared response shape for ``POST /members/{id}/disable`` (cahier §12.6) and the
-    logical ``DELETE /members/{id}`` (cahier §12.5)."""
+    """Response shape for ``POST /members/{id}/disable`` (cahier §12.6). ``DELETE
+    /members/{id}`` (cahier §12.5) is a hard delete and returns 204 instead: there is no
+    member left to describe."""
 
     id: uuid.UUID
     status: str

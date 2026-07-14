@@ -154,12 +154,11 @@ export const MANDATE_TYPE_OPTIONS: { value: MandateType; label: string }[] = (
   Object.keys(MANDATE_TYPE_LABELS) as MandateType[]
 ).map((value) => ({ value, label: MANDATE_TYPE_LABELS[value] }));
 
-export function mandateTypeLabel(type: string): string {
+/** Libellé humain d'une catégorie de poste (les catégories de poste et les types de mandat
+ * partagent la même liste contrôlée). */
+export function positionCategoryLabel(type: string): string {
   return MANDATE_TYPE_LABELS[type as MandateType] ?? type;
 }
-
-/** Libellé humain d'une catégorie de poste (alias du libellé de type de mandat). */
-export const positionCategoryLabel = mandateTypeLabel;
 
 // /me
 
@@ -545,18 +544,13 @@ export type MemberImportCommitResponse = Res<Schemas["MemberImportCommitResponse
 // ===========================================================================
 
 /**
- * Type local, sans contrepartie serveur : l'enveloppe d'erreur n'est pas modélisée dans
- * l'OpenAPI (FastAPI n'y déclare que `HTTPValidationError` pour les 422 ; le gestionnaire
- * d'exceptions maison, lui, sort ce corps-ci pour toutes les erreurs métier — cf.
- * ARCHITECTURE.md §8).
+ * L'enveloppe d'erreur de l'API (ARCHITECTURE.md §8), désormais **dérivée du serveur** : les
+ * routeurs la déclarent dans leur `responses` (cf. `main._ERROR_RESPONSES`), elle est donc dans
+ * l'OpenAPI. Elle était auparavant recopiée à la main ici — alors que c'est sur `error.code` que
+ * l'UI branche sa logique (`draft_conflict` → proposer de recharger, `plan_changed` → revalider).
+ * Un code renommé côté serveur ne cassait donc rien à la compilation ; il casse maintenant.
  */
-export interface ErrorEnvelope {
-  error: {
-    code: string;
-    message: string;
-    details?: Record<string, unknown> | null;
-  };
-}
+export type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
 /**
  * Codes d'erreur 409 des utilitaires à brouillon (import CSV, passation). Les trois disent la

@@ -52,16 +52,24 @@ export function TrashIcon({ size = 16 }: IconProps) {
       fill="none"
       aria-hidden="true"
     >
-      {/* Couvercle (barre + poignée) isolé du corps : le CSS le fait pivoter au survol du
-          bouton, comme une poubelle qui s'entrouvre. Le pivot est à gauche de la barre. */}
-      <path
-        className="trash-icon-lid"
-        d="M2.75 4.25h10.5M6.25 4.25V3a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v1.25"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      {/* Couvercle = la barre ET la poignée qu'elle porte. Groupés, donc soulevés d'un seul
+          bloc par le CSS au survol du bouton : une poignée qui resterait en place pendant que
+          la barre se soulève flotterait dans le vide. Le pivot est l'extrémité droite. */}
+      <g className="trash-icon-lid">
+        <path
+          d="M2.75 4.25h10.5"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M6.25 4.25V3a1 1 0 0 1 1-1h1.5a1 1 0 0 1 1 1v1.25"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
       <path
         d="M12.25 4.25v8A1.75 1.75 0 0 1 10.5 14h-5a1.75 1.75 0 0 1-1.75-1.75v-8"
         stroke="currentColor"

@@ -578,31 +578,35 @@ def disable_member(db: Session, *, member: Member, actor: Member, request=None) 
     return member
 
 
-def delete_member(db: Session, *, member: Member, actor: Member, request=None) -> Member:
-    """Logical delete (cahier §12.5): status -> disabled, history preserved.
+def delete_member(db: Session, *, member: Member, actor: Member, request=None) -> None:
+    """Suppression définitive et en cascade : le membre et tout ce qui lui est directement
+    rattaché (mandats, appartenances aux groupes, codes SSO, passation sortante en cours)
+    disparaissent avec lui — porté par ``ondelete=CASCADE`` en base ; le reste des
+    références (logs, imports, postes/pôles créés par...) passe à NULL.
 
-    A logical delete *is* a disabling: same two guards as :func:`disable_member`, or the
-    « supprimer » button would be the unguarded twin of the « désactiver » one."""
+    Même garde-fous que :func:`disable_member` : c'est la version irréversible du même
+    geste, elle ne doit pas être plus facile à déclencher que la simple désactivation."""
     rbac.require_authority_over_member(db, actor, member, action="member.deleted")
     rbac.require_not_last_superadmin(db, member, action="member.deleted")
 
-    old_status = member.status
-    if member.status != "disabled":
-        set_status(member, "disabled")
-        bump_token_version(db, member)  # les sessions en cours du membre meurent immédiatement
-        db.flush()
+    member_id = member.id
+    old_value = {
+        "email": member.email,
+        "status": member.status,
+        "display_label": member.display_label,
+    }
 
     audit.record(
         db,
         actor_member_id=actor.id,
         action="member.deleted",
         resource_type="member",
-        resource_id=member.id,
-        old_value={"status": old_status},
-        new_value={"status": "disabled"},
+        resource_id=member_id,
+        old_value=old_value,
         request=request,
     )
-    return member
+    db.delete(member)
+    db.flush()
 
 
 def assign_group(

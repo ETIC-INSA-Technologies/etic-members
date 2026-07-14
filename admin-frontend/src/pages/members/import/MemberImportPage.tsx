@@ -1158,8 +1158,10 @@ function ResumeDraftDialog({
           <p>
             L'import{draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} a été mené à son
             terme et enregistré le {when}
-            {author ? ` par ${author}` : ""}. Les membres qu'il décrivait existent désormais dans
-            leur propre fiche : le contenu du tableau, lui, n'a pas été conservé.
+            {author ? ` par ${author}` : ""}. 
+          </p>
+          <p>Les membres qu'il décrivait existent désormais dans leur propre fiche : 
+            le contenu du tableau, lui, n'a pas été conservé.
           </p>
           <p>Vous pouvez commencer un nouvel import à partir d'un autre fichier.</p>
         </>

@@ -216,16 +216,15 @@ def update_member(
     return _to_detail(db, member)
 
 
-@router.delete("/{member_id}", response_model=MemberDisableResponse)
+@router.delete("/{member_id}", status_code=204)
 def delete_member(
     member_id: uuid.UUID,
     request: Request,
     current: Member = Depends(require_permission("eticmembers.members.manage")),
     db: Session = Depends(get_db),
-) -> MemberDisableResponse:
+) -> None:
     member = members_service.get_member_or_404(db, member_id)
-    member = members_service.delete_member(db, member=member, actor=current, request=request)
-    return MemberDisableResponse(id=member.id, status=member.status, disabled_at=member.disabled_at)
+    members_service.delete_member(db, member=member, actor=current, request=request)
 
 
 @router.post("/{member_id}/disable", response_model=MemberDisableResponse)

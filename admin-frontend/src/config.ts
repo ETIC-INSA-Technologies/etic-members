@@ -28,8 +28,6 @@ export const API_BASE_URL = readEnv("VITE_API_BASE_URL", "http://localhost:8000/
 
 export const GOOGLE_CLIENT_ID = readEnv("VITE_GOOGLE_CLIENT_ID", "");
 
-export const APP_NAME = "ETIC Members | Administration";
-
 /**
  * The host application itself. Its permissions are prefixed `eticmembers.` but it is not a
  * registered row in the `applications` table (that table lists the *client* apps), so anything

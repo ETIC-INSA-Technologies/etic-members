@@ -38,8 +38,8 @@ export const membersApi = {
   update: (id: string, payload: MemberUpdateRequest) =>
     api.patch<MemberDetail>(`/members/${id}`, payload),
   disable: (id: string) => api.post<MemberDisableResponse>(`/members/${id}/disable`),
-  /** Logical delete: sets status = disabled server-side (cahier §12.5). */
-  remove: (id: string) => api.delete<MemberDisableResponse | void>(`/members/${id}`),
+  /** Permanent, cascading delete server-side (cahier §12.5) — irreversible. */
+  remove: (id: string) => api.delete<void>(`/members/${id}`),
   assignGroup: (memberId: string, groupCode: string) =>
     api.post<MemberGroupAssignResponse>(`/members/${memberId}/groups`, { group_code: groupCode }),
   removeGroup: (memberId: string, groupCode: string) =>

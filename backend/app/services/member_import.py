@@ -280,7 +280,7 @@ ETIC_SAMPLE_ROWS: list[list[str]] = [
     # An alumnus re-imported: the status column is what makes the difference.
     [
         "ines.bernard@etic-insa.com",
-        "",
+        "Mme",
         "Inès",
         "Bernard",
         "",

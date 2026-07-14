@@ -8,6 +8,7 @@ import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,7 @@ from app.api.v1.health import router as health_router
 from app.core.config import check_startup_configuration, settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.schemas.common import ErrorEnvelope
 from app.services import app_settings
 
 logger = get_logger("app.main")
@@ -48,6 +50,25 @@ _SECURITY_HEADERS = {
 # depuis un CDN, donc ``default-src 'none'`` les afficherait vides. Elles sont désactivées
 # en production (docs_url=None), cette exception ne concerne donc que le développement.
 _CSP_EXEMPT_PATHS = frozenset({"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"})
+
+
+# Toute erreur de cette API sort dans la même enveloppe (``core/errors``). On la déclare une
+# fois, sur les routeurs, plutôt que route par route : les codes listés sont exactement ceux
+# que ``_STATUS_CODE_MAP`` sait produire.
+_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    code: {"model": ErrorEnvelope, "description": description}
+    for code, description in (
+        (400, "Requête malformée."),
+        (401, "Authentification requise ou session révoquée."),
+        (403, "Permission insuffisante, ou compte désactivé."),
+        (404, "Ressource introuvable."),
+        (409, "Conflit (doublon, brouillon modifié entre-temps, plan périmé…)."),
+        (413, "Corps de requête trop volumineux."),
+        (422, "Validation échouée."),
+        (429, "Trop de requêtes."),
+        (500, "Erreur interne."),
+    )
+}
 
 
 class BodySizeLimitMiddleware:
@@ -396,8 +417,15 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
 
     app.include_router(health_router)  # /health at root
-    app.include_router(api_v1)  # /api/v1/* (admin API — session tokens)
-    app.include_router(api_ext)  # /api/ext/v1/* (satellite API — app credentials + app tokens)
+    # ``responses`` déclare l'enveloppe d'erreur DANS l'OpenAPI. Ce n'est pas de la
+    # documentation décorative : le frontend dérive ses types de ce schéma, et il branche sa
+    # logique sur ``error.code`` (« draft_conflict » -> proposer de recharger, « plan_changed »
+    # -> revalider…). Tant que l'enveloppe n'y figurait pas, le modèle ``ErrorEnvelope`` existait
+    # côté serveur sans être relié à quoi que ce soit, et le front la réécrivait à la main : un
+    # code renommé ici n'aurait donc rien cassé à la compilation — exactement le mode de panne
+    # que la génération des types a supprimé partout ailleurs.
+    app.include_router(api_v1, responses=_ERROR_RESPONSES)  # /api/v1/* (admin — jetons de session)
+    app.include_router(api_ext, responses=_ERROR_RESPONSES)  # /api/ext/v1/* (satellites)
 
     return app
 

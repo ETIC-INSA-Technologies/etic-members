@@ -29,8 +29,11 @@ from app.core import cron
 from app.core.config import settings
 from app.core.constants import MAX_MANDATE_YEAR, MIN_MANDATE_YEAR
 from app.core.errors import AppError
+from app.core.logging import get_logger
 from app.models import AppSetting
 from app.services import audit
+
+logger = get_logger("services.app_settings")
 
 # Each returns the parsed Python value or raises AppError(422). They accept ``str``
 # (from the DB / API payload) as well as the already-typed default from config.
@@ -121,9 +124,25 @@ def _coerce_mmdd(key: str, raw: Any) -> str:
 
 _MIN_BYTE_SIZE = 1024  # 1 KiB — below this every upload would fail, so refuse it.
 
+# Plafond DUR des plafonds : aucune valeur saisie dans « Paramètres » ne peut le dépasser.
+#
+# POURQUOI. ``max_request_body_bytes`` est lu à chaud par ``BodySizeLimitMiddleware``
+# (main.py), dont le rôle est justement d'empêcher qu'un corps démesuré soit tamponné. Sans
+# borne supérieure ici, un détenteur de ``eticmembers.settings.manage`` pouvait porter ce
+# plafond à plusieurs gigaoctets depuis l'interface — et DÉSARMER ainsi, d'un champ de
+# formulaire, la protection structurelle qui borne la mémoire et le disque du serveur. Un
+# réglage d'interface ne doit jamais pouvoir annuler une garde du code : il peut la resserrer,
+# jamais la lever.
+#
+# La valeur est délibérément très au-dessus de tout usage légitime (un bulletin scanné ou une
+# photo de profil font quelques Mio, cf. MAX_PHOTO_SIZE_BYTES) et très en dessous de ce qu'il
+# faudrait pour nuire au serveur. Elle borne aussi les plafonds par fichier, qui ne peuvent de
+# toute façon pas excéder le plafond global (cf. _validate_consistency).
+_MAX_BYTE_SIZE = 64 * 1024 * 1024  # 64 Mio
+
 
 def _coerce_byte_size(key: str, raw: Any) -> int:
-    """A size in bytes: a positive integer of at least 1 KiB."""
+    """A size in bytes: an integer between 1 KiB and :data:`_MAX_BYTE_SIZE`."""
     value = _coerce_positive_int(key, raw)
     if value < _MIN_BYTE_SIZE:
         raise AppError(
@@ -131,6 +150,14 @@ def _coerce_byte_size(key: str, raw: Any) -> int:
             "La taille maximale doit valoir au moins 1 Kio (1024 octets).",
             422,
             {"field": key, "min_bytes": _MIN_BYTE_SIZE},
+        )
+    if value > _MAX_BYTE_SIZE:
+        raise AppError(
+            "validation_error",
+            f"La taille maximale ne peut pas dépasser {_MAX_BYTE_SIZE // (1024 * 1024)} Mio : "
+            "au-delà, le plafond ne protège plus le serveur contre un envoi démesuré.",
+            422,
+            {"field": key, "max_bytes": _MAX_BYTE_SIZE},
         )
     return value
 
@@ -189,11 +216,30 @@ _SAFE_CRON_FALLBACK = "0 3 * * 0"  # dimanche 03:00 UTC
 
 
 def _safe_default(s: _Setting) -> Any:
+    """Le défaut ``.env`` d'un réglage, en refusant de tomber sur une valeur inexploitable.
+
+    Même raisonnement que pour la cadence CRON ci-dessus, appliqué aux tailles : depuis que
+    ``_coerce_byte_size`` impose un plafond dur, un ``.env`` qui déclare (par exemple)
+    ``MAX_REQUEST_BODY_BYTES=1073741824`` ferait lever ``default()`` — et donc la voie de repli
+    de ``get_all``/``get_value``, qui l'appelle. Un 500 sur la page « Paramètres » ET sur tout
+    lecteur de réglage, pour une valeur qui était acceptée hier : on borne, on journalise, on
+    continue.
+    """
     try:
         return s.default()
     except AppError:
         if s.coerce is _coerce_cron:
             return _SAFE_CRON_FALLBACK
+        if s.coerce is _coerce_byte_size:
+            raw = getattr(settings, s.config_attr)
+            clamped = min(max(_coerce_positive_int(s.key, raw), _MIN_BYTE_SIZE), _MAX_BYTE_SIZE)
+            logger.warning(
+                "Réglage %s : la valeur du .env (%s) est hors bornes, repli sur %d octets.",
+                s.key,
+                raw,
+                clamped,
+            )
+            return clamped
         raise
 
 
