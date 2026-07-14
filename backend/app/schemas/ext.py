@@ -129,12 +129,12 @@ class ExtDirectoryMember(BaseModel):
     position: ExtPositionBrief | None = None
     pole: ExtPoleBrief | None = None
     mandate_year: str | None = None
-    # eticmembers.directory.contact.read
-    email: str | None = None
-    phone: str | None = None
-    # eticmembers.directory.ids.read
+    #: Technical external ids — base ``directory.read`` tier.
     slack_id: str | None = None
     hubspot_id: str | None = None
+    # eticmembers.directory.contact
+    email: str | None = None
+    phone: str | None = None
 
 
 class ExtDirectoryOfficersResponse(BaseModel):

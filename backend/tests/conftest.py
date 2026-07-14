@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.auth import satellite  # noqa: E402
 from app.core.db import SessionLocal, engine  # noqa: E402
-from app.main import create_app  # noqa: E402
+from app.main import RateLimitMiddleware, create_app  # noqa: E402
 from app.models import (  # noqa: E402
     Application,
     ApplicationPermission,
@@ -58,7 +58,7 @@ def db():
 
 
 @pytest.fixture(autouse=True)
-def _clean_tables():
+def _clean_tables(app):
     """Truncate all tables between tests for isolation."""
     yield
     session = SessionLocal()
@@ -72,10 +72,19 @@ def _clean_tables():
     # by the body-size middleware): drop it too, or an override written by one test
     # would leak into the next after its app_settings rows are gone.
     app_settings.invalidate_cache()
+    # The app is session-scoped, so the rate limiter's sliding-window counters are the
+    # one piece of per-app state that would leak between tests: clear them.
+    stack = getattr(app, "middleware_stack", None)
+    while stack is not None:
+        if isinstance(stack, RateLimitMiddleware):
+            stack._hits.clear()
+        stack = getattr(stack, "app", None)
 
 
-@pytest.fixture()
+@pytest.fixture(scope="session")
 def app():
+    """One FastAPI app for the whole run: building it compiles every route's pydantic
+    schemas (~a third of the suite's runtime when done per test)."""
     return create_app()
 
 

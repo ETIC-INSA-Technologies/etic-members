@@ -247,19 +247,18 @@ Le SSO n'a pas besoin d'être activé sur l'app.
 
 ### 6.1 Scopes et champs
 
-L'accès est découpé en trois **scopes**, à rattacher à l'application depuis l'admin
+L'accès est découpé en deux **scopes**, à rattacher à l'application depuis l'admin
 (onglet permissions de l'app ; ce rattachement exige `eticmembers.access.manage` **et**
 `eticmembers.critical.manage`) :
 
 | Scope | Champs ouverts |
 |---|---|
-| `eticmembers.directory.read` | `id`, `first_name`, `last_name`, `display_name`, `gender`, `status`, `account_type`, `role`, `position`, `pole`, `mandate_year` |
-| `eticmembers.directory.contact.read` | `email`, `phone` |
-| `eticmembers.directory.ids.read` | `slack_id`, `hubspot_id` (lecture **et** filtrage) |
+| `eticmembers.directory.read` | `id`, `first_name`, `last_name`, `display_name`, `gender`, `status`, `account_type`, `role`, `position`, `pole`, `mandate_year`, `slack_id`, `hubspot_id` |
+| `eticmembers.directory.contact` | `email`, `phone` |
 
 Le paramètre `fields=` (CSV) choisit les champs retournés. Sans `fields`, seuls les champs
-de `directory.read` sont servis — même si l'app détient les autres scopes : une donnée
-sensible n'est renvoyée que demandée explicitement. Un champ inconnu → `422` ; un champ
+de `directory.read` sont servis — même si l'app détient le scope contact : l'e-mail et le
+téléphone ne sont renvoyés que demandés explicitement. Un champ inconnu → `422` ; un champ
 hors scope → `403` explicite (jamais d'omission silencieuse). Dans la réponse, une clé
 absente signifie « non demandé » ; un champ demandé mais vide est un `null` explicite.
 
@@ -275,8 +274,9 @@ absente signifie « non demandé » ; un champ demandé mais vide est un `null` 
 Filtres de `/directory/members` : `status` (défaut `active` ; `alumni`, `disabled`, `all`),
 `account_type`, `pole`, `position_category`, `position_code`, `group` (appartenance
 effective), `mandate_year` (défaut `current` — année contexte des filtres de poste et des
-champs `position`/`pole`/`mandate_year`), `slack_id`/`hubspot_id` (scope ids requis),
-`search`, `sort_by`/`sort_dir`, `limit` (≤ 200)/`offset`.
+champs `position`/`pole`/`mandate_year`), `slack_id`/`hubspot_id` (lookup inverse),
+`search` (la recherche ne couvre l'email qu'avec le scope contact), `sort_by`/`sort_dir`,
+`limit` (≤ 200)/`offset`.
 
 ### 6.3 Exemples
 
@@ -287,14 +287,15 @@ curl -H "X-Application-Code: legaldocs" -H "X-Application-Secret: $SECRET" \
   "https://auth.etic-insa.com/api/ext/v1/directory/officers?fields=first_name,last_name,gender,position"
 ```
 
-Les responsables commerciaux actuels pour n8n (scopes `directory.read` + `directory.ids.read`) :
+Les responsables commerciaux actuels pour n8n (scope `directory.read`) :
 
 ```bash
 curl -H "X-Application-Code: n8n" -H "X-Application-Secret: $SECRET" \
   "https://auth.etic-insa.com/api/ext/v1/directory/members?position_code=responsable_commercial&fields=first_name,last_name,slack_id,hubspot_id"
 ```
 
-Retrouver un membre depuis son identifiant Slack (lookup inverse) :
+Retrouver un membre depuis son identifiant Slack (lookup inverse ; le champ `email`
+demandé ici requiert en plus le scope `directory.contact`) :
 
 ```bash
 curl -H "X-Application-Code: n8n" -H "X-Application-Secret: $SECRET" \

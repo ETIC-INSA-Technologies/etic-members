@@ -49,12 +49,12 @@ CORE_PERMISSION_CODES: frozenset[str] = frozenset(
         "eticmembers.access.manage",
         "eticmembers.settings.manage",
         "eticmembers.system.manage",
-        # Annuaire externe (/api/ext/v1/directory) : scopes d'application par niveau de
-        # champs, attachés aux applications satellites via application_permissions — jamais
-        # à des groupes de membres.
+        # Annuaire externe (/api/ext/v1/directory) : scopes d'application, attachés aux
+        # applications satellites via application_permissions — jamais à des groupes de
+        # membres. `read` couvre identité, postes et identifiants techniques ;
+        # `contact` ouvre en plus l'e-mail et le téléphone.
         "eticmembers.directory.read",
-        "eticmembers.directory.contact.read",
-        "eticmembers.directory.ids.read",
+        "eticmembers.directory.contact",
     }
 )
 

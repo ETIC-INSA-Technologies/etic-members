@@ -2,11 +2,12 @@
 
 Satellite applications (legal-document generation, n8n automations…) read precise member
 data sets here, authenticated by app credentials alone — no user token. Access is gated
-per *field tier*: every exposed field maps to one of the three ``eticmembers.directory.*``
-scopes in ``FIELD_PERMISSIONS``, the ``fields`` query parameter selects what is returned,
-and requesting a field beyond the calling app's scopes is an explicit 403 (never a silent
-omission: an absent key must always mean "not requested", so a consumer can tell a
-misconfigured scope from a member without a Slack id).
+per *field tier*: every exposed field maps to one of the two ``eticmembers.directory.*``
+scopes in ``FIELD_PERMISSIONS`` (``read`` = identity, positions, technical ids;
+``contact`` additionally opens email/phone), the ``fields`` query parameter selects what
+is returned, and requesting a field beyond the calling app's scopes is an explicit 403
+(never a silent omission: an absent key must always mean "not requested", so a consumer
+can tell a misconfigured scope from a member without a Slack id).
 
 Read-only: no mutation, no commit. The only write is the deduplicated audit trace.
 """
@@ -40,8 +41,7 @@ from app.services.mandates import current_mandate_year, get_current_officers, va
 from app.services.members import _direct_members_of_group, _position_members_of_group
 
 DIRECTORY_READ = "eticmembers.directory.read"
-DIRECTORY_CONTACT_READ = "eticmembers.directory.contact.read"
-DIRECTORY_IDS_READ = "eticmembers.directory.ids.read"
+DIRECTORY_CONTACT = "eticmembers.directory.contact"
 
 # Every field the directory can ever emit, mapped to the app scope it requires. This dict
 # is the exhaustive contract: a Member column absent from it (google_sub, token_version,
@@ -60,14 +60,15 @@ FIELD_PERMISSIONS: dict[str, str] = {
     "position": DIRECTORY_READ,
     "pole": DIRECTORY_READ,
     "mandate_year": DIRECTORY_READ,
-    "email": DIRECTORY_CONTACT_READ,
-    "phone": DIRECTORY_CONTACT_READ,
-    "slack_id": DIRECTORY_IDS_READ,
-    "hubspot_id": DIRECTORY_IDS_READ,
+    "slack_id": DIRECTORY_READ,
+    "hubspot_id": DIRECTORY_READ,
+    "email": DIRECTORY_CONTACT,
+    "phone": DIRECTORY_CONTACT,
 }
 
-# What an omitted ``fields`` parameter returns: the base-identity tier only, even when the
-# app holds broader scopes — a sensitive column is only ever served explicitly requested.
+# What an omitted ``fields`` parameter returns: everything the base scope covers. The
+# contact tier stays opt-in even when the app holds the scope — email/phone are only ever
+# served explicitly requested.
 DEFAULT_FIELDS: tuple[str, ...] = tuple(
     field for field, scope in FIELD_PERMISSIONS.items() if scope == DIRECTORY_READ
 )

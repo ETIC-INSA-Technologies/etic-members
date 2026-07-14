@@ -18,8 +18,7 @@ from app.services.mandates import current_mandate_year
 from tests.conftest import app_headers, attach_app_permission, auth_headers
 
 READ = "eticmembers.directory.read"
-CONTACT = "eticmembers.directory.contact.read"
-IDS = "eticmembers.directory.ids.read"
+CONTACT = "eticmembers.directory.contact"
 
 BASE = "/api/ext/v1/directory"
 
@@ -124,7 +123,7 @@ def test_officers_past_mandate_is_not_current(client, make_app, make_member, mak
 
 
 def test_commercial_managers_with_slack_hubspot_ids(client, make_app, make_member, make_position):
-    app, secret = directory_app(make_app, READ, IDS)
+    app, secret = directory_app(make_app, READ)
     position = make_position(
         code="responsable_commercial",
         name="Responsable commercial",
@@ -193,17 +192,17 @@ def test_mandate_year_validation(client, make_app):
 # --- fields= gating ---------------------------------------------------------------
 
 
-def test_default_fields_never_include_sensitive_tiers(client, make_app, make_member):
-    """Even with every scope, an omitted ``fields`` serves the base tier only."""
-    app, secret = directory_app(make_app, READ, CONTACT, IDS)
+def test_default_fields_never_include_contact_tier(client, make_app, make_member):
+    """Even with the contact scope, an omitted ``fields`` keeps email/phone opt-in."""
+    app, secret = directory_app(make_app, READ, CONTACT)
     member = make_member()
     set_member_fields(member, slack_id="U1", phone="0600000000")
 
     body = client.get(f"{BASE}/members", headers=app_headers(app, secret)).json()
     (item,) = body["items"]
-    assert set(item) <= set(DEFAULT_FIELDS)
+    assert set(item) == set(DEFAULT_FIELDS)
     assert "email" not in item and "phone" not in item
-    assert "slack_id" not in item and "hubspot_id" not in item
+    assert item["slack_id"] == "U1"  # technical ids are part of the base tier
 
 
 def test_field_beyond_scope_is_explicit_403(client, make_app, make_member):
@@ -243,7 +242,7 @@ def test_requested_but_empty_field_is_explicit_null(client, make_app, make_membe
 
 def test_full_field_surface_leaks_nothing(client, make_app, make_member, make_position):
     """With every scope and every field, the JSON keys are exactly FIELD_PERMISSIONS."""
-    app, secret = directory_app(make_app, READ, CONTACT, IDS)
+    app, secret = directory_app(make_app, READ, CONTACT)
     member = make_member(gender="female")
     set_member_fields(member, slack_id="U1", hubspot_id="H1", phone="0600000000")
     add_mandate(member, make_position(code="respo_dsi", pole="si"))
@@ -316,18 +315,13 @@ def test_group_filter_is_effective_membership(client, make_app, make_member, mak
     assert direct.id is not None  # silence unused warning
 
 
-def test_slack_id_filter_requires_ids_scope(client, make_app, make_member):
+def test_slack_id_reverse_lookup(client, make_app, make_member):
+    """The base scope covers filtering by technical ids (n8n reverse lookup)."""
     app, secret = directory_app(make_app, READ)
     target = make_member(first_name="Slacky")
     set_member_fields(target, slack_id="U42")
+    make_member(first_name="Other")
 
-    resp = client.get(
-        f"{BASE}/members", params={"slack_id": "U42"}, headers=app_headers(app, secret)
-    )
-    assert resp.status_code == 403
-    assert resp.json()["error"]["details"]["required_permission"] == IDS
-
-    attach_app_permission(app, IDS)
     body = client.get(
         f"{BASE}/members", params={"slack_id": "U42"}, headers=app_headers(app, secret)
     ).json()
@@ -385,7 +379,7 @@ def test_sort_and_pagination_are_stable(client, make_app, make_member):
 
 
 def test_member_detail(client, make_app, make_member, make_position):
-    app, secret = directory_app(make_app, READ, IDS)
+    app, secret = directory_app(make_app, READ)
     member = make_member(first_name="Détail")
     set_member_fields(member, slack_id="U9")
     add_mandate(member, make_position(code="respo_perf", pole="performance"))

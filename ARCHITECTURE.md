@@ -366,7 +366,7 @@ exposé tel quel.
 | `GET /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app |
 | `GET /api/ext/v1/me/permissions` | identifiants d'application + Bearer jeton d'app |
 | `GET /api/ext/v1/directory/officers` | identifiants d'application + scope `eticmembers.directory.read` |
-| `GET /api/ext/v1/directory/members`, `GET /api/ext/v1/directory/members/{id}` | identifiants d'application + scope `eticmembers.directory.read` (+ `…directory.contact.read` / `…directory.ids.read` selon les champs demandés) |
+| `GET /api/ext/v1/directory/members`, `GET /api/ext/v1/directory/members/{id}` | identifiants d'application + scope `eticmembers.directory.read` (+ `…directory.contact` pour email/téléphone) |
 | `GET /api/ext/v1/directory/reference` | identifiants d'application + scope `eticmembers.directory.read` |
 
 `GET /api/ext/v1/me` renvoie le profil réduit (jamais `google_sub` ni les champs
@@ -392,16 +392,15 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   (enrichir un membre connu, ex. issu de l'introspection), `/reference` (référentiels
   filtrables : pôles, postes, catégories, statuts).
 - **Sélection de champs par scopes** : le paramètre `fields=` (CSV) choisit les colonnes
-  retournées ; chaque champ exige un des trois scopes (`services/directory.FIELD_PERMISSIONS`) —
-  `eticmembers.directory.read` (identité + organisation, champs par défaut),
-  `…directory.contact.read` (email, téléphone), `…directory.ids.read` (slack_id,
-  hubspot_id ; requis aussi pour *filtrer* par ces identifiants, et la recherche ne couvre
-  l'email qu'avec le scope contact — sinon oracle d'e-mails). Champ inconnu → 422 ; champ
-  hors scope → **403 explicite**, jamais d'omission silencieuse (une clé absente signifie
-  toujours « non demandé » : réponses sérialisées `exclude_unset`, un champ demandé mais
-  vide est un `null` explicite). `google_sub`, `birth_date`, URLs média et champs admin ne
-  sont exposés sous aucun scope.
-- **Attacher les scopes** : les trois codes sont des permissions core `is_system` semées
+  retournées ; chaque champ exige un des deux scopes (`services/directory.FIELD_PERMISSIONS`) —
+  `eticmembers.directory.read` (identité, organisation, slack_id/hubspot_id ; champs par
+  défaut) et `…directory.contact` (email, téléphone, servis uniquement demandés
+  explicitement ; la recherche ne couvre l'email qu'avec ce scope — sinon oracle
+  d'e-mails). Champ inconnu → 422 ; champ hors scope → **403 explicite**, jamais
+  d'omission silencieuse (une clé absente signifie toujours « non demandé » : réponses
+  sérialisées `exclude_unset`, un champ demandé mais vide est un `null` explicite).
+  `google_sub`, `birth_date`, URLs média et champs admin ne sont exposés sous aucun scope.
+- **Attacher les scopes** : les deux codes sont des permissions core `is_system` semées
   par le seed, attachées aux apps via `POST /api/v1/applications/{id}/permissions`
   (`access.manage` **+** `critical.manage` — ouvrir la base membres à un satellite est un
   geste critique). Le code d'application `eticmembers` est réservé à la création (une app

@@ -3,7 +3,7 @@
 Satellites query precise member data sets: current officers for legal documents, member
 lists filtered by pole/position for automations (n8n)… Every route requires the
 ``eticmembers.directory.read`` app scope; the ``fields`` parameter widens the returned
-columns up to what the app's scopes allow (contact, external ids) — see
+columns up to what the app's scopes allow (email/phone need ``…directory.contact``) — see
 ``services/directory.FIELD_PERMISSIONS``. Responses serialize with ``exclude_unset``: an
 absent key means "not requested", a ``null`` means "requested but empty".
 """
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.auth.ext_deps import require_app_permission
 from app.core.constants import MANDATE_TYPE_LABELS
 from app.core.db import get_db
-from app.core.errors import AppError, forbidden
+from app.core.errors import AppError
 from app.models import Application
 from app.models.member import MEMBER_ACCOUNT_TYPES
 from app.schemas.common import Paginated
@@ -102,13 +102,6 @@ def list_members(
     if sort_dir not in ("asc", "desc"):
         raise _validation_error("sort_dir", sort_dir, ("asc", "desc"))
 
-    # Filtering on an external id reveals it as surely as reading it (reverse lookup).
-    if (slack_id or hubspot_id) and directory.DIRECTORY_IDS_READ not in scopes:
-        raise forbidden(
-            "Filtrer par identifiant externe requiert la permission dédiée.",
-            required_permission=directory.DIRECTORY_IDS_READ,
-        )
-
     selected = directory.resolve_fields(fields, scopes)
     year = directory.resolve_mandate_year(db, mandate_year)
     members, mandates, total = directory.list_directory_members(
@@ -124,7 +117,7 @@ def list_members(
         hubspot_id=hubspot_id,
         search=search,
         # Without the contact scope, searching the email column would be an email oracle.
-        search_email=directory.DIRECTORY_CONTACT_READ in scopes,
+        search_email=directory.DIRECTORY_CONTACT in scopes,
         sort_by=sort_by,
         sort_dir=sort_dir,
         limit=limit,
