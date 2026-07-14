@@ -209,9 +209,15 @@ class MemberImportPreviewResponse(BaseModel):
     filled_fields: list[str]
 
 
+#: Why a row was left out. A *code*, not a sentence: the final report groups the rows by reason
+#: and names each group once, so the wording belongs to the UI (which owns every other label) —
+#: repeating a full sentence on every line was unreadable past a handful of rows.
+SkippedReason = Literal["excluded_by_admin", "already_up_to_date"]
+
+
 class SkippedRowOut(BaseModel):
     email: str | None = None
-    reason: str
+    reason: SkippedReason
 
 
 class MemberImportCommitResponse(BaseModel):

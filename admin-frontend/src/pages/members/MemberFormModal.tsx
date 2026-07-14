@@ -93,7 +93,8 @@ export function MemberFormModal({
   onClose,
 }: MemberFormModalProps) {
   const [email, setEmail] = useState(initial?.email ?? "");
-  // "" = pas encore choisie : le <select required> bloque alors la soumission d'une personne.
+  // "" = pas de civilité renseignée. C'est un état valide : le champ est facultatif (voir le
+  // <select> plus bas) et la valeur vide est envoyée comme `null`.
   const [gender, setGender] = useState<Gender | "">(initial?.gender ?? "");
   const [firstName, setFirstName] = useState(initial?.first_name ?? "");
   const [lastName, setLastName] = useState(initial?.last_name ?? "");
@@ -198,14 +199,21 @@ export function MemberFormModal({
               </select>
             </Field>
           ) : null}
-          {/* La civilité n'a de sens que pour une personne : un compte fonctionnel n'en a pas. */}
+          {/* La civilité n'a de sens que pour une personne : un compte fonctionnel n'en a pas.
+              Elle n'est pas obligatoire ici : elle peut manquer à la création — un fichier de
+              recrutement ne la porte pas toujours, et l'import l'accepte vide — puis être
+              réclamée à l'intéressé à sa première connexion (complétion de profil). L'exiger
+              ici et pas là faisait diverger les deux façons de créer un membre. */}
           {isFunctional ? null : (
-            <Field label="Civilité" htmlFor="gender" required>
+            <Field
+              label="Civilité"
+              htmlFor="gender"
+              help="Facultatif : demandé au membre à sa première connexion s'il reste vide."
+            >
               <select
                 id="gender"
                 value={gender}
                 onChange={(e) => setGender(e.target.value as Gender | "")}
-                required
               >
                 <option value="">—</option>
                 {GENDER_OPTIONS.map((g) => (

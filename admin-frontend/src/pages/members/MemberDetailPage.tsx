@@ -457,7 +457,13 @@ function MemberDetailPageContent() {
       {confirmAction === "delete" ? (
         <ConfirmDialog
           title="Supprimer le membre"
-          message={`Supprimer définitivement ${memberDisplayName(member)} ? Cette action est irréversible : le membre et son historique (mandats, groupes, codes de connexion) seront supprimés de la base de données.`}
+          message={
+            <>
+              Supprimer définitivement {memberDisplayName(member)} ?<br />
+              Cette action est irréversible : le membre et son historique (mandats, groupes,
+              codes de connexion) seront supprimés de la base de données.
+            </>
+          }
           confirmLabel="Supprimer"
           error={deleteMutation.error}
           busy={deleteMutation.isPending}

@@ -312,6 +312,13 @@ export function BackupsTab() {
           )}
         </div>
       </div>
+
+      {/* La somme des tailles logiques dépasse l'espace réellement occupé : sans cette note,
+          l'écart passe pour un bug. */}
+      <div className="page-footnote">
+        La taille logique dépasse l'espace réellement occupé : les snapshots partagent chaque
+        fichier inchangé, stocké une seule fois.
+      </div>
     </div>
   );
 }

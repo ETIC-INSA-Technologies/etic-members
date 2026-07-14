@@ -19,9 +19,21 @@ MEMBER_STATUSES = ("active", "alumni", "disabled")
 MEMBER_ACCOUNT_TYPES = ("person", "functional")
 
 # Civility of a person. Stored as a technical code (like ``status`` / ``account_type``) and
-# displayed as "M" / "Mme" by the frontend (``GENDER_LABELS``). NULL when not provided: the
-# column is nullable for the members already in base, the obligation is carried by the UI
-# (profile-completion prompt + « Ajouter un membre » form), not by the schema.
+# displayed as "M" / "Mme" by the frontend (``GENDER_LABELS``).
+#
+# Nullable, and deliberately so — like ``birth_date``. A member is very often created before
+# anybody knows their civility: a Google Workspace CSV has no such column, SSO auto-enrolment
+# has nothing but a verified e-mail, and a recruitment file rarely carries it. Making the column
+# mandatory would forbid those, so the obligation lives where it can actually be met: the
+# **profile-completion prompt**, which asks the member for it at their first login and keeps
+# asking until it is filled (``admin-frontend/src/utils/profileCompletion.ts``). Neither the
+# creation form nor the CSV import demands it — a member without a civility is a normal,
+# incomplete member, not an invalid one.
+#
+# What a member genuinely cannot exist without is ``NON_CLEARABLE_FIELDS``
+# (``services/members.py``): e-mail, status, account type. That list — restricted to the columns
+# a CSV can carry — is what the import marks as required, and a test holds the two together:
+# ``test_the_import_requires_exactly_what_a_member_cannot_live_without`` (tests/test_member_import).
 MEMBER_GENDERS = ("male", "female")
 
 

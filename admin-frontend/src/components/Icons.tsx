@@ -196,10 +196,14 @@ export function LockIcon({ size = 12 }: IconProps) {
       />
       {/* Anse isolée du corps : sur le bouton de bascule (<CriticalToggleButton>), le CSS la
           soulève ou la referme au survol. Ailleurs — le cadenas d'un tag, d'une puce héritée —
-          elle ne bouge pas : rien à cliquer, donc rien à animer. */}
+          elle ne bouge pas : rien à cliquer, donc rien à animer.
+
+          Montants courts (1,5 au lieu de 2) : plus l'anse est haute, plus son pied gauche reste
+          au-dessus du corps une fois pivotée, et moins l'ouverture se voit. Écartement inchangé,
+          donc l'arc reste un demi-cercle de rayon 2,25. */}
       <path
         className="lock-icon-shackle"
-        d="M5.75 6.75V4.75a2.25 2.25 0 0 1 4.5 0v2"
+        d="M5.75 6.75V5.25a2.25 2.25 0 0 1 4.5 0v1.5"
         stroke="currentColor"
         strokeWidth="1.5"
         strokeLinecap="round"

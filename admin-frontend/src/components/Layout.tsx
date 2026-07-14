@@ -96,7 +96,9 @@ export function Layout() {
   // can't say which nav item to highlight. Read the member from the same query the page
   // uses (deduped, and served synchronously from cache when available) so the highlight
   // is derived reactively — no guess-then-correct flash as the detail loads.
-  const memberId = path.match(/^\/members\/([^/]+)$/)?.[1];
+  // L'UUID est exigé, pas un segment quelconque : /members/import est une page à part entière,
+  // et la prendre pour une fiche membre déclencherait un GET /members/import (422).
+  const memberId = path.match(/^\/members\/([0-9a-f-]{36})$/i)?.[1];
   const viewedAccountType = useMember(memberId).data?.account_type;
 
   // Clicking one's own name goes to the admin fiche when allowed, else to "Mon profil".

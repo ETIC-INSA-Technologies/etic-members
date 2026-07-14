@@ -2195,7 +2195,7 @@ td.num {
 
 .btn:not(:disabled):hover .trash-icon-lid,
 .btn:not(:disabled):focus-visible .trash-icon-lid {
-  transform: rotate(18deg) translateY(-0.5px);
+  transform: rotate(22deg) translateY(-0.5px);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2284,7 +2284,7 @@ td.num {
 .btn-critical[aria-pressed="false"] .lock-icon-shackle,
 .btn-critical[aria-pressed="true"]:not(:disabled):hover .lock-icon-shackle,
 .btn-critical[aria-pressed="true"]:not(:disabled):focus-visible .lock-icon-shackle {
-  transform: rotate(18deg) translateY(-0.5px);
+  transform: rotate(22deg) translateY(-0.5px);
 }
 
 /* Fermé : au repos quand le tag est là (transform absente), au survol quand il ne l'est pas. */
@@ -2495,10 +2495,196 @@ td.num {
   white-space: nowrap;
 }
 
-/* Recap dialog: reuses the passation's section/warning blocks. */
-.import-summary-fields {
+/* --- Récapitulatif avant import (<MemberImportSummaryDialog>) ---------------------- */
+
+/* Les compteurs, lus avant toute liste : « est-ce bien le fichier que je voulais ? ». Une grille
+   auto-fit plutôt qu'un flex : les cinq tuiles gardent la même largeur, donc les chiffres
+   s'alignent et se comparent d'un coup d'œil. */
+.import-recap-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+/* Le liseré supérieur porte le sens (ce qui s'écrit / ce qui ne bouge pas / ce qui bloque) sans
+   colorer le fond : cinq pavés teintés côte à côte deviendraient illisibles. */
+.import-recap-stat {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-top: 2px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.import-recap-stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.import-recap-stat-label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.import-recap-stat.is-create {
+  border-top-color: var(--color-success);
+}
+
+.import-recap-stat.is-update {
+  border-top-color: var(--color-primary);
+}
+
+.import-recap-stat.is-danger {
+  border-top-color: var(--color-danger);
+}
+
+.import-recap-stat.is-danger .import-recap-stat-value {
+  color: var(--color-danger);
+}
+
+/* Un zéro ne mérite ni couleur ni emphase — surtout « 0 erreur », qui ne doit pas crier. */
+.import-recap-stat.is-zero {
+  border-top-color: var(--color-border);
+}
+
+.import-recap-stat.is-zero .import-recap-stat-value {
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.import-recap-lead {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+/* Ce qui bloque : le seul bloc coloré du dialogue, donc le seul qui attire l'œil. */
+.import-recap-errors {
+  border: 1px solid var(--color-danger);
+  background: var(--color-danger-bg);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.import-recap-errors h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.import-recap-errors ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.import-recap-errors p {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* Sections repliables : ce que l'import écrit est ouvert, ce qu'il laisse tel quel est replié —
+   consultable, mais hors du chemin de la décision. */
+.import-recap-group {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  margin-bottom: 8px;
+  background: var(--color-surface);
+}
+
+.import-recap-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: var(--radius);
+  user-select: none;
+}
+
+.import-recap-group > summary:hover {
+  background: var(--color-neutral-bg);
+}
+
+.import-recap-note {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 4px;
+  margin: 0;
+  padding: 0 12px 8px;
+  font-size: 12px;
+}
+
+.import-recap-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.import-recap-list > li {
+  padding: 8px 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.import-recap-identity {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.import-recap-identity .mono {
+  font-size: 12px;
+}
+
+/* Le diff d'une mise à jour : une ligne par champ, « libellé : ancienne → nouvelle ». C'est le
+   moment le plus risqué de l'import — on réécrit une fiche existante — donc la valeur perdue est
+   montrée, pas seulement la valeur écrite. Colonne de libellés à largeur fixe : les flèches
+   s'alignent verticalement et le balayage est immédiat. */
+.import-recap-diff {
+  display: grid;
+  grid-template-columns: minmax(90px, max-content) 1fr;
+  gap: 2px 12px;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.import-recap-diff > div {
+  display: contents;
+}
+
+.import-recap-diff dt {
+  color: var(--color-text-muted);
+}
+
+.import-recap-diff dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.import-recap-diff svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+/* Barrée : la valeur qui disparaît. C'est l'information que l'ancien récapitulatif noyait. */
+.import-recap-before {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.import-recap-after {
+  font-weight: 600;
 }

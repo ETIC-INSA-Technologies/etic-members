@@ -534,6 +534,9 @@ export type MemberImportPreviewResponse = NarrowFields<
   { rows: MemberImportRowOut[] }
 >;
 export type MemberImportCommitResponse = Res<Schemas["MemberImportCommitResponse"]>;
+export type SkippedRow = Res<Schemas["SkippedRowOut"]>;
+/** Motif d'exclusion d'une ligne : un code, dont le libellé appartient à l'UI. */
+export type SkippedReason = SkippedRow["reason"];
 
 // ===========================================================================
 // Types locaux, sans contrepartie serveur

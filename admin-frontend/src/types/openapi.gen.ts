@@ -3442,8 +3442,11 @@ export interface components {
         SkippedRowOut: {
             /** Email */
             email?: string | null;
-            /** Reason */
-            reason: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "excluded_by_admin" | "already_up_to_date";
         };
         /**
          * SsoAuthorizeRequest

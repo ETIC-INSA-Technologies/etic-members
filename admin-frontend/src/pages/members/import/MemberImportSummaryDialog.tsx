@@ -1,42 +1,75 @@
+import type { ReactNode } from "react";
 import { Modal } from "../../../components/Modal";
 import { Button } from "../../../components/Button";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { Badge } from "../../../components/Badge";
+import { ArrowRightIcon } from "../../../components/Icons";
 import type {
   MemberImportFieldSpec,
   MemberImportPreviewResponse,
   MemberImportRowOut,
 } from "../../../types/api";
 
-function Section({
+/** A headline count. The tone says what the number *means* before it is read: what gets written
+ * (créations, mises à jour), what does not (déjà à jour, ignorées), what blocks (erreurs). */
+function Stat({
+  value,
+  label,
+  tone,
+}: {
+  value: number;
+  label: string;
+  tone: "create" | "update" | "quiet" | "danger";
+}) {
+  // A zero is dimmed whatever its tone: "0 erreur" must not shout in red.
+  const classes = ["import-recap-stat", `is-${tone}`, value === 0 ? "is-zero" : ""]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div className={classes}>
+      <span className="import-recap-stat-value">{value}</span>
+      <span className="import-recap-stat-label">{label}</span>
+    </div>
+  );
+}
+
+/** A foldable group of rows. Only the sections that carry an action open by default; what the
+ * import will *not* touch stays collapsed — present, auditable, but out of the way. */
+function Group({
   title,
   items,
-  detail,
+  defaultOpen,
+  children,
 }: {
   title: string;
   items: MemberImportRowOut[];
-  detail: (row: MemberImportRowOut) => React.ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
 }) {
   if (items.length === 0) return null;
   return (
-    <div className="handover-summary-section">
-      <h3>
+    <details className="import-recap-group" open={defaultOpen}>
+      <summary>
         {title} <Badge>{items.length}</Badge>
-      </h3>
-      <ul>
-        {items.map((row) => (
-          <li key={row.key}>
-            <strong>{row.values.email}</strong> — {detail(row)}
-          </li>
-        ))}
-      </ul>
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+/** One member, named the way a human would name them, with the e-mail that keyed the match. */
+function RowIdentity({ name, email }: { name: string; email: string | null | undefined }) {
+  return (
+    <div className="import-recap-identity">
+      <strong>{name}</strong>
+      {email ? <span className="mono text-muted">{email}</span> : null}
     </div>
   );
 }
 
 function memberLabel(row: MemberImportRowOut): string {
   const full = [row.values.first_name, row.values.last_name].filter(Boolean).join(" ").trim();
-  return full || "sans nom";
+  return full || "Sans nom";
 }
 
 interface MemberImportSummaryDialogProps {
@@ -49,10 +82,13 @@ interface MemberImportSummaryDialogProps {
 }
 
 /**
- * Pre-commit recap: who will be created, which existing members the admin chose to update
- * and with what, what is left out, and every error still blocking the save. The confirm
- * button stays disabled while the plan carries a blocking error — the commit endpoint
- * would refuse it anyway (409).
+ * Pre-commit recap: what the import will write, on whom, and what still blocks it.
+ *
+ * The reading order is the decision order — the counts first (is this the file I meant?), then
+ * anything blocking, then the exact per-member changes. Updates are the delicate part, since they
+ * overwrite an existing record: each one is shown as an explicit ancienne → nouvelle valeur diff,
+ * field by field. The confirm button stays disabled while a blocking error remains: the commit
+ * endpoint would refuse the plan anyway (409).
  */
 export function MemberImportSummaryDialog({
   plan,
@@ -70,9 +106,12 @@ export function MemberImportSummaryDialog({
   const skipped = plan.rows.filter((r) => r.action === "skip");
   const invalid = plan.rows.filter((r) => r.action === "none");
 
+  const blocking = plan.errors.length + invalid.length;
+  const writes = plan.counts.to_create + plan.counts.to_update;
+
   return (
     <Modal
-      title="Récapitulatif de l'import"
+      title="Confirmer l'import"
       className="modal-lg"
       onClose={onCancel}
       footer={
@@ -84,45 +123,39 @@ export function MemberImportSummaryDialog({
             variant="primary"
             onClick={onConfirm}
             disabled={busy || !plan.can_commit}
-            title={plan.can_commit ? undefined : "Corrigez les erreurs bloquantes avant d'enregistrer."}
+            title={
+              plan.can_commit ? undefined : "Corrigez les erreurs bloquantes avant d'enregistrer."
+            }
           >
-            {busy ? "Enregistrement…" : `Confirmer et importer ${plan.counts.to_create} membre(s)`}
+            {busy ? "Enregistrement…" : "Confirmer l'import"}
           </Button>
         </>
       }
     >
       {error ? <ErrorBanner error={error} /> : null}
 
-      <div className="handover-warning">
-        <strong>{plan.counts.to_create}</strong> membre(s) seront créés
-        {plan.counts.to_update > 0 ? (
-          <>
-            {" "}
-            et <strong>{plan.counts.to_update}</strong> membre(s) déjà enregistré(s) seront
-            complété(s) — leur adresse e-mail figure dans le fichier. Seuls les champs que le
-            fichier renseigne sont écrits ; les cellules vides ne modifient rien
-          </>
-        ) : null}
-        . {plan.counts.skipped} ligne(s) ignorée(s), {plan.counts.duplicates} doublon(s) dans le
-        fichier, {plan.counts.invalid} ligne(s) en erreur.
-        <div className="import-summary-fields">
-          Champs renseignés pour les nouveaux membres :{" "}
-          {plan.filled_fields.length > 0 ? (
-            plan.filled_fields.map((key) => (
-              <Badge key={key} variant="neutral">
-                {labelOf(key)}
-              </Badge>
-            ))
-          ) : (
-            <span className="text-muted">aucun</span>
-          )}
-        </div>
+      <div className="import-recap-stats">
+        <Stat tone="create" value={plan.counts.to_create} label="à créer" />
+        <Stat tone="update" value={plan.counts.to_update} label="à mettre à jour" />
+        <Stat tone="quiet" value={plan.counts.unchanged} label="déjà à jour" />
+        <Stat tone="quiet" value={plan.counts.skipped} label="ignorées" />
+        <Stat tone="danger" value={plan.counts.invalid} label="en erreur" />
       </div>
 
-      {plan.errors.length > 0 || invalid.length > 0 ? (
-        <div className="handover-summary-section handover-summary-errors">
+      {/* Reading the numbers back as a sentence: the tiles say how many, this says what happens. */}
+      <p className="import-recap-lead">
+        {writes === 0
+          ? "Aucune ligne à écrire : rien ne sera modifié."
+          : `${writes} ligne(s) seront écrites en base. Les autres sont laissées telles quelles.`}
+        {plan.counts.duplicates > 0
+          ? ` ${plan.counts.duplicates} doublon(s) d'adresse e-mail dans le fichier.`
+          : ""}
+      </p>
+
+      {blocking > 0 ? (
+        <section className="import-recap-errors">
           <h3>
-            Erreurs bloquantes <Badge variant="danger">{plan.errors.length + invalid.length}</Badge>
+            Erreurs bloquantes <Badge variant="danger">{blocking}</Badge>
           </h3>
           <ul>
             {plan.errors.map((err) => (
@@ -130,49 +163,97 @@ export function MemberImportSummaryDialog({
             ))}
             {invalid.map((row) => (
               <li key={row.key}>
-                <strong>{row.values.email || "(sans e-mail)"}</strong> —{" "}
-                {[...row.errors, ...Object.entries(row.field_errors).map(
-                  ([field, message]) => `${labelOf(field)} : ${message}`,
-                )].join(" ")}
+                <strong>{row.values.email || "(sans e-mail)"}</strong>{" "}
+                {[
+                  ...row.errors,
+                  ...Object.entries(row.field_errors).map(
+                    ([field, message]) => `${labelOf(field)} : ${message}`,
+                  ),
+                ].join(" · ")}
               </li>
             ))}
           </ul>
-          <p className="text-muted">Ces lignes ne peuvent pas être enregistrées en l'état.</p>
-        </div>
+          <p className="text-muted">
+            Ces lignes ne peuvent pas être enregistrées en l'état. Revenez au tableau pour les
+            corriger ou les ignorer.
+          </p>
+        </section>
       ) : null}
 
-      <Section
-        title="Membres créés"
-        items={created}
-        detail={(row) => memberLabel(row)}
-      />
-      <Section
-        title="Membres existants mis à jour"
-        items={updated}
-        detail={(row) => (
-          <>
-            {row.existing?.label}
-            {" — "}
-            {row.conflicts.map((c, i) => (
-              <span key={c.field}>
-                {i > 0 ? ", " : ""}
-                {labelOf(c.field)} : <span className="text-muted">{c.current ?? "vide"}</span> →{" "}
-                <strong>{c.incoming}</strong>
-              </span>
-            ))}
-          </>
-        )}
-      />
-      <Section
-        title="Membres déjà à jour (rien à écrire)"
-        items={unchanged}
-        detail={(row) => row.existing?.label ?? memberLabel(row)}
-      />
-      <Section
-        title="Lignes ignorées (non importées)"
-        items={skipped}
-        detail={(row) => memberLabel(row)}
-      />
+      <Group title="Membres créés" items={created} defaultOpen>
+        <p className="import-recap-note">
+          Colonnes écrites :{" "}
+          {plan.filled_fields.length > 0 ? (
+            plan.filled_fields.map((key) => (
+              <Badge key={key} variant="neutral">
+                {labelOf(key)}
+              </Badge>
+            ))
+          ) : (
+            <span className="text-muted">aucune</span>
+          )}
+        </p>
+        <ul className="import-recap-list">
+          {created.map((row) => (
+            <li key={row.key}>
+              <RowIdentity name={memberLabel(row)} email={row.values.email} />
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group title="Membres existants mis à jour" items={updated} defaultOpen>
+        <p className="import-recap-note text-muted">
+          Seules les valeurs ci-dessous sont réécrites. Une cellule vide du fichier n'efface rien.
+        </p>
+        <ul className="import-recap-list">
+          {updated.map((row) => (
+            <li key={row.key}>
+              <RowIdentity
+                name={row.existing?.label ?? memberLabel(row)}
+                email={row.existing?.email ?? row.values.email}
+              />
+              <dl className="import-recap-diff">
+                {row.conflicts.map((c) => (
+                  <div key={c.field}>
+                    <dt>{labelOf(c.field)}</dt>
+                    <dd>
+                      <span className="import-recap-before">{c.current ?? "vide"}</span>
+                      <ArrowRightIcon size={12} />
+                      <span className="import-recap-after">{c.incoming ?? "vide"}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group title="Membres déjà à jour" items={unchanged}>
+        <p className="import-recap-note text-muted">Rien à écrire : le fichier ne dit rien de neuf.</p>
+        <ul className="import-recap-list">
+          {unchanged.map((row) => (
+            <li key={row.key}>
+              <RowIdentity
+                name={row.existing?.label ?? memberLabel(row)}
+                email={row.existing?.email ?? row.values.email}
+              />
+            </li>
+          ))}
+        </ul>
+      </Group>
+
+      <Group title="Lignes ignorées" items={skipped}>
+        <p className="import-recap-note text-muted">Décochées dans le tableau : non importées.</p>
+        <ul className="import-recap-list">
+          {skipped.map((row) => (
+            <li key={row.key}>
+              <RowIdentity name={memberLabel(row)} email={row.values.email} />
+            </li>
+          ))}
+        </ul>
+      </Group>
     </Modal>
   );
 }

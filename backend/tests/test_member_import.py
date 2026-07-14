@@ -20,6 +20,7 @@ from app.services.member_import import (
     IMPORT_FIELDS,
     NON_IMPORTABLE_FIELDS,
 )
+from app.services.members import NON_CLEARABLE_FIELDS
 from tests.conftest import auth_headers
 
 
@@ -132,6 +133,73 @@ def test_every_member_column_is_importable_or_explicitly_excluded():
     )
     # Symmetrically, nothing may be classified that is not a real column any more.
     assert not classified - columns, sorted(classified - columns)
+
+
+def test_the_import_requires_exactly_what_a_member_cannot_live_without():
+    """The import may not invent its own idea of « champ obligatoire ».
+
+    A member cannot exist without ``NON_CLEARABLE_FIELDS`` (services/members.py) — those are the
+    columns a PATCH is forbidden to empty. The import must demand exactly those, restricted to
+    what a CSV can carry and minus the ones it fills itself (``status`` defaults to « active »).
+
+    Everything else is optional *on purpose*, civility and birth date first among them: a Google
+    Workspace CSV has no column for either, so requiring them would make the very files this
+    utility exists for un-importable. They are not forgotten — the profile-completion prompt asks
+    the member for them at their first login, and keeps asking until they are filled. This test is
+    what stops the two paths that create a member (the « Ajouter un membre » form and this import)
+    from drifting apart on what « obligatoire » means, as they once did on the civility.
+    """
+    required = {spec.key for spec in FIELD_SPECS if spec.required}
+    cannot_live_without = set(NON_CLEARABLE_FIELDS) & set(IMPORT_FIELDS)
+    supplied_by_the_import = {"status"}  # `MemberCreate(status=... or "active")` in `commit`
+
+    assert required == cannot_live_without - supplied_by_the_import, (
+        "Les champs obligatoires de l'import doivent être exactement ceux dont un membre ne peut "
+        "pas se passer (NON_CLEARABLE_FIELDS), et pas un de plus : exiger la civilité ou la date "
+        "de naissance rendrait tout fichier Google Workspace impossible à importer."
+    )
+    # Stated explicitly, because this is the decision the test exists to protect.
+    assert not any(spec.required for spec in FIELD_SPECS if spec.key in ("gender", "birth_date"))
+
+
+def test_a_row_with_an_empty_required_field_can_never_be_committed(
+    client, make_member, grant_permission
+):
+    """Blocking, both in the preview and at the commit — the commit re-runs the same plan, so a
+    client that skipped the preview cannot slip an incomplete member past it."""
+    admin = _admin(make_member, grant_permission)
+    rows = [_row("r1", "", first_name="Camille")]  # no e-mail: the one thing a member needs
+
+    body = _validate(client, admin, rows)
+    assert body["rows"][0]["field_errors"]["email"] == "Champ obligatoire."
+    assert body["can_commit"] is False
+
+    before = _count_members()
+    resp = _commit(client, admin, rows, expected={"r1": "none"})
+    assert resp.status_code == 409, resp.text
+    assert _count_members() == before
+
+
+def test_a_member_imported_without_a_civility_is_created_all_the_same(
+    client, make_member, grant_permission
+):
+    """The Google CSV case, which is the whole point of the utility: it carries no civility and no
+    birth date, and must import without a single cell being typed by hand. The member is created
+    incomplete — and the profile-completion prompt collects the rest at their first login."""
+    admin = _admin(make_member, grant_permission)
+    rows = [
+        _row("r1", "camille.durand@etic-insa.com", first_name="Camille", last_name="Durand"),
+    ]
+
+    body = _validate(client, admin, rows)
+    assert body["rows"][0]["field_errors"] == {}
+    assert body["can_commit"] is True
+
+    assert _commit(client, admin, rows).status_code == 200
+    member = _member("camille.durand@etic-insa.com")
+    assert member is not None
+    assert member.gender is None
+    assert member.birth_date is None
 
 
 def test_field_specs_mirror_the_column_widths():

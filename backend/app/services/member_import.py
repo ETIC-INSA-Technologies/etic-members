@@ -670,7 +670,7 @@ def commit(
             skipped_rows.append(
                 {
                     "email": row.values.get("email"),
-                    "reason": "Ligne ignorée : exclue de l'import par l'administrateur.",
+                    "reason": "excluded_by_admin",
                 }
             )
             continue
@@ -679,7 +679,7 @@ def commit(
             skipped_rows.append(
                 {
                     "email": row.values.get("email"),
-                    "reason": "Membre déjà à jour : aucune donnée du fichier ne le modifie.",
+                    "reason": "already_up_to_date",
                 }
             )
             continue
