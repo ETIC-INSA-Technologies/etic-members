@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapColumns, normaliseHeader, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
+import { canonicalValue, mapColumns, normaliseHeader, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
 import { duplicateKeys, duplicateSignature, rowSignature, validateRow } from "./validate";
 import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
 
@@ -44,6 +44,18 @@ const FIELDS: MemberImportFieldSpec[] = [
     options: ["active", "alumni", "disabled"],
     help: null,
     csv_headers: ["Status"],
+  },
+  {
+    key: "gender",
+    label: "Civilité",
+    required: false,
+    kind: "enum",
+    max_length: null,
+    options: ["male", "female"],
+    // Served with the spec, so the browser canonicalises the cell exactly as the server would.
+    option_aliases: { male: "male", m: "male", mme: "female", female: "female" },
+    help: null,
+    csv_headers: ["Civilité", "Genre"],
   },
 ];
 
@@ -108,7 +120,7 @@ describe("mapColumns", () => {
     // An unknown column must never fail the import — it is simply unused.
     expect(mapping.ignored).toEqual(["Password [Required]", "Department"]);
     // The fields this file leaves empty, so the UI can say so.
-    expect(mapping.missingFields.map((f) => f.key)).toEqual(["phone", "status"]);
+    expect(mapping.missingFields.map((f) => f.key)).toEqual(["phone", "status", "gender"]);
   });
 });
 
@@ -133,7 +145,30 @@ describe("rowValues", () => {
       first_name: null,
       phone: null,
       status: null,
+      gender: null,
     });
+  });
+});
+
+describe("canonicalValue", () => {
+  const gender = FIELDS.find((f) => f.key === "gender")!;
+
+  it("maps what a human writes onto what the column stores", () => {
+    // A spreadsheet cell says « Mme », never « female ». Left as-is it matched no option of the
+    // cell's <select>, which therefore rendered blank — a row that *looked* like it had no
+    // civility, yet was flagged « Valeur invalide » for one the server accepts.
+    expect(canonicalValue(gender, "Mme")).toBe("female");
+    expect(canonicalValue(gender, " M ")).toBe("male");
+    expect(canonicalValue(gender, "female")).toBe("female");
+  });
+
+  it("leaves a genuinely unknown value untouched, so the error stays visible", () => {
+    expect(canonicalValue(gender, "Autre")).toBe("Autre");
+  });
+
+  it("and validateRow accepts the aliases, exactly as the server does", () => {
+    expect(validateRow({ email: "c@etic-insa.com", gender: "Mme" }, FIELDS).gender).toBeUndefined();
+    expect(validateRow({ email: "c@etic-insa.com", gender: "Autre" }, FIELDS).gender).toBeDefined();
   });
 });
 

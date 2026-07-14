@@ -1,0 +1,48 @@
+# Mises à jour de dépendances automatiques.
+#
+# Le job « security » de la CI (workflows/ci.yml) FAIT ÉCHOUER le build sur une vulnérabilité
+# connue. Sans Dependabot, ce job serait une alarme qu'on découvre au pire moment : le jour où
+# une CVE tombe sur une brique d'authentification, il bloquerait la première PR d'un
+# contributeur qui n'y est pour rien, et qui devrait alors faire la mise à jour lui-même.
+# Ici, Dependabot ouvre la PR de mise à jour de son côté : l'alarme et le correctif arrivent
+# ensemble.
+version: 2
+
+updates:
+  # Backend Python (fastapi, sqlalchemy, python-jose…). `directory` pointe le répertoire du
+  # pyproject.toml, pas la racine du dépôt.
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: ["dépendances", "backend"]
+    groups:
+      # Une PR par lot plutôt qu'une par paquet : le bruit est le premier ennemi de ce genre
+      # d'automatisation — un dépôt qui reçoit dix PR par semaine finit par ne plus les lire.
+      # Les correctifs de sécurité, eux, restent à part : ils doivent être visibles et
+      # fusionnables seuls, sans attendre la revue d'un lot.
+      backend-mineur:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Frontend (React, Vite, TanStack Query…).
+  - package-ecosystem: npm
+    directory: /admin-frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: ["dépendances", "frontend"]
+    groups:
+      frontend-mineur:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # Les actions GitHub sont du code exécuté avec les droits du dépôt : une action épinglée sur
+  # une version obsolète (ou un tag mobile compromis) est une voie d'entrée dans la chaîne de
+  # build. Elles se mettent à jour comme le reste.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: ["dépendances", "ci"]

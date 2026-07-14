@@ -825,21 +825,19 @@ def test_disable_member_endpoint(client, make_member, grant_permission):
     assert body["disabled_at"] is not None
 
 
-def test_delete_member_is_logical(client, make_member, grant_permission):
+def test_delete_member_is_permanent(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()
 
     resp = client.delete(
         f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
     )
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "disabled"
+    assert resp.status_code == 204
 
     get_resp = client.get(
         f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
     )
-    assert get_resp.status_code == 200
-    assert get_resp.json()["status"] == "disabled"
+    assert get_resp.status_code == 404
 
 
 # --- group assignment ----------------------------------------------------------

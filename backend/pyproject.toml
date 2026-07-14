@@ -11,7 +11,10 @@ dependencies = [
     "psycopg[binary]>=3.1",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
-    "python-jose[cryptography]>=3.3",
+    # >=3.4.0, pas >=3.3 : la 3.3.0 porte CVE-2024-33663 (confusion d'algorithmes) et
+    # CVE-2024-33664 (déni de service par JWE forgé). C'est la bibliothèque qui vérifie TOUS
+    # nos jetons — la borne basse est une garde de sécurité, pas une préférence de version.
+    "python-jose[cryptography]>=3.4.0",
     "httpx>=0.27",
     "python-multipart>=0.0.9",
     "phonenumbers>=8.13",

@@ -194,6 +194,39 @@ def test_byte_size_below_minimum_rejected(client, make_member, grant_permission)
     assert resp.status_code == 422
 
 
+def test_byte_size_above_maximum_rejected(client, make_member, grant_permission):
+    """Un réglage d'interface ne doit pas pouvoir DÉSARMER une garde du code.
+
+    ``max_request_body_bytes`` est lu à chaud par ``BodySizeLimitMiddleware``, dont le rôle est
+    d'empêcher qu'un corps démesuré soit tamponné. Sans plafond dur, un détenteur de
+    ``settings.manage`` portait ce plafond à plusieurs gigaoctets depuis la page « Paramètres »
+    et rouvrait le déni de service que le middleware existe pour fermer. La permission est de
+    confiance ; la garde structurelle ne doit pas dépendre de cette confiance.
+    """
+    grant_permission("membre", "eticmembers.settings.manage")
+    m = make_member(groups=["membre"])
+    h = auth_headers(m.google_sub, m.email)
+
+    resp = client.patch(
+        "/api/v1/settings", json={"max_request_body_bytes": 4 * 1024 * 1024 * 1024}, headers=h
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["details"]["max_bytes"] == 64 * 1024 * 1024
+
+    # Le plafond borne aussi les caps par fichier, pas seulement le cap global.
+    resp = client.patch(
+        "/api/v1/settings", json={"max_photo_size_bytes": 128 * 1024 * 1024}, headers=h
+    )
+    assert resp.status_code == 422
+
+    # La borne haute elle-même reste atteignable : on borne, on n'interdit pas.
+    resp = client.patch(
+        "/api/v1/settings", json={"max_request_body_bytes": 64 * 1024 * 1024}, headers=h
+    )
+    assert resp.status_code == 200
+    assert resp.json()["max_request_body_bytes"] == 64 * 1024 * 1024
+
+
 def test_mandate_start_year_bounds(client, make_member, grant_permission):
     """The first mandate year is constrained to [2000, 2100]."""
     grant_permission("membre", "eticmembers.settings.manage")

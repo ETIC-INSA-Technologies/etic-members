@@ -218,6 +218,24 @@ export function rowValues(
   }
 
   const values: Record<string, string | null> = {};
-  for (const field of fields) values[field.key] = best.get(field.key)?.value ?? null;
+  for (const field of fields) {
+    const value = best.get(field.key)?.value ?? null;
+    values[field.key] = value === null ? null : canonicalValue(field, value);
+  }
   return values;
+}
+
+/**
+ * Turn what a human wrote into the value the column stores — « Mme » into « female ».
+ *
+ * A spreadsheet cell says « Mme », never « female »: that is the whole point of the aliases the
+ * server ships with each field spec (`option_aliases`). Canonicalising here, as the file is read,
+ * is what keeps the table honest — left as-is, « Mme » matches no option of the cell's `<select>`,
+ * so the cell renders **blank**, and the row is flagged « Valeur invalide » for a value the server
+ * would have accepted without blinking. An unknown value is returned untouched: it is a real error
+ * and must stay visible (see `CellInput`).
+ */
+export function canonicalValue(field: MemberImportFieldSpec, value: string): string {
+  if (field.kind !== "enum") return value;
+  return field.option_aliases?.[value.trim().toLowerCase()] ?? value;
 }

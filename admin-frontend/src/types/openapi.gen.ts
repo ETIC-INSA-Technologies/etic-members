@@ -2787,6 +2787,10 @@ export interface components {
             max_length?: number | null;
             /** Options */
             options?: string[] | null;
+            /** Option Aliases */
+            option_aliases?: {
+                [key: string]: string;
+            } | null;
             /** Help */
             help?: string | null;
             /** Csv Headers */

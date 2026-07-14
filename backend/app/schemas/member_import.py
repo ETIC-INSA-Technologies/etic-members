@@ -39,6 +39,13 @@ class MemberImportFieldSpec(BaseModel):
     kind: Literal["email", "text", "phone", "date", "enum"]
     max_length: int | None = None
     options: list[str] | None = None
+    # For an ``enum``: what a human may write in the cell, lower-cased, mapped to the option it
+    # means (« mme » -> « female »). Served rather than kept server-side because the CSV is read
+    # in the browser: without it the table would keep the file's own wording, which no option of
+    # the cell's `<select>` matches — so the cell would look *empty* while carrying a value, and
+    # be flagged invalid even though the server accepts it. The client canonicalises on read; the
+    # server re-validates through the same table (``schemas.member.GENDER_ALIASES``).
+    option_aliases: dict[str, str] | None = None
     help: str | None = None
     # CSV column headers auto-mapped to this field, in priority order: the first header
     # present in the file with a non-empty cell wins (ex. Mobile Phone before Work Phone).

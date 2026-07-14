@@ -44,7 +44,12 @@ def validate_status(value: str) -> str:
 # What a human writes for a civility, mapped to the code the column stores. The CSV import
 # runs through this validator too (a cell typed by hand says "Mme", never "female"), and the
 # form sends the code straight — both land on the same two values.
-_GENDER_ALIASES = {
+#
+# Public, because the import must be able to *hand this table to the browser*: the CSV is parsed
+# client-side, so a table that only the server knows would leave the admin staring at « Valeur
+# invalide » on a cell the server would in fact have accepted — and, worse, at a `<select>` gone
+# blank, since « Mme » matches no option (see MemberImportFieldSpec.option_aliases).
+GENDER_ALIASES = {
     "male": "male",
     "m": "male",
     "h": "male",
@@ -59,7 +64,7 @@ _GENDER_ALIASES = {
 
 
 def validate_gender(value: str) -> str:
-    normalised = _GENDER_ALIASES.get(value.strip().lower())
+    normalised = GENDER_ALIASES.get(value.strip().lower())
     if normalised is None:
         raise ValueError(f"Civilité invalide. Valeurs autorisées: {', '.join(MEMBER_GENDERS)}.")
     return normalised

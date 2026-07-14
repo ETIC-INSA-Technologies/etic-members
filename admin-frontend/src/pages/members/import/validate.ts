@@ -1,3 +1,4 @@
+import { canonicalValue } from "./csv";
 import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
 
 /**
@@ -40,7 +41,13 @@ export function validateRow(
       errors[field.key] = "Numéro de téléphone invalide.";
     } else if (field.kind === "date" && !DATE_RE.test(value)) {
       errors[field.key] = "Date invalide. Formats acceptés : JJ/MM/AAAA ou AAAA-MM-JJ.";
-    } else if (field.kind === "enum" && !(field.options ?? []).includes(value)) {
+      // An enum is judged through its aliases, exactly as the server judges it — « Mme » is a
+      // valid civility, not a typo. Being one notch stricter here would flag, in red, a cell the
+      // import would then accept without blinking.
+    } else if (
+      field.kind === "enum" &&
+      !(field.options ?? []).includes(canonicalValue(field, value))
+    ) {
       errors[field.key] = `Valeur invalide. Valeurs autorisées : ${(field.options ?? []).join(", ")}.`;
     }
   }
@@ -59,9 +66,8 @@ export function validateRow(
  * answer lands. It also re-renders all five hundred lines, twice per burst of typing.
  *
  * One thing the server says *does* depend on the other lines: whether an e-mail appears twice in
- * the file. That is a function of the e-mails and the modes, of nothing else. Hence two
- * signatures — a line's verdict is still good when its own content is unchanged *and* the file's
- * e-mail/mode picture is unchanged.
+ * the file. Hence two signatures — a line's verdict is still good when its own content is
+ * unchanged *and* the file's set of duplicated e-mails is unchanged.
  */
 
 /** Identifies one line's content: what the server's row-local verdict was computed from. */

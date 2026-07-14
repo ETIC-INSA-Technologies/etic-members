@@ -45,6 +45,7 @@ from app.core.errors import AppError, conflict
 from app.models import Member, MemberImportDraft
 from app.models.member import MEMBER_GENDERS, MEMBER_STATUSES
 from app.schemas.member import (
+    GENDER_ALIASES,
     MemberCreate,
     MemberUpdate,
     validate_email,
@@ -107,6 +108,9 @@ FIELD_SPECS: list[MemberImportFieldSpec] = [
         required=False,
         kind="enum",
         options=list(MEMBER_GENDERS),
+        # A CSV cell says « Mme », never « female ». The aliases travel with the spec so the
+        # browser can canonicalise the cell as it reads the file — exactly as the server would.
+        option_aliases=dict(GENDER_ALIASES),
         # Not required, unlike what the UI asks of a member on themselves: a recruitment file
         # rarely carries the civility, and the profile-completion prompt collects it at the
         # recruit's first login anyway. Failing the import over it would help nobody.

@@ -21,7 +21,13 @@ RUN npm run build
 FROM nginx:1.27-alpine AS runtime
 
 COPY --from=build /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# nginx.conf is a TEMPLATE, not the live config: the entrypoint renders it into
+# /etc/nginx/conf.d/default.conf at container start, substituting the CSP's
+# connect-src with the API origin taken from VITE_API_BASE_URL (see nginx.conf).
+# Rendering from a pristine template on every start — rather than editing the
+# config in place — is what keeps a restart with a different API origin correct.
+COPY nginx.conf /etc/nginx/etic/default.conf.template
 COPY docker-entrypoint.sh /docker-entrypoint.d/40-etic-env-config.sh
 RUN chmod +x /docker-entrypoint.d/40-etic-env-config.sh
 

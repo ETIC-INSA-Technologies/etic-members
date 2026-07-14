@@ -887,6 +887,12 @@ function CellInput({
   onChange: (value: string) => void;
 }) {
   if (field.kind === "enum") {
+    const options = field.options ?? [];
+    // A value no option carries would otherwise render as a *blank* select: the cell would look
+    // empty while holding something, and the admin would read « Valeur invalide » under a field
+    // they see nothing wrong with. So the offending value gets an option of its own — the same
+    // reasoning as the date below, which falls back to a text input rather than blank out.
+    const unknown = value !== "" && !options.includes(value);
     return (
       <select
         aria-label={field.label}
@@ -895,7 +901,8 @@ function CellInput({
         onChange={(e) => onChange(e.target.value)}
       >
         <option value="">—</option>
-        {(field.options ?? []).map((option) => (
+        {unknown ? <option value={value}>{value}</option> : null}
+        {options.map((option) => (
           <option key={option} value={option}>
             {option}
           </option>
