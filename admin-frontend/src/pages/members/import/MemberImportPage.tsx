@@ -24,6 +24,7 @@ import { NO_AUTOFILL } from "../../../utils/noAutofill";
 import { MAX_FILE_BYTES, mapColumns, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
 import { duplicateKeys, duplicateSignature, rowSignature, validateRow } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
+import { MemberImportDoneDialog } from "./MemberImportDoneDialog";
 import { PLAN_CHANGED } from "../../../types/api";
 import type {
   MemberImportCommitRequest,
@@ -675,40 +676,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       ) : null}
 
       {committed ? (
-        <Modal
-          title="Import terminé"
-          onClose={() => navigate("/members")}
-          footer={
-            <Button variant="primary" onClick={() => navigate("/members")}>
-              Retour aux membres
-            </Button>
-          }
-        >
-          <p>
-            <strong>{committed.created}</strong> membre(s) créé(s)
-            {committed.updated > 0 ? (
-              <>
-                {" "}
-                et <strong>{committed.updated}</strong> membre(s) existant(s) mis à jour
-              </>
-            ) : null}
-            . Leur compte Google sera lié automatiquement à leur première connexion.
-          </p>
-          {committed.skipped_rows.length > 0 ? (
-            <div className="handover-summary-section">
-              <h3>
-                Lignes non importées <Badge>{committed.skipped_rows.length}</Badge>
-              </h3>
-              <ul>
-                {committed.skipped_rows.map((row) => (
-                  <li key={`${row.email}-${row.reason}`}>
-                    <strong>{row.email ?? "(sans e-mail)"}</strong> — {row.reason}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </Modal>
+        <MemberImportDoneDialog result={committed} onClose={() => navigate("/members")} />
       ) : null}
 
       {confirmQuit ? (
