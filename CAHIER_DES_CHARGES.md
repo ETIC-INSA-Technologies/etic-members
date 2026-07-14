@@ -1072,11 +1072,22 @@ Flux :
 4. Si oui, l’action est autorisée.
 5. Sinon, l’action est refusée.
 
-Pour les actions critiques, l’application satellite peut appeler explicitement :
+Pour les actions critiques, l’application satellite ne se contente pas des permissions qu’elle
+a mises en cache : elle les redemande au serveur, qui refait autorité.
 
 ```http
-POST /authz/check
+POST /api/ext/v1/sso/introspect
 ```
+
+L’introspection relit le statut du membre **et** recalcule ses permissions à chaque appel : un
+membre désactivé, ou dont les droits viennent de changer, est donc vu comme tel immédiatement,
+sans attendre l’expiration de son jeton applicatif.
+
+> **`POST /authz/check` n’est PAS accessible aux satellites.** Cet endpoint vit dans l’API
+> d’administration (`/api/v1`, §11.4) et exige un **jeton de session** : il répond au *membre
+> connecté*, à propos de lui-même. Un satellite s’authentifie avec les identifiants de son
+> application et n’en possède pas. Ses deux seules sources d’autorisation sont l’introspection
+> ci-dessus et `GET /api/ext/v1/me/permissions`.
 
 ---
 
@@ -1222,6 +1233,11 @@ Réponse :
 ### `POST /authz/check`
 
 Rôle : vérifier si le membre connecté possède une permission.
+
+Audience : **l’API d’administration** (`/api/v1`), donc un **jeton de session**. Le membre
+n’interroge que ses propres permissions. Une application satellite ne peut pas appeler cet
+endpoint — elle s’authentifie avec les identifiants de son application et passe par
+`POST /api/ext/v1/sso/introspect` ou `GET /api/ext/v1/me/permissions` (cf. §10.5).
 
 Corps de requête :
 
@@ -2750,7 +2766,10 @@ Les tokens ou identifiants sensibles présents accidentellement dans des headers
 
 ## 22.5 Autorisation
 
-* Une application satellite peut vérifier une permission via `/authz/check`.
+* Une application satellite vérifie une permission via `POST /api/ext/v1/sso/introspect` (qui
+  relit le statut du membre et recalcule ses permissions à chaque appel) ou
+  `GET /api/ext/v1/me/permissions`. Elle ne peut PAS utiliser `/authz/check` : cet endpoint
+  relève de l’API d’administration et exige un jeton de session (cf. §10.5).
 * Une application satellite non déclarée est refusée.
 * Une application satellite révoquée est refusée.
 * Une action est autorisée si la permission est présente.
