@@ -86,7 +86,10 @@ export function TrashIcon({ size = 16 }: IconProps) {
 export function UploadIcon({ size = 16 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {/* Flèche séparée du plateau : le CSS la fait monter au survol du bouton — le plateau, lui,
+          reste posé. C'est le fichier qui part, pas le bac. */}
       <path
+        className="tray-icon-arrow"
         d="M8 10.75V2.5m0 0L5.25 5.25M8 2.5l2.75 2.75"
         stroke="currentColor"
         strokeWidth="1.5"
@@ -107,7 +110,10 @@ export function UploadIcon({ size = 16 }: IconProps) {
 export function DownloadIcon({ size = 16 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {/* Même classe que <UploadIcon>, sens opposé : la flèche descend vers le plateau. Le CSS
+          n'a pas à savoir laquelle des deux icônes il anime — il suit la flèche. */}
       <path
+        className="tray-icon-arrow is-down"
         d="M8 2.5v8.25m0 0L5.25 8M8 10.75 10.75 8"
         stroke="currentColor"
         strokeWidth="1.5"

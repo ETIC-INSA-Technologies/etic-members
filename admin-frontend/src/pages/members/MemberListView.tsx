@@ -17,6 +17,7 @@ import { Pagination } from "../../components/Pagination";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { useColumnPrefs } from "../../hooks/useColumnPrefs";
+import { usePersistedState } from "../../hooks/usePersistedState";
 import { ColumnPicker } from "../../components/ColumnPicker";
 import { SortableHeader } from "../../components/SortableHeader";
 import { NO_AUTOFILL } from "../../utils/noAutofill";
@@ -99,6 +100,13 @@ const FUNCTIONAL_HIDDEN_KEYS = new Set([
   "slack_id",
 ]);
 
+/** "" = tous les statuts. Garde-fou de la valeur relue du stockage, qui peut dater. */
+const STATUS_FILTERS: (MemberStatus | "")[] = ["", "active", "alumni", "disabled"];
+
+function isStatusFilter(value: unknown): value is MemberStatus | "" {
+  return typeof value === "string" && (STATUS_FILTERS as string[]).includes(value);
+}
+
 function availableKeysFor(accountType: AccountType): Set<string> {
   if (accountType === "functional") {
     return new Set(ALL_KEYS.filter((k) => !FUNCTIONAL_HIDDEN_KEYS.has(k)));
@@ -128,8 +136,14 @@ export function MemberListView({
   extraActions,
 }: MemberListViewProps) {
   const [search, setSearch] = useState("");
-  // Only active members by default — "Tous les statuts" remains one click away.
-  const [status, setStatus] = useState<MemberStatus | "">("active");
+  // Only active members on a first visit — after that, the last chosen status wins: an admin
+  // working through the alumni should not have to re-pick the filter on every page load.
+  // Per account type, like the columns, since the two tabs are used for different jobs.
+  const [status, setStatus] = usePersistedState<MemberStatus | "">(
+    `member-status-filter:${accountType}`,
+    "active",
+    isStatusFilter,
+  );
   const [group, setGroup] = useState("");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
   const [sort, setSort] = useState<{ by: string; dir: SortDir }>({

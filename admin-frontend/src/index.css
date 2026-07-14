@@ -2224,11 +2224,41 @@ td.num {
   }
 }
 
-/* Envoi d'un fichier en cours (<FileUploadButton>) : la flèche du plateau monte en boucle.
-   Un va-et-vient, pas une rotation — c'est la direction qui porte le sens (« ça part »), et
-   la faire tourner la viderait de ce qu'elle dit. */
+/* Les icônes « plateau + flèche » (<UploadIcon>, <DownloadIcon>) : au survol du bouton, seule la
+   flèche bouge, dans le sens du transfert — elle monte pour un envoi, descend pour un
+   téléchargement. Le plateau reste posé : c'est le fichier qui se déplace, pas le bac. Rien ne
+   bouge sur un bouton désactivé. */
+.tray-icon-arrow {
+  transition: transform 160ms ease-out;
+}
+
+.btn:not(:disabled):hover .tray-icon-arrow,
+.btn:not(:disabled):focus-visible .tray-icon-arrow {
+  transform: translateY(-1.5px);
+}
+
+/* La flèche descendante s'arrête plus tôt : sa pointe est déjà au bord du plateau, la pousser
+   aussi loin que l'autre la ferait mordre dessus. */
+.btn:not(:disabled):hover .tray-icon-arrow.is-down,
+.btn:not(:disabled):focus-visible .tray-icon-arrow.is-down {
+  transform: translateY(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tray-icon-arrow {
+    transition: none;
+  }
+}
+
+/* Envoi d'un fichier en cours (<FileUploadButton>) : la flèche monte en boucle. Même flèche et
+   même geste qu'au survol, joué en continu — le bouton prolonge la promesse qu'il faisait. Un
+   va-et-vient, pas une rotation : c'est la direction qui porte le sens (« ça part »), et la
+   faire tourner la viderait de ce qu'elle dit. */
 .upload-icon-busy {
   display: inline-flex;
+}
+
+.upload-icon-busy .tray-icon-arrow {
   animation: upload-bob 1s ease-in-out infinite;
 }
 
@@ -2243,7 +2273,7 @@ td.num {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .upload-icon-busy {
+  .upload-icon-busy .tray-icon-arrow {
     animation: none;
   }
 }
