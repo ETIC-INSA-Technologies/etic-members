@@ -166,6 +166,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
  * été enregistré. On ne l'impose donc pas. On propose de se reconnecter dans un **autre onglet**
  * (la session « Rester connecté » est partagée entre les onglets), puis de revenir ici et de
  * reprendre : l'autosauvegarde du brouillon repart alors, et le travail est écrit.
+ *
+ * D'où l'ordre des deux boutons du footer : « nouvel onglet » est l'étape 1, obligatoire, donc en
+ * `primary` ; « Reprendre ici » n'a d'effet qu'une fois l'étape 1 faite, donc reste en `default`
+ * malgré sa position à droite (habituelle pour l'action de premier plan). Recharger *cet* onglet
+ * est possible mais perd le travail non enregistré : c'est une échappatoire, pas un troisième choix
+ * à poids égal, donc `link-button` discret dans le texte plutôt qu'un bouton (et surtout pas en
+ * rouge, qui découragerait la seule action réellement requise avant de reprendre).
  */
 function SessionExpiredDialog({
   onResume,
@@ -195,21 +202,15 @@ function SessionExpiredDialog({
       onClose={() => undefined}
       footer={
         <>
-          <Button
-            variant="danger"
-            disabled={busy}
-            onClick={async () => {
-              await onLogout();
-              window.location.assign("/login");
-            }}
-          >
-            Se reconnecter maintenant
-          </Button>
-          <Button disabled={busy} onClick={() => window.open("/login", "_blank", "noopener")}>
-            Se reconnecter dans un nouvel onglet
-          </Button>
-          <Button variant="primary" disabled={busy} onClick={resume}>
+          <Button disabled={busy} onClick={resume}>
             {busy ? "Vérification…" : "Reprendre ici"}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() => window.open("/login", "_blank", "noopener")}
+          >
+            Se reconnecter dans un nouvel onglet
           </Button>
         </>
       }
@@ -220,9 +221,26 @@ function SessionExpiredDialog({
         reconnecté.
       </p>
       <p>
-        <strong>Se reconnecter dans un nouvel onglet</strong>, puis revenir ici et{" "}
-        <strong>reprendre</strong> : votre travail en cours repart d'où il en était. Se reconnecter
-        dans <em>cet</em> onglet recharge l'application et perd ce qui n'a pas été enregistré.
+        <strong>1. Se reconnecter dans un nouvel onglet</strong> — la session « Rester connecté »
+        est partagée entre les onglets.
+        <br />
+        <strong>2.</strong> Revenir ici et cliquer sur <strong>Reprendre ici</strong> : votre
+        travail en cours repart d'où il en était.
+      </p>
+      <p className="text-muted">
+        Vous pouvez aussi{" "}
+        <button
+          type="button"
+          className="link-button"
+          disabled={busy}
+          onClick={async () => {
+            await onLogout();
+            window.location.assign("/login");
+          }}
+        >
+          vous reconnecter dans cet onglet
+        </button>
+        , mais l'application sera rechargée et ce qui n'a pas été enregistré sera perdu.
       </p>
       {failed ? <ErrorBanner error={failed} /> : null}
     </Modal>
