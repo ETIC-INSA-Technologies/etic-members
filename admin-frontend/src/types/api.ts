@@ -141,6 +141,15 @@ export const GENDER_OPTIONS: { value: Gender; label: string }[] = (
   Object.keys(GENDER_LABELS) as Gender[]
 ).map((value) => ({ value, label: GENDER_LABELS[value] }));
 
+/** Le code que la base stocke (« active ») n'est jamais ce qu'on montre (« Actif »). Ces libellés
+ * vivaient dans <StatusBadge>, donc hors d'atteinte de tout ce qui affiche un statut sans badge —
+ * l'import, notamment, y laissait passer le code brut. */
+export const MEMBER_STATUS_LABELS: Record<MemberStatus, string> = {
+  active: "Actif",
+  alumni: "Alumni",
+  disabled: "Désactivé",
+};
+
 export const MANDATE_TYPE_LABELS: Record<MandateType, string> = {
   president: "Président",
   secretary_general: "Secrétaire général",

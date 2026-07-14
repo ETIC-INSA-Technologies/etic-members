@@ -25,6 +25,7 @@ import { MAX_FILE_BYTES, mapColumns, parseCsv, readCsvFile, rowValues, toCsv } f
 import { duplicateKeys, duplicateSignature, rowSignature, validateRow } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
 import { MemberImportDoneDialog } from "./MemberImportDoneDialog";
+import { displayValue, displayValueOrEmpty } from "./fieldValue";
 import { PLAN_CHANGED } from "../../../types/api";
 import type {
   MemberImportCommitRequest,
@@ -816,7 +817,7 @@ const ImportRow = memo(function ImportRow({
             .filter((conflict) => conflict.field === field.key)
             .map((conflict) => (
               <p key={conflict.field} className="import-row-messages">
-                Actuellement : {conflict.current ?? "vide"}
+                Actuellement : {displayValueOrEmpty(conflict.field, conflict.current)}
               </p>
             ))}
         </td>
@@ -859,7 +860,8 @@ function CellInput({
     // A value no option carries would otherwise render as a *blank* select: the cell would look
     // empty while holding something, and the admin would read « Valeur invalide » under a field
     // they see nothing wrong with. So the offending value gets an option of its own — the same
-    // reasoning as the date below, which falls back to a text input rather than blank out.
+    // reasoning as the date below, which falls back to a text input rather than blank out. It is
+    // shown verbatim: an unknown code has no wording, and inventing one would hide the problem.
     const unknown = value !== "" && !options.includes(value);
     return (
       <select
@@ -871,8 +873,10 @@ function CellInput({
         <option value="">—</option>
         {unknown ? <option value={value}>{value}</option> : null}
         {options.map((option) => (
+          // The option's value stays the stored code — it is what the commit sends back — while
+          // the admin reads « Mme », as everywhere else in the application.
           <option key={option} value={option}>
-            {option}
+            {displayValue(field.key, option)}
           </option>
         ))}
       </select>

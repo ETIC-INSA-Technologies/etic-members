@@ -39,12 +39,17 @@ function SectionHeader({
       <div className="section-header">
         <h3 className="section-title">{title}</h3>
         <Button
+          className="btn-icon"
           variant="primary"
           size="sm"
           disabled={disabled || inFlight}
           onClick={() => runBackup.mutate(target)}
         >
-          <BackupIcon />
+          {/* La flèche plonge en boucle dans le disque tant que la sauvegarde tourne : le bouton
+              est grisé, mais il n'est pas figé. */}
+          <span className={inFlight ? "tray-icon-busy" : undefined} aria-hidden="true">
+            <BackupIcon />
+          </span>
           {inFlight ? "Sauvegarde en cours…" : "Sauvegarder maintenant"}
         </Button>
       </div>

@@ -4,6 +4,7 @@ import { Button } from "../../../components/Button";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { Badge } from "../../../components/Badge";
 import { ArrowRightIcon } from "../../../components/Icons";
+import { displayValueOrEmpty } from "./fieldValue";
 import type {
   MemberImportFieldSpec,
   MemberImportPreviewResponse,
@@ -218,9 +219,13 @@ export function MemberImportSummaryDialog({
                   <div key={c.field}>
                     <dt>{labelOf(c.field)}</dt>
                     <dd>
-                      <span className="import-recap-before">{c.current ?? "vide"}</span>
+                      <span className="import-recap-before">
+                        {displayValueOrEmpty(c.field, c.current)}
+                      </span>
                       <ArrowRightIcon size={12} />
-                      <span className="import-recap-after">{c.incoming ?? "vide"}</span>
+                      <span className="import-recap-after">
+                        {displayValueOrEmpty(c.field, c.incoming)}
+                      </span>
                     </dd>
                   </div>
                 ))}

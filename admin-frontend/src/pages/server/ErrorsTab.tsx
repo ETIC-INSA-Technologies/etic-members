@@ -58,7 +58,7 @@ export function ErrorsTab() {
   const [source, setSource] = useState("");
   const [status, setStatus] = useState<"all" | "open" | "resolved">("open");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
-  const { expanded, toggle: toggleExpanded, toggleRow } = useExpandedRow();
+  const { expanded, toggleRow } = useExpandedRow();
   const { count, selectedKeys, isSelected, toggle, setPageSelection, clear, selectionState } =
     useRowSelection<ServerEvent>((evt) => evt.id);
   const queryClient = useQueryClient();
@@ -243,12 +243,7 @@ export function ErrorsTab() {
                         )}
                       </td>
                       <RowActions>
-                        <Button
-                          size="sm"
-                          onClick={() => toggleExpanded(evt.id)}
-                        >
-                          {expanded === evt.id ? "Masquer" : "Détails"}
-                        </Button>
+                        {/* Pas de bouton « Détails » : cliquer la ligne l'ouvre déjà (toggleRow). */}
                         <Button
                           size="sm"
                           disabled={resolveMutation.isPending}

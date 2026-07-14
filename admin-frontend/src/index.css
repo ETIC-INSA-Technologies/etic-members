@@ -2250,19 +2250,23 @@ td.num {
   }
 }
 
-/* Envoi d'un fichier en cours (<FileUploadButton>) : la flèche monte en boucle. Même flèche et
-   même geste qu'au survol, joué en continu — le bouton prolonge la promesse qu'il faisait. Un
-   va-et-vient, pas une rotation : c'est la direction qui porte le sens (« ça part »), et la
-   faire tourner la viderait de ce qu'elle dit. */
-.upload-icon-busy {
+/* Transfert en cours (envoi d'un fichier, sauvegarde) : la flèche répète en boucle le geste
+   qu'elle faisait au survol, dans son sens à elle. Le bouton prolonge donc la promesse qu'il
+   faisait avant le clic. Un va-et-vient, pas une rotation : c'est la direction qui porte le sens,
+   et la faire tourner la viderait de ce qu'elle dit. */
+.tray-icon-busy {
   display: inline-flex;
 }
 
-.upload-icon-busy .tray-icon-arrow {
-  animation: upload-bob 1s ease-in-out infinite;
+.tray-icon-busy .tray-icon-arrow {
+  animation: tray-bob-up 1s ease-in-out infinite;
 }
 
-@keyframes upload-bob {
+.tray-icon-busy .tray-icon-arrow.is-down {
+  animation: tray-bob-down 1s ease-in-out infinite;
+}
+
+@keyframes tray-bob-up {
   0%,
   100% {
     transform: translateY(0);
@@ -2272,8 +2276,18 @@ td.num {
   }
 }
 
+@keyframes tray-bob-down {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(2px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .upload-icon-busy .tray-icon-arrow {
+  .tray-icon-busy .tray-icon-arrow {
     animation: none;
   }
 }

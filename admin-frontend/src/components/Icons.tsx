@@ -134,7 +134,11 @@ export function DownloadIcon({ size = 16 }: IconProps) {
 export function BackupIcon({ size = 16 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      {/* Même geste que <DownloadIcon> : la flèche descend vers le réceptacle — ici le disque —
+          pendant qu'il reste immobile. D'où la classe partagée, et aucune règle CSS de plus.
+          Elle a de la marge avant de toucher le disque (pointe à 7,75 ; disque à 10,25). */}
       <path
+        className="tray-icon-arrow is-down"
         d="M8 1.75v6m0 0L5.75 5.5M8 7.75 10.25 5.5"
         stroke="currentColor"
         strokeWidth="1.5"

@@ -7,6 +7,7 @@ import { BoolBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
 import { DeleteButton } from "../../components/DeleteButton";
 import { RowActions } from "../../components/RowActions";
+import { PlusIcon } from "../../components/Icons";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { RequirePermission } from "../../components/RequirePermission";
@@ -79,8 +80,9 @@ function ApplicationsListPageContent() {
         title="Applications satellites"
         subtitle="Applications déclarées pouvant consommer l'API centrale."
         actions={
-          <Button variant="primary" onClick={() => setShowCreate(true)}>
-            + Déclarer une application
+          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
+            <PlusIcon />
+            Déclarer une application
           </Button>
         }
       />

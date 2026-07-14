@@ -1,13 +1,8 @@
 import type { AccountType, MemberStatus } from "../types/api";
+import { MEMBER_STATUS_LABELS as STATUS_LABEL } from "../types/api";
 import { Badge } from "./Badge";
 import { LockIcon, ShieldIcon } from "./Icons";
 import type { BadgeVariant } from "./Badge";
-
-const STATUS_LABEL: Record<MemberStatus, string> = {
-  active: "Actif",
-  alumni: "Alumni",
-  disabled: "Désactivé",
-};
 
 const STATUS_VARIANT: Record<MemberStatus, BadgeVariant> = {
   active: "success",
