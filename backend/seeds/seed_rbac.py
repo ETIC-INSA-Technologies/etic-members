@@ -66,8 +66,7 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
     (
         SYSTEM_OVERRIDE_PERMISSION,
         "Administration des éléments critiques",
-        "Poser ou retirer le tag « critique » et modifier ou supprimer les groupes, "
-        "permissions et pôles marqués critiques.",
+        "Gérer le tag « critique » et modifier les éléments qui le portent.",
         "critical",
         True,
     ),
@@ -112,7 +111,7 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
     (
         "eticmembers.org.manage",
         "Gestion de l'organisation",
-        "Gérer les mandats, les pôles et les postes — y compris attribuer le poste de président.",
+        "Gérer les mandats, les pôles et les postes, président compris.",
         "org",
         True,
     ),
@@ -148,15 +147,14 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
     (
         "eticmembers.directory.read",
         "Annuaire : lecture",
-        "API satellites : lire l'identité, les postes/mandats et les identifiants "
-        "techniques (Slack, Hubspot) des membres.",
+        "API satellites : identité, postes et identifiants techniques des membres.",
         "directory",
         True,
     ),
     (
         "eticmembers.directory.contact",
         "Annuaire : coordonnées",
-        "API satellites : lire l'e-mail et le téléphone des membres via l'annuaire.",
+        "API satellites : e-mail et téléphone des membres.",
         "directory",
         True,
     ),
