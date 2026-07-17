@@ -616,6 +616,14 @@ textarea {
   cursor: text;
 }
 
+/* A bare <textarea> keeps its intrinsic ~20-column width, a fraction of its container;
+   inside modals `.modal-body .field > textarea` overrides that, but a textarea used
+   outside a dialog (the profile notes) needs the same full-width default. */
+textarea {
+  width: 100%;
+  resize: vertical;
+}
+
 select,
 input[type="checkbox"],
 input[type="radio"] {

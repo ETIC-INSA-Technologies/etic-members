@@ -274,14 +274,13 @@ function MemberDetailPageContent() {
         </div>
       </SectionCard>
 
-      {/* Common to both account types, unlike "Informations supplémentaires" below. */}
-      <SectionCard title="Notes">
-        {member.notes ? (
+      {/* Common to both account types, unlike "Informations supplémentaires" below. Read-only
+          card: hidden when empty (a note is added/edited through the modal, not here). */}
+      {member.notes ? (
+        <SectionCard title="Notes">
           <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{member.notes}</p>
-        ) : (
-          <span className="text-muted">Aucune note.</span>
-        )}
-      </SectionCard>
+        </SectionCard>
+      ) : null}
 
       {!isFunctional ? (
         <SectionCard title="Informations supplémentaires">

@@ -209,11 +209,7 @@ export function MemberFormModal({
               réclamée à l'intéressé à sa première connexion (complétion de profil). L'exiger
               ici et pas là faisait diverger les deux façons de créer un membre. */}
           {isFunctional ? null : (
-            <Field
-              label="Civilité"
-              htmlFor="gender"
-              help="Facultatif : demandé au membre à sa première connexion s'il reste vide."
-            >
+            <Field label="Civilité" htmlFor="gender">
               <select
                 id="gender"
                 value={gender}

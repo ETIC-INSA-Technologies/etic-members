@@ -199,43 +199,46 @@ export function ProfilePage() {
         )}
       </SectionCard>
 
-      <SectionCard title="Notes">
-        <Field
-          label="Notes"
-          htmlFor="profile-notes"
-          help={
-            canEdit
-              ? `Informations diverses. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`
-              : undefined
-          }
-        >
-          <textarea
-            id="profile-notes"
-            rows={4}
-            value={notes}
-            maxLength={NOTES_MAX_LENGTH}
-            disabled={!canEdit || saveNotes.isPending}
-            placeholder={canEdit ? undefined : "Aucune note."}
-            onChange={(e) => {
-              setNotes(e.target.value);
-              setNotesSaved(false);
-            }}
-          />
-        </Field>
-        {canEdit ? (
-          <div className="form-actions">
-            <Button
-              variant="primary"
-              onClick={() => saveNotes.mutate()}
-              disabled={!notesDirty || saveNotes.isPending}
-            >
-              {saveNotes.isPending ? "Enregistrement…" : "Enregistrer"}
-            </Button>
-            {notesSaved && !notesDirty ? <span className="text-muted">✓ Enregistré</span> : null}
-          </div>
-        ) : null}
-        {saveNotes.isError ? <ErrorBanner error={saveNotes.error} /> : null}
-      </SectionCard>
+      {/* Hidden when empty — but kept visible for a member who can edit, so they still have a
+          way to add one (the section is the only place to write it). */}
+      {me.notes || canEdit ? (
+        <SectionCard title="Notes">
+          {canEdit ? (
+            <>
+              <Field
+                label="Notes"
+                htmlFor="profile-notes"
+                help={`Informations diverses. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
+              >
+                <textarea
+                  id="profile-notes"
+                  rows={4}
+                  value={notes}
+                  maxLength={NOTES_MAX_LENGTH}
+                  disabled={saveNotes.isPending}
+                  onChange={(e) => {
+                    setNotes(e.target.value);
+                    setNotesSaved(false);
+                  }}
+                />
+              </Field>
+              <div className="form-actions">
+                <Button
+                  variant="primary"
+                  onClick={() => saveNotes.mutate()}
+                  disabled={!notesDirty || saveNotes.isPending}
+                >
+                  {saveNotes.isPending ? "Enregistrement…" : "Enregistrer"}
+                </Button>
+                {notesSaved && !notesDirty ? <span className="text-muted">✓ Enregistré</span> : null}
+              </div>
+              {saveNotes.isError ? <ErrorBanner error={saveNotes.error} /> : null}
+            </>
+          ) : (
+            <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{me.notes}</p>
+          )}
+        </SectionCard>
+      ) : null}
 
       <SectionCard title="Groupes">
         <div className="chip-list">
