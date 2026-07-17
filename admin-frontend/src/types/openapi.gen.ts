@@ -1227,6 +1227,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ext/v1/directory/officers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Officers
+         * @description Current président / secrétaire général / trésorier (vacant seat = ``null``).
+         */
+        get: operations["get_officers_api_ext_v1_directory_officers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/directory/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Members
+         * @description Filtered member listing. ``mandate_year`` is the context year of the position
+         *     filters and of the ``position``/``pole``/``mandate_year`` output fields.
+         */
+        get: operations["list_members_api_ext_v1_directory_members_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/directory/members/{member_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Member
+         * @description One member by id — e.g. to enrich a ``member_id`` obtained from SSO introspection.
+         */
+        get: operations["get_member_api_ext_v1_directory_members__member_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/directory/reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reference
+         * @description Controlled vocabularies (poles, positions, categories, statuses) for filtering.
+         */
+        get: operations["get_reference_api_ext_v1_directory_reference_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1665,6 +1746,83 @@ export interface components {
             status: string;
             /** Account Type */
             account_type: string;
+        };
+        /**
+         * ExtDirectoryMember
+         * @description One directory entry, shaped by the ``fields`` query parameter.
+         *
+         *     Every field is optional: the service only *sets* the requested fields and the routes
+         *     serialize with ``response_model_exclude_unset=True``, so a field that was not
+         *     requested is absent from the JSON while a requested-but-NULL column is an explicit
+         *     ``null`` (consumers must be able to tell the two apart). The exhaustive field list
+         *     and the scope each one requires live in ``services/directory.FIELD_PERMISSIONS``.
+         */
+        ExtDirectoryMember: {
+            /** Id */
+            id?: string | null;
+            /** First Name */
+            first_name?: string | null;
+            /** Last Name */
+            last_name?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Gender */
+            gender?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Account Type */
+            account_type?: string | null;
+            /** Role */
+            role?: string | null;
+            position?: components["schemas"]["ExtPositionBrief"] | null;
+            pole?: components["schemas"]["ExtPoleBrief"] | null;
+            /** Mandate Year */
+            mandate_year?: string | null;
+            /** Slack Id */
+            slack_id?: string | null;
+            /** Hubspot Id */
+            hubspot_id?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Phone */
+            phone?: string | null;
+        };
+        /**
+         * ExtDirectoryOfficersResponse
+         * @description Current officers. The three seats are always emitted; a vacant one is ``null``.
+         */
+        ExtDirectoryOfficersResponse: {
+            /** Mandate Year */
+            mandate_year: string;
+            president: components["schemas"]["ExtDirectoryMember"] | null;
+            secretary_general: components["schemas"]["ExtDirectoryMember"] | null;
+            treasurer: components["schemas"]["ExtDirectoryMember"] | null;
+        };
+        /** ExtDirectoryPositionRef */
+        ExtDirectoryPositionRef: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Category */
+            category: string;
+            /** Is Board */
+            is_board: boolean;
+            pole: components["schemas"]["ExtPoleBrief"];
+        };
+        /**
+         * ExtDirectoryReferenceResponse
+         * @description Controlled vocabularies a satellite may filter the directory with.
+         */
+        ExtDirectoryReferenceResponse: {
+            /** Poles */
+            poles: components["schemas"]["ExtPoleBrief"][];
+            /** Positions */
+            positions: components["schemas"]["ExtDirectoryPositionRef"][];
+            /** Position Categories */
+            position_categories: string[];
+            /** Statuses */
+            statuses: string[];
         };
         /** ExtGroupBrief */
         ExtGroupBrief: {
@@ -2458,6 +2616,8 @@ export interface components {
             phone?: string | null;
             /** Birth Date */
             birth_date?: string | null;
+            /** Notes */
+            notes?: string | null;
             /** Profile Picture Url */
             profile_picture_url?: string | null;
             /** Groups */
@@ -2491,6 +2651,8 @@ export interface components {
             birth_date?: string | null;
             /** Role */
             role?: string | null;
+            /** Notes */
+            notes?: string | null;
         };
         /** MediaBackupsOut */
         MediaBackupsOut: {
@@ -2584,6 +2746,8 @@ export interface components {
             hubspot_id?: string | null;
             /** Slack Id */
             slack_id?: string | null;
+            /** Notes */
+            notes?: string | null;
         };
         /**
          * MemberDetail
@@ -2621,6 +2785,8 @@ export interface components {
             hubspot_id?: string | null;
             /** Slack Id */
             slack_id?: string | null;
+            /** Notes */
+            notes?: string | null;
             /** Profile Picture Url */
             profile_picture_url?: string | null;
             /** Membership Form Url */
@@ -2970,6 +3136,8 @@ export interface components {
             hubspot_id?: string | null;
             /** Slack Id */
             slack_id?: string | null;
+            /** Notes */
+            notes?: string | null;
         };
         /** MemoryMetrics */
         MemoryMetrics: {
@@ -3019,6 +3187,17 @@ export interface components {
              * @default true
              */
             ok: boolean;
+        };
+        /** Paginated[ExtDirectoryMember] */
+        Paginated_ExtDirectoryMember_: {
+            /** Items */
+            items: components["schemas"]["ExtDirectoryMember"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
         };
         /** Paginated[LogOut] */
         Paginated_LogOut_: {
@@ -13061,6 +13240,433 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExtMePermissionsResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_officers_api_ext_v1_directory_officers_get: {
+        parameters: {
+            query?: {
+                fields?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtDirectoryOfficersResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_members_api_ext_v1_directory_members_get: {
+        parameters: {
+            query?: {
+                status?: string;
+                account_type?: string | null;
+                pole?: string | null;
+                position_category?: string | null;
+                position_code?: string | null;
+                group?: string | null;
+                mandate_year?: string;
+                slack_id?: string | null;
+                hubspot_id?: string | null;
+                search?: string | null;
+                sort_by?: string;
+                sort_dir?: string;
+                limit?: number;
+                offset?: number;
+                fields?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Paginated_ExtDirectoryMember_"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_member_api_ext_v1_directory_members__member_id__get: {
+        parameters: {
+            query?: {
+                mandate_year?: string;
+                fields?: string | null;
+            };
+            header?: never;
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtDirectoryMember"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_reference_api_ext_v1_directory_reference_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtDirectoryReferenceResponse"];
                 };
             };
             /** @description Requête malformée. */

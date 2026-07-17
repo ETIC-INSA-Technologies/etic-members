@@ -79,6 +79,7 @@ NON_IMPORTABLE_FIELDS: dict[str, str] = {
     "role": "Propre aux comptes fonctionnels, que l'import ne crée pas.",
     "profile_picture_url": "Fichier : non exprimable dans un CSV.",
     "membership_form_url": "Fichier : non exprimable dans un CSV.",
+    "notes": "Note interne saisie au cas par cas sur une fiche, hors d'un import de masse.",
     "email_verified": "Dérivé de l'authentification Google, jamais fourni par un appelant.",
     "disabled_at": "Dérivé du passage au statut « disabled ».",
     "last_login_at": "Dérivé de l'authentification.",

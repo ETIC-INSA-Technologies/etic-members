@@ -15,7 +15,7 @@ import { PhoneField } from "../../components/PhoneField";
 import { SectionCard } from "../../components/SectionCard";
 import { AccountTypeBadge, StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
-import { GENDER_OPTIONS } from "../../types/api";
+import { GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
 import type { Gender } from "../../types/api";
 
 /**
@@ -38,7 +38,9 @@ export function ProfilePage() {
   const [photoVersion, setPhotoVersion] = useState(0);
   const [gender, setGender] = useState<Gender | "">("");
   const [phone, setPhone] = useState("");
+  const [notes, setNotes] = useState("");
   const [saved, setSaved] = useState(false);
+  const [notesSaved, setNotesSaved] = useState(false);
   const [confirmDeletePhoto, setConfirmDeletePhoto] = useState(false);
 
   // Seed the form once `me` has loaded (and re-seed if it changes underneath us).
@@ -50,10 +52,24 @@ export function ProfilePage() {
     setGender(me?.gender ?? "");
   }, [me?.gender]);
 
+  useEffect(() => {
+    setNotes(me?.notes ?? "");
+  }, [me?.notes]);
+
   const saveProfile = useMutation({
     mutationFn: () => meApi.update({ gender: gender || null, phone: phone.trim() || null }),
     onSuccess: async () => {
       setSaved(true);
+      await refresh();
+    },
+  });
+
+  // Notes get their own save: the field is common to both account types, so it lives outside
+  // the person-only "Informations personnelles" card (hidden for a functional account).
+  const saveNotes = useMutation({
+    mutationFn: () => meApi.update({ notes: notes.trim() || null }),
+    onSuccess: async () => {
+      setNotesSaved(true);
       await refresh();
     },
   });
@@ -79,6 +95,7 @@ export function ProfilePage() {
 
   const isFunctional = me.account_type === "functional";
   const dirty = (me.phone ?? "") !== phone.trim() || (me.gender ?? "") !== gender;
+  const notesDirty = (me.notes ?? "") !== notes.trim();
 
   return (
     <div className="page">
@@ -180,6 +197,44 @@ export function ProfilePage() {
             {saveProfile.isError ? <ErrorBanner error={saveProfile.error} /> : null}
           </>
         )}
+      </SectionCard>
+
+      <SectionCard title="Notes">
+        <Field
+          label="Notes"
+          htmlFor="profile-notes"
+          help={
+            canEdit
+              ? `Informations diverses. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`
+              : undefined
+          }
+        >
+          <textarea
+            id="profile-notes"
+            rows={4}
+            value={notes}
+            maxLength={NOTES_MAX_LENGTH}
+            disabled={!canEdit || saveNotes.isPending}
+            placeholder={canEdit ? undefined : "Aucune note."}
+            onChange={(e) => {
+              setNotes(e.target.value);
+              setNotesSaved(false);
+            }}
+          />
+        </Field>
+        {canEdit ? (
+          <div className="form-actions">
+            <Button
+              variant="primary"
+              onClick={() => saveNotes.mutate()}
+              disabled={!notesDirty || saveNotes.isPending}
+            >
+              {saveNotes.isPending ? "Enregistrement…" : "Enregistrer"}
+            </Button>
+            {notesSaved && !notesDirty ? <span className="text-muted">✓ Enregistré</span> : null}
+          </div>
+        ) : null}
+        {saveNotes.isError ? <ErrorBanner error={saveNotes.error} /> : null}
       </SectionCard>
 
       <SectionCard title="Groupes">

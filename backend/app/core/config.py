@@ -28,7 +28,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Environnements reconnus. Fermé : toute autre valeur est une erreur de configuration,
@@ -205,6 +205,12 @@ class Settings(BaseSettings):
     # unbounded uploads by default; must stay above the largest per-file cap plus
     # multipart overhead.
     MAX_REQUEST_BODY_BYTES: int = 8 * 1024 * 1024  # 8 MB
+
+    # Maximum length of a member's free-form note (models/member.py: notes). Enforced by the
+    # Pydantic schemas at validation time (a longer value is a 422), not by the column — which
+    # is TEXT — so raising this needs no migration. ge=1: a zero/negative cap would make the
+    # field unusable.
+    NOTES_MAX_LENGTH: int = Field(default=800, ge=1)
 
     @field_validator("APP_ENV", mode="before")
     @classmethod

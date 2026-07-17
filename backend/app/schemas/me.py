@@ -7,7 +7,7 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.member import validate_gender, validate_phone
+from app.schemas.member import validate_gender, validate_notes, validate_phone
 
 
 class MeResponse(BaseModel):
@@ -26,6 +26,8 @@ class MeResponse(BaseModel):
     gender: str | None = None
     phone: str | None = None
     birth_date: date | None = None
+    # Free-form note, self-editable (see MeUpdate). Common to both account types.
+    notes: str | None = None
     profile_picture_url: str | None = None
     groups: list[str]
     permissions: list[str]
@@ -49,6 +51,13 @@ class MeUpdate(BaseModel):
     birth_date: date | None = None
     # Functional accounts only — their display label.
     role: str | None = None
+    # Common to both account types (unlike the fields above).
+    notes: str | None = None
+
+    @field_validator("notes")
+    @classmethod
+    def _check_notes(cls, value: str | None) -> str | None:
+        return validate_notes(value)
 
     @field_validator("gender")
     @classmethod

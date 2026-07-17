@@ -274,6 +274,15 @@ function MemberDetailPageContent() {
         </div>
       </SectionCard>
 
+      {/* Common to both account types, unlike "Informations supplémentaires" below. */}
+      <SectionCard title="Notes">
+        {member.notes ? (
+          <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{member.notes}</p>
+        ) : (
+          <span className="text-muted">Aucune note.</span>
+        )}
+      </SectionCard>
+
       {!isFunctional ? (
         <SectionCard title="Informations supplémentaires">
           <div className="detail-grid">
@@ -419,6 +428,7 @@ function MemberDetailPageContent() {
               account_type: values.account_type,
               hubspot_id: values.hubspot_id,
               slack_id: values.slack_id,
+              notes: values.notes,
             })
           }
         />

@@ -109,6 +109,7 @@ def test_me_shape(client, make_member, grant_permission):
         "status",
         "phone",
         "birth_date",
+        "notes",
         "profile_picture_url",
         "groups",
         "permissions",
@@ -627,6 +628,35 @@ def test_patch_me_ignores_foreign_type_fields(client, make_member, grant_permiss
     assert resp.status_code == 200
     assert resp.json()["phone"] is None
     assert resp.json()["first_name"] != "Sneaky"
+
+
+def test_patch_me_updates_own_notes(client, make_member, grant_permission):
+    """The free-form note is self-editable for both account types (it belongs to neither
+    exclusively), unlike the person/functional fields above."""
+    grant_permission("membre", "eticmembers.profile.update")
+    person = make_member(groups=["membre"])
+    functional = make_member(groups=["membre"], account_type="functional")
+
+    for m in (person, functional):
+        resp = client.patch(
+            "/api/v1/me",
+            json={"notes": "Disponible le mardi soir."},
+            headers=auth_headers(m.google_sub, m.email),
+        )
+        assert resp.status_code == 200
+        assert resp.json()["notes"] == "Disponible le mardi soir."
+
+
+def test_patch_me_rejects_notes_too_long(client, make_member, grant_permission):
+    grant_permission("membre", "eticmembers.profile.update")
+    m = make_member(groups=["membre"])
+
+    resp = client.patch(
+        "/api/v1/me",
+        json={"notes": "x" * 801},
+        headers=auth_headers(m.google_sub, m.email),
+    )
+    assert resp.status_code == 422
 
 
 def test_patch_me_rejects_invalid_phone(client, make_member, grant_permission):

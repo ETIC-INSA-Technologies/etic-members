@@ -132,6 +132,13 @@ export type StoredFileStatus = "referenced" | "orphan" | "temp";
 /** Sens de tri : simple `str` côté serveur, jamais énuméré. */
 export type SortDir = "asc" | "desc";
 
+/** Plafond de saisie de la note libre d'une fiche membre : repère CLIENT (attribut `maxLength`
+ *  du textarea), aligné sur le défaut serveur. L'autorité reste le backend, où la limite est
+ *  réglable dans le `.env` (`NOTES_MAX_LENGTH`, défaut 800) et vérifiée à la validation (422,
+ *  affiché tel quel). Abaisser la valeur côté serveur ne casse rien ici : la saisie plus longue
+ *  est simplement refusée au moment de l'enregistrement. */
+export const NOTES_MAX_LENGTH = 800;
+
 export const GENDER_LABELS: Record<Gender, string> = {
   male: "M",
   female: "Mme",

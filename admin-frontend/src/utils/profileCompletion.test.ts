@@ -16,6 +16,7 @@ function me(overrides: Partial<MeResponse>): MeResponse {
     status: "active",
     phone: "+33612345678",
     birth_date: "2003-05-14",
+    notes: null,
     profile_picture_url: null,
     groups: [],
     permissions: ["eticmembers.profile.update"],

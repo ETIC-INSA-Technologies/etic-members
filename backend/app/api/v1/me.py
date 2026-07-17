@@ -36,6 +36,7 @@ def _me_response(db: Session, member: Member) -> MeResponse:
         status=member.status,
         phone=member.phone,
         birth_date=member.birth_date,
+        notes=member.notes,
         profile_picture_url=member.profile_picture_url,
         groups=sorted(g.code for g in member.groups),
         permissions=sorted(effective),

@@ -104,6 +104,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         account_type=member.account_type,
         hubspot_id=member.hubspot_id,
         slack_id=member.slack_id,
+        notes=member.notes,
         profile_picture_url=member.profile_picture_url,
         membership_form_url=member.membership_form_url,
         groups=groups,

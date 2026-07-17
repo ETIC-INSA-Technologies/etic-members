@@ -68,6 +68,11 @@ class Member(Base, TimestampMixin):
     role: Mapped[str | None] = mapped_column(String(255))
     profile_picture_url: Mapped[str | None] = mapped_column(Text)
     membership_form_url: Mapped[str | None] = mapped_column(Text)
+    # Free-form note, common to both account types (person and functional) — not listed in
+    # PERSON_ONLY_FIELDS/FUNCTIONAL_ONLY_FIELDS below, so a type conversion never clears it.
+    # TEXT, not a bounded VARCHAR: the length cap is a business rule carried by the Pydantic
+    # schemas (settings.NOTES_MAX_LENGTH), so tuning it never needs a migration.
+    notes: Mapped[str | None] = mapped_column(Text)
     # External service identifiers (technical), independent of the account type.
     hubspot_id: Mapped[str | None] = mapped_column(String(64))
     slack_id: Mapped[str | None] = mapped_column(String(64))

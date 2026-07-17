@@ -5,7 +5,7 @@ import { FormSection } from "../../components/FormSection";
 import { Field } from "../../components/Field";
 import { PhoneField } from "../../components/PhoneField";
 import { NO_AUTOFILL } from "../../utils/noAutofill";
-import { GENDER_OPTIONS } from "../../types/api";
+import { GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
 import type { AccountType, Gender, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
@@ -20,6 +20,7 @@ export interface MemberFormValues {
   account_type: AccountType;
   hubspot_id: string | null;
   slack_id: string | null;
+  notes: string | null;
 }
 
 interface MemberFormModalProps {
@@ -110,6 +111,7 @@ export function MemberFormModal({
   );
   const [hubspotId, setHubspotId] = useState(initial?.hubspot_id ?? "");
   const [slackId, setSlackId] = useState(initial?.slack_id ?? "");
+  const [notes, setNotes] = useState(initial?.notes ?? "");
 
   const isFunctional = accountType === "functional";
 
@@ -139,6 +141,8 @@ export function MemberFormModal({
       role: isFunctional ? nullify(role) : null,
       hubspot_id: isFunctional ? null : nullify(hubspotId),
       slack_id: isFunctional ? null : nullify(slackId),
+      // Common to both account types — never nulled out by the type toggle.
+      notes: nullify(notes),
     });
   }
 
@@ -307,6 +311,22 @@ export function MemberFormModal({
           </FormSection>
         </>
       ) : null}
+
+      <FormSection title="Notes">
+        <Field
+          label="Notes"
+          htmlFor="notes"
+          help={`Informations diverses sur ce compte. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
+        >
+          <textarea
+            id="notes"
+            rows={4}
+            value={notes}
+            maxLength={NOTES_MAX_LENGTH}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </Field>
+      </FormSection>
     </FormModal>
   );
 }

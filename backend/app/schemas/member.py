@@ -9,6 +9,7 @@ from datetime import date, datetime
 import phonenumbers
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from app.core.config import get_settings
 from app.models.member import MEMBER_ACCOUNT_TYPES, MEMBER_GENDERS, MEMBER_STATUSES
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -16,6 +17,18 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Region assumed for numbers typed in national format (ex. "06 12 34 56 78" -> "+336…").
 # Numbers already in international form ("+…") are parsed regardless of this default.
 _DEFAULT_PHONE_REGION = "FR"
+
+
+def validate_notes(value: str | None) -> str | None:
+    """Enforce the free-form note length cap, read from ``settings.NOTES_MAX_LENGTH`` (env,
+    default 800) rather than hardcoded — so the limit is tuned in one place, the ``.env``.
+    ``None`` clears the field and is always allowed."""
+    if value is None:
+        return value
+    max_length = get_settings().NOTES_MAX_LENGTH
+    if len(value) > max_length:
+        raise ValueError(f"La note ne peut pas dépasser {max_length} caractères.")
+    return value
 
 
 def validate_email(value: str) -> str:
@@ -147,6 +160,8 @@ class MemberDetail(BaseModel):
     account_type: str
     hubspot_id: str | None = None
     slack_id: str | None = None
+    # Free-form note, common to both account types. Read on the admin detail page and /me.
+    notes: str | None = None
     # Authorized-endpoint URLs (NULL when no file stored). The frontend gates the avatar
     # and the "voir le bulletin" link on these — they must be serialized here.
     profile_picture_url: str | None = None
@@ -183,11 +198,17 @@ class MemberCreate(BaseModel):
     account_type: str | None = None
     hubspot_id: str | None = None
     slack_id: str | None = None
+    notes: str | None = None
 
     @field_validator("email")
     @classmethod
     def _check_email(cls, v: str) -> str:
         return validate_email(v)
+
+    @field_validator("notes")
+    @classmethod
+    def _check_notes(cls, v: str | None) -> str | None:
+        return validate_notes(v)
 
     @field_validator("phone")
     @classmethod
@@ -238,6 +259,7 @@ class MemberUpdate(BaseModel):
     account_type: str | None = None
     hubspot_id: str | None = None
     slack_id: str | None = None
+    notes: str | None = None
 
     @field_validator("email")
     @classmethod
@@ -245,6 +267,11 @@ class MemberUpdate(BaseModel):
         if v is None:
             return v
         return validate_email(v)
+
+    @field_validator("notes")
+    @classmethod
+    def _check_notes(cls, v: str | None) -> str | None:
+        return validate_notes(v)
 
     @field_validator("phone")
     @classmethod

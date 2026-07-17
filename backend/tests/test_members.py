@@ -671,6 +671,7 @@ def test_get_member_detail(client, make_member, grant_permission):
         "account_type",
         "hubspot_id",
         "slack_id",
+        "notes",
         "profile_picture_url",
         "membership_form_url",
         "groups",
@@ -793,6 +794,58 @@ def test_update_member_status_disabled(client, make_member, grant_permission):
     )
     assert resp.status_code == 200
     assert resp.json()["status"] == "disabled"
+
+
+def test_update_member_notes(client, make_member, grant_permission):
+    """A free-form note can be written, then cleared with an explicit null — on a person and
+    on a functional account alike (the field belongs to neither type exclusively)."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+
+    for account_type in ("person", "functional"):
+        target = make_member(email=f"note.{account_type}@etic-insa.com", account_type=account_type)
+        resp = client.patch(
+            f"/api/v1/members/{target.id}",
+            json={"notes": "Contact référent secteur associatif."},
+            headers=h,
+        )
+        assert resp.status_code == 200, account_type
+        assert resp.json()["notes"] == "Contact référent secteur associatif."
+
+        resp = client.patch(f"/api/v1/members/{target.id}", json={"notes": None}, headers=h)
+        assert resp.status_code == 200
+        assert resp.json()["notes"] is None
+
+
+def test_update_member_notes_too_long(client, make_member, grant_permission):
+    """The default 800-character cap is enforced as a 422, not a database error."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={"notes": "x" * 801},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+def test_notes_cap_is_driven_by_the_setting(client, make_member, grant_permission, monkeypatch):
+    """The cap comes from ``settings.NOTES_MAX_LENGTH`` (env), not a hardcoded 800: lowering it
+    rejects a note the default would have accepted."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "NOTES_MAX_LENGTH", 10)
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    h = auth_headers(admin.google_sub, admin.email)
+
+    resp = client.patch(f"/api/v1/members/{target.id}", json={"notes": "x" * 11}, headers=h)
+    assert resp.status_code == 422
+
+    resp = client.patch(f"/api/v1/members/{target.id}", json={"notes": "x" * 10}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["notes"] == "x" * 10
 
 
 def test_update_member_duplicate_email_409(client, make_member, grant_permission):

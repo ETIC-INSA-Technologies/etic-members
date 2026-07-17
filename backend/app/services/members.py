@@ -99,8 +99,11 @@ MEMBERS_MANAGE_PERMISSION = "eticmembers.members.manage"
 # admin-only: allowing self-edits there would be a privilege-escalation or identity-spoofing
 # vector. Fields of the *other* account type sent in the payload are ignored, mirroring the
 # person/functional invariant enforced by ``_clear_foreign_type_fields``.
-SELF_EDITABLE_FIELDS = ("gender", "first_name", "last_name", "phone", "birth_date")
-FUNCTIONAL_SELF_EDITABLE_FIELDS = ("role",)
+#
+# ``notes`` is common to both types (it belongs to neither ``*_ONLY_FIELDS`` list), so it sits
+# in both tuples: a member of either kind may edit their own note.
+SELF_EDITABLE_FIELDS = ("gender", "first_name", "last_name", "phone", "birth_date", "notes")
+FUNCTIONAL_SELF_EDITABLE_FIELDS = ("role", "notes")
 
 
 def _require_permission(db: Session, current: Member, code: str) -> None:
@@ -301,6 +304,7 @@ def create_member(
         role=data.role,
         hubspot_id=data.hubspot_id,
         slack_id=data.slack_id,
+        notes=data.notes,
         status=status,
         # ``disabled_at`` is derived from the status, on creation as on update: a member added
         # straight as « disabled » (the CSV import can, its file carries a status column) would
@@ -446,6 +450,11 @@ def update_member(
         old_value["slack_id"] = member.slack_id
         new_value["slack_id"] = data.slack_id
         member.slack_id = data.slack_id
+
+    if "notes" in provided and data.notes != member.notes:
+        old_value["notes"] = member.notes
+        new_value["notes"] = data.notes
+        member.notes = data.notes
 
     if "status" in provided and data.status != member.status:
         if data.status not in MEMBER_STATUSES:
