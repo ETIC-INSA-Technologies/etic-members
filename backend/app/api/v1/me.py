@@ -13,6 +13,7 @@ from app.schemas.me import (
     GroupBrief,
     MeGroupsResponse,
     MePermissionsResponse,
+    MeProfile,
     MeResponse,
     MeUpdate,
 )
@@ -24,30 +25,44 @@ router = APIRouter(prefix="/me", tags=["me"])
 
 def _me_response(db: Session, member: Member) -> MeResponse:
     effective = rbac.effective_permissions(db, member.id)
+    # The personal block is served only to a member who may read their own profile. Omitting
+    # it here — rather than hiding it in the UI — is what makes ``eticmembers.profile.read``
+    # a real limit: without the permission the data is absent from the payload, so a direct
+    # call to the API yields no more than the interface shows.
+    profile = (
+        MeProfile(
+            gender=member.gender,
+            first_name=member.first_name,
+            last_name=member.last_name,
+            role=member.role,
+            phone=member.phone,
+            birth_date=member.birth_date,
+            notes=member.notes,
+            profile_picture_url=member.profile_picture_url,
+        )
+        if members_service.can_read_profile(db, member, member)
+        else None
+    )
     return MeResponse(
         member_id=member.id,
         google_sub=member.google_sub,
         email=member.email,
-        gender=member.gender,
-        first_name=member.first_name,
-        last_name=member.last_name,
-        role=member.role,
         account_type=member.account_type,
         status=member.status,
-        phone=member.phone,
-        birth_date=member.birth_date,
-        notes=member.notes,
-        profile_picture_url=member.profile_picture_url,
         groups=sorted(g.code for g in member.groups),
         permissions=sorted(effective),
         is_superadmin=WILDCARD_PERMISSION in effective,
+        profile=profile,
     )
 
 
-# NOTE: reading /me is guarded by authentication only — deliberately NOT by
+# NOTE: the *route* is guarded by authentication only — deliberately NOT by
 # ``eticmembers.profile.read``. A member must be able to discover their own permissions
-# *before* any of them can be checked; gating this route would be circular, and a member
+# *before* any of them can be checked; gating the whole route would be circular, and a member
 # with no group would be locked out of the app with no way to show a useful message.
+# The personal data is a different matter: it lives in ``profile``, which ``_me_response``
+# omits without ``profile.read``. So the route answers 200 to anyone authenticated, but only
+# ever discloses identity + rights — never the profile itself.
 @router.get("", response_model=MeResponse)
 def get_me(
     current: Member = Depends(get_current_member),

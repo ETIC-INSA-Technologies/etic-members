@@ -1,4 +1,4 @@
-import type { AccountType } from "../types/api";
+import type { AccountType, MeResponse } from "../types/api";
 
 interface NameParts {
   first_name: string | null;
@@ -35,4 +35,29 @@ export function memberInitials(m: {
   const last = m.last_name?.trim()?.[0] ?? "";
   const initials = `${first}${last}`.toUpperCase();
   return initials || m.email?.trim()?.[0]?.toUpperCase() || "?";
+}
+
+// --- Connected member (`/me`) ------------------------------------------------
+// The name parts live under `me.profile`, which the server omits without
+// `eticmembers.profile.read`. These two wrappers keep the fallback in one place: a member
+// who may not read their profile is labelled by their e-mail. They also avoid passing `me`
+// straight to the helpers above — every name field being optional there, a missing
+// `profile` would silently degrade the label instead of failing to typecheck.
+
+export function meDisplayName(me: MeResponse): string {
+  return memberDisplayName({
+    first_name: me.profile?.first_name ?? null,
+    last_name: me.profile?.last_name ?? null,
+    role: me.profile?.role ?? null,
+    email: me.email,
+    account_type: me.account_type,
+  });
+}
+
+export function meInitials(me: MeResponse): string {
+  return memberInitials({
+    first_name: me.profile?.first_name,
+    last_name: me.profile?.last_name,
+    email: me.email,
+  });
 }

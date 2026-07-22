@@ -9,15 +9,19 @@ import type { MeResponse } from "../types/api";
  *   - functional account: role set.
  */
 export function isProfileComplete(me: MeResponse): boolean {
+  const profile = me.profile;
+  // Sans `eticmembers.profile.read`, le serveur ne renvoie pas ces champs : on ne peut donc
+  // rien affirmer de leur complétude. `shouldPromptProfileCompletion` court-circuite ce cas.
+  if (!profile) return false;
   if (me.account_type === "functional") {
-    return !!me.role?.trim();
+    return !!profile.role?.trim();
   }
   return !!(
-    me.gender &&
-    me.first_name?.trim() &&
-    me.last_name?.trim() &&
-    me.phone?.trim() &&
-    me.birth_date
+    profile.gender &&
+    profile.first_name?.trim() &&
+    profile.last_name?.trim() &&
+    profile.phone?.trim() &&
+    profile.birth_date
   );
 }
 
@@ -25,12 +29,16 @@ export function isProfileComplete(me: MeResponse): boolean {
  * True when the completion dialog should open for this member: profile incomplete AND the
  * member may actually save it (without `profile.update` the invitation would be a dead
  * end — the backend would 403 the save).
+ *
+ * A member who cannot *read* their profile (`profile` absent from `/me`) is never prompted:
+ * the dialog pre-fills from fields it has not received, so it would ask them to re-enter
+ * data they are not allowed to see.
  */
 export function shouldPromptProfileCompletion(
   me: MeResponse | null,
   hasPermission: (permission: string) => boolean,
 ): boolean {
-  if (!me) return false;
+  if (!me || !me.profile) return false;
   const canEdit =
     hasPermission("eticmembers.profile.update") || hasPermission("eticmembers.members.manage");
   return canEdit && !isProfileComplete(me);

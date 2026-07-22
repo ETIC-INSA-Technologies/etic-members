@@ -14,7 +14,7 @@ import { PermissionGroups } from "../../components/PermissionGroups";
 import { PhoneField } from "../../components/PhoneField";
 import { SectionCard } from "../../components/SectionCard";
 import { AccountTypeBadge, StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
-import { memberDisplayName, memberInitials } from "../../utils/memberName";
+import { meDisplayName, meInitials } from "../../utils/memberName";
 import { GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
 import type { Gender } from "../../types/api";
 
@@ -45,16 +45,16 @@ export function ProfilePage() {
 
   // Seed the form once `me` has loaded (and re-seed if it changes underneath us).
   useEffect(() => {
-    setPhone(me?.phone ?? "");
-  }, [me?.phone]);
+    setPhone(me?.profile?.phone ?? "");
+  }, [me?.profile?.phone]);
 
   useEffect(() => {
-    setGender(me?.gender ?? "");
-  }, [me?.gender]);
+    setGender(me?.profile?.gender ?? "");
+  }, [me?.profile?.gender]);
 
   useEffect(() => {
-    setNotes(me?.notes ?? "");
-  }, [me?.notes]);
+    setNotes(me?.profile?.notes ?? "");
+  }, [me?.profile?.notes]);
 
   const saveProfile = useMutation({
     mutationFn: () => meApi.update({ gender: gender || null, phone: phone.trim() || null }),
@@ -94,13 +94,16 @@ export function ProfilePage() {
   if (!me) return <Loading />;
 
   const isFunctional = me.account_type === "functional";
-  const dirty = (me.phone ?? "") !== phone.trim() || (me.gender ?? "") !== gender;
-  const notesDirty = (me.notes ?? "") !== notes.trim();
+  // Absent without `eticmembers.profile.read`: the server does not send these fields at all,
+  // so there is nothing to display or edit — only the rights sections stay meaningful.
+  const profile = me.profile;
+  const dirty = (profile?.phone ?? "") !== phone.trim() || (profile?.gender ?? "") !== gender;
+  const notesDirty = (profile?.notes ?? "") !== notes.trim();
 
   return (
     <div className="page">
       <h1 className="detail-title">
-        {memberDisplayName(me)}
+        {meDisplayName(me)}
         {me.is_superadmin ? <SuperadminBadge /> : null}
       </h1>
 
@@ -108,8 +111,8 @@ export function ProfilePage() {
         <div className="card-body">
           <div className="profile-header">
             <AvatarEditor
-              src={me.profile_picture_url ? `/members/${me.member_id}/photo` : null}
-              initials={memberInitials(me)}
+              src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
+              initials={meInitials(me)}
               refreshKey={photoVersion}
               canEdit={canEdit}
               uploading={uploadPhoto.isPending}
@@ -125,7 +128,9 @@ export function ProfilePage() {
                 <StatusBadge status={me.status} />
               </div>
               <div className="text-muted">{me.email}</div>
-              {isFunctional ? <div style={{ marginTop: 4 }}>Rôle : {me.role || "—"}</div> : null}
+              {isFunctional ? (
+                <div style={{ marginTop: 4 }}>Rôle : {profile?.role || "—"}</div>
+              ) : null}
             </div>
           </div>
 
@@ -144,7 +149,11 @@ export function ProfilePage() {
       </div>
 
       <SectionCard title="Informations personnelles">
-        {isFunctional ? (
+        {!profile ? (
+          <div className="empty-state">
+            Vous n'avez pas la permission de consulter vos informations personnelles.
+          </div>
+        ) : isFunctional ? (
           <div className="empty-state">
             Un compte fonctionnel n'a pas d'informations personnelles.
           </div>
@@ -200,8 +209,9 @@ export function ProfilePage() {
       </SectionCard>
 
       {/* Hidden when empty — but kept visible for a member who can edit, so they still have a
-          way to add one (the section is the only place to write it). */}
-      {me.notes || canEdit ? (
+          way to add one (the section is the only place to write it). Hidden outright when the
+          profile is unreadable: there is no note to show and nothing to pre-fill an edit with. */}
+      {profile && (profile.notes || canEdit) ? (
         <SectionCard title="Notes">
           {canEdit ? (
             <>
@@ -235,7 +245,7 @@ export function ProfilePage() {
               {saveNotes.isError ? <ErrorBanner error={saveNotes.error} /> : null}
             </>
           ) : (
-            <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{me.notes}</p>
+            <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{profile.notes}</p>
           )}
         </SectionCard>
       ) : null}

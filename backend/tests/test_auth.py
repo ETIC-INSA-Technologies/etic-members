@@ -101,20 +101,49 @@ def test_me_shape(client, make_member, grant_permission):
         "member_id",
         "google_sub",
         "email",
+        "account_type",
+        "status",
+        "groups",
+        "permissions",
+        "is_superadmin",
+        "profile",
+    }
+    # The personal data sits in `profile`, served only with `eticmembers.profile.read`.
+    assert set(body["profile"]) == {
         "gender",
         "first_name",
         "last_name",
         "role",
-        "account_type",
-        "status",
         "phone",
         "birth_date",
         "notes",
         "profile_picture_url",
-        "groups",
-        "permissions",
-        "is_superadmin",
     }
+
+
+def test_me_omits_profile_without_profile_read(client, make_member):
+    """Without `profile.read`, the personal block is absent from the payload itself — the
+    limit is enforced server-side, not by hiding fields in the UI. Identity and rights stay
+    readable so the SPA can still boot and explain the situation."""
+    m = make_member(groups=[])
+    resp = client.get("/api/v1/me", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["profile"] is None
+    assert body["permissions"] == []
+    # No personal field leaks at the top level either.
+    for leaked in ("first_name", "last_name", "phone", "birth_date", "gender", "notes"):
+        assert leaked not in body
+
+
+def test_me_serves_profile_with_members_read(client, make_member, grant_permission):
+    """`members.read` is strictly broader than `profile.read`: an admin must not be locked
+    out of their own profile just because they lack the self permission."""
+    grant_permission("staff", "eticmembers.members.read")
+    m = make_member(groups=["staff"], first_name="Ada")
+    resp = client.get("/api/v1/me", headers=auth_headers(m.google_sub, m.email))
+    assert resp.status_code == 200
+    assert resp.json()["profile"]["first_name"] == "Ada"
 
 
 def test_me_groups_and_permissions_endpoints(client, make_member, grant_permission):
@@ -515,6 +544,7 @@ def test_login_without_a_session_secret_is_a_server_error(client, google_login, 
 
 def test_patch_me_updates_own_phone(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"])
 
     resp = client.patch(
@@ -524,7 +554,7 @@ def test_patch_me_updates_own_phone(client, make_member, grant_permission):
     )
     assert resp.status_code == 200
     # Normalised to E.164 by the shared phone validator.
-    assert resp.json()["phone"] == "+33612345678"
+    assert resp.json()["profile"]["phone"] == "+33612345678"
 
 
 def test_patch_me_requires_profile_update(client, make_member):
@@ -540,6 +570,7 @@ def test_patch_me_person_fills_profile_fields(client, make_member, grant_permiss
     """A person completes their own civility, name, phone and birth date — the exact payload
     the profile-completion dialog sends."""
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"])
 
     resp = client.patch(
@@ -555,11 +586,11 @@ def test_patch_me_person_fills_profile_fields(client, make_member, grant_permiss
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["gender"] == "female"
-    assert body["first_name"] == "Ada"
-    assert body["last_name"] == "Lovelace"
-    assert body["phone"] == "+33612345678"
-    assert body["birth_date"] == "2003-05-14"
+    assert body["profile"]["gender"] == "female"
+    assert body["profile"]["first_name"] == "Ada"
+    assert body["profile"]["last_name"] == "Lovelace"
+    assert body["profile"]["phone"] == "+33612345678"
+    assert body["profile"]["birth_date"] == "2003-05-14"
 
 
 def test_patch_me_rejects_non_whitelisted_fields(client, make_member, grant_permission):
@@ -567,6 +598,7 @@ def test_patch_me_rejects_non_whitelisted_fields(client, make_member, grant_perm
     or change identity through PATCH /me is rejected outright (extra="forbid"), never
     silently applied."""
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"], status="active")
 
     resp = client.patch(
@@ -587,13 +619,14 @@ def test_patch_me_rejects_non_whitelisted_fields(client, make_member, grant_perm
     assert body["email"] == m.email
     assert body["status"] == "active"
     assert body["account_type"] == "person"
-    assert body["phone"] is None
+    assert body["profile"]["phone"] is None
     assert body["is_superadmin"] is False
 
 
 def test_patch_me_functional_fills_role(client, make_member, grant_permission):
     """A functional account's only self-editable field is its role (its display label)."""
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"], account_type="functional")
 
     resp = client.patch(
@@ -602,13 +635,14 @@ def test_patch_me_functional_fills_role(client, make_member, grant_permission):
         headers=auth_headers(m.google_sub, m.email),
     )
     assert resp.status_code == 200
-    assert resp.json()["role"] == "Responsable DSI"
+    assert resp.json()["profile"]["role"] == "Responsable DSI"
 
 
 def test_patch_me_ignores_foreign_type_fields(client, make_member, grant_permission):
     """Fields of the other account type are ignored: a person cannot set `role`, a
     functional account cannot set person fields."""
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     person = make_member(groups=["membre"])
     functional = make_member(groups=["membre"], account_type="functional")
 
@@ -618,7 +652,7 @@ def test_patch_me_ignores_foreign_type_fields(client, make_member, grant_permiss
         headers=auth_headers(person.google_sub, person.email),
     )
     assert resp.status_code == 200
-    assert resp.json()["role"] is None
+    assert resp.json()["profile"]["role"] is None
 
     resp = client.patch(
         "/api/v1/me",
@@ -626,14 +660,15 @@ def test_patch_me_ignores_foreign_type_fields(client, make_member, grant_permiss
         headers=auth_headers(functional.google_sub, functional.email),
     )
     assert resp.status_code == 200
-    assert resp.json()["phone"] is None
-    assert resp.json()["first_name"] != "Sneaky"
+    assert resp.json()["profile"]["phone"] is None
+    assert resp.json()["profile"]["first_name"] != "Sneaky"
 
 
 def test_patch_me_updates_own_notes(client, make_member, grant_permission):
     """The free-form note is self-editable for both account types (it belongs to neither
     exclusively), unlike the person/functional fields above."""
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     person = make_member(groups=["membre"])
     functional = make_member(groups=["membre"], account_type="functional")
 
@@ -644,11 +679,12 @@ def test_patch_me_updates_own_notes(client, make_member, grant_permission):
             headers=auth_headers(m.google_sub, m.email),
         )
         assert resp.status_code == 200
-        assert resp.json()["notes"] == "Disponible le mardi soir."
+        assert resp.json()["profile"]["notes"] == "Disponible le mardi soir."
 
 
 def test_patch_me_rejects_notes_too_long(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"])
 
     resp = client.patch(
@@ -661,6 +697,7 @@ def test_patch_me_rejects_notes_too_long(client, make_member, grant_permission):
 
 def test_patch_me_rejects_invalid_phone(client, make_member, grant_permission):
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"])
 
     resp = client.patch(
@@ -674,6 +711,7 @@ def test_patch_me_rejects_an_empty_gender(client, make_member, grant_permission)
     reach the column's CHECK constraint and surface as a 500. Clearing the field is done
     with an explicit null (below), never with ""."""
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     m = make_member(groups=["membre"])
     h = auth_headers(m.google_sub, m.email)
 
@@ -682,7 +720,7 @@ def test_patch_me_rejects_an_empty_gender(client, make_member, grant_permission)
 
     resp = client.patch("/api/v1/me", json={"gender": None}, headers=h)
     assert resp.status_code == 200
-    assert resp.json()["gender"] is None
+    assert resp.json()["profile"]["gender"] is None
 
 
 # --------------------------------------------------------------------------- #

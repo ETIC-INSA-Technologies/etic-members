@@ -762,13 +762,14 @@ def test_update_member_rejects_null_on_required_field(client, make_member, grant
 def test_update_own_profile_null_clears_field(client, make_member, grant_permission):
     """`PATCH /me` follows the same rule, so a member can erase their own phone number."""
     grant_permission("membre", "eticmembers.profile.update")
+    grant_permission("membre", "eticmembers.profile.read")
     me = make_member(email="self.clear@etic-insa.com", groups=["membre"])
     h = auth_headers(me.google_sub, me.email)
     client.patch("/api/v1/me", json={"phone": "0612345678"}, headers=h)
 
     resp = client.patch("/api/v1/me", json={"phone": None}, headers=h)
     assert resp.status_code == 200
-    assert resp.json()["phone"] is None
+    assert resp.json()["profile"]["phone"] is None
 
 
 def test_update_member_forbids_google_sub_change(client, make_member, grant_permission):

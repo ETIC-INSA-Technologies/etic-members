@@ -10,18 +10,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.member import validate_gender, validate_notes, validate_phone
 
 
-class MeResponse(BaseModel):
-    """Response for ``GET /me`` (cahier §11.3)."""
+class MeProfile(BaseModel):
+    """The member's personal data — the part of ``GET /me`` gated by
+    ``eticmembers.profile.read`` (or the broader ``eticmembers.members.read``).
 
-    member_id: uuid.UUID
-    google_sub: str
-    email: str
+    Split out of :class:`MeResponse` so the permission is enforced *server-side*: without the
+    right, these fields are absent from the payload entirely, not merely hidden by the UI."""
+
     first_name: str | None = None
     last_name: str | None = None
     # A functional account has no name: its `role` is its display label.
     role: str | None = None
-    account_type: str
-    status: str
     # Person-only, self-editable (see MeUpdate).
     gender: str | None = None
     phone: str | None = None
@@ -29,10 +28,27 @@ class MeResponse(BaseModel):
     # Free-form note, self-editable (see MeUpdate). Common to both account types.
     notes: str | None = None
     profile_picture_url: str | None = None
+
+
+class MeResponse(BaseModel):
+    """Response for ``GET /me`` (cahier §11.3).
+
+    The fields at this level are the ones the SPA needs to boot and build its navigation, so
+    they stay behind authentication only — gating them would be circular (a member must be
+    able to discover their permissions before any permission can be checked). Everything that
+    is *personal data* lives in ``profile``, which is ``None`` without ``profile.read``."""
+
+    member_id: uuid.UUID
+    google_sub: str
+    email: str
+    account_type: str
+    status: str
     groups: list[str]
     permissions: list[str]
     # True when the member holds the wildcard permission (super administrateur).
     is_superadmin: bool = False
+    # None when the member lacks eticmembers.profile.read (and members.read).
+    profile: MeProfile | None = None
 
 
 class MeUpdate(BaseModel):

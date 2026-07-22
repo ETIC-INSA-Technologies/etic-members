@@ -250,17 +250,20 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
 | `POST /auth/sso/authorize` | authenticated active member (no specific perm) — émission d'un code SSO pour une app satellite (voir §13) |
 | `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*` ; scopes `eticmembers.directory.*` pour `/directory/*`) — API externe des satellites, voir §13 |
-| `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) |
+| `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) — mais le bloc `profile` de `GET /me` exige `eticmembers.profile.read`, voir §9 |
 | `POST /authz/check` | authenticated |
 | `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
 | `POST /members`, `PATCH /members/{id}`, `DELETE /members/{id}` (logical: status→disabled), `POST /members/{id}/disable` | `eticmembers.members.manage` |
 | `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.access.manage` |
-| `GET /me`, `GET /me/groups`, `GET /me/permissions` | authenticated only — **no permission**: a member must be able to discover their own permissions before any can be checked |
+| `GET /me` (identité + droits : `member_id`, `google_sub`, `email`, `account_type`, `status`, `groups`, `permissions`, `is_superadmin`), `GET /me/groups`, `GET /me/permissions` | authenticated only — **no permission**: a member must be able to discover their own permissions before any can be checked |
+| `GET /me` → bloc `profile` (`first_name`, `last_name`, `role`, `gender`, `phone`, `birth_date`, `notes`, `profile_picture_url`) | `eticmembers.profile.read` (own) / `eticmembers.members.read` (broader). Sans la permission, `profile` vaut `null` : les champs sont **absents de la réponse**, ce n'est pas un masquage d'interface |
 | `PATCH /me` (self-editable fields only — person: gender, first_name, last_name, phone, birth_date ; functional: role) | `eticmembers.profile.update` |
 | profile photo | read: `eticmembers.profile.read` (own) / `eticmembers.members.read` (others) · write: `eticmembers.profile.update` (own) / `eticmembers.members.manage` (others) |
 | membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.manage` **always**, even on one's own record |
 
-Self-access is an explicit permission (`profile.*`), never a hardcoded `current.id == member.id` bypass, so it stays revocable and auditable. `members.*` is strictly broader and also grants access to one's own record — an admin is never locked out of their own profile. Enforced by `assert_profile_read_access` / `assert_profile_write_access` / `assert_members_update_access` in `services/members.py`.
+Self-access is an explicit permission (`profile.*`), never a hardcoded `current.id == member.id` bypass, so it stays revocable and auditable. `members.*` is strictly broader and also grants access to one's own record — an admin is never locked out of their own profile. Enforced by `assert_profile_read_access` / `assert_profile_write_access` / `assert_members_update_access` in `services/members.py` (variante non levante : `can_read_profile`, utilisée par `GET /me` qui dégrade au lieu de renvoyer 403).
+
+La *route* `GET /me` reste ouverte à tout membre authentifié — la garder fermée serait circulaire (il faut pouvoir lire ses permissions avant d'en vérifier une) — mais elle ne divulgue alors que l'identité et les droits. Les données personnelles sont dans `profile`, omis sans `profile.read` : l'interface et un appel direct à l'API voient donc exactement la même chose.
 | `GET/POST/PATCH/DELETE /groups...`, `/permissions...`, `/groups/{id}/permissions...`, `/applications...` (lecture **et** écriture) | `eticmembers.access.manage` |
 | `GET /mandate/*` (current-president, current-board, current-officers, mandates, mandate-years), `GET /poles`, `GET /positions` | `eticmembers.org.read` |
 | `POST/PATCH/DELETE /mandate/mandates...`, `POST/PATCH/DELETE /poles...`, `POST/PATCH/DELETE /positions...` | `eticmembers.org.manage` |

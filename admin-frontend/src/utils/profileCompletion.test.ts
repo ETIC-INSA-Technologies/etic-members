@@ -1,27 +1,39 @@
 import { describe, expect, it } from "vitest";
 
 import { isProfileComplete, shouldPromptProfileCompletion } from "./profileCompletion";
-import type { MeResponse } from "../types/api";
+import type { MeProfile, MeResponse } from "../types/api";
 
-function me(overrides: Partial<MeResponse>): MeResponse {
+/**
+ * `overrides` patches the nested `profile` block, which is where the personal fields now
+ * live. Pass `profile: null` to model a member without `eticmembers.profile.read`.
+ */
+function me(
+  overrides: Partial<MeProfile> & { account_type?: MeResponse["account_type"] },
+  profilePresent = true,
+): MeResponse {
+  const { account_type = "person", ...profileOverrides } = overrides;
   return {
     member_id: "11111111-1111-1111-1111-111111111111",
     google_sub: "sub",
     email: "alice@etic-insa.com",
-    gender: "female",
-    first_name: "Alice",
-    last_name: "Durand",
-    role: null,
-    account_type: "person",
+    account_type,
     status: "active",
-    phone: "+33612345678",
-    birth_date: "2003-05-14",
-    notes: null,
-    profile_picture_url: null,
     groups: [],
     permissions: ["eticmembers.profile.update"],
     is_superadmin: false,
-    ...overrides,
+    profile: profilePresent
+      ? {
+          gender: "female",
+          first_name: "Alice",
+          last_name: "Durand",
+          role: null,
+          phone: "+33612345678",
+          birth_date: "2003-05-14",
+          notes: null,
+          profile_picture_url: null,
+          ...profileOverrides,
+        }
+      : null,
   };
 }
 
@@ -71,5 +83,11 @@ describe("shouldPromptProfileCompletion", () => {
 
   it("does not prompt before /me is loaded", () => {
     expect(shouldPromptProfileCompletion(null, hasProfileUpdate)).toBe(false);
+  });
+
+  it("does not prompt a member who may not read their profile", () => {
+    // No `profile.read` -> the server sends no personal field, so the dialog would ask the
+    // member to re-enter data it never received (and cannot show back to them).
+    expect(shouldPromptProfileCompletion(me({}, false), hasProfileUpdate)).toBe(false);
   });
 });

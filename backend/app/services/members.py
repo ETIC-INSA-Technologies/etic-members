@@ -112,6 +112,21 @@ def _require_permission(db: Session, current: Member, code: str) -> None:
         raise forbidden(required_permission=code)
 
 
+def _has_profile_access(
+    db: Session, current: Member, member: Member, *, self_code: str, other_code: str
+) -> bool:
+    """Whether ``current`` may act on ``member`` under the ``self_code``/``other_code`` pair.
+
+    Non-raising twin of :func:`_assert_profile_access`, for callers that must *degrade* rather
+    than fail — ``GET /me`` omits the profile block instead of 403-ing, so the SPA can still
+    boot and explain the situation."""
+    if current.id != member.id:
+        return rbac.has_permission(db, current.id, other_code)
+    return rbac.has_permission(db, current.id, self_code) or rbac.has_permission(
+        db, current.id, other_code
+    )
+
+
 def _assert_profile_access(
     db: Session, current: Member, member: Member, *, self_code: str, other_code: str
 ) -> None:
@@ -119,13 +134,17 @@ def _assert_profile_access(
     one's own, ``self_code`` is enough — but ``other_code`` also grants it, since it is
     strictly broader: an admin who may edit every member must not be locked out of their own
     record just because they lack the self permission."""
-    if current.id != member.id:
-        _require_permission(db, current, other_code)
-        return
-    if not rbac.has_permission(db, current.id, self_code) and not rbac.has_permission(
-        db, current.id, other_code
+    if not _has_profile_access(
+        db, current, member, self_code=self_code, other_code=other_code
     ):
-        raise forbidden(required_permission=self_code)
+        raise forbidden(required_permission=other_code if current.id != member.id else self_code)
+
+
+def can_read_profile(db: Session, current: Member, member: Member) -> bool:
+    """Non-raising variant of :func:`assert_profile_read_access`."""
+    return _has_profile_access(
+        db, current, member, self_code=PROFILE_READ_PERMISSION, other_code=MEMBERS_READ_PERMISSION
+    )
 
 
 def assert_profile_read_access(db: Session, current: Member, member: Member) -> None:

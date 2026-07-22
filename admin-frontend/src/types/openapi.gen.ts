@@ -2587,8 +2587,39 @@ export interface components {
             permissions: string[];
         };
         /**
+         * MeProfile
+         * @description The member's personal data — the part of ``GET /me`` gated by
+         *     ``eticmembers.profile.read`` (or the broader ``eticmembers.members.read``).
+         *
+         *     Split out of :class:`MeResponse` so the permission is enforced *server-side*: without the
+         *     right, these fields are absent from the payload entirely, not merely hidden by the UI.
+         */
+        MeProfile: {
+            /** First Name */
+            first_name?: string | null;
+            /** Last Name */
+            last_name?: string | null;
+            /** Role */
+            role?: string | null;
+            /** Gender */
+            gender?: string | null;
+            /** Phone */
+            phone?: string | null;
+            /** Birth Date */
+            birth_date?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Profile Picture Url */
+            profile_picture_url?: string | null;
+        };
+        /**
          * MeResponse
          * @description Response for ``GET /me`` (cahier §11.3).
+         *
+         *     The fields at this level are the ones the SPA needs to boot and build its navigation, so
+         *     they stay behind authentication only — gating them would be circular (a member must be
+         *     able to discover their permissions before any permission can be checked). Everything that
+         *     is *personal data* lives in ``profile``, which is ``None`` without ``profile.read``.
          */
         MeResponse: {
             /**
@@ -2600,26 +2631,10 @@ export interface components {
             google_sub: string;
             /** Email */
             email: string;
-            /** First Name */
-            first_name?: string | null;
-            /** Last Name */
-            last_name?: string | null;
-            /** Role */
-            role?: string | null;
             /** Account Type */
             account_type: string;
             /** Status */
             status: string;
-            /** Gender */
-            gender?: string | null;
-            /** Phone */
-            phone?: string | null;
-            /** Birth Date */
-            birth_date?: string | null;
-            /** Notes */
-            notes?: string | null;
-            /** Profile Picture Url */
-            profile_picture_url?: string | null;
             /** Groups */
             groups: string[];
             /** Permissions */
@@ -2629,6 +2644,7 @@ export interface components {
              * @default false
              */
             is_superadmin: boolean;
+            profile?: components["schemas"]["MeProfile"] | null;
         };
         /**
          * MeUpdate

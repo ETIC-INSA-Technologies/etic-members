@@ -178,9 +178,16 @@ export function positionCategoryLabel(type: string): string {
 
 // /me
 
+/**
+ * Données personnelles du membre connecté. `null` dans `MeResponse` lorsque le membre n'a
+ * pas `eticmembers.profile.read` : le serveur ne renvoie alors pas ces champs du tout, la
+ * limite n'est donc pas un simple masquage d'interface.
+ */
+export type MeProfile = NarrowFields<Res<Schemas["MeProfile"]>, { gender: Gender | null }>;
+
 export type MeResponse = NarrowFields<
   Res<Schemas["MeResponse"]>,
-  { account_type: AccountType; status: MemberStatus; gender: Gender | null }
+  { account_type: AccountType; status: MemberStatus; profile: MeProfile | null }
 >;
 
 /**

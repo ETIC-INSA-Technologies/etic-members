@@ -4,9 +4,9 @@
   "settings": {
     "width": 3000,
     "height": 3000,
-    "scrollTop": -880.6436,
-    "scrollLeft": -548.8207,
-    "zoomLevel": 0.88,
+    "scrollTop": -938.6119,
+    "scrollLeft": -567.976,
+    "zoomLevel": 0.67,
     "show": 431,
     "database": 4,
     "databaseName": "ETIC Members DB",
@@ -130,7 +130,8 @@
           "gdG63RJ10WrEBt00ld1Mv",
           "L6a26kvx1cTng2MwzC4RE",
           "jPDi_hS235-dqiP5dRJih",
-          "Qjk3fquA_2f5Cun-IiOzb"
+          "Qjk3fquA_2f5Cun-IiOzb",
+          "CXfviY72ybDPB4mWwyX3o"
         ],
         "ui": {
           "x": 623.2361,
@@ -141,7 +142,7 @@
           "color": ""
         },
         "meta": {
-          "updateAt": 1783985597415,
+          "updateAt": 1784733205395,
           "createAt": 1783635939298
         }
       },
@@ -3979,6 +3980,26 @@
         "meta": {
           "updateAt": 1783985384203,
           "createAt": 1783985384203
+        }
+      },
+      "CXfviY72ybDPB4mWwyX3o": {
+        "id": "CXfviY72ybDPB4mWwyX3o",
+        "tableId": "ccwopvpffN56W-c249wpD",
+        "name": "",
+        "comment": "",
+        "dataType": "",
+        "default": "",
+        "options": 0,
+        "ui": {
+          "keys": 0,
+          "widthName": 60,
+          "widthComment": 60,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1784733200293,
+          "createAt": 1784733200293
         }
       }
     },

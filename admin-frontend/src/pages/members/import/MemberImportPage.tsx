@@ -51,7 +51,7 @@ import type {
  */
 type RowState = "pending" | "ready" | "update" | "duplicate" | "invalid" | "skipped";
 
-/** Spelled out in the « état » filter, where there is room and the wording must be unambiguous. */
+/** Spelled out in the badge's tooltip, the one place with room for an unambiguous wording. */
 const STATE_LABEL: Record<RowState, string> = {
   pending: "En cours de vérification",
   ready: "Nouveau membre à créer",
@@ -70,6 +70,14 @@ const STATE_BADGE_LABEL: Record<RowState, string> = {
   invalid: "Invalide",
   skipped: "Ignorée",
 };
+
+/**
+ * States offered by the « état » filter, in badge order. `pending` is left out: it is a transient
+ * state of the *page* (a validation in flight), not a property of the line, so filtering on it
+ * would empty itself as soon as the server answers. The filter reuses the badge wording so the
+ * option and the column read the same.
+ */
+const FILTER_STATES: RowState[] = ["ready", "update", "duplicate", "invalid", "skipped"];
 
 let rowSeq = 0;
 function nextRowKey(): string {
@@ -573,9 +581,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
               onChange={(e) => setStateFilter(e.target.value as "" | RowState)}
             >
               <option value="">Tous les états ({rows.length})</option>
-              {(Object.keys(STATE_LABEL) as RowState[]).map((state) => (
+              {FILTER_STATES.map((state) => (
                 <option key={state} value={state}>
-                  {STATE_LABEL[state]} ({counts[state]})
+                  {STATE_BADGE_LABEL[state]} ({counts[state]})
                 </option>
               ))}
             </select>

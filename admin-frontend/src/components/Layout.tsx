@@ -6,7 +6,7 @@ import { Button } from "./Button";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
-import { memberDisplayName, memberInitials } from "../utils/memberName";
+import { meDisplayName, meInitials } from "../utils/memberName";
 import { ownMemberPath } from "../utils/ownMemberPath";
 import {
   isProfilePromptDismissed,
@@ -124,12 +124,12 @@ export function Layout() {
     <>
       <Avatar
         size={32}
-        initials={memberInitials(me)}
-        src={me.profile_picture_url ? `/members/${me.member_id}/photo` : null}
+        initials={meInitials(me)}
+        src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
       />
       <span className="sidebar-user-info">
         {/* "Prénom Nom" for a person, the role for a functional account. */}
-        <span className="sidebar-user-name">{memberDisplayName(me)}</span>
+        <span className="sidebar-user-name">{meDisplayName(me)}</span>
       </span>
       {ownPath ? <ChevronIcon /> : null}
     </>

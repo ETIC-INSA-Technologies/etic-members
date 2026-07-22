@@ -13,7 +13,7 @@ import { Modal } from "./Modal";
 import { PhoneField } from "./PhoneField";
 import { NO_AUTOFILL } from "../utils/noAutofill";
 import { dismissProfilePrompt } from "../utils/profileCompletion";
-import { memberInitials } from "../utils/memberName";
+import { meInitials } from "../utils/memberName";
 import { GENDER_OPTIONS } from "../types/api";
 import type { Gender } from "../types/api";
 
@@ -39,12 +39,12 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
   const { me, refresh, logout } = useAuth();
 
   const isFunctional = me?.account_type === "functional";
-  const [gender, setGender] = useState<Gender | "">(me?.gender ?? "");
-  const [firstName, setFirstName] = useState(me?.first_name ?? "");
-  const [lastName, setLastName] = useState(me?.last_name ?? "");
-  const [phone, setPhone] = useState(me?.phone ?? "");
-  const [birthDate, setBirthDate] = useState(me?.birth_date ?? "");
-  const [role, setRole] = useState(me?.role ?? "");
+  const [gender, setGender] = useState<Gender | "">(me?.profile?.gender ?? "");
+  const [firstName, setFirstName] = useState(me?.profile?.first_name ?? "");
+  const [lastName, setLastName] = useState(me?.profile?.last_name ?? "");
+  const [phone, setPhone] = useState(me?.profile?.phone ?? "");
+  const [birthDate, setBirthDate] = useState(me?.profile?.birth_date ?? "");
+  const [role, setRole] = useState(me?.profile?.role ?? "");
 
   // The photo URL is stable, so bump this to force the avatar to re-fetch after an upload.
   const [photoVersion, setPhotoVersion] = useState(0);
@@ -191,8 +191,8 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
 
             <Field label="Photo de profil" help="Optionnelle — cliquez sur l'avatar pour en ajouter une.">
               <AvatarEditor
-                src={me.profile_picture_url ? `/members/${me.member_id}/photo` : null}
-                initials={memberInitials(me)}
+                src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
+                initials={meInitials(me)}
                 refreshKey={photoVersion}
                 canEdit
                 uploading={uploadPhoto.isPending}
