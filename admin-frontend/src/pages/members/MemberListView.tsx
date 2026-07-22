@@ -10,6 +10,7 @@ import { StatusBadge, BoolBadge, SuperadminBadge } from "../../components/Status
 import { memberDisplayName } from "../../utils/memberName";
 import { formatDate, formatDateTime } from "../../utils/date";
 import { isRowActivation } from "../../utils/rowActivation";
+import { formatPhoneDisplay } from "../../utils/phone";
 import { Button } from "../../components/Button";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -59,7 +60,7 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
     label: "E-mail vérifié",
     render: (m) => <BoolBadge value={m.email_verified} trueLabel="Vérifié" falseLabel="Non vérifié" />,
   },
-  { key: "phone", label: "Téléphone", render: (m) => m.phone || "—" },
+  { key: "phone", label: "Téléphone", render: (m) => formatPhoneDisplay(m.phone) || "—" },
   { key: "birth_date", label: "Date de naissance", render: (m) => formatDate(m.birth_date) },
   {
     key: "hubspot_id",

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import MANDATE_TYPE_LABELS
 from app.core.errors import AppError, forbidden
+from app.core.query import order_by_nulls_lowest
 from app.models import Application, Mandate, Member, Pole, Position
 from app.models.member import MEMBER_STATUSES
 from app.schemas.ext import (
@@ -207,7 +208,7 @@ def list_directory_members(
 
     columns = DIRECTORY_SORTABLE_FIELDS[sort_by]
     descending = sort_dir == "desc"
-    order_by = [col.desc() if descending else col.asc() for col in columns]
+    order_by = order_by_nulls_lowest(columns, descending=descending)
     # Stable tiebreaker so equal keys keep a deterministic order across pages.
     order_by.append(Member.id.asc())
     stmt = stmt.order_by(*order_by).limit(limit).offset(offset)

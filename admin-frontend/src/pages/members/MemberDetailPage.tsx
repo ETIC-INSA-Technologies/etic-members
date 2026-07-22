@@ -27,6 +27,7 @@ import { GENDER_LABELS } from "../../types/api";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
 import { formatDate, formatDateTimeLong } from "../../utils/date";
 import { isBootstrapSub } from "../../utils/googleSub";
+import { formatPhoneDisplay } from "../../utils/phone";
 
 export function MemberDetailPage() {
   return (
@@ -251,7 +252,9 @@ function MemberDetailPageContent() {
                 {member.gender ? GENDER_LABELS[member.gender] : null}
               </DetailItem>
               <DetailItem label="Téléphone">
-                {member.phone ? <a href={`tel:${member.phone}`}>{member.phone}</a> : null}
+                {member.phone ? (
+                  <a href={`tel:${member.phone}`}>{formatPhoneDisplay(member.phone)}</a>
+                ) : null}
               </DetailItem>
               <DetailItem label="Date de naissance">
                 {member.birth_date ? formatDate(member.birth_date) : null}

@@ -1333,6 +1333,38 @@ def test_list_members_sort_by_name_uses_first_name(client, make_member, grant_pe
     assert first_names == sorted(first_names)
 
 
+def test_list_members_sort_treats_null_date_as_oldest(client, make_member, grant_permission):
+    """A NULL date means « jamais » — the oldest value — in either sort direction:
+    last when sorting most-recent-first, first when sorting oldest-first."""
+    from datetime import UTC, datetime
+
+    admin = _admin(make_member, grant_permission)
+    make_member(email="logged-in@etic-insa.com")
+    make_member(email="never@etic-insa.com")  # last_login_at stays NULL
+
+    session = SessionLocal()
+    try:
+        member = session.query(Member).filter_by(email="logged-in@etic-insa.com").one()
+        member.last_login_at = datetime(2026, 1, 1, tzinfo=UTC)
+        session.commit()
+    finally:
+        session.close()
+
+    def rank(sort_dir, email):
+        resp = client.get(
+            "/api/v1/members",
+            params={"sort_by": "last_login_at", "sort_dir": sort_dir, "account_type": "person"},
+            headers=auth_headers(admin.google_sub, admin.email),
+        )
+        assert resp.status_code == 200
+        return [i["email"] for i in resp.json()["items"]].index(email)
+
+    # Most-recent-first: the dated member comes before the never-logged-in one (NULL last).
+    assert rank("desc", "logged-in@etic-insa.com") < rank("desc", "never@etic-insa.com")
+    # Oldest-first: the never-logged-in one leads, the dated member trails (NULL first).
+    assert rank("asc", "never@etic-insa.com") < rank("asc", "logged-in@etic-insa.com")
+
+
 def test_list_members_invalid_sort_field(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     resp = client.get(

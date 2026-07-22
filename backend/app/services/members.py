@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.auth.session import bump_token_version
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.errors import AppError, conflict, forbidden, not_found
+from app.core.query import order_by_nulls_lowest
 from app.models import Group, Mandate, Member, MemberGroup, PositionGroup
 from app.models.member import MEMBER_STATUSES
 from app.schemas.me import MeUpdate
@@ -241,7 +242,7 @@ def list_members(
 
     columns = SORTABLE_FIELDS.get(sort_by, SORTABLE_FIELDS["created_at"])
     descending = sort_dir == "desc"
-    order_by = [col.desc() if descending else col.asc() for col in columns]
+    order_by = order_by_nulls_lowest(columns, descending=descending)
     # Stable tiebreaker so equal keys keep a deterministic order across pages.
     order_by.append(Member.id.asc())
     stmt = stmt.order_by(*order_by).limit(limit).offset(offset)
