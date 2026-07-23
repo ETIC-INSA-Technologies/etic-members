@@ -5,7 +5,14 @@ import { AUTH_EVENT, ApiError } from "../api/client";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Modal } from "../components/Modal";
-import { clearToken, getToken, setToken } from "./tokenStorage";
+import {
+  broadcastLogout,
+  clearToken,
+  getToken,
+  requestSessionFromPeers,
+  setToken,
+  subscribeSession,
+} from "./tokenStorage";
 import { clearProfilePromptDismissal } from "../utils/profileCompletion";
 import type { MeResponse } from "../types/api";
 
@@ -30,6 +37,11 @@ interface AuthContextValue {
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+
+/** Au démarrage, délai laissé aux autres onglets pour répondre au handshake de session avant de
+ * conclure « non connecté ». Court : la réponse d'un pair est quasi instantanée, on veut seulement
+ * éviter un flash de l'écran de login. */
+const PEER_HANDSHAKE_TIMEOUT_MS = 300;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -62,13 +74,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Session partagée entre onglets : un login (ou une réponse au handshake de démarrage) dans un
+  // autre onglet nous parvient ici — on adopte alors la session et on (re)charge /me, ce qui referme
+  // au passage la fenêtre « Session expirée » si elle était ouverte (reprise automatique). Une
+  // déconnexion explicite dans un autre onglet nous déconnecte de même. Déclaré **avant** l'effet de
+  // démarrage pour que le handler soit branché avant que le handshake ne réclame la session.
+  useEffect(() => {
+    return subscribeSession({
+      onToken: () => {
+        setSessionExpired(false);
+        loadMe().catch(() => {});
+      },
+      onLogout: () => {
+        clearToken();
+        clearProfilePromptDismissal();
+        setMe(null);
+        setError(null);
+        setSessionExpired(false);
+      },
+    });
+  }, [loadMe]);
+
   useEffect(() => {
     if (getToken()) {
       // On mount we only probe an existing token; swallow the rejection here.
       loadMe().catch(() => {});
-    } else {
-      setIsLoading(false);
+      return;
     }
+    // Aucun jeton dans cet onglet : un autre onglet du navigateur en tient peut-être un (session
+    // partagée, cf. tokenStorage). On le réclame ; si un pair répond, l'effet `subscribeSession`
+    // ci-dessus adopte le jeton et charge /me. On laisse un court instant pour cette réponse avant de
+    // conclure « non connecté », afin d'éviter un flash de l'écran de login quand la session existe
+    // ailleurs.
+    requestSessionFromPeers();
+    const timer = setTimeout(() => {
+      if (!getToken()) setIsLoading(false);
+    }, PEER_HANDSHAKE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
   }, [loadMe]);
 
   useEffect(() => {
@@ -98,7 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loadMe],
   );
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async ({ broadcast = true }: { broadcast?: boolean } = {}) => {
     // Le logout était purement client : oublier le jeton dans ce navigateur ne l'invalidait pas,
     // et un jeton volé restait acceptable jusqu'à trente jours. Le serveur, lui, incrémente un
     // `token_version` qui coupe immédiatement toutes les sessions du membre.
@@ -109,6 +151,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // déconnecter ne doit jamais échouer.
     }
     clearToken();
+    // Se déconnecter est une action navigateur-wide : on propage aux autres onglets (session
+    // partagée). Seule exception, `broadcast: false` : la « reconnexion dans cet onglet » depuis la
+    // fenêtre « Session expirée » n'est pas une déconnexion globale — les autres onglets, qui
+    // peuvent avoir du travail non enregistré, ne doivent pas être éjectés vers /login.
+    if (broadcast) broadcastLogout();
     // "Ignorer" on the profile-completion dialog only holds for the login session.
     clearProfilePromptDismissal();
     setMe(null);
@@ -153,7 +200,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider value={value}>
       {children}
       {sessionExpired && me ? (
-        <SessionExpiredDialog onResume={resumeSession} onLogout={logout} />
+        <SessionExpiredDialog
+          onResume={resumeSession}
+          onReloginHere={() => logout({ broadcast: false })}
+        />
       ) : null}
     </AuthContext.Provider>
   );
@@ -163,23 +213,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
  * Session expirée, par-dessus la page — qui reste montée, avec ce qu'elle contient.
  *
  * Se reconnecter passe par une redirection Google : elle emporte la page et tout ce qui n'a pas
- * été enregistré. On ne l'impose donc pas. On propose de se reconnecter dans un **autre onglet**
- * (la session « Rester connecté » est partagée entre les onglets), puis de revenir ici et de
- * reprendre : l'autosauvegarde du brouillon repart alors, et le travail est écrit.
+ * été enregistré. On ne l'impose donc pas. On propose de se reconnecter dans un **autre onglet** ;
+ * la session étant partagée entre les onglets (cf. tokenStorage), le jeton du nouvel onglet est
+ * aussitôt diffusé à celui-ci, qui **reprend tout seul** — l'autosauvegarde du brouillon repart et
+ * le travail est écrit. Le bouton « Reprendre ici » ne sert plus qu'à forcer la reprise si la
+ * diffusion inter-onglets n'a pas eu lieu (canal indisponible, très vieux navigateur).
  *
- * D'où l'ordre des deux boutons du footer : « nouvel onglet » est l'étape 1, obligatoire, donc en
- * `primary` ; « Reprendre ici » n'a d'effet qu'une fois l'étape 1 faite, donc reste en `default`
- * malgré sa position à droite (habituelle pour l'action de premier plan). Recharger *cet* onglet
- * est possible mais perd le travail non enregistré : c'est une échappatoire, pas un troisième choix
- * à poids égal, donc `link-button` discret dans le texte plutôt qu'un bouton (et surtout pas en
- * rouge, qui découragerait la seule action réellement requise avant de reprendre).
+ * D'où la hiérarchie : « nouvel onglet » est l'action requise, donc en `primary` ; « Reprendre
+ * ici » est un secours, en `default`. Recharger *cet* onglet est possible mais perd le travail non
+ * enregistré : échappatoire, pas un choix à poids égal — `link-button` discret dans le texte
+ * plutôt qu'un bouton (et surtout pas en rouge, qui découragerait la seule action réellement utile).
  */
 function SessionExpiredDialog({
   onResume,
-  onLogout,
+  onReloginHere,
 }: {
   onResume: () => Promise<void>;
-  onLogout: () => Promise<void>;
+  /** Reconnexion dans *cet* onglet : déconnecte localement (sans propager aux autres onglets) puis
+   * redirige vers /login. */
+  onReloginHere: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
@@ -216,16 +268,13 @@ function SessionExpiredDialog({
       }
     >
       <p>
-        Votre session a expiré. La page est restée telle quelle : rien de ce que vous aviez à
-        l'écran n'a été perdu, mais plus rien ne peut être enregistré tant que vous n'êtes pas
-        reconnecté.
+        Votre session a expiré. Cette page est restée intacte : rien de ce que vous aviez à l'écran
+        n'a été perdu, mais plus rien ne peut être enregistré tant que vous n'êtes pas reconnecté.
       </p>
       <p>
-        <strong>1. Se reconnecter dans un nouvel onglet</strong> — la session « Rester connecté »
-        est partagée entre les onglets.
-        <br />
-        <strong>2.</strong> Revenir ici et cliquer sur <strong>Reprendre ici</strong> : votre
-        travail en cours repart d'où il en était.
+        <strong>Se reconnecter dans un nouvel onglet</strong> : dès que c'est fait, cette page
+        reprend automatiquement d'où elle en était, sans rien perdre. (Si elle ne repart pas seule,
+        le bouton <strong>Reprendre ici</strong> force la reprise.)
       </p>
       <p className="text-muted">
         Vous pouvez aussi{" "}
@@ -234,7 +283,7 @@ function SessionExpiredDialog({
           className="link-button"
           disabled={busy}
           onClick={async () => {
-            await onLogout();
+            await onReloginHere();
             window.location.assign("/login");
           }}
         >
