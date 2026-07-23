@@ -1,6 +1,6 @@
 """SSO for satellite applications: authorization codes and token introspection.
 
-The flow (ARCHITECTURE.md « SSO et API externe », docs/SSO_INTEGRATION.md):
+The flow (ARCHITECTURE.md « SSO et API externe », docs/EXTERNAL_AUTHENTICATION.md):
 
 1. The satellite redirects the browser to the admin frontend's ``/authorize`` page, which
    calls :func:`issue_authorization_code` through ``POST /api/v1/auth/sso/authorize``

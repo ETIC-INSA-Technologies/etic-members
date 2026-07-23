@@ -80,19 +80,17 @@ uvicorn app.main:app --reload
 
 ```bash
 cd backend
-pytest                              # serial — use while iterating on a single file
-pytest -n auto --maxprocesses 8     # full suite in parallel (~3x faster)
+pytest -q tests/test_members.py     # a single file, while iterating (~2s)
+pytest -q                           # full suite (~8s)
 ```
 
 Tests use an in-memory SQLite DB and `AUTH_MODE=mock`, so **no PostgreSQL or network is
 required**. The real Google verification path is unit-tested with a locally-signed RS256
 token (JWKS injected, no network call).
 
-Each `pytest-xdist` worker is a separate process with its own in-memory schema, so the
-suite parallelises without extra fixtures. Parallelism is *not* enabled by default: it
-costs ~3s of worker startup, which is pure loss on a narrow selection like
-`pytest tests/test_seed.py`. Cap at 8 workers — beyond that, per-worker import overhead
-outweighs the gain (measured: 8 workers 4.3s, 16 workers 5.5s).
+Run the suite **serially** — that is the default. `pytest-xdist` is installed but `-n auto`
+no longer pays off: at ~8s serial, worker startup costs more than it saves. Lint with
+`ruff check app tests`.
 
 ## Deploy (Dokploy)
 
@@ -210,16 +208,26 @@ l'aller-retour complet sur une base jetable dès qu'un PostgreSQL est joignable 
   Perdre l'hôte, c'est tout perdre, sauvegardes comprises. Risque **accepté** — voir
   ARCHITECTURE.md §3.1.
 
-## Key API surface (foundation)
+## Key API surface
+
+Two disjoint families, mounted side by side and never sharing auth:
+
+**`/api/v1/*` — admin UI** (session tokens issued after Google login):
 
 | Endpoint | Auth |
 |---|---|
 | `GET /health` | none |
-| `GET /api/v1/me`, `/me/groups`, `/me/permissions` | authenticated active member |
+| `GET`/`PATCH /api/v1/me`, `GET /me/groups`, `/me/permissions` | authenticated active member |
 | `POST /api/v1/authz/check` | authenticated |
+| `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/positions`, `/audit-logs`, `/settings`, `/system` | per-route `require_permission(...)` |
 
-Feature routers (`/members`, `/groups`, `/permissions`, `/applications`, `/mandate`,
-`/poles`, `/audit-logs`) are provided as stubs and implemented by the feature teams.
+**`/api/ext/v1/*` — satellite applications** (backend-to-backend only, disjoint from `/api/v1`):
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /sso/token`, `/sso/introspect` | per-app user tokens (introspect always 200 — no validity oracle) |
+| `GET /me`, `/me/permissions` | the calling app's view of the signed-in user, permissions filtered per app |
+| `GET /directory`, `/directory/reference` | member directory + current board, gated by the `directory.read` / `directory.contact` scopes |
 
 ## Cross-cutting contract for feature code
 

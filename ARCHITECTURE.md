@@ -92,7 +92,8 @@ etic_members/
       seed_rbac.py           # minimal seed: core permissions + superadministrateur group
   admin-frontend/            # React admin UI
   docs/
-    SSO_INTEGRATION.md       # guide d'intégration SSO/API pour les applications satellites
+    EXTERNAL_AUTHENTICATION.md  # authentification des applications satellites + SSO utilisateurs
+    EXTERNAL_DIRECTORY_API.md   # lecture des données membres (annuaire machine-à-machine)
 ```
 
 ## 3. Maintenance
@@ -306,7 +307,9 @@ Ordinary groups, poles, positions and satellite-app permissions are administered
 
 ETIC Members est la brique centrale d'authentification et de droits du SI : les
 applications internes (« satellites ») n'implémentent ni login ni RBAC — elles délèguent
-tout à ETIC Members. Guide d'intégration pas à pas : **`docs/SSO_INTEGRATION.md`**.
+tout à ETIC Members. Guides d'intégration pas à pas : **`docs/EXTERNAL_AUTHENTICATION.md`**
+(identifiants d'application + SSO utilisateurs) et **`docs/EXTERNAL_DIRECTORY_API.md`**
+(lecture des données membres).
 
 ### Deux APIs, deux authentifications, aucun recouvrement
 

@@ -120,7 +120,7 @@ over the Vite build-time value. This means the same image can be deployed to
 dev/staging/prod with different `-e VITE_API_BASE_URL=...` without
 rebuilding.
 
-For `docker-compose.yml` (owned by Agent A), this service just needs:
+In `docker-compose.yml`, this service just needs:
 
 ```yaml
 admin-frontend:
@@ -141,19 +141,30 @@ internal Docker service name — adjust per your Traefik/Nginx routing setup.
 
 - `/login` — Google login button.
 - `/auth/callback` — completes the PKCE code exchange.
-- `/members` — search, status/group filters, pagination, create.
+- `/authorize` — SSO entry point for satellite applications.
+- `/members` — search, status/group filters, pagination, create, CSV import.
+- `/members/import` — bulk CSV import utility (server-side draft, conflict opt-in).
 - `/members/:id` — profile, groups (assign/remove), effective permissions,
-  mandate history (grouped by school year, current vs. past), photo +
-  membership PDF upload, edit / disable / logical delete.
+  mandate history (grouped by school year, current vs. past), notes, photo +
+  membership PDF upload, edit / disable / **irreversible cascade delete**.
+- `/functional-accounts` — functional (non-person) accounts.
+- `/profile` — the signed-in member's own profile (the only page needing no
+  permission; self-editable fields are limited to photo and phone).
 - `/groups` — list, create, delete (blocked for `is_system` groups).
 - `/groups/:id` — edit (blocked for system groups), members of the group,
   permissions of the group (attach/detach).
 - `/permissions` — list, create, edit, delete (blocked for `is_system`).
 - `/applications` — list, create, edit, activate/revoke, delete.
-- `/mandate` — current president, current board, create mandate.
+- `/mandate` — current board, mandate history, create mandate.
+- `/mandate/handover` — annual handover utility (deferred status changes,
+  single server-side draft, double permission).
 - `/poles` — list, add, remove.
-- `/logs` — read-only table (actor, action, resource, timestamps,
+- `/logs` — read-only audit table (actor, action, resource, timestamps,
   expandable old/new value diff), filterable by action/resource type.
+- `/server` — server management: backups (dump / snapshot now, history),
+  disk usage, server events.
+- `/settings` — application settings (backup cadence/retention, mandate
+  changeover date, …).
 
 Every write action is wrapped in a `PermissionGate`
 (`src/components/PermissionGate.tsx`) that hides/disables it based on the
@@ -162,39 +173,15 @@ API is always the authoritative enforcement point (`src/api/client.ts`
 surfaces the standard error envelope from `ARCHITECTURE.md` §8 verbatim on
 every failed call via `ErrorBanner`).
 
-## Things the backend should confirm/expose
+## Operational notes
 
-The cahier does not give an exact shape for a few endpoints this UI needs;
-implemented against a reasonable assumption, flagged in code comments where
-used (search for "ASSUMED"/"assumed" in `src/api/*.ts` and `src/types/api.ts`):
-
-1. **Member files** (`src/api/files.ts`): no route names are published for
-   the membership PDF / profile photo upload+read (owned by Agent B,
-   `api/v1/files.py`). Assumed:
-   `POST /members/{id}/photo` and `POST /members/{id}/membership-form`
-   (multipart, field `file`), returning `{ profile_picture_url }` /
-   `{ membership_form_url }`. Please confirm or adjust.
-2. **`GET /groups/{id}/permissions`**: the cahier only documents
-   `POST`/`DELETE` on this sub-resource (§14.5/14.6); a `GET` counterpart is
-   assumed so the UI can display a group's current permissions.
-3. **Applications** (`src/types/api.ts` `Application*` types): the cahier
-   doesn't show request/response bodies for `/applications`, only the table
-   columns (§8.8). Modeled after `code, name, description, base_url,
-   is_active`.
-4. **Poles** (`src/types/api.ts` `Pole`): no exact shape published; modeled
-   as `{ id, code, name }` with `POST { code, name }` and
-   `DELETE /poles/{id}`, consistent with the groups/permissions list style.
-5. **`POST /mandate/mandates`** request body: the cahier's example
-   (§15.3) uses `{ member_id, type, title, pole, school_year }`, while the
-   `GET` responses (current-board) use `role` for the human-readable label.
-   The create form sends `type` + `title` as documented; consider aligning
-   naming (`role`/`title`) between read and write shapes.
-6. **CORS**: the API must allow this origin (`ALLOWED_ORIGINS` per cahier
-   §21.1) for browser calls to succeed — add the admin frontend's deployed
-   origin(s) to that list.
-7. **Google OAuth client type**: see "Google login" above — confirm the
-   Google Cloud OAuth client can complete a PKCE-only code exchange without
-   a client secret, or add a small backend proxy endpoint for the exchange.
+- **CORS**: the API must allow this origin (`ALLOWED_ORIGINS`) for browser
+  calls to succeed — add the admin frontend's deployed origin(s) to that list.
+  (Note: the satellite API `/api/ext/v1` is backend-to-backend only and must
+  never get a CORS entry.)
+- **Google OAuth client type**: see "Google login" above — the Google Cloud
+  OAuth client must be able to complete a PKCE-only code exchange without a
+  client secret.
 
 ## Project structure
 

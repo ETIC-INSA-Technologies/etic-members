@@ -409,7 +409,7 @@ période »), distinct des droits (« avoir les droits du président », porté 
 `secret_hash` contient le digest SHA-256 hexadécimal du secret partagé de l'application,
 utilisé pour l'authentification backend-à-backend (`app/auth/satellite.py`).
 
-Colonnes SSO (voir `ARCHITECTURE.md` §13 et `docs/SSO_INTEGRATION.md`) :
+Colonnes SSO (voir `ARCHITECTURE.md` §13 et `docs/EXTERNAL_AUTHENTICATION.md`) :
 
 - `sso_enabled` : l'application peut faire transiter ses utilisateurs par le flux
   `/authorize`. Non impliqué par la possession d'un secret — une app purement consommatrice

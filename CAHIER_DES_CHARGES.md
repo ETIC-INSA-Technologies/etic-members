@@ -1883,8 +1883,8 @@ Règles :
 > permissions retournées sont filtrées à celles de l’application (son préfixe + les
 > permissions rattachées via `application_permissions`, qui font office de scopes).
 > L’API externe consommée par les satellites est isolée sous `/api/ext/v1`, disjointe de
-> l’API d’administration `/api/v1`. Détails : `ARCHITECTURE.md` §13 et
-> `docs/SSO_INTEGRATION.md`.
+> l’API d’administration `/api/v1`. Détails : `ARCHITECTURE.md` §13,
+> `docs/EXTERNAL_AUTHENTICATION.md` et `docs/EXTERNAL_DIRECTORY_API.md`.
 
 ---
 
