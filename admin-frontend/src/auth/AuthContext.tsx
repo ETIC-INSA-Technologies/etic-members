@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { meApi } from "../api/me";
 import { AUTH_EVENT, ApiError } from "../api/client";
 import { Button } from "../components/Button";
@@ -44,10 +45,18 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 const PEER_HANDSHAKE_TIMEOUT_MS = 300;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+
+  // Après une reconnexion, les requêtes react-query qui avaient échoué en 401 restent figées sur
+  // leur erreur (« unauthenticated ») : rien ne les rejoue (`refetchOnWindowFocus` est off). On les
+  // invalide pour que la page reparte seule avec des données fraîches, sans F5.
+  const refetchAfterReconnect = useCallback(() => {
+    queryClient.invalidateQueries();
+  }, [queryClient]);
 
   const loadMe = useCallback(async () => {
     setError(null);
@@ -83,7 +92,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return subscribeSession({
       onToken: () => {
         setSessionExpired(false);
-        loadMe().catch(() => {});
+        loadMe()
+          .then(refetchAfterReconnect)
+          .catch(() => {});
       },
       onLogout: () => {
         clearToken();
@@ -93,7 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSessionExpired(false);
       },
     });
-  }, [loadMe]);
+  }, [loadMe, refetchAfterReconnect]);
 
   useEffect(() => {
     if (getToken()) {
@@ -169,7 +180,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(response);
     setSessionExpired(false);
     setError(null);
-  }, []);
+    refetchAfterReconnect();
+  }, [refetchAfterReconnect]);
 
   // A super administrateur holds the wildcard "*", which grants every permission.
   const hasPermission = useCallback(

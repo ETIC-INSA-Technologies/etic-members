@@ -4,9 +4,9 @@
   "settings": {
     "width": 3000,
     "height": 3000,
-    "scrollTop": -938.6119,
-    "scrollLeft": -567.976,
-    "zoomLevel": 0.67,
+    "scrollTop": -699.7754,
+    "scrollLeft": -258.6538,
+    "zoomLevel": 0.79,
     "show": 431,
     "database": 4,
     "databaseName": "ETIC Members DB",
@@ -749,15 +749,15 @@
           "tFspH3YTFWlWkppbIKkRT"
         ],
         "ui": {
-          "x": 1541.0716,
-          "y": 1900.0716,
+          "x": 1542.3374,
+          "y": 1949.4388,
           "zIndex": 201,
           "widthName": 122,
           "widthComment": 60,
           "color": ""
         },
         "meta": {
-          "updateAt": 1783985384203,
+          "updateAt": 1784836189602,
           "createAt": 1783965391061
         }
       },
@@ -4639,8 +4639,8 @@
           "columnIds": [
             "CJ5PnHUk5gZS04S6Rv8WP"
           ],
-          "x": 1541.0716,
-          "y": 2036.0716,
+          "x": 1542.3374,
+          "y": 2085.4388,
           "direction": 1
         },
         "meta": {
