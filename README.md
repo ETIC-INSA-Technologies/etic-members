@@ -76,6 +76,18 @@ uvicorn app.main:app --reload
 - Health: `http://localhost:8000/health` → `{"status":"ok","database":"ok"}`
 - Swagger: `http://localhost:8000/docs` (disabled when `APP_ENV=production` — see note below)
 
+The schema is also exportable without running a server:
+
+```bash
+cd backend
+python scripts/export_openapi.py     # --no-html to skip the HTML page
+```
+
+It writes `docs/openapi.json`, `docs/openapi.yaml` and `docs/openapi.html` — the latter is a
+standalone Swagger UI page (schema *and* Swagger UI assets inlined, ~2 MB) that opens offline
+by double-click and can be shared as a single file. "Try it out" is disabled there, since a
+static page has no server to call; use `/docs` on a running instance for that.
+
 ### 5. Tests
 
 ```bash
