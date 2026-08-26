@@ -88,6 +88,11 @@ standalone Swagger UI page (schema *and* Swagger UI assets inlined, ~2 MB) that 
 by double-click and can be shared as a single file. "Try it out" is disabled there, since a
 static page has no server to call; use `/docs` on a running instance for that.
 
+These three files are **generated artefacts and are not committed** (they are gitignored):
+regenerate them on demand, when you actually need to hand the doc to someone. The source of
+truth is the FastAPI app itself; the API contract reviewed in pull requests is
+`admin-frontend/src/types/openapi.gen.ts`, which *is* committed and re-checked in CI.
+
 ### 5. Tests
 
 ```bash

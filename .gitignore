@@ -74,6 +74,16 @@ letsencrypt/
 acme.json
 
 # ---------------------------------------------------------------------------
+# Artefacts générés (régénérables — ne pas versionner)
+# ---------------------------------------------------------------------------
+# Sorties de backend/scripts/export_openapi.py. La source de vérité est l'app
+# FastAPI elle-même ; le contrat vu en revue est admin-frontend/src/types/openapi.gen.ts,
+# lui versionné et revérifié en CI.
+docs/openapi.json
+docs/openapi.yaml
+docs/openapi.html
+
+# ---------------------------------------------------------------------------
 # OS / editor
 # ---------------------------------------------------------------------------
 .DS_Store
