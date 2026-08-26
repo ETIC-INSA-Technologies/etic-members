@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { memberDisplayName, memberInitials } from "./memberName";
+import { memberDisplayName, memberInitials, personDisplayName } from "./memberName";
 
 const person = {
   first_name: "Alice",
@@ -44,6 +44,19 @@ describe("memberDisplayName", () => {
   it("renders a person with only one of the two names", () => {
     expect(memberDisplayName({ ...person, last_name: null })).toBe("Alice");
     expect(memberDisplayName({ ...person, first_name: null })).toBe("Durand");
+  });
+});
+
+describe("personDisplayName", () => {
+  it("joins the names of a payload that carries no account type", () => {
+    expect(personDisplayName({ first_name: "Alice", last_name: "Durand", email: "a@b.c" })).toBe(
+      "Alice Durand",
+    );
+  });
+
+  it("falls back to the e-mail rather than rendering a blank label", () => {
+    expect(personDisplayName({ email: "a@b.c" })).toBe("a@b.c");
+    expect(personDisplayName({ first_name: " ", last_name: null, email: "a@b.c" })).toBe("a@b.c");
   });
 });
 

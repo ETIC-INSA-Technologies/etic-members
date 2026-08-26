@@ -19,6 +19,7 @@ import { GroupFormModal } from "./GroupFormModal";
 import type { GroupFormValues } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
+import { memberDisplayName } from "../../utils/memberName";
 import type { MouseEvent } from "react";
 
 export function GroupDetailPage() {
@@ -214,9 +215,7 @@ function GroupDetailPageContent() {
                 <tbody>
                   {data.items.map((m) => (
                     <tr key={m.id} className="clickable-row" onClick={(e) => openMember(e, m.id)}>
-                      <td>
-                        {m.first_name} {m.last_name}
-                      </td>
+                      <td>{memberDisplayName(m)}</td>
                       <td>{m.email}</td>
                       <td>
                         <StatusBadge status={m.status} />

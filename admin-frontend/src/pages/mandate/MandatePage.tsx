@@ -28,6 +28,7 @@ import type { MandateFormValues } from "./MandateFormModal";
 import { getCurrentMandateYear } from "../../utils/mandateYear";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
+import { personDisplayName } from "../../utils/memberName";
 import type { MandateListItem, Officer } from "../../types/api";
 
 export function MandatePage() {
@@ -42,9 +43,7 @@ function OfficerCard({ title, officer }: { title: string; officer: Officer | nul
   return (
     <DetailItem label={title}>
       {officer ? (
-        <Link to={`/members/${officer.member_id}`}>
-          {officer.first_name} {officer.last_name}
-        </Link>
+        <Link to={`/members/${officer.member_id}`}>{personDisplayName(officer)}</Link>
       ) : (
         <span className="text-muted">Non défini</span>
       )}
@@ -166,8 +165,8 @@ function MandatePageContent() {
   const mandatesQuery = useMandatesByYear(selectedYear);
 
   // One year's mandates arrive in a single response, so filtering, sorting and paging are all
-  // client-side. Sorting compares the *displayed* values: the name column shows "Prénom Nom",
-  // the pole column its human label.
+  // client-side. Sorting compares the *displayed* values: the name column shows the holder's
+  // label (hence the same helper as the rows), the pole column its human label.
   const sortedMandates = useMemo(() => {
     const base = (mandatesQuery.data?.items ?? []).filter(
       (m) => !group || (groupCodesByPositionId.get(m.position_id) ?? []).includes(group),
@@ -175,7 +174,7 @@ function MandatePageContent() {
     const valueOf = (m: MandateListItem): string => {
       switch (sort.by) {
         case "name":
-          return `${m.first_name ?? ""} ${m.last_name ?? ""}`.trim();
+          return personDisplayName(m);
         case "position":
           return m.position;
         case "pole":
@@ -354,9 +353,7 @@ function MandatePageContent() {
                         onClick={(e) => openEdit(e, m)}
                       >
                         <td>
-                          <Link to={`/members/${m.member_id}`}>
-                            {m.first_name} {m.last_name}
-                          </Link>
+                          <Link to={`/members/${m.member_id}`}>{personDisplayName(m)}</Link>
                         </td>
                         <td>
                           <span className="inline-flex">
@@ -418,7 +415,7 @@ function MandatePageContent() {
           busy={updateMutation.isPending}
           error={updateMutation.error}
           lockedMemberId={editing.member_id}
-          lockedMemberLabel={`${editing.first_name ?? ""} ${editing.last_name ?? ""} (${editing.email})`}
+          lockedMemberLabel={`${personDisplayName(editing)} (${editing.email})`}
           initial={{
             member_id: editing.member_id,
             position_id: editing.position_id,
@@ -443,7 +440,7 @@ function MandatePageContent() {
       {deleting ? (
         <ConfirmDialog
           title="Supprimer le mandat"
-          message={`Supprimer le mandat « ${deleting.position} » de ${deleting.first_name} ${deleting.last_name} pour ${deleting.mandate_year} ?`}
+          message={`Supprimer le mandat « ${deleting.position} » de ${personDisplayName(deleting)} pour ${deleting.mandate_year} ?`}
           confirmLabel="Supprimer"
           error={deleteMutation.error}
           busy={deleteMutation.isPending}
