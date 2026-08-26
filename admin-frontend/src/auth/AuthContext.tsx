@@ -2,9 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { meApi } from "../api/me";
-import { AUTH_EVENT, ApiError } from "../api/client";
+import { AUTH_EVENT } from "../api/client";
 import { Button } from "../components/Button";
-import { ErrorBanner } from "../components/ErrorBanner";
 import { Modal } from "../components/Modal";
 import {
   broadcastLogout,
@@ -21,7 +20,6 @@ interface AuthContextValue {
   me: MeResponse | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  error: string | null;
   /** La session a expiré alors qu'une page était ouverte : elle reste montée, un dialogue de
    *  reconnexion s'affiche par-dessus (voir {@link SessionExpiredDialog}). */
   sessionExpired: boolean;
@@ -48,63 +46,58 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
 
-  // Après une reconnexion, les requêtes react-query qui avaient échoué en 401 restent figées sur
-  // leur erreur (« unauthenticated ») : rien ne les rejoue (`refetchOnWindowFocus` est off). On les
-  // invalide pour que la page reparte seule avec des données fraîches, sans F5.
-  const refetchAfterReconnect = useCallback(() => {
-    queryClient.invalidateQueries();
-  }, [queryClient]);
-
+  /** Charge /me. Rejette si la session n'est pas (ou plus) valide, en purgeant le jeton : les
+   * appelants (démarrage, callback de login) affichent l'erreur ou repartent au login. */
   const loadMe = useCallback(async () => {
-    setError(null);
     try {
-      const response = await meApi.get();
-      setMe(response);
+      setMe(await meApi.get());
     } catch (err) {
       setMe(null);
       clearToken();
-      if (err instanceof ApiError) {
-        if (err.status === 403) {
-          setError("Votre compte est désactivé.");
-        } else if (err.status === 404) {
-          setError("Ce compte Google n'est associé à aucun membre connu.");
-        } else if (err.status !== 401) {
-          setError(err.message);
-        }
-      }
-      // Re-throw so callers (e.g. the login callback) can react instead of
-      // silently believing the login succeeded and redirecting to a guarded page.
       throw err;
     } finally {
       setIsLoading(false);
     }
   }, []);
 
+  /**
+   * Reprend la session **sans démonter la page** : un autre onglet vient de se connecter, ou
+   * l'utilisateur revient sur cet onglet après s'être reconnecté ailleurs. En cas d'échec on ne
+   * touche pas à `me` — la page et son travail non enregistré restent en place, la fenêtre
+   * « Session expirée » aussi.
+   *
+   * Les requêtes react-query tombées en 401 restent figées sur leur erreur (rien ne les rejoue,
+   * `refetchOnWindowFocus` est off) : on les invalide pour que la page reparte seule, sans F5.
+   */
+  const resume = useCallback(async () => {
+    try {
+      setMe(await meApi.get());
+      setSessionExpired(false);
+      queryClient.invalidateQueries();
+    } catch {
+      /* toujours pas de session valide : on laisse la page en l'état */
+    }
+  }, [queryClient]);
+
   // Session partagée entre onglets : un login (ou une réponse au handshake de démarrage) dans un
-  // autre onglet nous parvient ici — on adopte alors la session et on (re)charge /me, ce qui referme
-  // au passage la fenêtre « Session expirée » si elle était ouverte (reprise automatique). Une
-  // déconnexion explicite dans un autre onglet nous déconnecte de même. Déclaré **avant** l'effet de
-  // démarrage pour que le handler soit branché avant que le handshake ne réclame la session.
+  // autre onglet nous parvient ici et la session reprend toute seule. Une déconnexion explicite
+  // dans un autre onglet nous déconnecte de même. Déclaré **avant** l'effet de démarrage pour que
+  // le handler soit branché avant que le handshake ne réclame la session.
   useEffect(() => {
     return subscribeSession({
       onToken: () => {
-        setSessionExpired(false);
-        loadMe()
-          .then(refetchAfterReconnect)
-          .catch(() => {});
+        void resume();
       },
       onLogout: () => {
         clearToken();
         clearProfilePromptDismissal();
         setMe(null);
-        setError(null);
         setSessionExpired(false);
       },
     });
-  }, [loadMe, refetchAfterReconnect]);
+  }, [resume]);
 
   useEffect(() => {
     if (getToken()) {
@@ -125,22 +118,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [loadMe]);
 
   useEffect(() => {
-    const handleUnauthorized = () => {
-      if (me) {
-        // Une session déjà ouverte qui expire : on **ne démonte pas** la page. Remettre `me` à
-        // null enverrait ProtectedRoute rediriger vers /login, ce qui démonterait l'import ou la
-        // passation en cours — avec ses lignes, qui ne sont nulle part ailleurs. Et le 401 est
-        // précisément ce qui vient de faire échouer l'écriture du brouillon : l'éjection
-        // emporterait justement le travail que cette écriture aurait sauvé.
-        setSessionExpired(true);
-      } else {
-        setMe(null);
-        setError("Session expirée. Merci de vous reconnecter.");
-      }
-    };
+    // Une session déjà ouverte qui expire : on **ne démonte pas** la page. Remettre `me` à null
+    // enverrait ProtectedRoute rediriger vers /login, ce qui emporterait l'import ou la passation
+    // en cours — avec ses lignes, qui ne sont nulle part ailleurs. On lève juste le drapeau, la
+    // fenêtre de reconnexion s'affiche par-dessus.
+    const handleUnauthorized = () => setSessionExpired(!!me);
     window.addEventListener(AUTH_EVENT, handleUnauthorized);
     return () => window.removeEventListener(AUTH_EVENT, handleUnauthorized);
   }, [me]);
+
+  // Filet de rattrapage quand la diffusion inter-onglets n'a pas lieu (canal indisponible) : au
+  // retour sur cet onglet, si un jeton est de nouveau lisible, on reprend.
+  useEffect(() => {
+    if (!sessionExpired) return;
+    const onFocus = () => {
+      if (getToken()) void resume();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [sessionExpired, resume]);
 
   const loginWithToken = useCallback(
     async (token: string, rememberMe = false) => {
@@ -151,7 +147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loadMe],
   );
 
-  const logout = useCallback(async ({ broadcast = true }: { broadcast?: boolean } = {}) => {
+  const logout = useCallback(async () => {
     // Le logout était purement client : oublier le jeton dans ce navigateur ne l'invalidait pas,
     // et un jeton volé restait acceptable jusqu'à trente jours. Le serveur, lui, incrémente un
     // `token_version` qui coupe immédiatement toutes les sessions du membre.
@@ -162,26 +158,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // déconnecter ne doit jamais échouer.
     }
     clearToken();
-    // Se déconnecter est une action navigateur-wide : on propage aux autres onglets (session
-    // partagée). Seule exception, `broadcast: false` : la « reconnexion dans cet onglet » depuis la
-    // fenêtre « Session expirée » n'est pas une déconnexion globale — les autres onglets, qui
-    // peuvent avoir du travail non enregistré, ne doivent pas être éjectés vers /login.
-    if (broadcast) broadcastLogout();
+    // Se déconnecter est une action navigateur-wide : on propage aux autres onglets.
+    broadcastLogout();
     // "Ignorer" on the profile-completion dialog only holds for the login session.
     clearProfilePromptDismissal();
     setMe(null);
-    setError(null);
     setSessionExpired(false);
   }, []);
-
-  /** Reprend la session sans quitter la page (le jeton a pu être renouvelé dans un autre onglet). */
-  const resumeSession = useCallback(async () => {
-    const response = await meApi.get();
-    setMe(response);
-    setSessionExpired(false);
-    setError(null);
-    refetchAfterReconnect();
-  }, [refetchAfterReconnect]);
 
   // A super administrateur holds the wildcard "*", which grants every permission.
   const hasPermission = useCallback(
@@ -197,7 +180,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       isAuthenticated: !!me,
       isLoading,
-      error,
       sessionExpired,
       loginWithToken,
       logout,
@@ -205,17 +187,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isSuperadmin,
       refresh: loadMe,
     }),
-    [me, isLoading, error, sessionExpired, loginWithToken, logout, hasPermission, isSuperadmin, loadMe],
+    [me, isLoading, sessionExpired, loginWithToken, logout, hasPermission, isSuperadmin, loadMe],
   );
 
   return (
     <AuthContext.Provider value={value}>
       {children}
       {sessionExpired && me ? (
-        <SessionExpiredDialog
-          onResume={resumeSession}
-          onReloginHere={() => logout({ broadcast: false })}
-        />
+        <SessionExpiredDialog onDismiss={() => setSessionExpired(false)} />
       ) : null}
     </AuthContext.Provider>
   );
@@ -224,86 +203,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 /**
  * Session expirée, par-dessus la page — qui reste montée, avec ce qu'elle contient.
  *
- * Se reconnecter passe par une redirection Google : elle emporte la page et tout ce qui n'a pas
- * été enregistré. On ne l'impose donc pas. On propose de se reconnecter dans un **autre onglet** ;
- * la session étant partagée entre les onglets (cf. tokenStorage), le jeton du nouvel onglet est
- * aussitôt diffusé à celui-ci, qui **reprend tout seul** — l'autosauvegarde du brouillon repart et
- * le travail est écrit. Le bouton « Reprendre ici » ne sert plus qu'à forcer la reprise si la
- * diffusion inter-onglets n'a pas eu lieu (canal indisponible, très vieux navigateur).
+ * Une seule action : se reconnecter dans un **autre onglet**. Se reconnecter ici passerait par une
+ * redirection Google, qui emporterait la page et tout ce qui n'a pas été enregistré. La session
+ * étant partagée entre les onglets (cf. tokenStorage), le jeton du nouvel onglet est aussitôt
+ * diffusé à celui-ci, qui reprend tout seul.
  *
- * D'où la hiérarchie : « nouvel onglet » est l'action requise, donc en `primary` ; « Reprendre
- * ici » est un secours, en `default`. Recharger *cet* onglet est possible mais perd le travail non
- * enregistré : échappatoire, pas un choix à poids égal — `link-button` discret dans le texte
- * plutôt qu'un bouton (et surtout pas en rouge, qui découragerait la seule action réellement utile).
+ * Fermer la fenêtre laisse consulter la page ; le prochain enregistrement échoue en 401 et la
+ * rouvre.
  */
-function SessionExpiredDialog({
-  onResume,
-  onReloginHere,
-}: {
-  onResume: () => Promise<void>;
-  /** Reconnexion dans *cet* onglet : déconnecte localement (sans propager aux autres onglets) puis
-   * redirige vers /login. */
-  onReloginHere: () => Promise<void>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<unknown>(null);
-
-  async function resume() {
-    setBusy(true);
-    setFailed(null);
-    try {
-      await onResume();
-    } catch (err) {
-      setFailed(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function SessionExpiredDialog({ onDismiss }: { onDismiss: () => void }) {
   return (
     <Modal
       title="Session expirée"
-      onClose={() => undefined}
+      onClose={onDismiss}
       footer={
-        <>
-          <Button disabled={busy} onClick={resume}>
-            {busy ? "Vérification…" : "Reprendre ici"}
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => window.open("/login", "_blank", "noopener")}
-          >
-            Se reconnecter dans un nouvel onglet
-          </Button>
-        </>
+        <Button variant="primary" onClick={() => window.open("/login", "_blank", "noopener")}>
+          Se reconnecter dans un nouvel onglet
+        </Button>
       }
     >
       <p>
-        Votre session a expiré. Cette page est restée intacte : rien de ce que vous aviez à l'écran
-        n'a été perdu, mais plus rien ne peut être enregistré tant que vous n'êtes pas reconnecté.
+        Plus rien ne peut être enregistré. Reconnectez-vous dans un nouvel onglet : cette page reste
+        intacte et reprend d'elle-même, sans rien perdre.
       </p>
-      <p>
-        <strong>Se reconnecter dans un nouvel onglet</strong> : dès que c'est fait, cette page
-        reprend automatiquement d'où elle en était, sans rien perdre. (Si elle ne repart pas seule,
-        le bouton <strong>Reprendre ici</strong> force la reprise.)
-      </p>
-      <p className="text-muted">
-        Vous pouvez aussi{" "}
-        <button
-          type="button"
-          className="link-button"
-          disabled={busy}
-          onClick={async () => {
-            await onReloginHere();
-            window.location.assign("/login");
-          }}
-        >
-          vous reconnecter dans cet onglet
-        </button>
-        , mais l'application sera rechargée et ce qui n'a pas été enregistré sera perdu.
-      </p>
-      {failed ? <ErrorBanner error={failed} /> : null}
     </Modal>
   );
 }
