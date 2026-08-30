@@ -143,12 +143,14 @@ class Settings(BaseSettings):
     # Number of db dumps to keep PER BASE (see scripts/backup.sh). Older ones are pruned.
     BACKUP_MAX_COUNT: int = 8
     # Bases de l'instance ETIC Data que le service backup dumpe et que la page « Gestion
-    # serveur » supervise (une entrée par base, séparées par des virgules). Le service
-    # backup d'ETIC Members est le plan de sauvegarde de TOUTE l'instance mutualisée —
-    # y compris `eticdocs`, qu'il ne fait que lire (rôle etic_backup, lecture seule).
-    # Toute nouvelle base créée sur l'instance doit être ajoutée ici (pg_dump ne couvre
-    # qu'une base nommée).
-    BACKUP_DATABASES: str = "eticmembers,eticdocs"
+    # serveur » supervise. Le service backup d'ETIC Members est le plan de sauvegarde de
+    # TOUTE l'instance mutualisée — y compris `eticdocs`, qu'il ne fait que lire (rôle
+    # etic_backup, lecture seule). `auto` (défaut) : DÉCOUVERTE dans le catalogue
+    # (`pg_database`, hors templates et `postgres`) par le service backup ET par l'API —
+    # une base ajoutée à l'instance est dumpée et supervisée sans redéploiement (il suffit
+    # que `etic_backup` ait CONNECT dessus ; sinon la panne est bruyante, pas silencieuse).
+    # Une liste explicite (`eticmembers,eticdocs`) fige le périmètre si besoin.
+    BACKUP_DATABASES: str = "auto"
 
     # ── Copie HORS SITE des sauvegardes : Object Storage S3 (OVH, bucket « ETIC Data ») ──
     # Les volumes db_backups/media_backups vivent sur le MÊME hôte que l'instance ETIC Data :
@@ -277,7 +279,16 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
 
     @property
+    def backup_databases_auto(self) -> bool:
+        """Découverte des bases dans le catalogue (``BACKUP_DATABASES=auto``)."""
+        return self.BACKUP_DATABASES.strip().lower() in ("", "auto")
+
+    @property
     def backup_databases_list(self) -> list[str]:
+        """Liste EXPLICITE de bases ; vide en mode ``auto`` (voir
+        ``services/system.supervised_databases`` pour la liste effective)."""
+        if self.backup_databases_auto:
+            return []
         return [d.strip() for d in self.BACKUP_DATABASES.split(",") if d.strip()]
 
     @property

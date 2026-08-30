@@ -6,7 +6,7 @@ Exécuté par les services de sauvegarde à la fin de chaque cycle — jamais pa
     python -m app.maintenance.offsite sync media      # scripts/media_backup.sh
     python -m app.maintenance.offsite check           # sonde : identifiants, bucket, clé
     python -m app.maintenance.offsite list            # inventaire du bucket
-    python -m app.maintenance.offsite pull db/eticmembers_20260830-030000.dump --dest /backups
+    python -m app.maintenance.offsite pull eticmembers_20260830-030000.dump --dest /backups
     python -m app.maintenance.offsite pull media/20260830-030000 --dest /backups/snapshots
 
 ``sync`` est **idempotent et rattrapant** : il parcourt TOUS les artefacts locaux vérifiés
@@ -181,7 +181,7 @@ def _prune(s3, *, keep: int, targets: set[str], result: SyncResult) -> None:
     """Ne garde que les ``keep`` artefacts COMPLETS les plus récents de chaque cible ;
     supprime aussi les envois incomplets (objet sans manifeste, ou l'inverse) — une fois
     ici, ils ne peuvent plus être en cours : ce sync vient de tout (re)tenter sans échec.
-    Les cibles inconnues (base retirée de BACKUP_DATABASES, objets étrangers) ne sont
+    Les cibles inconnues (base disparue de l'instance, objets étrangers) ne sont
     jamais touchées."""
     if keep < 1:
         logger.warning("rétention hors site illisible (%r) — élagage annulé", keep)
@@ -222,6 +222,19 @@ def _retention(key: str) -> int:
         return 0
 
 
+def _db_targets() -> set[str]:
+    """Cibles élagables dans le bucket : les bases supervisées (découvertes dans le
+    catalogue, ou liste explicite ; repli sur le volume si l'instance ne répond pas) + les
+    globals. Une base disparue de l'instance garde ses copies : on n'élague jamais ce
+    qu'on ne supervise plus."""
+    from app.core.db import SessionLocal
+    from app.services import system as system_service
+
+    with SessionLocal() as db:
+        databases, _source = system_service.supervised_databases(db)
+    return set(databases) | {system_service.GLOBALS_NAME}
+
+
 def sync_database(s3=None) -> SyncResult:
     """Copie hors site de tous les artefacts ETIC Data vérifiés du volume db_backups."""
     from app.services import system as system_service
@@ -254,8 +267,7 @@ def sync_database(s3=None) -> SyncResult:
                 result.failed.append(f"{path.name}: {offsite._error_text(exc)}")
                 logger.error("hors site : ÉCHEC de l'envoi de %s (%s)", path.name, exc)
         if result.ok:
-            targets = set(settings.backup_databases_list) | {system_service.GLOBALS_NAME}
-            _prune(s3, keep=_retention("db_backup_max_count"), targets=targets, result=result)
+            _prune(s3, keep=_retention("db_backup_max_count"), targets=_db_targets(), result=result)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
         offsite.invalidate_cache()
@@ -363,16 +375,19 @@ def _content_sha256(root: Path) -> str:
 
 
 def pull(name: str, dest: Path, *, force: bool = False, s3=None) -> Path:
-    """Ramène ``db/<artefact>`` ou ``media/<ts>`` du bucket dans ``dest``, déchiffré et vérifié."""
+    """Ramène un artefact de base (``eticmembers_<ts>.dump``, avec ou sans son dossier
+    ``eticmembers/``) ou ``media/<ts>`` du bucket dans ``dest``, déchiffré et vérifié."""
     _require_configured()
     key = _key()
     s3 = s3 or offsite.client()
     dest.mkdir(parents=True, exist_ok=True)
     staging = _staging()
     try:
-        if name.startswith(offsite.DB_PREFIX):
-            artifact = name[len(offsite.DB_PREFIX) :].removesuffix(offsite.ENC_SUFFIX)
+        artifact = name.rsplit("/", 1)[-1].removesuffix(offsite.ENC_SUFFIX)
+        if not name.startswith(offsite.MEDIA_PREFIX) and offsite.artifact_database(artifact):
             obj_name, man_name = offsite.db_object_names(artifact)
+            if "/" in name and name.split("/", 1)[0] != offsite.artifact_database(artifact):
+                raise OffsiteError(f"{name} : le dossier ne correspond pas à la base du fichier")
             target = dest / artifact
             if target.exists() and not force:
                 raise OffsiteError(f"{target} existe déjà (--force pour écraser)")
@@ -424,7 +439,9 @@ def pull(name: str, dest: Path, *, force: bool = False, s3=None) -> Path:
             logger.info("hors site : snapshot %s ramené dans %s (vérifié)", ts, dest)
             return target
 
-        raise OffsiteError(f"nom inconnu : {name} (attendu db/<artefact> ou media/<horodatage>)")
+        raise OffsiteError(
+            f"nom inconnu : {name} (attendu <base>_<ts>.dump, globals_<ts>.sql ou media/<ts>)"
+        )
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 

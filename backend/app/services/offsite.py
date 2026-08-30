@@ -22,12 +22,15 @@ clé de chiffrement en usage ni les volumes en écriture.
 
 Disposition du bucket (sous ``BACKUP_S3_PREFIX``, vide par défaut) :
 
-    db/<base>_<ts>.dump.enc        dump chiffré d'UNE base (pg_dump -Fc)
-    db/<base>_<ts>.dump.manifest   manifeste local + empreinte du chiffré (envoyé APRÈS)
-    db/globals_<ts>.sql.enc        rôles/GRANTs de l'instance, idem
-    db/globals_<ts>.sql.manifest
-    media/<ts>.tar.gz.enc          un snapshot média = une archive chiffrée
-    media/<ts>.manifest            manifeste du snapshot + empreinte de l'archive
+    <base>/<base>_<ts>.dump.enc        dump chiffré d'UNE base (pg_dump -Fc) — un
+    <base>/<base>_<ts>.dump.manifest   « dossier » par base, nommé comme elle
+    globals/globals_<ts>.sql.enc       rôles/GRANTs de l'instance, idem
+    globals/globals_<ts>.sql.manifest
+    media/<ts>.tar.gz.enc              un snapshot média = une archive chiffrée
+    media/<ts>.manifest                manifeste du snapshot + empreinte de l'archive
+
+Le préfixe d'un dump est le nom de sa base : une base ajoutée à l'instance (et à
+``BACKUP_DATABASES``) obtient son dossier au premier envoi, sans rien configurer ici.
 
 Comme sur les volumes, **le manifeste est écrit en dernier** : un objet sans manifeste est
 un envoi interrompu, pas une copie. Et l'API, qui ne peut pas déchiffrer, contrôle ce
@@ -50,7 +53,6 @@ from app.core.logging import get_logger
 
 logger = get_logger("app.offsite")
 
-DB_PREFIX = "db/"
 MEDIA_PREFIX = "media/"
 ENC_SUFFIX = ".enc"
 MANIFEST_SUFFIX = ".manifest"
@@ -68,10 +70,14 @@ _LAG_GRACE = timedelta(hours=2)
 # passent par ``list_objects(force=True)`` après un envoi pour ne pas relire un cache périmé.
 _LISTING_TTL = 60.0
 
+# `<base>/<base>_<ts>.dump.enc` : le dossier DOIT porter le nom de la base du fichier — un
+# objet rangé ailleurs est étranger à la disposition (jamais compté, jamais élagué).
 _DB_OBJECT_RE = re.compile(
-    r"^db/(?P<file>(?P<base>[A-Za-z0-9][A-Za-z0-9_-]*)_(?P<ts>\d{8}-\d{6})\.(?:dump|sql))"
+    r"^(?P<base>[A-Za-z0-9][A-Za-z0-9_-]*)/(?P<file>(?P=base)_(?P<ts>\d{8}-\d{6})\.(?:dump|sql))"
     r"(?P<suffix>\.enc|\.manifest)$"
 )
+# Nom d'un artefact du volume db_backups -> sa base (même convention que services/system).
+_ARTIFACT_NAME_RE = re.compile(r"^(?P<base>[A-Za-z0-9][A-Za-z0-9_-]*)_\d{8}-\d{6}\.(?:dump|sql)$")
 _MEDIA_OBJECT_RE = re.compile(r"^media/(?P<ts>\d{8}-\d{6})(?P<suffix>\.tar\.gz\.enc|\.manifest)$")
 
 
@@ -100,9 +106,19 @@ def full_key(name: str) -> str:
     return prefix() + name
 
 
+def artifact_database(filename: str) -> str | None:
+    """Base couverte par un artefact du volume (``globals`` pour les globals), ou None."""
+    m = _ARTIFACT_NAME_RE.match(filename)
+    return m.group("base") if m else None
+
+
 def db_object_names(filename: str) -> tuple[str, str]:
-    """(objet chiffré, manifeste) pour un artefact du volume db_backups."""
-    return f"{DB_PREFIX}{filename}{ENC_SUFFIX}", f"{DB_PREFIX}{filename}{MANIFEST_SUFFIX}"
+    """(objet chiffré, manifeste) pour un artefact du volume db_backups, rangé sous le
+    dossier de sa base : ``eticmembers/eticmembers_<ts>.dump.enc``."""
+    base = artifact_database(filename)
+    if base is None:
+        raise ValueError(f"nom d'artefact hors convention : {filename}")
+    return f"{base}/{filename}{ENC_SUFFIX}", f"{base}/{filename}{MANIFEST_SUFFIX}"
 
 
 def media_object_names(ts: str) -> tuple[str, str]:
@@ -119,18 +135,18 @@ def describe(name: str) -> dict[str, Any] | None:
     ``None`` pour une clé étrangère à la disposition (objet posé à la main, sonde du
     ``check``…) — jamais élaguée, jamais comptée.
     """
-    if m := _DB_OBJECT_RE.match(name):
-        return {
-            "target": m.group("base"),
-            "timestamp": m.group("ts"),
-            "artifact": m.group("file"),
-            "manifest": m.group("suffix") == MANIFEST_SUFFIX,
-        }
     if m := _MEDIA_OBJECT_RE.match(name):
         return {
             "target": MEDIA_TARGET,
             "timestamp": m.group("ts"),
             "artifact": m.group("ts"),
+            "manifest": m.group("suffix") == MANIFEST_SUFFIX,
+        }
+    if m := _DB_OBJECT_RE.match(name):
+        return {
+            "target": m.group("base"),
+            "timestamp": m.group("ts"),
+            "artifact": m.group("file"),
             "manifest": m.group("suffix") == MANIFEST_SUFFIX,
         }
     return None

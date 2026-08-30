@@ -490,6 +490,14 @@ export function BackupsTab() {
                   <Cadence cron={db.cron} nextRunAt={db.next_run_at} /> · {db.max_count} sauvegardes
                   conservées par base
                 </dd>
+                <dt>Bases supervisées</dt>
+                <dd>
+                  {db.databases_source === "instance"
+                    ? "découvertes dans le catalogue de l'instance à chaque cycle (toute base créée sur ETIC Data est dumpée et suivie automatiquement)"
+                    : db.databases_source === "env"
+                      ? "liste fixée par BACKUP_DATABASES"
+                      : "instance injoignable : bases connues du volume de sauvegardes"}
+                </dd>
                 <dt>Répertoire</dt>
                 <dd>
                   <span className="mono">{db.directory}</span>

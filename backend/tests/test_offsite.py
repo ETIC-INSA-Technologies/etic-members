@@ -287,7 +287,7 @@ def test_sync_database_uploads_verified_artifacts_encrypted_with_manifest_last(s
     _write_db_artifact(
         s3.db_dir, f"eticdocs_{TS}.dump", b"PGDMP-docs", manifest=False
     )  # jamais vérifié
-    (s3.db_dir / f"etic-{OLDER}.sql.gz").write_bytes(b"legacy")  # format historique : local only
+    (s3.db_dir / "notes.txt").write_bytes(b"etranger")  # hors convention : jamais copié
 
     result = cli.sync_database()
     assert result.ok and sorted(result.uploaded) == [f"eticmembers_{TS}.dump", f"globals_{TS}.sql"]
@@ -296,8 +296,8 @@ def test_sync_database_uploads_verified_artifacts_encrypted_with_manifest_last(s
     assert set(s3.store) == {
         obj,
         man,
-        f"db/globals_{TS}.sql.enc",
-        f"db/globals_{TS}.sql.manifest",
+        f"globals/globals_{TS}.sql.enc",
+        f"globals/globals_{TS}.sql.manifest",
     }
     # L'objet est bien chiffré (pas le clair), de la taille déterministe attendue…
     blob = s3.store[obj][0]
@@ -329,8 +329,8 @@ def test_sync_database_retries_incomplete_copies_and_never_prunes_after_a_failur
     result = cli.sync_database()
     assert not result.ok and len(result.failed) == 1 and TS in result.failed[0]
     assert result.pruned == []
-    assert f"db/eticmembers_{OLDEST}.dump.enc" in s3.store
-    assert f"db/eticmembers_{TS}.dump.enc" not in s3.store
+    assert f"eticmembers/eticmembers_{OLDEST}.dump.enc" in s3.store
+    assert f"eticmembers/eticmembers_{TS}.dump.enc" not in s3.store
     assert cli.main(["sync", "database"]) == cli.EXIT_FAILED
 
     # Réseau revenu : le manquant part, PUIS l'élagage ramène le bucket à la rétention (1).
@@ -338,13 +338,13 @@ def test_sync_database_retries_incomplete_copies_and_never_prunes_after_a_failur
     result = cli.sync_database()
     assert result.ok and result.uploaded == [f"eticmembers_{TS}.dump"]
     kept = {k for k in s3.store if k.endswith(".enc")}
-    assert kept == {f"db/eticmembers_{TS}.dump.enc"}
+    assert kept == {f"eticmembers/eticmembers_{TS}.dump.enc"}
     assert sorted(result.pruned) == sorted(
         [
-            f"db/eticmembers_{OLDEST}.dump.enc",
-            f"db/eticmembers_{OLDEST}.dump.manifest",
-            f"db/eticmembers_{OLDER}.dump.enc",
-            f"db/eticmembers_{OLDER}.dump.manifest",
+            f"eticmembers/eticmembers_{OLDEST}.dump.enc",
+            f"eticmembers/eticmembers_{OLDEST}.dump.manifest",
+            f"eticmembers/eticmembers_{OLDER}.dump.enc",
+            f"eticmembers/eticmembers_{OLDER}.dump.manifest",
         ]
     )
 
@@ -354,10 +354,10 @@ def test_sync_database_replaces_a_copy_of_the_wrong_size(s3):
     from app.maintenance import offsite as cli
 
     art = _write_db_artifact(s3.db_dir, f"eticmembers_{TS}.dump", b"PGDMP" * 500)
-    s3.store[f"db/{art.name}.enc"] = (b"tronque", datetime.now(UTC))
+    s3.store[f"eticmembers/{art.name}.enc"] = (b"tronque", datetime.now(UTC))
     result = cli.sync_database()
     assert result.uploaded == [art.name]
-    assert len(s3.store[f"db/{art.name}.enc"][0]) == encrypted_size(art.stat().st_size)
+    assert len(s3.store[f"eticmembers/{art.name}.enc"][0]) == encrypted_size(art.stat().st_size)
 
 
 # --- Retour (pull) ----------------------------------------------------------------------------
@@ -372,7 +372,7 @@ def test_pull_database_artifact_restores_verified_clear_file(s3, tmp_path):
     manifest_text = Path(f"{art}.manifest").read_text()
 
     dest = tmp_path / "restored"
-    out = cli.pull(f"db/{art.name}", dest)
+    out = cli.pull(f"eticmembers/{art.name}", dest)
     assert out == dest / art.name and out.read_bytes() == payload
     restored_manifest = (dest / f"{art.name}.manifest").read_text()
     assert restored_manifest.startswith(manifest_text.rstrip("\n"))
@@ -382,15 +382,17 @@ def test_pull_database_artifact_restores_verified_clear_file(s3, tmp_path):
     assert system_service._verify_manifest(out)
 
     with pytest.raises(cli.OffsiteError):  # existe déjà, sans --force
-        cli.pull(f"db/{art.name}", dest)
+        cli.pull(art.name, dest)  # le nom seul suffit : le dossier est celui de la base
+    with pytest.raises(cli.OffsiteError):  # dossier ≠ base du fichier : refus
+        cli.pull(f"eticdocs/{art.name}", tmp_path / "wrong")
 
     # Objet altéré dans le bucket : refus, et rien sur le disque.
-    key = f"db/{art.name}.enc"
+    key = f"eticmembers/{art.name}.enc"
     blob = bytearray(s3.store[key][0])
     blob[-1] ^= 0xFF
     s3.store[key] = (bytes(blob), datetime.now(UTC))
     with pytest.raises(cli.OffsiteError):
-        cli.pull(f"db/{art.name}", tmp_path / "again")
+        cli.pull(art.name, tmp_path / "again")
     assert not (tmp_path / "again" / art.name).exists()
 
 
@@ -561,6 +563,24 @@ def test_disabled_offsite_is_reported_as_such_without_noise(
     assert not any("hors site" in e["message"] for e in events)
     metrics = client.get("/api/v1/system/metrics", headers=h).json()["backups"]
     assert metrics["offsite_enabled"] is False and metrics["offsite_backup_overdue"] is None
+
+
+def test_bucket_layout_is_one_folder_per_database():
+    """Chaque base a son dossier, nommé comme elle ; un objet rangé ailleurs est étranger."""
+    from app.services import offsite
+
+    assert offsite.db_object_names("eticmembers_20260830-030000.dump") == (
+        "eticmembers/eticmembers_20260830-030000.dump.enc",
+        "eticmembers/eticmembers_20260830-030000.dump.manifest",
+    )
+    assert offsite.db_object_names("globals_20260830-030000.sql")[0].startswith("globals/")
+    assert offsite.describe("eticdocs/eticdocs_20260830-030000.dump.enc")["target"] == "eticdocs"
+    assert offsite.describe("media/20260830-030000.tar.gz.enc")["target"] == "media"
+    assert offsite.describe("db/eticmembers_20260830-030000.dump.enc") is None  # ancien rangement
+    assert offsite.describe("eticdocs/eticmembers_20260830-030000.dump.enc") is None
+    assert offsite.describe("_probe/x") is None
+    with pytest.raises(ValueError):
+        offsite.db_object_names("notes.txt")
 
 
 def test_check_probes_read_write_delete(s3, capsys):

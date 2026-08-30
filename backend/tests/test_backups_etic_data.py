@@ -10,10 +10,8 @@ et la trace par base dans ``backup_runs``.
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import os
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -31,14 +29,6 @@ def _write_artifact(path: Path, payload: bytes, *, manifest: bool = True) -> Non
             f"size_bytes={len(payload)}\nsha256={hashlib.sha256(payload).hexdigest()}\n"
             "verified=pg_restore_list\n"
         )
-
-
-def _legacy_dump(payload: bytes = b"CREATE TABLE members (id uuid);\n") -> bytes:
-    return gzip.compress(
-        b"--\n-- PostgreSQL database dump\n--\n"
-        + payload
-        + b"\n--\n-- PostgreSQL database dump complete\n--\n"
-    )
 
 
 def _backup_dirs(monkeypatch, tmp_path) -> Path:
@@ -82,12 +72,12 @@ def test_per_database_statuses_and_green_aggregate(
         assert status["last_backup_at"] is not None
         assert status["last_size_bytes"] > 0
 
-    # Chaque artefact est attribué à sa base, valide, et non historique.
+    # Chaque artefact est attribué à sa base, et valide.
     by_file = {b["filename"]: b for b in db_info["backups"]}
     assert by_file[f"eticmembers_{NOW_TS}.dump"]["database"] == "eticmembers"
     assert by_file[f"eticdocs_{NOW_TS}.dump"]["database"] == "eticdocs"
     assert by_file[f"globals_{NOW_TS}.sql"]["database"] == "globals"
-    assert all(b["valid"] and not b["legacy"] for b in db_info["backups"])
+    assert all(b["valid"] for b in db_info["backups"])
 
     # La vue « métriques » voit le même agrégat.
     metrics = client.get("/api/v1/system/metrics", headers=h).json()
@@ -162,53 +152,6 @@ def test_an_altered_dump_fails_the_manifest_check(
     db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
     assert db_info["backups"][0]["valid"] is False
     assert db_info["last_backup_at"] is None
-
-
-def test_legacy_dumps_stay_visible_and_labeled(
-    client, make_member, grant_permission, monkeypatch, tmp_path
-):
-    """L'historique de l'ancienne base locale (etic-*.sql.gz) reste consultable, étiqueté
-    comme tel — il n'entre pas dans la fraîcheur des bases ETIC Data une fois la bascule
-    faite (au moins un artefact au nouveau format)."""
-    db_dir = _backup_dirs(monkeypatch, tmp_path)
-    legacy = db_dir / "etic-20260707-030000.sql.gz"
-    legacy.write_bytes(_legacy_dump())
-    week_ago = time.time() - 7 * 86400
-    os.utime(legacy, (week_ago, week_ago))
-    _write_artifact(db_dir / f"eticmembers_{NOW_TS}.dump", b"fresh" * 10)
-    _write_artifact(db_dir / f"eticdocs_{NOW_TS}.dump", b"fresh-docs" * 10)
-    _write_artifact(db_dir / f"globals_{NOW_TS}.sql", b"-- cluster dump\nCREATE ROLE x;\n")
-
-    h = _system_admin(make_member, grant_permission)
-    db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
-
-    by_file = {b["filename"]: b for b in db_info["backups"]}
-    old = by_file["etic-20260707-030000.sql.gz"]
-    assert old["legacy"] is True
-    assert old["database"] == "etic"
-    assert old["valid"] is True  # toujours restaurable (période de rollback)
-    # Le dump historique, vieux d'une semaine, ne tire pas l'agrégat au rouge : la
-    # fraîcheur se joue sur les bases de l'instance, toutes à jour.
-    assert db_info["overdue"] is False
-    # Et il n'existe pas d'entrée « etic » dans la vue par base (seules les bases
-    # supervisées y figurent).
-    assert {d["name"] for d in db_info["databases"]} == {"eticmembers", "eticdocs", "globals"}
-
-
-def test_before_the_switch_a_legacy_volume_keeps_the_old_semantics(
-    client, make_member, grant_permission, monkeypatch, tmp_path
-):
-    """Volume 100 % historique (déploiement pas encore passé par un cycle ETIC Data) :
-    l'agrégat retombe sur l'ancien calcul — un dump frais = à jour, pas de fausse alarme."""
-    db_dir = _backup_dirs(monkeypatch, tmp_path)
-    (db_dir / "etic-20260830-020000.sql.gz").write_bytes(_legacy_dump())
-
-    h = _system_admin(make_member, grant_permission)
-    db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
-    assert db_info["overdue"] is False
-    # Les bases ETIC Data sont « jamais sauvegardées » (None), sans alarme : le premier
-    # cycle du service les couvrira dans les minutes qui suivent le déploiement.
-    assert all(d["overdue"] is None for d in db_info["databases"])
 
 
 def test_cli_records_one_run_per_database(client, make_member, grant_permission):

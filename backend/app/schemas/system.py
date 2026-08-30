@@ -167,8 +167,11 @@ class DbBackupsOut(BaseModel):
     last_backup_at: datetime | None = None
     # Agrégat « ETIC Data » : au vert (False) seulement si TOUTES les bases sont à jour.
     overdue: bool | None = None
-    # Statut par base supervisée (BACKUP_DATABASES + "globals").
+    # Statut par base supervisée (+ "globals"), et provenance de la liste : "instance"
+    # (découverte dans le catalogue — mode auto), "env" (BACKUP_DATABASES explicite),
+    # "volume" (repli : instance injoignable, on surveille les bases connues du volume).
     databases: list[DbDatabaseBackupsOut]
+    databases_source: str | None = None
     last_run: BackupRunOut | None = None
     backups: list[BackupFileOut]
 

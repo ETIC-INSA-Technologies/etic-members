@@ -162,8 +162,9 @@ The stack brings up:
   (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
 - **backup** — sauvegarde **toute l'instance ETIC Data** (choix produit : la page « Gestion
   serveur » d'ETIC Members est le monitoring central de l'association). À chaque cycle
-  (`db_backup_cron`) : un `pg_dump -Fc` **par base** de `BACKUP_DATABASES`
-  (`eticmembers,eticdocs` → `<base>_<horodatage>.dump`) + un `pg_dumpall --globals-only
+  (`db_backup_cron`) : un `pg_dump -Fc` **par base de l'instance**, découvertes dans le
+  catalogue (`BACKUP_DATABASES=auto` ; liste explicite possible) → `<base>_<horodatage>.dump`,
+  + un `pg_dumpall --globals-only
   --no-role-passwords` (`globals_<horodatage>.sql` — rôles/GRANTs, sans mots de passe :
   ils vivent dans le gestionnaire de secrets). **Chaque artefact est vérifié**
   (`pg_restore --list`) avant de recevoir son `.manifest` (sha256) ; un artefact qui échoue
@@ -312,7 +313,7 @@ cela :
 ```bash
 docker compose exec backup python -m app.maintenance.offsite list
 docker compose exec backup python -m app.maintenance.offsite \
-    pull db/eticmembers_<ts>.dump --dest /backups          # idem globals_<ts>.sql, eticdocs_<ts>.dump
+    pull eticmembers_<ts>.dump --dest /backups             # idem globals_<ts>.sql, eticdocs_<ts>.dump
 docker compose exec media-backup python -m app.maintenance.offsite \
     pull media/<ts> --dest /backups/snapshots               # le snapshot média apparié
 docker compose exec backup /usr/local/bin/restore.sh --list  # puis la procédure habituelle

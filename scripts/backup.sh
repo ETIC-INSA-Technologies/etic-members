@@ -4,8 +4,12 @@
 # est le plan de sauvegarde et de supervision central de l'association).
 #
 # À chaque exécution planifiée (ou forcée depuis la page « Sauvegardes ») :
-#   1. pour CHAQUE base listée dans BACKUP_DATABASES (défaut : eticmembers,eticdocs) :
-#      `pg_dump -Fc` -> `<base>_<horodatage>.dump`, vérifié par `pg_restore --list` ;
+#   1. pour CHAQUE base de l'instance — DÉCOUVERTES dans le catalogue (pg_database, hors
+#      templates et `postgres`) à chaque cycle quand BACKUP_DATABASES=auto (défaut), ou
+#      listées explicitement — : `pg_dump -Fc` -> `<base>_<horodatage>.dump`, vérifié par
+#      `pg_restore --list`. Une base créée sur l'instance est donc dumpée au cycle suivant
+#      (au démarrage du service si elle n'a encore aucun dump), sans redéploiement — il
+#      suffit que etic_backup ait CONNECT dessus ; sinon le dump ÉCHOUE bruyamment ;
 #   2. une fois par exécution : `pg_dumpall --globals-only --no-role-passwords`
 #      -> `globals_<horodatage>.sql` (rôles et GRANTs de l'instance ; les mots de passe
 #      n'y figurent pas, c'est voulu — ils vivent dans le gestionnaire de secrets) ;
@@ -52,9 +56,15 @@ BACKUP_DIR="/backups"
 PGHOST="${BACKUP_PGHOST:-postgres}"
 PGPORT="${BACKUP_PGPORT:-5432}"
 PGUSER="${BACKUP_PGUSER:-etic_backup}"
-# Bases à sauvegarder, séparées par des virgules. Toute nouvelle base de l'instance doit
-# être ajoutée ici ET dans la variable BACKUP_DATABASES de l'api (supervision).
-DATABASES="${BACKUP_DATABASES:-eticmembers,eticdocs}"
+# `auto` (défaut) : découverte dans le catalogue à chaque cycle (discover_databases) —
+# MÊME requête que services/system.supervised_databases côté API, pour que le service et
+# la page « Gestion serveur » voient les mêmes bases. Sinon : liste explicite, virgules.
+DATABASES_SETTING="${BACKUP_DATABASES:-auto}"
+DATABASES=""
+# Base de RATTACHEMENT des requêtes de catalogue (découverte, pg_dumpall --globals-only) :
+# etic_backup n'a PAS le droit de se connecter à `postgres` (CONNECT révoqué à l'init,
+# cloisonnement voulu) — on passe par une base applicative, pg_database étant global.
+CATALOG_DB="${BACKUP_PGDATABASE:-eticmembers}"
 SCHEDULE=(python -m app.maintenance.schedule)
 OFFSITE=(python -m app.maintenance.offsite)
 # Fichiers chiffrés en transit vers le bucket : sur le volume (qui a la place), dans un
@@ -181,6 +191,34 @@ prune() {
 # Renseigné par dump_one_database / dump_globals, remonté à l'UI en cas d'échec.
 FAILURE=""
 
+# Liste des bases à dumper -> DATABASES (virgules). En mode auto, lue dans pg_database ;
+# une instance injoignable est un échec de cycle (rien à dumper de toute façon), tracé
+# comme tel — jamais un cycle « réussi » qui n'aurait rien sauvegardé.
+discover_databases() {
+  local list
+  if [ "${DATABASES_SETTING,,}" != "auto" ]; then
+    DATABASES="$DATABASES_SETTING"
+    return 0
+  fi
+  if ! list="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$CATALOG_DB" -qAt -v ON_ERROR_STOP=1 -c \
+      "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY datname" \
+      2>/dev/null | paste -sd, -)"; then
+    FAILURE="Découverte des bases impossible (pg_database illisible via ${CATALOG_DB} avec le rôle ${PGUSER}) : aucun dump ce cycle."
+    warn "ÉCHEC: ${FAILURE}"
+    return 1
+  fi
+  if [ -z "$list" ]; then
+    FAILURE="Aucune base applicative trouvée dans le catalogue de l'instance : rien à dumper."
+    warn "ÉCHEC: ${FAILURE}"
+    return 1
+  fi
+  if [ "$list" != "$DATABASES" ]; then
+    log "bases de l'instance : ${list}"
+  fi
+  DATABASES="$list"
+  return 0
+}
+
 # Dump vérifié d'UNE base -> artefact `<base>_<ts>.dump`. Enregistre lui-même son run
 # (statut, taille, durée) : une ligne backup_runs PAR base, succès comme échec.
 dump_one_database() {
@@ -239,7 +277,7 @@ dump_globals() {
 
   log "dump des globals (rôles/GRANTs) vers ${out}"
   if ! pg_dumpall --globals-only --no-role-passwords \
-      -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -l "${DATABASES%%,*}" > "$tmp"; then
+      -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -l "$CATALOG_DB" > "$tmp"; then
     FAILURE="pg_dumpall --globals-only a échoué (voir les journaux du service backup)."
     warn "ÉCHEC: ${FAILURE}"
     rm -f "$tmp"
@@ -299,6 +337,12 @@ OFFSITE_RESULT=""
 run_cycle() {
   local max_count ts db ok=1 results=()
   FAILURE=""
+  OFFSITE_RESULT=""
+  if ! discover_databases; then
+    AGG_MESSAGE="ÉCHEC — ${FAILURE}"
+    "${SCHEDULE[@]}" record database failed "$FAILURE" --database discovery || true
+    return 1
+  fi
   max_count="$("${SCHEDULE[@]}" get db_backup_max_count)"
   ts="$(date -u +%Y%m%d-%H%M%S)"
 
@@ -329,11 +373,12 @@ run_cycle() {
   [ "$ok" = 1 ]
 }
 
-log "service démarré; cron=$("${SCHEDULE[@]}" get db_backup_cron) cible=${PGHOST}:${PGPORT} bases=${DATABASES}"
+discover_databases || warn "démarrage sans liste de bases — nouvelle tentative à chaque cycle"
+log "service démarré; cron=$("${SCHEDULE[@]}" get db_backup_cron) cible=${PGHOST}:${PGPORT} bases=${DATABASES:-?} (${DATABASES_SETTING})"
 
-# Un déploiement neuf (ou une base nouvellement ajoutée à BACKUP_DATABASES) ne doit pas
-# rester sans protection jusqu'au premier tick — avec une cadence hebdomadaire, cela
-# ferait jusqu'à sept jours sans le moindre dump. On vérifie base PAR base.
+# Un déploiement neuf (ou une base nouvellement créée sur l'instance) ne doit pas rester
+# sans protection jusqu'au premier tick — avec une cadence hebdomadaire, cela ferait
+# jusqu'à sept jours sans le moindre dump. On vérifie base PAR base.
 FIRST_MAX="$("${SCHEDULE[@]}" get db_backup_max_count)"
 FIRST_TS="$(date -u +%Y%m%d-%H%M%S)"
 NEED_GLOBALS=0

@@ -47,9 +47,9 @@ Le catalogue est la source de vérité : `\l+` (bases, owners, commentaires), `\
 
 ## Sauvegardes
 
-Assurées par le service backup d'ETIC Members (rôle `etic_backup`), avec l'interface de gestion serveur d'ETIC Members comme monitoring : par exécution, un `pg_dump -Fc` **par base** + un `pg_dumpall --globals-only --no-role-passwords` (rôles sans mots de passe — ceux-ci vivent dans le gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list`, un run enregistré par base. `pg_dump` ne couvrant qu'une base nommée, toute nouvelle base doit être ajoutée à `BACKUP_DATABASES`.
+Assurées par le service backup d'ETIC Members (rôle `etic_backup`), avec l'interface de gestion serveur d'ETIC Members comme monitoring : par exécution, un `pg_dump -Fc` **par base** + un `pg_dumpall --globals-only --no-role-passwords` (rôles sans mots de passe — ceux-ci vivent dans le gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list`, un run enregistré par base. Les bases sont **découvertes dans le catalogue** (`pg_database`, hors templates et `postgres`) à chaque cycle, côté service et côté page de supervision : une base créée sur l'instance est dumpée et surveillée sans redéploiement, dès lors que `etic_backup` a `CONNECT` dessus (sinon : run en échec + incident nommant la base — bruyant, pas silencieux).
 
-**Copie hors site** : chaque artefact vérifié est ensuite chiffré côté client (AES-256-GCM, clé détenue par l'opérateur — jamais sur le bucket) et poussé dans le bucket Object Storage S3 `etic-data-backups` (OVH, Strasbourg, endpoint `https://s3.sbg.io.cloud.ovh.net/`), même rétention par base. C'est la seule copie qui survit à la perte du VPS. Retour d'un artefact : `python -m app.maintenance.offsite pull db/<artefact> --dest /backups` dans le conteneur `backup` d'ETIC Members (déchiffré + vérifié), puis restauration ci-dessous.
+**Copie hors site** : chaque artefact vérifié est ensuite chiffré côté client (AES-256-GCM, clé détenue par l'opérateur — jamais sur le bucket) et poussé dans le bucket Object Storage S3 `etic-data-backups` (OVH, Strasbourg, endpoint `https://s3.sbg.io.cloud.ovh.net/`), un dossier par base (`eticmembers/`, `eticdocs/`, `globals/`, `media/`), même rétention par base. C'est la seule copie qui survit à la perte du VPS. Retour d'un artefact : `python -m app.maintenance.offsite pull <base>_<ts>.dump --dest /backups` dans le conteneur `backup` d'ETIC Members (déchiffré + vérifié), puis restauration ci-dessous.
 
 **Restauration** (opération d'admin, nécessite `etic_admin`) :
 
@@ -68,7 +68,7 @@ puis re-saisie des mots de passe des rôles.
 
 Accès : terminal du conteneur via Dokploy (projet `etic-data`) ou SSH, puis `psql -U etic_admin -d postgres`. En scripté : `docker exec -i <conteneur> psql -U etic_admin -d postgres -f - < script.sql`.
 
-Ajouter une application : créer `<app>_owner` + `<app>_app`, la base `OWNER <app>_owner` (`TEMPLATE template0`, locale `en_US.utf8`), `REVOKE CONNECT FROM PUBLIC`, `GRANT CONNECT` aux deux rôles + `etic_backup`, `GRANT USAGE ON SCHEMA public` à `_app`, `ALTER DEFAULT PRIVILEGES` owner→app, `COMMENT ON` base et rôles, puis ajouter la base à `BACKUP_DATABASES`.
+Ajouter une application : créer `<app>_owner` + `<app>_app`, la base `OWNER <app>_owner` (`TEMPLATE template0`, locale `en_US.utf8`), `REVOKE CONNECT FROM PUBLIC`, `GRANT CONNECT` aux deux rôles + `etic_backup`, `GRANT USAGE ON SCHEMA public` à `_app`, `ALTER DEFAULT PRIVILEGES` owner→app, `COMMENT ON` base et rôles. Rien à faire côté sauvegardes : le `GRANT CONNECT … TO etic_backup` suffit, la base est découverte au cycle suivant (dump immédiat au redémarrage du service backup si elle n'en a aucun) et apparaît sur la page « Gestion serveur » avec son dossier dans le bucket.
 
 Format des URLs applicatives — **le schéma dépend du pilote de l'application**. Pour ETIC
 Members (SQLAlchemy + psycopg 3), c'est `postgresql+psycopg://` : un `postgresql://` nu fait

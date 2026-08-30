@@ -1495,11 +1495,6 @@ export interface components {
             valid: boolean;
             /** Database */
             database?: string | null;
-            /**
-             * Legacy
-             * @default false
-             */
-            legacy: boolean;
         };
         /** BackupFreshness */
         BackupFreshness: {
@@ -1686,6 +1681,8 @@ export interface components {
             overdue?: boolean | null;
             /** Databases */
             databases: components["schemas"]["DbDatabaseBackupsOut"][];
+            /** Databases Source */
+            databases_source?: string | null;
             last_run?: components["schemas"]["BackupRunOut"] | null;
             /** Backups */
             backups: components["schemas"]["BackupFileOut"][];

@@ -3,7 +3,7 @@ internal media storage."""
 
 from __future__ import annotations
 
-import gzip
+import hashlib
 import os
 import shutil
 import subprocess
@@ -19,25 +19,50 @@ from tests.conftest import auth_headers
 
 # --- Faux dumps ------------------------------------------------------------------
 #
-# Un `pg_dump` COMPLET se termine par un marqueur ; un dump interrompu (connexion perdue,
-# OOM, disque plein) reste une archive gzip parfaitement valide, non vide, d'horodatage
-# frais — mais ne le porte pas. Toute la détection de « sauvegarde en retard » repose sur
-# cette distinction : les fixtures doivent donc produire de vrais faux dumps.
+# Un dump interrompu (connexion perdue, OOM, disque plein) laisse un fichier non vide,
+# d'horodatage frais, que rien ne distingue à l'œil. Ce qui distingue une sauvegarde d'une
+# coquille, c'est le `.manifest` (taille + sha256) que scripts/backup.sh n'écrit QU'APRÈS
+# un `pg_restore --list` réussi. Toute la détection de « sauvegarde en retard » repose sur
+# cette distinction : les fixtures doivent donc produire de vrais faux artefacts.
+
+_DB_TS = "20260707-030000"
 
 
-def _valid_dump(payload: bytes = b"CREATE TABLE members (id uuid);\n") -> bytes:
-    return gzip.compress(
-        b"--\n-- PostgreSQL database dump\n--\n"
-        + payload
-        + b"\n--\n-- PostgreSQL database dump complete\n--\n"
+def _write_artifact(path: Path, payload: bytes = b"PGDMP-fake" * 20, *, manifest: bool = True):
+    """Un artefact comme le service backup le laisse : fichier + manifeste (sauf demande)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    if manifest:
+        path.with_name(path.name + ".manifest").write_text(
+            f"kind=database\ndatabase=x\ntaken_at_utc={_DB_TS}\nfile={path.name}\n"
+            f"size_bytes={len(payload)}\nsha256={hashlib.sha256(payload).hexdigest()}\n"
+            "verified=pg_restore_list\n"
+        )
+    return path
+
+
+def _write_truncated(path: Path) -> Path:
+    """Ce que laisse un pg_dump mort en cours de route : un fichier, pas de manifeste."""
+    return _write_artifact(path, b"PGDMP-tronque", manifest=False)
+
+
+def _write_full_set(db_dir: Path, ts: str = _DB_TS, payload: bytes = b"PGDMP-fake" * 20):
+    """Un cycle complet du service backup : chaque base supervisée + les globals. C'est
+    la condition pour que l'agrégat « ETIC Data » soit au vert (une base jamais
+    sauvegardée le laisse inconnu)."""
+    files = [
+        _write_artifact(db_dir / f"{base}_{ts}.dump", payload)
+        for base in ("eticmembers", "eticdocs")
+    ]
+    files.append(
+        _write_artifact(db_dir / f"globals_{ts}.sql", b"-- cluster dump\nCREATE ROLE x;\n")
     )
+    return files
 
 
-def _truncated_dump() -> bytes:
-    """Ce que laisse derrière lui un pg_dump mort en cours de route : gzip valide, non vide,
-    sans marqueur de fin. C'est le fichier que l'ancienne implémentation comptait comme une
-    sauvegarde réussie."""
-    return gzip.compress(b"--\n-- PostgreSQL database dump\n--\nCREATE TABLE mem")
+def _utime_all(files, stamp: float) -> None:
+    for f in files:
+        os.utime(f, (stamp, stamp))
 
 
 # --- Error events (server_events service + /system/events) ---------------------
@@ -251,16 +276,13 @@ def test_backups_unavailable_when_not_mounted(client, make_member, grant_permiss
 def test_backups_inventory(client, make_member, grant_permission, monkeypatch, tmp_path):
     from app.core.config import settings
 
-    # Fake DB dumps (like scripts/backup.sh writes them).
+    # Fake DB dumps (like scripts/backup.sh writes them): two full cycles.
     db_dir = tmp_path / "db"
     db_dir.mkdir()
-    old = db_dir / "etic-20260601-030000.sql.gz"
-    new = db_dir / "etic-20260707-030000.sql.gz"
-    old.write_bytes(_valid_dump(b"old dump"))
-    new.write_bytes(_valid_dump(b"new dump" * 10))
+    old_files = _write_full_set(db_dir, "20260601-030000", b"old dump")
+    new_files = _write_full_set(db_dir, "20260707-030000", b"new dump" * 10)
     # Make "old" actually older than "new".
-    past = time.time() - 3 * 86400
-    os.utime(old, (past, past))
+    _utime_all(old_files, time.time() - 3 * 86400)
 
     # Fake media layout: mirror + one snapshot hardlinked against it.
     media_dir = tmp_path / "media"
@@ -285,10 +307,10 @@ def test_backups_inventory(client, make_member, grant_permission, monkeypatch, t
 
     db_info = body["database"]
     assert db_info["available"] is True
-    assert db_info["count"] == 2
+    assert db_info["count"] == len(old_files) + len(new_files)
     # Sorted newest first.
-    assert db_info["backups"][0]["filename"] == "etic-20260707-030000.sql.gz"
-    assert db_info["total_size_bytes"] == old.stat().st_size + new.stat().st_size
+    assert "20260707-030000" in db_info["backups"][0]["filename"]
+    assert db_info["total_size_bytes"] == sum(f.stat().st_size for f in old_files + new_files)
     # Backup fresh (written just now) -> not overdue.
     assert db_info["overdue"] is False
 
@@ -320,7 +342,7 @@ def test_backups_inventory_reflects_admin_settings(
 
     db_dir = tmp_path / "db"
     db_dir.mkdir()
-    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(_valid_dump())
+    _write_full_set(db_dir)
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
 
@@ -361,8 +383,7 @@ def test_backup_is_overdue_against_the_run_its_cadence_expected(
 
     db_dir = tmp_path / "db"
     db_dir.mkdir()
-    dump = db_dir / "etic-20260601-030000.sql.gz"
-    dump.write_bytes(_valid_dump())
+    files = _write_full_set(db_dir, "20260601-030000")
     monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(db_dir))
     monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
 
@@ -374,8 +395,7 @@ def test_backup_is_overdue_against_the_run_its_cadence_expected(
     assert saved.status_code == 200
 
     def overdue_with_dump_taken_at(moment: datetime) -> bool | None:
-        stamp = moment.timestamp()
-        os.utime(dump, (stamp, stamp))
+        _utime_all(files, moment.timestamp())
         return client.get("/api/v1/system/backups", headers=h).json()["database"]["overdue"]
 
     assert overdue_with_dump_taken_at(expected + timedelta(minutes=1)) is False
@@ -834,9 +854,9 @@ def test_stale_delay_tolerates_a_long_media_cycle(client, make_member, grant_per
 
 # --- C1/M1 — intégrité des dumps et pannes silencieuses -----------------------------
 #
-# Le cœur du lot : un pg_dump tronqué laisse un .sql.gz gzip-valide, non vide, d'horodatage
-# FRAIS. La page le voyait « à jour » (badge vert), et la rétention élaguait un vrai dump
-# derrière lui. Ces tests interdisent le retour de ce comportement.
+# Le cœur du lot : un pg_dump tronqué laisse un fichier non vide, d'horodatage FRAIS. La
+# page le voyait « à jour » (badge vert), et la rétention élaguait un vrai dump derrière
+# lui. Ces tests interdisent le retour de ce comportement.
 
 
 def _backup_dirs(monkeypatch, tmp_path):
@@ -860,7 +880,7 @@ def test_a_truncated_dump_is_not_a_backup(
 ):
     """C1/M1(b) — un dump tronqué au mtime frais ne doit PAS faire un badge vert."""
     db_dir, _ = _backup_dirs(monkeypatch, tmp_path)
-    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(_truncated_dump())
+    _write_truncated(db_dir / f"eticmembers_{_DB_TS}.dump")
 
     h = _system_admin(make_member, grant_permission)
     db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
@@ -886,11 +906,12 @@ def test_a_valid_dump_next_to_a_truncated_one_still_counts(
     from datetime import UTC, datetime
 
     db_dir, _ = _backup_dirs(monkeypatch, tmp_path)
-    good = db_dir / "etic-20260706-030000.sql.gz"
-    good.write_bytes(_valid_dump())
+    good = _write_artifact(db_dir / "eticmembers_20260706-030000.dump")
     past = time.time() - 3600
     os.utime(good, (past, past))
-    (db_dir / "etic-20260707-030000.sql.gz").write_bytes(_truncated_dump())  # plus récent, cassé
+    # Plus récent, et cassé : réécrit APRÈS son manifeste (empreinte discordante).
+    broken = _write_artifact(db_dir / f"eticmembers_{_DB_TS}.dump")
+    broken.write_bytes(b"PGDMP-reecrit-apres-verification")
 
     h = _system_admin(make_member, grant_permission)
     db_info = client.get("/api/v1/system/backups", headers=h).json()["database"]
@@ -910,8 +931,7 @@ def test_an_overdue_backup_raises_an_incident_on_its_own(
     from app.services import system as system_service
 
     db_dir, _ = _backup_dirs(monkeypatch, tmp_path)
-    dump = db_dir / "etic-20260101-030000.sql.gz"
-    dump.write_bytes(_valid_dump())
+    dump = _write_artifact(db_dir / "eticmembers_20260101-030000.dump")
     old = (datetime.now(UTC) - timedelta(days=30)).timestamp()
     os.utime(dump, (old, old))
 
@@ -1079,16 +1099,21 @@ RESTORE_SH = Path(__file__).resolve().parents[2] / "scripts" / "restore.sh"
 
 
 def _make_backup_tree(
-    root: Path, *, dumps: dict[str, bytes], snapshots: dict[str, dict[str, bytes]]
+    root: Path,
+    *,
+    dumps: dict[str, bytes],
+    snapshots: dict[str, dict[str, bytes]],
+    unverified: set[str] = frozenset(),
 ):
-    """Reproduit la disposition des volumes : dumps d'un côté, mirror/snapshots de l'autre."""
+    """Reproduit la disposition des volumes : dumps d'un côté, mirror/snapshots de l'autre.
+    ``unverified`` : dumps SANS manifeste (jamais vérifiés par le service backup)."""
     db_dir = root / "db"
     media_bk = root / "media_backups"
     db_dir.mkdir(parents=True)
     (media_bk / "mirror").mkdir(parents=True)
     (media_bk / "snapshots").mkdir(parents=True)
     for name, blob in dumps.items():
-        (db_dir / name).write_bytes(blob)
+        _write_artifact(db_dir / name, blob, manifest=name not in unverified)
     for ts, files in snapshots.items():
         photos = media_bk / "snapshots" / ts / "photos"
         photos.mkdir(parents=True)
@@ -1122,9 +1147,10 @@ def test_restore_refuses_a_truncated_dump_and_pairs_the_closest_snapshot(tmp_pat
     db_dir, media_bk = _make_backup_tree(
         tmp_path,
         dumps={
-            "etic-20260705-030000.sql.gz": _valid_dump(),  # valide, plus ancien
-            "etic-20260707-030000.sql.gz": _truncated_dump(),  # TRONQUÉ, plus récent
+            "eticmembers_20260705-030000.dump": b"PGDMP-bon" * 10,  # valide, plus ancien
+            "eticmembers_20260707-030000.dump": b"PGDMP-tronque",  # jamais vérifié, plus récent
         },
+        unverified={"eticmembers_20260707-030000.dump"},
         snapshots={
             "20260705-031000": {"a.bin": b"BON"},  # 10 min après le dump valide
             "20260707-030500": {"a.bin": b"TROP-RECENT"},  # 2 jours plus tard
@@ -1133,15 +1159,15 @@ def test_restore_refuses_a_truncated_dump_and_pairs_the_closest_snapshot(tmp_pat
     # Le script trie par mtime : le dump tronqué doit vraiment être le plus RÉCENT, sinon on
     # ne teste pas le cas qui compte (celui où le fichier « le plus frais » est une coquille).
     past = time.time() - 86400
-    os.utime(db_dir / "etic-20260705-030000.sql.gz", (past, past))
+    os.utime(db_dir / "eticmembers_20260705-030000.dump", (past, past))
 
     res = _run_restore("--dry-run", db_dir=db_dir, media_bk=media_bk, media_root=tmp_path / "media")
     out = res.stdout + res.stderr
     assert res.returncode == 0, out
 
     # Le dump tronqué est écarté, le dump valide est retenu.
-    assert "etic-20260707-030000.sql.gz" in out and "invalide" in out
-    assert "dump           : etic-20260705-030000.sql.gz" in out
+    assert "eticmembers_20260707-030000.dump" in out and "invalide" in out
+    assert "dump           : eticmembers_20260705-030000.dump" in out
     # …et apparié au snapshot le PLUS PROCHE (10 min), pas au plus récent.
     assert "snapshot média : 20260705-031000" in out
     assert "0h10m après le dump" in out
@@ -1157,16 +1183,20 @@ def test_restore_refuses_a_truncated_dump_and_pairs_the_closest_snapshot(tmp_pat
 
 @pytest.mark.skipif(
     shutil.which("psql") is None or shutil.which("pg_dump") is None or not os.environ.get("PGHOST"),
-    reason="PostgreSQL joignable requis (PGHOST + client psql/pg_dump)",
+    reason="PostgreSQL joignable requis (PGHOST + client psql/pg_dump 18)",
 )
 def test_restore_really_replays_on_a_throwaway_database(tmp_path):
     """C3 — l'aller-retour COMPLET, sur une vraie base jetable : dump -> destruction ->
-    restauration -> contrôle du contenu ET des médias appariés."""
+    restauration -> contrôle du contenu ET des médias appariés.
+
+    Identifiants d'opérateur : ``RESTORE_PGUSER`` / ``RESTORE_PGPASSWORD`` (superuser de
+    l'instance de test), comme le jour du sinistre.
+    """
     import secrets
 
     db_name = f"etic_restore_test_{secrets.token_hex(4)}"
-    admin = {**os.environ, "PGPASSWORD": os.environ.get("POSTGRES_PASSWORD", "etic")}
-    user = os.environ.get("POSTGRES_USER", "etic")
+    user = os.environ.get("RESTORE_PGUSER", "postgres")
+    admin = {**os.environ, "PGPASSWORD": os.environ.get("RESTORE_PGPASSWORD", "postgres")}
     host = os.environ["PGHOST"]
 
     def psql(dbname: str, sql: str) -> str:
@@ -1178,6 +1208,8 @@ def test_restore_really_replays_on_a_throwaway_database(tmp_path):
         return res.stdout.strip()
 
     psql("postgres", f'CREATE DATABASE "{db_name}";')
+    # restore.sh recrée les objets au nom du rôle owner de la base (--role=<base>_owner).
+    psql("postgres", f'CREATE ROLE "{db_name}_owner";')
     try:
         psql(
             db_name,
@@ -1196,17 +1228,16 @@ def test_restore_really_replays_on_a_throwaway_database(tmp_path):
         db_dir.mkdir(parents=True)
         (media_root / "photos").mkdir(parents=True)
 
-        # Un vrai dump, produit exactement comme scripts/backup.sh le produit.
-        dump = db_dir / f"{db_name}-20260707-030000.sql.gz"
-        with open(dump, "wb") as fh:
-            dumped = subprocess.run(
-                ["pg_dump", "-h", host, "-U", user, db_name],
-                capture_output=True,
-                env=admin,
-                timeout=120,
-            )
-            assert dumped.returncode == 0, dumped.stderr
-            fh.write(gzip.compress(dumped.stdout))
+        # Un vrai dump, produit et manifesté exactement comme scripts/backup.sh le fait.
+        dump = db_dir / f"{db_name}_20260707-030000.dump"
+        dumped = subprocess.run(
+            ["pg_dump", "-Fc", "-h", host, "-U", user, "-d", db_name, "-f", str(dump)],
+            capture_output=True,
+            env=admin,
+            timeout=120,
+        )
+        assert dumped.returncode == 0, dumped.stderr
+        _write_artifact(dump, dump.read_bytes())
 
         # LE SINISTRE : la base est perdue, les médias avec.
         psql(db_name, "DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
@@ -1216,15 +1247,18 @@ def test_restore_really_replays_on_a_throwaway_database(tmp_path):
         )
         assert remaining == "0"
 
+        # --snapshot explicite : la base jetable n'est pas « eticmembers », or seule
+        # celle-ci a des médias — l'opérateur qui désigne un snapshot sait ce qu'il fait.
         res = _run_restore(
             "--yes",
+            "--snapshot",
+            "20260707-030000",
             db_dir=db_dir,
             media_bk=media_bk,
             media_root=media_root,
-            PGHOST=host,
-            POSTGRES_USER=user,
-            POSTGRES_DB=db_name,
-            POSTGRES_PASSWORD=admin["PGPASSWORD"],
+            RESTORE_PGHOST=host,
+            RESTORE_PGUSER=user,
+            RESTORE_PGPASSWORD=admin["PGPASSWORD"],
         )
         assert res.returncode == 0, res.stdout + res.stderr
 
@@ -1235,3 +1269,4 @@ def test_restore_really_replays_on_a_throwaway_database(tmp_path):
         assert "cohérence OK" in res.stdout
     finally:
         psql("postgres", f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE);')
+        psql("postgres", f'DROP ROLE IF EXISTS "{db_name}_owner";')

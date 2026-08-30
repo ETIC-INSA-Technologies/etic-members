@@ -46,7 +46,7 @@
 #
 #   docker compose exec backup python -m app.maintenance.offsite list
 #   docker compose exec backup python -m app.maintenance.offsite \
-#       pull db/eticmembers_<ts>.dump --dest /backups          # + globals_<ts>.sql, eticdocs…
+#       pull eticmembers_<ts>.dump --dest /backups             # + globals_<ts>.sql, eticdocs…
 #   docker compose exec media-backup python -m app.maintenance.offsite \
 #       pull media/<ts> --dest /backups/snapshots               # snapshot média apparié
 #   docker compose exec backup /usr/local/bin/restore.sh --list  # et la suite, ci-dessus

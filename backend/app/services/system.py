@@ -9,7 +9,7 @@ are defensive — a missing mount (local dev, misconfigured compose) degrades to
 
 Backup layout (see docker-compose.yml + scripts/):
 - DB dumps:   ``DB_BACKUPS_DIR/<base>_YYYYMMDD-HHMMSS.dump`` (pg_dump -Fc, un par base de
-              l'instance ETIC Data listée dans ``BACKUP_DATABASES``, élagués par base)
+              l'instance ETIC Data — découvertes dans le catalogue, élagués par base)
               ``DB_BACKUPS_DIR/globals_YYYYMMDD-HHMMSS.sql`` (rôles/GRANTs de l'instance,
               pg_dumpall --globals-only, un par exécution)
               ``DB_BACKUPS_DIR/<artefact>.manifest`` (empreinte, écrit APRÈS vérification)
@@ -33,7 +33,7 @@ taille + sha256 correspondent toujours au fichier : manifeste absent = jamais v�
 empreinte différente = altéré depuis.
 
 **Vue par base ET agrégat.** Le service backup sauvegarde toute l'instance ETIC Data :
-la fraîcheur se mesure PAR base (``BACKUP_DATABASES`` + les globals), et l'agrégat n'est
+la fraîcheur se mesure PAR base (``supervised_databases`` + les globals), et l'agrégat n'est
 au vert que si toutes les bases sont à jour — une base jamais sauvegardée le laisse
 « inconnu », jamais « à jour ».
 """
@@ -278,11 +278,43 @@ def _last_db_backup_at() -> datetime | None:
         return None
 
 
-def _db_backup_statuses(cron_expr: str) -> tuple[list[dict[str, Any]], bool | None]:
+# Bases du catalogue qui ne sont pas des bases applicatives : jamais dumpées.
+_DISCOVERY_SQL = text(
+    "SELECT datname FROM pg_database "
+    "WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY datname"
+)
+
+
+def supervised_databases(db: Session) -> tuple[list[str], str]:
+    """Les bases de l'instance à dumper et à surveiller, et d'où vient cette liste.
+
+    - ``BACKUP_DATABASES`` explicite → cette liste (source ``env``) ;
+    - ``auto`` (défaut) → le catalogue de l'instance (source ``instance``) : même requête
+      que scripts/backup.sh, donc le service et la page voient les mêmes bases — une base
+      créée sur l'instance apparaît ici sans redéploiement ;
+    - instance injoignable, ou pas un PostgreSQL (tests, dev SQLite) → les bases dont le
+      volume porte au moins un artefact (source ``volume``) : en panne de base, on
+      continue de surveiller ce qu'on sait exister — c'est précisément là qu'un retard de
+      sauvegarde compte.
+    """
+    if not settings.backup_databases_auto:
+        return settings.backup_databases_list, "env"
+    try:
+        if db.get_bind().dialect.name == "postgresql":
+            return [str(name) for name in db.execute(_DISCOVERY_SQL).scalars()], "instance"
+    except Exception as exc:  # noqa: BLE001 - la supervision doit survivre à l'instance
+        logger.warning("découverte des bases impossible (%s) — repli sur le volume", exc)
+    known = {base for p in _dump_files() if (base := _artifact_database(p)) != GLOBALS_NAME}
+    return sorted(b for b in known if b), "volume"
+
+
+def _db_backup_statuses(
+    cron_expr: str, databases: list[str]
+) -> tuple[list[dict[str, Any]], bool | None]:
     """Fraîcheur PAR base de l'instance ETIC Data, et verdict agrégé.
 
     Retourne ``(statuts, overdue_agrégé)`` où chaque statut décrit une base supervisée
-    (``BACKUP_DATABASES`` + les globals) : dernier artefact valide, retard vis-à-vis de la
+    (``databases`` + les globals) : dernier artefact valide, retard vis-à-vis de la
     cadence, nombre et taille des artefacts. L'agrégat « ETIC Data » n'est au vert que si
     TOUTES les bases sont à jour : un seul retard le fait basculer, une base jamais
     sauvegardée le laisse inconnu.
@@ -294,7 +326,7 @@ def _db_backup_statuses(cron_expr: str) -> tuple[list[dict[str, Any]], bool | No
             by_base.setdefault(base, []).append(p)
 
     statuses: list[dict[str, Any]] = []
-    for name in [*settings.backup_databases_list, GLOBALS_NAME]:
+    for name in [*databases, GLOBALS_NAME]:
         artifacts = by_base.get(name, [])
         valid = [p for p in artifacts if _dump_is_valid(p)]
         last_at = _mtime_dt(valid[0]) if valid else None
@@ -337,10 +369,10 @@ def _last_media_snapshot_at() -> datetime | None:
 _SNAPSHOT_NAME_RE = re.compile(r"^\d{8}-\d{6}$")
 
 
-def _local_db_newest() -> dict[str, Path | None]:
+def _local_db_newest(databases: list[str]) -> dict[str, Path | None]:
     """Par base supervisée (+ globals) : l'artefact local VALIDE le plus récent — ce que la
     copie hors site est censée détenir."""
-    newest: dict[str, Path | None] = dict.fromkeys([*settings.backup_databases_list, GLOBALS_NAME])
+    newest: dict[str, Path | None] = dict.fromkeys([*databases, GLOBALS_NAME])
     for p in _dump_files():  # du plus récent au plus ancien
         base = _artifact_database(p)
         if base in newest and newest[base] is None and _dump_is_valid(p):
@@ -369,11 +401,11 @@ def _local_media_newest() -> tuple[str | None, datetime | None]:
     return snaps[0].name, _snapshot_created_at(snaps[0])
 
 
-def offsite_inventory() -> dict[str, Any]:
+def offsite_inventory(databases: list[str]) -> dict[str, Any]:
     """État de la copie hors site (bucket S3), confrontée aux artefacts locaux."""
     ts, at = _local_media_newest()
     return offsite.inventory(
-        local_db_newest=_local_db_newest(),
+        local_db_newest=_local_db_newest(databases),
         local_media_newest_ts=ts,
         local_media_newest_at=at,
     )
@@ -410,7 +442,8 @@ def collect_metrics(db: Session) -> dict[str, Any]:
     last_db_backup = _last_db_backup_at()
     last_media_snapshot = _last_media_snapshot_at()
     live = app_settings.get_all(db)  # the cadences an admin set, not the .env defaults
-    offsite_info = offsite_inventory()
+    databases, _source = supervised_databases(db)
+    offsite_info = offsite_inventory(databases)
 
     return {
         "generated_at": datetime.now(UTC),
@@ -441,7 +474,7 @@ def collect_metrics(db: Session) -> dict[str, Any]:
         "backups": {
             "last_db_backup_at": last_db_backup,
             # Agrégat ETIC Data : au vert seulement si TOUTES les bases sont à jour.
-            "db_backup_overdue": _db_backup_statuses(str(live["db_backup_cron"]))[1],
+            "db_backup_overdue": _db_backup_statuses(str(live["db_backup_cron"]), databases)[1],
             "last_media_snapshot_at": last_media_snapshot,
             "media_backup_overdue": _is_overdue(last_media_snapshot, live["media_backup_cron"]),
             # Copie hors site (S3) : None si désactivée / injoignable, True si un artefact
@@ -513,6 +546,9 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
         # Statut PAR base de l'instance ETIC Data (BACKUP_DATABASES + globals) : le front
         # n'a rien à deviner, le back expose la fraîcheur de chaque base ET l'agrégat.
         "databases": [],
+        # D'où vient la liste des bases supervisées : "instance" (catalogue, mode auto),
+        # "env" (BACKUP_DATABASES explicite) ou "volume" (repli, instance injoignable).
+        "databases_source": None,
         # Last forced run (« Sauvegarder maintenant »), so the page can show it still
         # pending/running and report a failure the volume alone cannot reveal.
         "last_run": backup_runs.run_summary(backup_runs.latest_run(db, "database")),
@@ -550,7 +586,8 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
     # et ferait passer le badge au vert alors qu'il n'y a rien à restaurer. Le verdict
     # global vient de la vue par base : toutes à jour, sinon rien.
     info["last_backup_at"] = last_valid_at
-    info["databases"], info["overdue"] = _db_backup_statuses(str(cron_expr))
+    databases, info["databases_source"] = supervised_databases(db)
+    info["databases"], info["overdue"] = _db_backup_statuses(str(cron_expr), databases)
     return info
 
 
@@ -646,6 +683,7 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
     _last_health_check = now
 
     live = app_settings.get_all(db)
+    databases, _source = supervised_databases(db)
     emitted: list[str] = []
 
     def raise_incident(message: str, detail: str) -> None:
@@ -657,7 +695,7 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
     def _db_verdicts(expr: str) -> list[tuple[str, bool | None]]:
         """Un verdict PAR base de l'instance ETIC Data — l'échec d'une base ne doit pas
         se cacher derrière la fraîcheur d'une autre."""
-        statuses, _aggregated = _db_backup_statuses(expr)
+        statuses, _aggregated = _db_backup_statuses(expr, databases)
         return [(f"base de données — {s['name']}", s["overdue"]) for s in statuses]
 
     targets = (
@@ -724,7 +762,7 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
                 "les sauvegardes existent, mais sur le même serveur que les données.",
             )
         else:
-            inv = offsite_inventory()
+            inv = offsite_inventory(databases)
             if not inv["reachable"]:
                 raise_incident(
                     "Stockage hors site injoignable",
@@ -757,7 +795,7 @@ def backups_overview(db: Session) -> dict[str, Any]:
         "generated_at": datetime.now(UTC),
         "database": db_backups_inventory(db),
         "media": media_backups_inventory(db),
-        "offsite": offsite_inventory(),
+        "offsite": offsite_inventory(supervised_databases(db)[0]),
         "disk": {
             "total_bytes": disk.total,
             "used_bytes": disk.used,

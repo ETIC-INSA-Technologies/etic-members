@@ -146,7 +146,8 @@ GRANT**. Aucune requête inter-bases (pas de dblink/postgres_fdw) : la seule int
 **Le service backup de ce dépôt sauvegarde TOUTE l'instance ETIC Data** — y compris
 `eticdocs`, qu'il ne fait que lire. C'est un choix produit : l'interface « Gestion serveur »
 d'ETIC Members est l'outil de monitoring central de l'association. À chaque cycle : un
-`pg_dump -Fc` **par base** de `BACKUP_DATABASES` + un `pg_dumpall --globals-only
+`pg_dump -Fc` **par base de l'instance** — découvertes dans le catalogue (`BACKUP_DATABASES=auto`,
+même requête `pg_database` côté service et côté API ; liste explicite possible) — + un `pg_dumpall --globals-only
 --no-role-passwords` (rôles/GRANTs de l'instance, sans mots de passe — ils vivent dans le
 gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list` puis scellé par un
 `.manifest` (sha256), un run `backup_runs` **par base** (colonne `database_name`), rétention
@@ -158,7 +159,7 @@ gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list` puis
 | `media_data` | photos + bulletins d'adhésion (`MEDIA_ROOT`) | api |
 | `db_backups` | `<base>_YYYYMMDD-HHMMSS.dump` + `globals_YYYYMMDD-HHMMSS.sql` + `.manifest` | `backup` (scripts/backup.sh) |
 | `media_backups` | `mirror/` + `snapshots/YYYYMMDD-HHMMSS/` + `.manifest` | `media-backup` (scripts/media_backup.sh) |
-| *(bucket S3 `etic-data-backups`, OVH Strasbourg)* | **copie hors site, chiffrée**, de `db_backups` (`db/<artefact>.enc` + `.manifest`) et des snapshots média (`media/<ts>.tar.gz.enc` + `.manifest`) | `backup` + `media-backup` (`app.maintenance.offsite sync`) |
+| *(bucket S3 `etic-data-backups`, OVH Strasbourg)* | **copie hors site, chiffrée**, de `db_backups` (un dossier par base : `<base>/<artefact>.enc` + `.manifest`, `globals/…`) et des snapshots média (`media/<ts>.tar.gz.enc` + `.manifest`) | `backup` + `media-backup` (`app.maintenance.offsite sync`) |
 
 Les cadences (`db_backup_cron`, `media_backup_cron`) et les rétentions vivent dans `app_settings` :
 les scripts les relisent avant chaque cycle, donc la page « Paramètres » les change sans
@@ -276,7 +277,7 @@ pg_restore -h etic-data-cb7s2d -U <superuser> -d <base> --clean --if-exists \
 ```
 
 Si l'hôte est perdu, on ramène d'abord les artefacts depuis le bucket S3 (déchiffrés et
-vérifiés) : `python -m app.maintenance.offsite pull db/<artefact> --dest /backups` dans le
+vérifiés) : `python -m app.maintenance.offsite pull <base>_<ts>.dump --dest /backups` dans le
 conteneur `backup`, `pull media/<ts> --dest /backups/snapshots` dans `media-backup`.
 
 Les globals se rejouent avec `psql -f globals_<horodatage>.sql`, suivis d'une re-saisie des
