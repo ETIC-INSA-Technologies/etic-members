@@ -6,12 +6,62 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { formatAge, formatBytes } from "./format";
 import { formatDateTime } from "../../utils/date";
-import type { BackupRun, BackupTarget } from "../../types/api";
+import type { BackupRun, BackupTarget, DbDatabaseBackups } from "../../types/api";
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;
   if (overdue) return <Badge variant="danger">⚠ En retard</Badge>;
   return <Badge variant="success">✓ À jour</Badge>;
+}
+
+/** Libellés humains des « bases » supervisées ("globals" est le dump des rôles/GRANTs de
+ * l'instance, pas une base à proprement parler). */
+function databaseLabel(name: string | null): string {
+  if (name === "globals") return "globals (rôles)";
+  return name ?? "?";
+}
+
+/** Vue PAR BASE de l'instance ETIC Data : chaque base (et les globals) avec sa propre
+ * fraîcheur — l'agrégat, lui, vit dans la tuile « Instance ETIC Data » en tête de page.
+ * C'est le backend qui calcule tout (statut par base ET agrégat) : le front n'infère rien. */
+function DatabasesStatus({ databases }: { databases: DbDatabaseBackups[] }) {
+  return (
+    <div className="table-wrap" style={{ marginBottom: 12 }}>
+      <table>
+        <thead>
+          <tr>
+            <th>Base</th>
+            <th>État</th>
+            <th>Dernière sauvegarde valide</th>
+            <th>Dernier artefact</th>
+            <th>Conservés</th>
+          </tr>
+        </thead>
+        <tbody>
+          {databases.map((d) => (
+            <tr key={d.name}>
+              <td className="mono">{databaseLabel(d.name)}</td>
+              <td>
+                <FreshnessBadge overdue={d.overdue} />
+              </td>
+              <td>
+                {d.last_backup_at ? (
+                  <>
+                    {formatDateTime(d.last_backup_at)}{" "}
+                    <span className="text-muted">({formatAge(d.last_backup_at)})</span>
+                  </>
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="num">{formatBytes(d.last_size_bytes)}</td>
+              <td className="num">{d.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 /** Card title with its « Sauvegarder maintenant » button on the right.
@@ -111,9 +161,14 @@ interface BackupRow {
   name: string;
   created_at: string;
   size_bytes: number;
-  /** Dump corrompu : gzip incomplet, ou marqueur de fin de pg_dump absent (dump tronqué).
-   * Absent pour les snapshots média, dont l'intégrité ne se vérifie pas de cette façon. */
+  /** Artefact corrompu : vérification d'intégrité en échec (manifeste absent/discordant
+   * pour un .dump, gzip/marqueur de fin pour l'ancien format). Absent pour les snapshots
+   * média, dont l'intégrité ne se vérifie pas de cette façon. */
   invalid?: boolean;
+  /** Base de l'instance couverte par l'artefact ("globals" = rôles). */
+  database?: string | null;
+  /** Dump de l'ancienne base locale, antérieur à la bascule ETIC Data. */
+  legacy?: boolean;
 }
 
 /** Shared table for both backup lists (DB dumps and media snapshots) so they render
@@ -122,10 +177,13 @@ interface BackupRow {
 function BackupTable({
   nameLabel,
   sizeLabel = "Taille",
+  withDatabase = false,
   rows,
 }: {
   nameLabel: string;
   sizeLabel?: string;
+  /** Afficher la colonne « Base » (liste des dumps de l'instance ETIC Data). */
+  withDatabase?: boolean;
   rows: BackupRow[];
 }) {
   return (
@@ -134,6 +192,7 @@ function BackupTable({
         <thead>
           <tr>
             <th>{nameLabel}</th>
+            {withDatabase && <th>Base</th>}
             <th>Date</th>
             <th>Ancienneté</th>
             <th>{sizeLabel}</th>
@@ -145,16 +204,31 @@ function BackupTable({
               <td className="mono">
                 <span className="inline-flex">
                   {r.name}
-                  {/* Un dump tronqué est gzip-valide, non vide, d'horodatage frais : rien ne le
-                      distingue dans cette liste. Sans ce marqueur, l'exploitant voit « en retard »
+                  {/* Un dump tronqué est non vide, d'horodatage frais : rien ne le distingue
+                      dans cette liste. Sans ce marqueur, l'exploitant voit « en retard »
                       sans savoir DEPUIS QUEL fichier il peut restaurer. */}
                   {r.invalid && (
-                    <span className="badge badge-danger" title="Dump corrompu ou tronqué : il ne restaurera rien. Ne comptez pas dessus.">
+                    <span className="badge badge-danger" title="Artefact corrompu, tronqué ou jamais vérifié : il ne restaurera rien. Ne comptez pas dessus.">
                       illisible
                     </span>
                   )}
                 </span>
               </td>
+              {withDatabase && (
+                <td>
+                  <span className="mono">{databaseLabel(r.database ?? null)}</span>
+                  {/* L'historique d'avant la bascule ETIC Data reste consultable, étiqueté
+                      comme tel : il ne compte plus dans la fraîcheur des bases. */}
+                  {r.legacy && (
+                    <span
+                      className="badge"
+                      title="Dump de l'ancienne base locale, antérieur à la bascule sur l'instance ETIC Data (2026-08-30). Conservé pour la période de rollback."
+                    >
+                      ancienne base
+                    </span>
+                  )}
+                </td>
+              )}
               <td>{formatDateTime(r.created_at)}</td>
               <td className="text-muted">{formatAge(r.created_at)}</td>
               <td className="num">{formatBytes(r.size_bytes)}</td>
@@ -180,12 +254,18 @@ export function BackupsTab() {
   return (
     <div className="stack-gap">
       <div className="stat-grid" style={{ marginBottom: 0 }}>
+        {/* AGRÉGAT « ETIC Data » : au vert seulement si TOUTES les bases de l'instance
+            (eticmembers, eticdocs, globals) sont à jour — c'est le backend qui tranche. */}
         <div className="stat-tile">
-          <div className="stat-label">Sauvegarde base de données</div>
+          <div className="stat-label">Instance ETIC Data</div>
           <div className="stat-value">
             <FreshnessBadge overdue={db.available ? db.overdue : null} />
           </div>
-          <div className="stat-hint">{formatAge(db.last_backup_at)}</div>
+          <div className="stat-hint">
+            {db.available && db.overdue
+              ? "au moins une base en retard"
+              : formatAge(db.last_backup_at)}
+          </div>
         </div>
         <div className="stat-tile">
           <div className="stat-label">Dumps conservés</div>
@@ -209,7 +289,8 @@ export function BackupsTab() {
       <div className="card">
         <div className="card-body">
           <SectionHeader
-            title="Base de données (pg_dump)"
+            // « Sauvegarder maintenant » dumpe TOUTE l'instance : chaque base + globals.
+            title="Bases de données — instance ETIC Data (pg_dump par base)"
             target="database"
             lastRun={db.last_run}
             // Nothing to back up to: the volume is not mounted (local dev).
@@ -227,11 +308,12 @@ export function BackupsTab() {
             </div>
           ) : (
             <>
+              <DatabasesStatus databases={db.databases} />
               <dl className="kv-list" style={{ marginBottom: 12 }}>
                 <dt>Cadence / rétention</dt>
                 <dd>
                   <Cadence cron={db.cron} nextRunAt={db.next_run_at} /> · {db.max_count} sauvegardes
-                  conservées
+                  conservées par base
                 </dd>
                 <dt>Répertoire</dt>
                 <dd>
@@ -240,12 +322,15 @@ export function BackupsTab() {
               </dl>
               <BackupTable
                 nameLabel="Fichier"
+                withDatabase
                 rows={db.backups.map((b) => ({
                   key: b.filename,
                   name: b.filename,
                   created_at: b.created_at,
                   size_bytes: b.size_bytes,
                   invalid: !b.valid,
+                  database: b.database,
+                  legacy: b.legacy,
                 }))}
               />
             </>

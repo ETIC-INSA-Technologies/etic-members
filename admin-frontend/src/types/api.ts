@@ -417,6 +417,9 @@ export type BackupRun = NarrowFields<
   { target: BackupTarget; status: BackupRunStatus }
 >;
 
+/** Fraîcheur d'UNE base de l'instance ETIC Data (ou de la pseudo-base "globals"). */
+export type DbDatabaseBackups = Res<Schemas["DbDatabaseBackupsOut"]>;
+
 export type DbBackupsInfo = NarrowFields<
   Res<Schemas["DbBackupsOut"]>,
   { last_run: BackupRun | null }

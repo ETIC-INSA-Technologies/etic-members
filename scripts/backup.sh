@@ -1,40 +1,62 @@
 #!/bin/bash
-# Sauvegarde PostgreSQL périodique, vérifiée, avec rétention (cahier §21.4).
+# Sauvegarde périodique, vérifiée, avec rétention PAR BASE, de TOUTE l'instance
+# mutualisée ETIC Data (cahier §21.4 + choix produit : le service backup d'ETIC Members
+# est le plan de sauvegarde et de supervision central de l'association).
+#
+# À chaque exécution planifiée (ou forcée depuis la page « Sauvegardes ») :
+#   1. pour CHAQUE base listée dans BACKUP_DATABASES (défaut : eticmembers,eticdocs) :
+#      `pg_dump -Fc` -> `<base>_<horodatage>.dump`, vérifié par `pg_restore --list` ;
+#   2. une fois par exécution : `pg_dumpall --globals-only --no-role-passwords`
+#      -> `globals_<horodatage>.sql` (rôles et GRANTs de l'instance ; les mots de passe
+#      n'y figurent pas, c'est voulu — ils vivent dans le gestionnaire de secrets) ;
+#   3. un run est enregistré PAR base dans `backup_runs` (statut, taille, durée), via
+#      `schedule record --database …` : l'échec d'une base ne masque jamais le succès
+#      de l'autre ;
+#   4. la rétention (db_backup_max_count) s'applique PAR base : N dumps de eticmembers,
+#      N de eticdocs, N de globals. Les dumps de l'ancienne base locale
+#      (`etic-*.sql.gz`, format historique) ne sont JAMAIS élagués par ce script.
+#
+# Le service n'utilise QUE le rôle `etic_backup` (lecture seule, pg_read_all_data) : ni
+# le superuser de l'instance, ni les rôles owner/app. Il tourne avec des binaires client
+# PostgreSQL 18 (étage `pgclient` du Dockerfile) : un client plus ancien que le serveur
+# refuse de dumper.
 #
 # La cadence (`db_backup_cron`) et le nombre de dumps conservés (`db_backup_max_count`) ne
 # sont PAS figés dans l'environnement du conteneur : ils vivent dans la table `app_settings`
 # et s'éditent depuis la page « Paramètres ». Ce script les redemande à l'application
-# (`app.maintenance.schedule`) avant chaque cycle, donc une cadence changée dans l'UI
-# s'applique sans redéploiement. Les valeurs du .env ne sont que les défauts.
+# (`app.maintenance.schedule`) avant chaque cycle. Les valeurs du .env ne sont que les défauts.
 #
-# Les photos et bulletins des membres vivent sur le disque (MEDIA_ROOT), pas dans Postgres :
-# chaque dump est du texte pur, léger. Voir scripts/media_backup.sh pour les médias, et
-# scripts/restore.sh pour la restauration (dump + snapshot média APPARIÉ).
+# ── Vérification AVANT confiance ─────────────────────────────────────────────────────
+# Leçon des huit pannes silencieuses de l'ancien format (voir l'historique de ce fichier) :
+# un dump interrompu peut laisser un fichier non vide, d'horodatage frais, que rien ne
+# distingue à l'œil. Ici : `pg_restore --list` doit réussir ET lister des entrées avant
+# qu'un artefact ne prenne son nom définitif ; le `.manifest` (taille + sha256) n'est écrit
+# QU'APRÈS — c'est lui que l'API (services/system.py) contrôle, faute d'un client pg dans
+# son conteneur. Un artefact sans manifeste n'est pas une sauvegarde. Et la rétention ne
+# compte que des artefacts vérifiés : un dump invalide est supprimé sans occuper un
+# « emplacement », sinon il pousserait un bon dump hors de la fenêtre.
 #
-# ── bash, pas sh ──────────────────────────────────────────────────────────────────────
-# L'image est `python:3.12-slim` (Debian) : /bin/sh y est **dash**, qui ne connaît pas
-# `set -o pipefail`. Or ce script pipe pg_dump dans gzip. Sans pipefail, `if pg_dump … |
-# gzip > "$OUT"` teste le statut de **gzip** — qui réussit toujours, même en compressant
-# les zéro octet d'un pg_dump mort en cours de route. Résultat historique : un `.sql.gz`
-# gzip-valide, non vide (74 octets), d'horodatage frais, rapporté « ok » à l'UI... et la
-# rétention qui élague un VRAI dump derrière lui. Huit pannes silencieuses et il ne restait
-# que des dumps tronqués. D'où : bash + pipefail, ET une vérification d'intégrité du dump
-# AVANT de le conserver et AVANT d'élaguer quoi que ce soit.
+# ── bash, pas sh ─────────────────────────────────────────────────────────────────────
+# /bin/sh est dash dans python:3.12-slim et ne connaît pas `set -o pipefail` ; on garde
+# bash par uniformité avec les autres scripts, même si le pipe gzip a disparu (-Fc
+# compresse nativement).
 set -euo pipefail
 
 BACKUP_DIR="/backups"
-PGHOST="${PGHOST:-postgres}"
-DB_USER="${POSTGRES_USER:-etic}"
-DB_NAME="${POSTGRES_DB:-etic}"
+# Instance ETIC Data — en prod : etic-data-cb7s2d (via dokploy-network) ; en dev : le
+# service `postgres` du profil dev, qui la simule (mêmes bases, mêmes rôles).
+PGHOST="${BACKUP_PGHOST:-postgres}"
+PGPORT="${BACKUP_PGPORT:-5432}"
+PGUSER="${BACKUP_PGUSER:-etic_backup}"
+# Bases à sauvegarder, séparées par des virgules. Toute nouvelle base de l'instance doit
+# être ajoutée ici ET dans la variable BACKUP_DATABASES de l'api (supervision).
+DATABASES="${BACKUP_DATABASES:-eticmembers,eticdocs}"
 SCHEDULE=(python -m app.maintenance.schedule)
 
-# pg_dump lit le mot de passe dans PGPASSWORD.
-export PGPASSWORD="${POSTGRES_PASSWORD:-etic}"
-
-# Marqueur écrit par pg_dump sur la dernière ligne d'un dump COMPLET. Son absence signe une
-# troncature — c'est le seul contrôle qui distingue « archive gzip lisible » de « sauvegarde
-# restaurable ». `services/system.py` applique exactement le même test côté API.
-END_MARKER='-- PostgreSQL database dump complete'
+# pg_dump/pg_dumpall lisent le mot de passe dans PGPASSWORD. Le défaut ne vaut que pour le
+# postgres jetable du profil dev (scripts/init_db_roles.sql) — en prod, l'opérateur fournit
+# BACKUP_PGPASSWORD via l'environnement Dokploy.
+export PGPASSWORD="${BACKUP_PGPASSWORD:-etic_backup}"
 
 log()  { echo "[backup] $*"; }
 warn() { echo "[backup] $*" >&2; }
@@ -57,65 +79,87 @@ if [ ! -w "$BACKUP_DIR" ]; then
   exit 1
 fi
 
-# Vérifie qu'un fichier est une sauvegarde RESTAURABLE : archive gzip intègre (`gzip -t`)
-# ET marqueur de fin de pg_dump présent. Les deux sont nécessaires : un dump tronqué reste
-# très souvent une archive gzip parfaitement valide.
+# Vérifie qu'un dump custom (-Fc) est RESTAURABLE : `pg_restore --list` doit réussir et
+# lister au moins une entrée de TOC. C'est le seul contrôle qui distingue « fichier
+# présent » de « sauvegarde restaurable » pour ce format.
 verify_dump() {
-  local file="$1" tail_bytes
+  local file="$1" toc
   [ -s "$file" ] || { warn "vérification: ${file} est vide"; return 1; }
-  if ! gzip -t "$file" 2>/dev/null; then
-    warn "vérification: ${file} n'est pas une archive gzip intègre"
+  if ! toc="$(pg_restore --list "$file" 2>/dev/null)"; then
+    warn "vérification: pg_restore --list échoue sur ${file} (dump tronqué ou corrompu)"
     return 1
   fi
-  # Substitution de commande plutôt qu'un pipe vers `grep -q` : grep quitterait dès la
-  # correspondance trouvée, gzip prendrait un SIGPIPE, et `pipefail` transformerait cette
-  # réussite en échec. `tail` lit tout son flux, donc rien ne casse le tuyau.
-  tail_bytes="$(gzip -cd "$file" 2>/dev/null | tail -c 4096)" || {
-    warn "vérification: ${file} n'a pas pu être décompressé intégralement"
-    return 1
-  }
-  if ! grep -qF -- "$END_MARKER" <<< "$tail_bytes"; then
-    warn "vérification: ${file} ne porte pas le marqueur de fin de pg_dump (dump TRONQUÉ)"
+  # Des entrées de TOC : lignes « NNN; … », ou à défaut l'en-tête « TOC Entries: N » avec
+  # N >= 1 — c'est le cas d'une base VIDE (dev : eticdocs fraîchement créée), dont le dump
+  # est valide mais dont aucune entrée n'est « sélectionnée » dans la liste.
+  if ! grep -qE '^[0-9]+;' <<< "$toc" \
+      && ! grep -qE '^;[[:space:]]+TOC Entries: [1-9]' <<< "$toc"; then
+    warn "vérification: ${file} ne liste aucune entrée — dump vide ou illisible"
     return 1
   fi
   return 0
 }
 
-# Empreinte à côté du dump : permet à restore.sh de contrôler l'intégrité sans tout
-# décompresser, et d'APPARIER le dump avec le snapshot média le plus proche (voir M2 /
-# restore.sh). Écrit seulement après une vérification réussie : un manifeste = un dump bon.
+# Vérifie le dump des globals (SQL en clair produit par pg_dumpall --globals-only) :
+# en-tête du cluster dump présent, et au moins un CREATE ROLE.
+verify_globals() {
+  local file="$1"
+  [ -s "$file" ] || { warn "vérification: ${file} est vide"; return 1; }
+  if ! head -c 4096 "$file" | grep -qF -- "PostgreSQL database cluster dump"; then
+    warn "vérification: ${file} ne porte pas l'en-tête de pg_dumpall"
+    return 1
+  fi
+  if ! grep -qE '^CREATE ROLE' "$file"; then
+    warn "vérification: ${file} ne contient aucun CREATE ROLE"
+    return 1
+  fi
+  return 0
+}
+
+# Empreinte à côté de l'artefact, écrite APRÈS une vérification réussie : un manifeste =
+# un artefact bon. C'est ce que contrôlent l'API (services/system.py — son conteneur n'a
+# pas de client pg) et restore.sh avant de faire confiance au fichier.
 write_manifest() {
-  local file="$1" ts="$2"
+  local file="$1" kind="$2" database="$3" ts="$4" verified="$5"
   {
-    echo "kind=database"
-    echo "database=${DB_NAME}"
+    echo "kind=${kind}"
+    echo "database=${database}"
     echo "taken_at_utc=${ts}"
     echo "file=$(basename "$file")"
     echo "size_bytes=$(stat -c %s "$file")"
     echo "sha256=$(sha256sum "$file" | cut -d' ' -f1)"
-    echo "verified=gzip+pg_dump_end_marker"
+    echo "verified=${verified}"
   } > "${file}.manifest"
 }
 
-# N'élague QUE des dumps vérifiés, et seulement quand il en reste assez de bons.
+# Contrôle d'un artefact déjà en place, via son manifeste (même règle que l'API) :
+# manifeste présent, taille et sha256 concordants.
+verify_manifest() {
+  local file="$1" manifest="$1.manifest" expected size
+  [ -f "$manifest" ] || return 1
+  size="$(grep -m1 '^size_bytes=' "$manifest" | cut -d= -f2 || true)"
+  [ -n "$size" ] && [ "$size" != "$(stat -c %s "$file")" ] && return 1
+  expected="$(grep -m1 '^sha256=' "$manifest" | cut -d= -f2 || true)"
+  [ -n "$expected" ] || return 1
+  [ "$expected" = "$(sha256sum "$file" | cut -d' ' -f1)" ]
+}
+
+# N'élague QUE des artefacts vérifiés (manifeste concordant), et seulement quand il en
+# reste assez de bons — PAR motif, donc par base. Les dumps historiques `*.sql.gz` ne
+# matchent aucun motif passé ici : jamais touchés.
 prune() {
-  local max_count="$1"
-  # Défensif : `get` imprime sur stdout et le logger écrit sur stderr (core/logging), mais
-  # une valeur non numérique ferait exploser `tail -n +N` — on préfère ne pas élaguer.
+  local max_count="$1" pattern="$2"
+  # Défensif : une valeur non numérique ferait exploser le compteur — on préfère ne pas élaguer.
   if ! [[ "$max_count" =~ ^[0-9]+$ ]] || [ "$max_count" -lt 1 ]; then
     warn "rétention illisible (« ${max_count} ») — élagage annulé par précaution"
     return 0
   fi
 
-  # On ne compte, et on ne conserve, QUE les dumps qui passent la vérification. Un dump
-  # tronqué n'occupe pas un « emplacement » de rétention : il est supprimé sans compter,
-  # sinon il pousserait un bon dump hors de la fenêtre — c'est exactement le mécanisme qui
-  # détruisait les sauvegardes valides.
   local kept=0 file
   while IFS= read -r file; do
     [ -n "$file" ] || continue
-    if ! verify_dump "$file"; then
-      warn "élagage: suppression du dump INVALIDE ${file}"
+    if ! verify_manifest "$file"; then
+      warn "élagage: suppression de l'artefact INVALIDE ${file} (manifeste absent/discordant)"
       rm -f "$file" "${file}.manifest"
       continue
     fi
@@ -124,54 +168,150 @@ prune() {
       log "élagage: ${file}"
       rm -f "$file" "${file}.manifest"
     fi
-  done < <(ls -1t "${BACKUP_DIR}/${DB_NAME}-"*.sql.gz 2>/dev/null || true)
+  done < <(ls -1t ${BACKUP_DIR}/${pattern} 2>/dev/null || true)
 }
 
-# Renseigné par run_dump, remonté à l'UI en cas d'échec.
+# Renseigné par dump_one_database / dump_globals, remonté à l'UI en cas d'échec.
 FAILURE=""
 
-run_dump() {
-  FAILURE=""
-  local max_count ts out tmp
-  max_count="$("${SCHEDULE[@]}" get db_backup_max_count)"
-  ts="$(date -u +%Y%m%d-%H%M%S)"
-  out="${BACKUP_DIR}/${DB_NAME}-${ts}.sql.gz"
-  # On écrit d'abord un fichier temporaire : tant qu'il n'est pas vérifié, il ne porte pas
-  # le nom d'un dump et ne peut donc ni être compté par la rétention, ni être proposé à la
-  # restauration, ni faire croire à la page « Sauvegardes » que tout va bien.
-  tmp="${BACKUP_DIR}/.${DB_NAME}-${ts}.sql.gz.partial"
+# Dump vérifié d'UNE base -> artefact `<base>_<ts>.dump`. Enregistre lui-même son run
+# (statut, taille, durée) : une ligne backup_runs PAR base, succès comme échec.
+dump_one_database() {
+  local db="$1" max_count="$2" ts="$3"
+  local out tmp started duration size
+  out="${BACKUP_DIR}/${db}_${ts}.dump"
+  # Fichier temporaire d'abord : tant qu'il n'est pas vérifié, il ne porte pas le nom d'un
+  # dump — ni compté par la rétention, ni proposé à la restauration, ni « à jour » pour la
+  # page « Sauvegardes ». Suffixe .partial : ignoré par les globs de l'API et d'ici.
+  tmp="${BACKUP_DIR}/.${db}_${ts}.dump.partial"
+  started="$(date +%s)"
 
-  log "dump vers ${out}"
-  if ! pg_dump -h "$PGHOST" -U "$DB_USER" "$DB_NAME" | gzip > "$tmp"; then
-    # pipefail : ce test voit bien l'échec de pg_dump, pas celui de gzip.
-    FAILURE="pg_dump a échoué (voir les journaux du service backup)."
+  log "dump de ${db} vers ${out}"
+  if ! pg_dump -Fc -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$db" -f "$tmp"; then
+    FAILURE="pg_dump a échoué pour la base ${db} (voir les journaux du service backup)."
     warn "ÉCHEC: ${FAILURE}"
     rm -f "$tmp"
+    duration=$(( $(date +%s) - started ))
+    "${SCHEDULE[@]}" record database failed "$FAILURE" \
+      --database "$db" --duration "$duration" || true
     return 1
   fi
 
   if ! verify_dump "$tmp"; then
-    FAILURE="Le dump produit est tronqué ou corrompu : il a été supprimé, et AUCUN dump valide n'a été élagué."
+    FAILURE="Le dump de ${db} est tronqué ou corrompu (pg_restore --list) : il a été supprimé, et AUCUN dump valide n'a été élagué."
     warn "ÉCHEC: ${FAILURE}"
     rm -f "$tmp"
+    duration=$(( $(date +%s) - started ))
+    "${SCHEDULE[@]}" record database failed "$FAILURE" \
+      --database "$db" --duration "$duration" || true
     return 1
   fi
 
   mv "$tmp" "$out"
-  write_manifest "$out" "$ts"
-  log "ok — dump vérifié ($(stat -c %s "$out") octets)"
+  write_manifest "$out" database "$db" "$ts" "pg_restore_list"
+  size="$(stat -c %s "$out")"
+  duration=$(( $(date +%s) - started ))
+  log "ok — dump de ${db} vérifié (${size} octets, ${duration}s)"
+  "${SCHEDULE[@]}" record database success "Dump vérifié (pg_restore --list)." \
+    --database "$db" --size "$size" --duration "$duration" || true
 
-  # Élaguer seulement maintenant : jamais sur la foi d'un dump non vérifié.
-  prune "$max_count"
+  # Élaguer seulement maintenant, et seulement CETTE base : jamais sur la foi d'un dump
+  # non vérifié, jamais les artefacts des autres bases.
+  prune "$max_count" "${db}_*.dump"
+  return 0
 }
 
-log "service démarré; cron=$("${SCHEDULE[@]}" get db_backup_cron) cible=${PGHOST}/${DB_NAME}"
+# Rôles + GRANTs de l'instance (une fois par exécution). Mots de passe exclus, c'est
+# voulu : ils vivent dans le gestionnaire de secrets, pas sur le volume de sauvegardes.
+dump_globals() {
+  local max_count="$1" ts="$2"
+  local out tmp started duration size
+  out="${BACKUP_DIR}/globals_${ts}.sql"
+  tmp="${BACKUP_DIR}/.globals_${ts}.sql.partial"
+  started="$(date +%s)"
 
-# Un déploiement neuf ne doit pas rester sans protection jusqu'au premier tick — avec une
-# cadence hebdomadaire, cela ferait jusqu'à sept jours sans le moindre dump.
-if [ -z "$(ls -1 "${BACKUP_DIR}/${DB_NAME}-"*.sql.gz 2>/dev/null || true)" ]; then
-  log "aucun dump sur le volume — on en prend un tout de suite"
-  run_dump || true
+  log "dump des globals (rôles/GRANTs) vers ${out}"
+  if ! pg_dumpall --globals-only --no-role-passwords \
+      -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -l "${DATABASES%%,*}" > "$tmp"; then
+    FAILURE="pg_dumpall --globals-only a échoué (voir les journaux du service backup)."
+    warn "ÉCHEC: ${FAILURE}"
+    rm -f "$tmp"
+    duration=$(( $(date +%s) - started ))
+    "${SCHEDULE[@]}" record database failed "$FAILURE" \
+      --database globals --duration "$duration" || true
+    return 1
+  fi
+
+  if ! verify_globals "$tmp"; then
+    FAILURE="Le dump des globals est illisible : il a été supprimé."
+    warn "ÉCHEC: ${FAILURE}"
+    rm -f "$tmp"
+    duration=$(( $(date +%s) - started ))
+    "${SCHEDULE[@]}" record database failed "$FAILURE" \
+      --database globals --duration "$duration" || true
+    return 1
+  fi
+
+  mv "$tmp" "$out"
+  write_manifest "$out" globals globals "$ts" "pg_dumpall_header"
+  size="$(stat -c %s "$out")"
+  duration=$(( $(date +%s) - started ))
+  log "ok — globals vérifiés (${size} octets)"
+  "${SCHEDULE[@]}" record database success "Globals de l'instance (sans mots de passe)." \
+    --database globals --size "$size" --duration "$duration" || true
+
+  prune "$max_count" "globals_*.sql"
+  return 0
+}
+
+# Un cycle complet : toutes les bases + les globals. Statuts INDÉPENDANTS (l'échec d'une
+# base ne saute pas les suivantes) ; retourne un échec si au moins un artefact a échoué.
+# AGG_MESSAGE résume le cycle pour le run agrégé d'une sauvegarde forcée.
+AGG_MESSAGE=""
+run_cycle() {
+  local max_count ts db ok=1 results=()
+  FAILURE=""
+  max_count="$("${SCHEDULE[@]}" get db_backup_max_count)"
+  ts="$(date -u +%Y%m%d-%H%M%S)"
+
+  for db in ${DATABASES//,/ }; do
+    if dump_one_database "$db" "$max_count" "$ts"; then
+      results+=("${db}: ok")
+    else
+      results+=("${db}: ÉCHEC — ${FAILURE}")
+      ok=0
+    fi
+  done
+
+  if dump_globals "$max_count" "$ts"; then
+    results+=("globals: ok")
+  else
+    results+=("globals: ÉCHEC — ${FAILURE}")
+    ok=0
+  fi
+
+  AGG_MESSAGE="$(printf '%s; ' "${results[@]}")"
+  AGG_MESSAGE="${AGG_MESSAGE%; }"
+  [ "$ok" = 1 ]
+}
+
+log "service démarré; cron=$("${SCHEDULE[@]}" get db_backup_cron) cible=${PGHOST}:${PGPORT} bases=${DATABASES}"
+
+# Un déploiement neuf (ou une base nouvellement ajoutée à BACKUP_DATABASES) ne doit pas
+# rester sans protection jusqu'au premier tick — avec une cadence hebdomadaire, cela
+# ferait jusqu'à sept jours sans le moindre dump. On vérifie base PAR base.
+FIRST_MAX="$("${SCHEDULE[@]}" get db_backup_max_count)"
+FIRST_TS="$(date -u +%Y%m%d-%H%M%S)"
+NEED_GLOBALS=0
+for db in ${DATABASES//,/ }; do
+  if [ -z "$(ls -1 "${BACKUP_DIR}/${db}_"*.dump 2>/dev/null || true)" ]; then
+    log "aucun dump de ${db} sur le volume — on en prend un tout de suite"
+    dump_one_database "$db" "$FIRST_MAX" "$FIRST_TS" || true
+    NEED_GLOBALS=1
+  fi
+done
+if [ "$NEED_GLOBALS" = 1 ] && [ -z "$(ls -1 "${BACKUP_DIR}/globals_"*.sql 2>/dev/null || true)" ]; then
+  dump_globals "$FIRST_MAX" "$FIRST_TS" || true
 fi
 
 while true; do
@@ -181,21 +321,20 @@ while true; do
   # run mis en file est réclamé ici et son id imprimé, pour rendre compte à l'UI.
   RUN_ID="$("${SCHEDULE[@]}" wait db_backup_cron database)"
 
-  if run_dump; then
+  if run_cycle; then
     STATUS=success
-    MESSAGE=""
   else
     STATUS=failed
-    MESSAGE="$FAILURE"
   fi
 
-  # Une sauvegarde PLANIFIÉE laisse désormais exactement la même trace qu'une forcée : ligne
-  # `backup_runs` + `ServerEvent` critique en cas d'échec. Auparavant, RUN_ID étant vide sur
-  # un tick CRON, `finish` n'était jamais appelé : une sauvegarde planifiée qui échouait ne
-  # laissait AUCUNE trace hors stderr, et l'UI n'affichait que les sauvegardes forcées.
+  # Chaque base a déjà laissé SA ligne backup_runs (dump_one_database / dump_globals).
+  # S'y ajoute le BILAN AGRÉGÉ du cycle — la seule ligne que le bouton « Sauvegarder
+  # maintenant » reflète (services/backup_runs.latest_run), pour qu'un « globals : ok »
+  # écrit en dernier ne masque jamais l'échec d'une autre base du même cycle. Forcée :
+  # on clôt le run réclamé ; planifiée : on écrit une ligne agrégée équivalente.
   if [ -n "$RUN_ID" ]; then
-    "${SCHEDULE[@]}" finish "$RUN_ID" "$STATUS" ${MESSAGE:+"$MESSAGE"} || true
+    "${SCHEDULE[@]}" finish "$RUN_ID" "$STATUS" ${AGG_MESSAGE:+"$AGG_MESSAGE"} || true
   else
-    "${SCHEDULE[@]}" record database "$STATUS" ${MESSAGE:+"$MESSAGE"} || true
+    "${SCHEDULE[@]}" record database "$STATUS" ${AGG_MESSAGE:+"$AGG_MESSAGE"} || true
   fi
 done

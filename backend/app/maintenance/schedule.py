@@ -9,7 +9,13 @@ next poll without a redeploy.
     python -m app.maintenance.schedule get    db_backup_max_count            # prints the value
     python -m app.maintenance.schedule wait   db_backup_cron [database]      # blocks until due
     python -m app.maintenance.schedule finish <run_id> success|failed [msg]  # forced run outcome
-    python -m app.maintenance.schedule record database success|failed [msg]  # CRON tick outcome
+    python -m app.maintenance.schedule record database success|failed [msg] \
+        [--database eticmembers] [--size 12345] [--duration 3.2]             # per-base outcome
+
+``record`` accepte depuis la bascule sur ETIC Data trois options facultatives, utilisées
+par scripts/backup.sh pour tracer UN run PAR base dumpée (plus un pour les globals) :
+``--database`` (eticmembers/eticdocs/globals), ``--size`` (octets de l'artefact) et
+``--duration`` (secondes). Sans elles, la ligne reste un run global de la cible.
 
 ``wait`` is a poor man's cron: it re-reads the expression every ``_POLL_SECONDS`` and
 returns as soon as the current minute matches. Polling (rather than sleeping for a
@@ -224,7 +230,15 @@ def report(run_id: str, status: str, message: str | None = None) -> None:
         logger.warning("backup_runs: cannot report run %s as %s (%s)", run_id, status, exc)
 
 
-def record(target: str, status: str, message: str | None = None) -> None:
+def record(
+    target: str,
+    status: str,
+    message: str | None = None,
+    *,
+    database_name: str | None = None,
+    size_bytes: int | None = None,
+    duration_seconds: float | None = None,
+) -> None:
     """Write the outcome of a **scheduled** (CRON) run: same trace as a forced one.
 
     Never fatal — the backup itself already happened (or already failed); losing its trace
@@ -232,7 +246,15 @@ def record(target: str, status: str, message: str | None = None) -> None:
     """
     try:
         with SessionLocal() as db:
-            backup_runs.record_scheduled(db, target=target, status=status, message=message)
+            backup_runs.record_scheduled(
+                db,
+                target=target,
+                status=status,
+                message=message,
+                database_name=database_name,
+                size_bytes=size_bytes,
+                duration_seconds=duration_seconds,
+            )
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "backup_runs: cannot record scheduled %s run as %s (%s)", target, status, exc
@@ -266,13 +288,40 @@ def main(argv: list[str]) -> int:
             if run_id is not None:
                 print(run_id)  # the script passes it back to `finish`
         elif command == "record":
-            if len(args) not in (2, 3):
+            # Options nommées d'abord (l'ordre des positionnels doit rester stable pour
+            # scripts/backup.sh) : --database <nom>, --size <octets>, --duration <secondes>.
+            database_name: str | None = None
+            size_bytes: int | None = None
+            duration_seconds: float | None = None
+            positional: list[str] = []
+            it = iter(args)
+            for arg in it:
+                if arg == "--database":
+                    database_name = next(it, None)
+                elif arg == "--size":
+                    raw = next(it, "")
+                    size_bytes = int(raw) if raw and raw.isdigit() else None
+                elif arg == "--duration":
+                    try:
+                        duration_seconds = float(next(it, ""))
+                    except ValueError:
+                        duration_seconds = None
+                else:
+                    positional.append(arg)
+            if len(positional) not in (2, 3):
                 print(__doc__, file=sys.stderr)
                 return 2
-            if args[0] not in backup_runs.TARGETS:
-                print(f"cible inconnue : {args[0]}", file=sys.stderr)
+            if positional[0] not in backup_runs.TARGETS:
+                print(f"cible inconnue : {positional[0]}", file=sys.stderr)
                 return 2
-            record(args[0], args[1], args[2] if len(args) == 3 else None)
+            record(
+                positional[0],
+                positional[1],
+                positional[2] if len(positional) == 3 else None,
+                database_name=database_name,
+                size_bytes=size_bytes,
+                duration_seconds=duration_seconds,
+            )
         else:  # finish
             if len(args) not in (2, 3):
                 print(__doc__, file=sys.stderr)

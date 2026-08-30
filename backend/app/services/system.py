@@ -8,8 +8,13 @@ are defensive — a missing mount (local dev, misconfigured compose) degrades to
 ``available: False`` instead of erroring.
 
 Backup layout (see docker-compose.yml + scripts/):
-- DB dumps:   ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz`` (pruned)
-              ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz.manifest`` (empreinte + appairage)
+- DB dumps:   ``DB_BACKUPS_DIR/<base>_YYYYMMDD-HHMMSS.dump`` (pg_dump -Fc, un par base de
+              l'instance ETIC Data listée dans ``BACKUP_DATABASES``, élagués par base)
+              ``DB_BACKUPS_DIR/globals_YYYYMMDD-HHMMSS.sql`` (rôles/GRANTs de l'instance,
+              pg_dumpall --globals-only, un par exécution)
+              ``DB_BACKUPS_DIR/<artefact>.manifest`` (empreinte, écrit APRÈS vérification)
+              ``DB_BACKUPS_DIR/<db>-YYYYMMDD-HHMMSS.sql.gz`` (format historique de
+              l'ancienne base locale ``etic`` — consultable, plus jamais produit)
 - Media:      ``MEDIA_BACKUPS_DIR/mirror/`` (full copy, always current)
               ``MEDIA_BACKUPS_DIR/snapshots/YYYYMMDD-HHMMSS/`` (hardlinked)
 
@@ -19,15 +24,31 @@ services obey — so the page always describes the schedule that is actually in 
 **La fraîcheur n'est pas la validité.** Un `pg_dump` interrompu laissait derrière lui un
 `.sql.gz` gzip-valide, non vide et d'horodatage frais : la page le voyait « à jour »
 (badge vert) alors qu'il ne contenait rien. Toute décision de fraîcheur passe donc
-maintenant par ``_dump_is_valid`` — intégrité gzip **et** marqueur de fin de pg_dump — et
-un dump qui ne passe pas la vérification n'est PAS une sauvegarde.
+maintenant par ``_dump_is_valid`` et un dump qui ne passe pas la vérification n'est PAS
+une sauvegarde. Deux contrôles selon le format :
+
+- artefacts historiques ``.sql.gz`` : intégrité gzip **et** marqueur de fin de pg_dump ;
+- artefacts ETIC Data (``.dump`` custom, ``globals_*.sql``) : ce conteneur n'embarque pas
+  de client PostgreSQL, la vérification ``pg_restore --list`` est donc faite par le
+  service backup, qui n'écrit le ``.manifest`` QU'APRÈS l'avoir réussie. Côté API, un
+  artefact est valide si son manifeste existe et que taille + sha256 correspondent
+  toujours au fichier : manifeste absent = jamais vérifié ; empreinte différente =
+  altéré depuis.
+
+**Vue par base ET agrégat.** Le service backup sauvegarde toute l'instance ETIC Data :
+la fraîcheur se mesure PAR base (``BACKUP_DATABASES`` + les globals), et l'agrégat n'est
+au vert que si toutes les bases sont à jour. Tant que le volume ne porte que des dumps au
+format historique (transition), l'agrégat retombe sur l'ancien calcul (le plus récent
+dump valide, quel que soit son nom).
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import os
 import platform
+import re
 import shutil
 import time
 import uuid
@@ -106,6 +127,44 @@ def _verify_dump(path: Path) -> bool:
     return _DUMP_END_MARKER in tail
 
 
+def _read_manifest(path: Path) -> dict[str, str]:
+    """Lit un ``.manifest`` (lignes ``clé=valeur``, écrit par scripts/backup.sh)."""
+    out: dict[str, str] = {}
+    try:
+        for line in path.read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                out[key.strip()] = value.strip()
+    except (OSError, UnicodeDecodeError):
+        pass
+    return out
+
+
+def _verify_manifest(path: Path) -> bool:
+    """Validité d'un artefact ETIC Data (``.dump`` custom ou ``globals_*.sql``).
+
+    L'API n'embarque pas de client PostgreSQL : ``pg_restore --list`` est exécuté par le
+    service backup, qui n'écrit le manifeste QU'APRÈS une vérification réussie. Ici on
+    contrôle que le manifeste existe (sinon : artefact jamais vérifié) et que taille +
+    sha256 correspondent toujours au fichier (sinon : altéré/tronqué depuis).
+    """
+    manifest = _read_manifest(Path(f"{path}.manifest"))
+    expected_sha = manifest.get("sha256")
+    if not expected_sha or not manifest.get("verified"):
+        return False
+    try:
+        st = path.stat()
+        if manifest.get("size_bytes") and int(manifest["size_bytes"]) != st.st_size:
+            return False
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            while chunk := fh.read(1 << 20):
+                digest.update(chunk)
+    except (OSError, ValueError):
+        return False
+    return digest.hexdigest() == expected_sha
+
+
 def _dump_is_valid(path: Path) -> bool:
     try:
         st = path.stat()
@@ -114,11 +173,35 @@ def _dump_is_valid(path: Path) -> bool:
     key = (str(path), st.st_size, st.st_mtime)
     cached = _dump_validity_cache.get(key)
     if cached is None:
-        cached = _verify_dump(path)
+        cached = _verify_dump(path) if path.name.endswith(".sql.gz") else _verify_manifest(path)
         if len(_dump_validity_cache) > 256:  # borne mémoire ; la rétention est de ~8 dumps
             _dump_validity_cache.clear()
         _dump_validity_cache[key] = cached
     return cached
+
+
+# Artefacts ETIC Data : `<base>_YYYYMMDD-HHMMSS.dump` et `globals_YYYYMMDD-HHMMSS.sql`.
+# Format historique (ancienne base locale) : `<db>-YYYYMMDD-HHMMSS.sql.gz`.
+_DUMP_NAME_RE = re.compile(r"^(?P<base>[A-Za-z0-9][A-Za-z0-9_-]*)_(?P<ts>\d{8}-\d{6})\.dump$")
+_GLOBALS_NAME_RE = re.compile(r"^globals_(?P<ts>\d{8}-\d{6})\.sql$")
+_LEGACY_NAME_RE = re.compile(r"^(?P<base>.+)-(?P<ts>\d{8}-\d{6})\.sql\.gz$")
+
+# Pseudo-base sous laquelle la page range le dump des rôles/GRANTs de l'instance
+# (pg_dumpall --globals-only, un artefact par exécution, rétention propre).
+GLOBALS_NAME = "globals"
+
+
+def _artifact_database(path: Path) -> tuple[str | None, bool]:
+    """(base concernée, artefact au format historique ?) pour un fichier du volume."""
+    if m := _GLOBALS_NAME_RE.match(path.name):
+        return GLOBALS_NAME, False
+    if m := _DUMP_NAME_RE.match(path.name):
+        return m.group("base"), False
+    if m := _LEGACY_NAME_RE.match(path.name):
+        return m.group("base"), True
+    if path.name.endswith(".sql.gz"):
+        return None, True
+    return None, False
 
 
 def _is_overdue(last: datetime | None, cron_expr: str) -> bool | None:
@@ -199,19 +282,89 @@ def _db_metrics(db: Session) -> dict[str, Any]:
 
 
 def _dump_files() -> list[Path]:
+    """Tous les artefacts du volume de sauvegardes DB, du plus récent au plus ancien :
+    dumps ETIC Data (``*.dump``), globals (``globals_*.sql``) et format historique
+    (``*.sql.gz``). Les fichiers temporaires du service backup portent un suffixe
+    ``.partial`` et n'apparaissent donc jamais ici."""
     d = Path(settings.DB_BACKUPS_DIR)
     try:
-        return sorted(d.glob("*.sql.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        files = [
+            p
+            for pattern in ("*.dump", "globals_*.sql", "*.sql.gz")
+            for p in d.glob(pattern)
+            if not p.name.startswith(".")
+        ]
+        return sorted(set(files), key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
         return []
 
 
 def _last_db_backup_at() -> datetime | None:
-    """Horodatage du dump **valide** le plus récent (les dumps tronqués ne comptent pas)."""
+    """Horodatage du dump **valide** le plus récent (les dumps tronqués ne comptent pas),
+    toutes bases confondues."""
     try:
         return max((_mtime_dt(p) for p in _dump_files() if _dump_is_valid(p)), default=None)
     except OSError:
         return None
+
+
+def _db_backup_statuses(cron_expr: str) -> tuple[list[dict[str, Any]], bool | None]:
+    """Fraîcheur PAR base de l'instance ETIC Data, et verdict agrégé.
+
+    Retourne ``(statuts, overdue_agrégé)`` où chaque statut décrit une base supervisée
+    (``BACKUP_DATABASES`` + les globals) : dernier artefact valide, retard vis-à-vis de la
+    cadence, nombre et taille des artefacts. L'agrégat « ETIC Data » n'est au vert que si
+    TOUTES les bases sont à jour : un seul retard le fait basculer.
+
+    Transition : tant qu'aucun artefact au nouveau format n'existe (volume hérité de
+    l'ancienne base locale), l'agrégat retombe sur l'ancien calcul — le dump valide le
+    plus récent, quel que soit son nom — pour ne pas crier « en retard » sur des
+    sauvegardes qui étaient à l'heure la veille de la bascule.
+    """
+    files = _dump_files()
+    by_base: dict[str, list[Path]] = {}
+    has_new_format = False
+    for p in files:  # déjà triés du plus récent au plus ancien
+        base, legacy = _artifact_database(p)
+        if base is None or legacy:
+            continue
+        has_new_format = True
+        by_base.setdefault(base, []).append(p)
+
+    statuses: list[dict[str, Any]] = []
+    for name in [*settings.backup_databases_list, GLOBALS_NAME]:
+        artifacts = by_base.get(name, [])
+        valid = [p for p in artifacts if _dump_is_valid(p)]
+        last_at = _mtime_dt(valid[0]) if valid else None
+        try:
+            sizes = [p.stat().st_size for p in artifacts]
+            last_size = valid[0].stat().st_size if valid else None
+        except OSError:
+            sizes, last_size = [], None
+        statuses.append(
+            {
+                "name": name,
+                "count": len(artifacts),
+                "total_size_bytes": sum(sizes),
+                "last_size_bytes": last_size,
+                "last_backup_at": last_at,
+                "overdue": _is_overdue(last_at, cron_expr),
+            }
+        )
+
+    if not has_new_format:
+        # Volume 100 % historique : verdict global sur le dump valide le plus récent.
+        return statuses, _is_overdue(_last_db_backup_at(), cron_expr)
+
+    verdicts = [s["overdue"] for s in statuses]
+    aggregated: bool | None
+    if any(v is True for v in verdicts):
+        aggregated = True
+    elif any(v is None for v in verdicts):
+        aggregated = None  # au moins une base jamais sauvegardée : inconnu, pas « à jour »
+    else:
+        aggregated = False
+    return statuses, aggregated
 
 
 def _last_media_snapshot_at() -> datetime | None:
@@ -283,7 +436,8 @@ def collect_metrics(db: Session) -> dict[str, Any]:
         },
         "backups": {
             "last_db_backup_at": last_db_backup,
-            "db_backup_overdue": _is_overdue(last_db_backup, live["db_backup_cron"]),
+            # Agrégat ETIC Data : au vert seulement si TOUTES les bases sont à jour.
+            "db_backup_overdue": _db_backup_statuses(str(live["db_backup_cron"]))[1],
             "last_media_snapshot_at": last_media_snapshot,
             "media_backup_overdue": _is_overdue(last_media_snapshot, live["media_backup_cron"]),
         },
@@ -347,6 +501,9 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
         "total_size_bytes": 0,
         "last_backup_at": None,
         "overdue": None,
+        # Statut PAR base de l'instance ETIC Data (BACKUP_DATABASES + globals) : le front
+        # n'a rien à deviner, le back expose la fraîcheur de chaque base ET l'agrégat.
+        "databases": [],
         # Last forced run (« Sauvegarder maintenant »), so the page can show it still
         # pending/running and report a failure the volume alone cannot reveal.
         "last_run": backup_runs.run_summary(backup_runs.latest_run(db, "database")),
@@ -357,12 +514,13 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
 
     dumps = []
     last_valid_at: datetime | None = None
-    for p in sorted(root.glob("*.sql.gz"), key=lambda p: p.stat().st_mtime, reverse=True):
+    for p in _dump_files():
         st = p.stat()
         created_at = datetime.fromtimestamp(st.st_mtime, tz=UTC)
         valid = _dump_is_valid(p)
         if valid and last_valid_at is None:
             last_valid_at = created_at
+        base, legacy = _artifact_database(p)
         dumps.append(
             {
                 "filename": p.name,
@@ -373,15 +531,20 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
                 # dire QUEL fichier est corrompu — or c'est précisément ce qu'il doit savoir pour
                 # choisir depuis quel dump restaurer. Le coût est nul (résultat mémoïsé).
                 "valid": valid,
+                # Quelle base de l'instance cet artefact couvre ("globals" = rôles/GRANTs) ;
+                # legacy = dump de l'ancienne base locale, antérieur à la bascule ETIC Data.
+                "database": base,
+                "legacy": legacy,
             }
         )
     info["backups"] = dumps
     info["count"] = len(dumps)
     info["total_size_bytes"] = sum(d["size_bytes"] for d in dumps)
     # La fraîcheur se mesure sur le dernier dump VALIDE : un dump tronqué a un mtime frais
-    # et ferait passer le badge au vert alors qu'il n'y a rien à restaurer.
+    # et ferait passer le badge au vert alors qu'il n'y a rien à restaurer. Le verdict
+    # global vient de la vue par base : toutes à jour, sinon rien.
     info["last_backup_at"] = last_valid_at
-    info["overdue"] = _is_overdue(last_valid_at, cron_expr)
+    info["databases"], info["overdue"] = _db_backup_statuses(str(cron_expr))
     return info
 
 
@@ -485,16 +648,25 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
         server_events.record(level="critical", source="backup", message=message, detail=detail)
         emitted.append(message)
 
+    def _db_verdicts(expr: str) -> list[tuple[str, bool | None]]:
+        """Un verdict PAR base de l'instance ETIC Data — l'échec d'une base ne doit pas
+        se cacher derrière la fraîcheur d'une autre. Sur un volume 100 % historique
+        (transition), un seul verdict global, comme avant la bascule."""
+        statuses, aggregated = _db_backup_statuses(expr)
+        if any(s["count"] for s in statuses):
+            return [(f"base de données — {s['name']}", s["overdue"]) for s in statuses]
+        return [("base de données", aggregated)]
+
     targets = (
-        ("db_backup_cron", "base de données", Path(settings.DB_BACKUPS_DIR), _last_db_backup_at),
+        ("db_backup_cron", "base de données", Path(settings.DB_BACKUPS_DIR), _db_verdicts),
         (
             "media_backup_cron",
             "médias",
             Path(settings.MEDIA_BACKUPS_DIR),
-            _last_media_snapshot_at,
+            lambda expr: [("médias", _is_overdue(_last_media_snapshot_at(), expr))],
         ),
     )
-    for key, label, directory, last_at in targets:
+    for key, label, directory, verdicts in targets:
         # La valeur BRUTE (ligne app_settings, sinon .env), pas la valeur effective :
         # ``get_all`` masque silencieusement une cadence illisible en retombant sur le
         # défaut. Ce repli protège le service — mais personne n'en est averti, et la page
@@ -512,21 +684,32 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
             continue  # inutile de crier « en retard » par-dessus : la cause est identifiée
         if not directory.is_dir():
             continue  # volume non monté (dev/tests) : rien à dire
-        if _is_overdue(last_at(), expr) is True:
-            raise_incident(
-                f"Sauvegarde en retard ({label})",
-                f"Aucune sauvegarde valide plus récente que l'occurrence attendue par la "
-                f"cadence « {expr} ». Service de sauvegarde arrêté, ou dumps inexploitables.",
-            )
+        for verdict_label, overdue in verdicts(expr):
+            if overdue is True:
+                raise_incident(
+                    f"Sauvegarde en retard ({verdict_label})",
+                    f"Aucune sauvegarde valide plus récente que l'occurrence attendue par la "
+                    f"cadence « {expr} ». Service de sauvegarde arrêté, ou dumps "
+                    "inexploitables.",
+                )
 
-    dumps = _dump_files()
-    if dumps and not _dump_is_valid(dumps[0]):
-        raise_incident(
-            "Dernier dump de base inexploitable",
-            f"« {dumps[0].name} » ne passe pas la vérification d'intégrité (archive gzip "
-            "corrompue et/ou marqueur de fin de pg_dump absent) : le fichier existe, sa date "
-            "est fraîche, mais il n'est PAS restaurable.",
-        )
+    # Dernier artefact de CHAQUE base (et du format historique) : un dump tronqué de
+    # eticdocs ne doit pas passer inaperçu parce qu'un dump de eticmembers, plus récent,
+    # est lui valide.
+    newest_by_base: dict[str, Path] = {}
+    for p in _dump_files():  # du plus récent au plus ancien
+        base, legacy = _artifact_database(p)
+        group = base if (base and not legacy) else "historique"
+        newest_by_base.setdefault(group, p)
+    for group, newest in newest_by_base.items():
+        if not _dump_is_valid(newest):
+            suffix = "" if group == "historique" else f" ({group})"
+            raise_incident(
+                f"Dernier dump de base inexploitable{suffix}",
+                f"« {newest.name} » ne passe pas la vérification d'intégrité (archive "
+                "corrompue/tronquée, ou manifeste absent ou discordant) : le fichier existe, "
+                "sa date est fraîche, mais il n'est PAS restaurable.",
+            )
     return emitted
 
 

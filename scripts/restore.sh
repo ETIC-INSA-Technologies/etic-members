@@ -24,16 +24,35 @@
 # 4. SIGNALE (et, avec --clear-dangling, RÉPARE) les références pendantes qui subsistent
 #    après restauration — un membre dont le dump garde la photo mais dont le fichier ne
 #    figure pas dans le snapshot.
+# ── Depuis la bascule sur l'instance mutualisée ETIC Data (2026-08-30) ────────────────
+# Les dumps sont au format custom (`<base>_<horodatage>.dump`, pg_dump -Fc, un par base),
+# restaurés par pg_restore. La restauration d'une BASE est une opération d'OPÉRATEUR :
+# elle exige le superuser de l'instance, que ni ce conteneur ni l'application ne
+# détiennent — l'opérateur fournit RESTORE_PGUSER / RESTORE_PGPASSWORD à l'exécution :
+#
+#   docker compose exec -e RESTORE_PGUSER=<superuser> -e RESTORE_PGPASSWORD=<secret> \
+#     backup /usr/local/bin/restore.sh
+#
+# (`--list` et `--dry-run` n'ont pas besoin d'identifiants.) Les globals (rôles/GRANTs)
+# se rejouent à part : `psql -f globals_<ts>.sql` puis re-saisie des mots de passe — ils
+# ne figurent pas dans le dump, c'est voulu. Les dumps HISTORIQUES de l'ancienne base
+# locale (`etic-*.sql.gz`) restent lisibles et restaurables (période de rollback).
 set -euo pipefail
 
 DUMP_DIR="${DB_BACKUPS_DIR:-/backups}"
 MEDIA_BACKUPS="${MEDIA_BACKUPS_DIR:-/app/var/backups/media}"
 SNAP_DIR="${MEDIA_BACKUPS}/snapshots"
 MEDIA_ROOT="${MEDIA_ROOT:-/app/var/media}"
-PGHOST="${PGHOST:-postgres}"
-DB_USER="${POSTGRES_USER:-etic}"
+# Hôte de l'instance : celui du service backup par défaut (etic-data-cb7s2d en prod).
+PGHOST="${RESTORE_PGHOST:-${PGHOST:-${BACKUP_PGHOST:-postgres}}}"
+PGPORT="${RESTORE_PGPORT:-${BACKUP_PGPORT:-5432}}"
+# Identifiants d'OPÉRATEUR, fournis à l'exécution (jamais stockés dans l'env du service).
+# Les replis POSTGRES_* ne servent qu'à la période de rollback (ancienne base locale).
+DB_USER="${RESTORE_PGUSER:-${POSTGRES_USER:-}}"
+export PGPASSWORD="${RESTORE_PGPASSWORD:-${POSTGRES_PASSWORD:-}}"
+# Base cible des dumps HISTORIQUES uniquement ; un artefact `.dump` porte sa base dans
+# son nom (`eticmembers_…` -> base eticmembers, rôle eticmembers_owner).
 DB_NAME="${POSTGRES_DB:-etic}"
-export PGPASSWORD="${POSTGRES_PASSWORD:-etic}"
 
 END_MARKER='-- PostgreSQL database dump complete'
 
@@ -94,6 +113,36 @@ done
 verify_dump() {
   local file="$1" tail_bytes expected actual manifest="$1.manifest"
   [ -s "$file" ] || return 1
+
+  case "$file" in
+    *.dump)
+      # Format custom (ETIC Data). Le manifeste est OBLIGATOIRE : backup.sh ne l'écrit
+      # qu'après un `pg_restore --list` réussi — un .dump sans manifeste n'a jamais été
+      # vérifié. Taille + sha256 doivent concorder (fichier inchangé depuis).
+      [ -f "$manifest" ] || { warn "  ${file##*/} : manifeste absent (jamais vérifié)"; return 1; }
+      expected="$(grep -m1 '^size_bytes=' "$manifest" | cut -d= -f2 || true)"
+      if [ -n "$expected" ] && [ "$expected" != "$(stat -c %s "$file")" ]; then
+        warn "  ${file##*/} : taille ≠ manifeste (fichier altéré/tronqué depuis sa création)"
+        return 1
+      fi
+      expected="$(grep -m1 '^sha256=' "$manifest" | cut -d= -f2 || true)"
+      [ -n "$expected" ] || return 1
+      if [ "$expected" != "$(sha256sum "$file" | cut -d' ' -f1)" ]; then
+        warn "  ${file##*/} : sha256 ≠ manifeste (fichier altéré depuis sa création)"
+        return 1
+      fi
+      # Et, quand le client pg est là (conteneur backup), on revérifie la TOC.
+      if command -v pg_restore >/dev/null 2>&1; then
+        pg_restore --list "$file" >/dev/null 2>&1 || {
+          warn "  ${file##*/} : pg_restore --list échoue (dump illisible)"
+          return 1
+        }
+      fi
+      return 0
+      ;;
+  esac
+
+  # Format historique (.sql.gz, ancienne base locale) : gzip intègre + marqueur de fin.
   gzip -t "$file" 2>/dev/null || return 1
   tail_bytes="$(gzip -cd "$file" 2>/dev/null | tail -c 4096)" || return 1
   grep -qF -- "$END_MARKER" <<< "$tail_bytes" || return 1
@@ -111,16 +160,29 @@ verify_dump() {
   return 0
 }
 
+# Base couverte par un dump : dans son nom pour le format custom
+# (`eticmembers_20260830-030000.dump` -> eticmembers), $DB_NAME pour l'historique.
+dump_database() {
+  local b="${1##*/}"
+  case "$b" in
+    *.dump) b="${b%.dump}"; echo "${b%_*}" ;;
+    *) echo "$DB_NAME" ;;
+  esac
+}
+
 # Horodatage « YYYYMMDD-HHMMSS » -> époque UNIX, pour mesurer l'écart dump ↔ snapshot.
 ts_to_epoch() {
   local ts="$1"
   date -u -d "${ts:0:4}-${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2}:${ts:13:2}" +%s
 }
 
-# « /backups/etic-20260707-030000.sql.gz » -> « 20260707-030000 » (les 15 derniers caractères).
-dump_ts() { local b="${1##*/}"; b="${b%.sql.gz}"; echo "${b: -15}"; }
+# « eticmembers_20260830-030000.dump » ou « etic-20260707-030000.sql.gz »
+# -> « 20260830-030000 » (les 15 derniers caractères du nom sans extension).
+dump_ts() { local b="${1##*/}"; b="${b%.sql.gz}"; b="${b%.dump}"; echo "${b: -15}"; }
 
-list_dumps()     { ls -1t "${DUMP_DIR}/"*.sql.gz 2>/dev/null || true; }
+# Dumps de BASES, tous formats, du plus récent au plus ancien. Les globals_*.sql n'en
+# font pas partie : ils se rejouent avec psql, pas avec ce script (voir l'en-tête).
+list_dumps()     { ls -1t "${DUMP_DIR}/"*.dump "${DUMP_DIR}/"*.sql.gz 2>/dev/null || true; }
 list_snapshots() { ls -1d "${SNAP_DIR}"/*/ 2>/dev/null | sort -r || true; }
 
 # --- Appariement base ↔ médias (M2) ------------------------------------------------------
@@ -211,6 +273,24 @@ if [ -n "$DUMP" ]; then
   DUMP_TS="$(dump_ts "$DUMP")"
 fi
 
+# Base cible : portée par le nom du dump (format custom), $DB_NAME pour l'historique.
+TARGET_DB="$DB_NAME"
+if [ -n "$DUMP" ]; then
+  TARGET_DB="$(dump_database "$DUMP")"
+fi
+
+# Les médias (photos/bulletins) appartiennent à ETIC Members : un dump d'une AUTRE base
+# de l'instance (eticdocs…) se restaure base seule, sans toucher à MEDIA_ROOT.
+if [ "$DO_MEDIA" = 1 ] && [ -n "$DUMP" ]; then
+  case "$TARGET_DB" in
+    eticmembers | "$DB_NAME") : ;;
+    *)
+      log "base ${TARGET_DB} : aucun média associé — restauration de la base seule."
+      DO_MEDIA=0
+      ;;
+  esac
+fi
+
 if [ "$DO_MEDIA" = 1 ]; then
   if [ -z "$SNAPSHOT" ] && [ -n "$DUMP_TS" ]; then
     SNAPSHOT="$(closest_snapshot "$(ts_to_epoch "$DUMP_TS")")"
@@ -231,9 +311,12 @@ fi
 
 echo
 log "PLAN DE RESTAURATION"
-log "  base cible     : ${DB_USER}@${PGHOST}/${DB_NAME}"
+log "  base cible     : ${DB_USER:-<RESTORE_PGUSER non fourni>}@${PGHOST}/${TARGET_DB}"
 if [ "$DO_DB" = 1 ]; then
-  log "  dump           : ${DUMP##*/}  (vérifié: gzip + marqueur de fin de pg_dump)"
+  case "$DUMP" in
+    *.dump) log "  dump           : ${DUMP##*/}  (vérifié: manifeste sha256 + pg_restore --list)" ;;
+    *)      log "  dump           : ${DUMP##*/}  (vérifié: gzip + marqueur de fin de pg_dump)" ;;
+  esac
 else
   log "  dump           : (ignoré, --media-only)"
 fi
@@ -251,7 +334,7 @@ if [ "$DO_MEDIA" = 1 ]; then
 else
   log "  snapshot média : (ignoré)"
 fi
-log "  ÉCRASE         : le schéma « public » de ${DB_NAME}$([ "$DO_MEDIA" = 1 ] && echo " ET le contenu de ${MEDIA_ROOT}")"
+log "  ÉCRASE         : le schéma « public » de ${TARGET_DB}$([ "$DO_MEDIA" = 1 ] && echo " ET le contenu de ${MEDIA_ROOT}")"
 echo
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -259,36 +342,72 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 
+# La restauration d'une base exige les identifiants de l'OPÉRATEUR (superuser de
+# l'instance) : ce service n'en détient aucun qui puisse écrire quoi que ce soit
+# (etic_backup est en lecture seule, et c'est voulu).
+if [ "$DO_DB" = 1 ] && { [ -z "$DB_USER" ] || [ -z "$PGPASSWORD" ]; }; then
+  die "identifiants opérateur manquants : relancez avec -e RESTORE_PGUSER=… -e RESTORE_PGPASSWORD=… (voir l'en-tête de ce script)."
+fi
+
 if [ "$ASSUME_YES" != 1 ]; then
   warn "CETTE OPÉRATION EST DESTRUCTIVE ET IRRÉVERSIBLE."
   warn "L'API doit être arrêtée (docker compose stop api) pour qu'elle n'écrive pas pendant la restauration."
-  printf '[restore] Tapez le nom de la base pour confirmer (%s) : ' "$DB_NAME" >&2
+  printf '[restore] Tapez le nom de la base pour confirmer (%s) : ' "$TARGET_DB" >&2
   read -r answer
-  [ "$answer" = "$DB_NAME" ] || die "confirmation refusée — rien n'a été modifié."
+  [ "$answer" = "$TARGET_DB" ] || die "confirmation refusée — rien n'a été modifié."
 fi
 
 # --- Restauration de la base ---------------------------------------------------------------
 
-psql_run() { psql -h "$PGHOST" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 "$@"; }
+psql_run() { psql -h "$PGHOST" -p "$PGPORT" -U "$DB_USER" -d "$TARGET_DB" -v ON_ERROR_STOP=1 "$@"; }
 
 if [ "$DO_DB" = 1 ]; then
-  log "coupure des connexions restantes sur ${DB_NAME}"
+  log "coupure des connexions restantes sur ${TARGET_DB}"
   psql_run -qAt -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
                     WHERE datname = current_database() AND pid <> pg_backend_pid();" >/dev/null
 
-  # Le dump est au format texte SANS DROP : il faut faire place nette, sinon les CREATE TABLE
-  # échouent sur des objets existants et l'on obtient une base à moitié restaurée.
-  log "remise à zéro du schéma public"
-  psql_run -q -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public AUTHORIZATION ${DB_USER};"
+  case "$DUMP" in
+    *.dump)
+      # Format custom : pg_restore fait place nette lui-même (--clean --if-exists) et la
+      # restauration est ATOMIQUE (--single-transaction : la moindre erreur annule tout).
+      # --no-owner --no-privileges + --role=<base>_owner : les objets sont recréés au nom
+      # du rôle owner de la base, quels que soient les propriétaires d'origine du dump —
+      # les GRANT par défaut owner->app (init_db_roles.sql) s'appliquent alors d'eux-mêmes.
+      log "restauration du dump (pg_restore, transaction unique)…"
+      if ! pg_restore -h "$PGHOST" -p "$PGPORT" -U "$DB_USER" -d "$TARGET_DB" \
+          --clean --if-exists --no-owner --no-privileges \
+          --role="${TARGET_DB}_owner" --single-transaction "$DUMP"; then
+        die "la restauration a ÉCHOUÉ et a été annulée (transaction unique). Le dump reste intact."
+      fi
+      ;;
+    *)
+      # Format historique (texte SANS DROP) : il faut faire place nette, sinon les CREATE
+      # TABLE échouent sur des objets existants et l'on obtient une base à moitié restaurée.
+      log "remise à zéro du schéma public"
+      psql_run -q -c "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public AUTHORIZATION ${DB_USER};"
 
-  # --single-transaction + ON_ERROR_STOP : la restauration est ATOMIQUE. La moindre erreur
-  # annule tout et laisse une base vide plutôt qu'une base à moitié peuplée dont personne ne
-  # saurait dire ce qu'elle contient.
-  log "restauration du dump (transaction unique)…"
-  if ! gzip -cd "$DUMP" | psql_run -q --single-transaction -f -; then
-    die "la restauration a ÉCHOUÉ et a été annulée. La base est vide, pas à moitié restaurée. Le dump reste intact."
-  fi
+      # --single-transaction + ON_ERROR_STOP : la restauration est ATOMIQUE. La moindre erreur
+      # annule tout et laisse une base vide plutôt qu'une base à moitié peuplée dont personne ne
+      # saurait dire ce qu'elle contient.
+      log "restauration du dump (transaction unique)…"
+      if ! gzip -cd "$DUMP" | psql_run -q --single-transaction -f -; then
+        die "la restauration a ÉCHOUÉ et a été annulée. La base est vide, pas à moitié restaurée. Le dump reste intact."
+      fi
+      ;;
+  esac
   log "base restaurée."
+
+  # ── Durcissement post-restauration ──────────────────────────────────────────────────
+  # `pg_restore --no-privileges` recrée les tables avec les seuls privilèges PAR DÉFAUT
+  # (owner -> app, DML complet) : le REVOKE d'immutabilité du journal d'audit (migration
+  # 0029_logs_append_only) ne survit donc PAS à une restauration — et Alembic ne le
+  # rejouera pas, la table alembic_version restaurée étant déjà à head. On le re-applique
+  # ici, sinon le runtime récupérerait silencieusement le droit de réécrire l'historique.
+  if [ "$TARGET_DB" = "eticmembers" ]; then
+    log "durcissement post-restauration : journal d'audit de nouveau immuable pour le runtime"
+    psql_run -q -c "REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;" \
+      || warn "REVOKE sur logs impossible (table ou rôle absent ?) — à re-appliquer À LA MAIN."
+  fi
 fi
 
 # --- Restauration des médias -----------------------------------------------------------------

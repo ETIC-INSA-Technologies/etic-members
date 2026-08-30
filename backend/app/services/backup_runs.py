@@ -65,7 +65,10 @@ _ACTIVE = ("pending", "running")
 def _record_failure_event(target: str, message: str) -> None:
     """Un échec de sauvegarde est un incident critique — visible dans « Gestion serveur »
     sans que quiconque ait à ouvrir l'onglet « Sauvegardes »."""
-    label = _TARGET_LABELS.get(target, target)
+    _record_failure_event_labeled(target, _TARGET_LABELS.get(target, target), message)
+
+
+def _record_failure_event_labeled(target: str, label: str, message: str) -> None:
     server_events.record(
         level="critical",
         source="backup",
@@ -106,10 +109,18 @@ def sweep_stale(db: Session) -> None:
 
 
 def latest_run(db: Session, target: str) -> BackupRun | None:
-    """Most recent forced run for ``target`` (whatever its status), or None."""
+    """Most recent AGGREGATE run for ``target`` (whatever its status), or None.
+
+    Depuis la bascule ETIC Data, un cycle « database » laisse une ligne PAR base
+    (``database_name`` renseigné) PLUS une ligne agrégée (``database_name`` NULL) portant
+    le bilan du cycle complet. C'est cette dernière que le bouton « Sauvegarder
+    maintenant » doit refléter : sans le filtre, la dernière ligne par base écrite (par
+    ex. « globals : ok ») masquerait l'échec d'une autre base du même cycle.
+    """
     return db.execute(
         select(BackupRun)
         .where(BackupRun.target == target)
+        .where(BackupRun.database_name.is_(None))
         .order_by(BackupRun.created_at.desc())
         .limit(1)
     ).scalar_one_or_none()
@@ -197,7 +208,14 @@ def finish(db: Session, *, run_id: uuid.UUID, status: str, message: str | None =
 
 
 def record_scheduled(
-    db: Session, *, target: str, status: str, message: str | None = None
+    db: Session,
+    *,
+    target: str,
+    status: str,
+    message: str | None = None,
+    database_name: str | None = None,
+    size_bytes: int | None = None,
+    duration_seconds: float | None = None,
 ) -> BackupRun:
     """Enregistre l'issue d'une sauvegarde **planifiée** (tick CRON, sans demandeur humain).
 
@@ -206,6 +224,11 @@ def record_scheduled(
     ligne, ni incident, ni alerte — seulement une ligne sur stderr que personne ne lit.
     La ligne est écrite déjà terminale (le run n'a jamais été « en attente ») et
     ``requested_by`` reste NULL, ce qui distingue une planifiée d'une forcée.
+
+    Depuis la bascule sur l'instance ETIC Data, une exécution du service backup produit un
+    dump PAR base (``BACKUP_DATABASES``) plus un dump des globals : chacun laisse sa propre
+    ligne (``database_name`` = "eticmembers" / "eticdocs" / "globals"), avec la taille de
+    l'artefact et sa durée — l'échec d'une base ne masque jamais le succès d'une autre.
     """
     if target not in TARGETS:
         raise ValueError(f"cible inconnue : {target}")
@@ -213,18 +236,26 @@ def record_scheduled(
         raise ValueError(f"statut inconnu : {status}")
 
     now = datetime.now(UTC)
+    started_at = now
+    if duration_seconds is not None and duration_seconds >= 0:
+        started_at = now - timedelta(seconds=duration_seconds)
     run = BackupRun(
         target=target,
         status=status,
         requested_by=None,
-        started_at=now,
+        database_name=database_name,
+        size_bytes=size_bytes,
+        started_at=started_at,
         finished_at=now,
         message=message,
     )
     db.add(run)
     db.commit()
     if status == "failed":
-        _record_failure_event(target, message or "Cause inconnue.")
+        label = f"{_TARGET_LABELS.get(target, target)}" + (
+            f" — base {database_name}" if database_name else ""
+        )
+        _record_failure_event_labeled(target, label, message or "Cause inconnue.")
     return run
 
 
@@ -236,6 +267,9 @@ def run_summary(run: BackupRun | None) -> dict[str, Any] | None:
         "id": run.id,
         "target": run.target,
         "status": run.status,
+        # None = run agrégé (toutes les bases) ou run média ; sinon la base concernée.
+        "database_name": run.database_name,
+        "size_bytes": run.size_bytes,
         "requested_at": run.created_at,
         "started_at": run.started_at,
         "finished_at": run.finished_at,

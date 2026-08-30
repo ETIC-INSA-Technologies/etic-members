@@ -105,10 +105,30 @@ class BackupFileOut(BaseModel):
     filename: str
     size_bytes: int
     created_at: datetime
-    # Intégrité du dump (gzip complet ET marqueur de fin de pg_dump). Un dump tronqué est
-    # gzip-valide, non vide, d'horodatage frais : rien ne le distingue à l'œil. C'est ce champ
-    # qui permet à la page « Sauvegardes » de dire lequel ne restaurera rien.
+    # Intégrité de l'artefact. Format historique (.sql.gz) : gzip complet ET marqueur de fin
+    # de pg_dump. Artefacts ETIC Data (.dump/globals_*.sql) : manifeste présent (écrit par le
+    # service backup APRÈS un `pg_restore --list` réussi) et empreinte sha256 concordante.
+    # Un dump tronqué est non vide, d'horodatage frais : rien ne le distingue à l'œil. C'est
+    # ce champ qui permet à la page « Sauvegardes » de dire lequel ne restaurera rien.
     valid: bool
+    # Base de l'instance ETIC Data couverte par l'artefact ("eticmembers", "eticdocs",
+    # "globals" pour les rôles/GRANTs), ou None si le nom de fichier est illisible.
+    database: str | None = None
+    # True = dump de l'ancienne base locale, antérieur à la bascule ETIC Data (historique
+    # consultable, plus jamais produit).
+    legacy: bool = False
+
+
+class DbDatabaseBackupsOut(BaseModel):
+    """Fraîcheur d'UNE base de l'instance ETIC Data (ou de la pseudo-base "globals")."""
+
+    name: str
+    count: int
+    total_size_bytes: int
+    last_size_bytes: int | None = None
+    last_backup_at: datetime | None = None
+    # Même sémantique que ``DbBackupsOut.overdue``, mais pour cette base seule.
+    overdue: bool | None = None
 
 
 class BackupRunOut(BaseModel):
@@ -119,6 +139,11 @@ class BackupRunOut(BaseModel):
     id: uuid.UUID
     target: str  # "database" | "media"
     status: str
+    # Pour un run "database" : la base concernée ("eticmembers"/"eticdocs"/"globals"),
+    # None pour un run agrégé (exécution forcée couvrant toute l'instance) ou média.
+    database_name: str | None = None
+    # Taille de l'artefact produit, quand le run en a produit un.
+    size_bytes: int | None = None
     requested_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -139,7 +164,10 @@ class DbBackupsOut(BaseModel):
     count: int
     total_size_bytes: int
     last_backup_at: datetime | None = None
+    # Agrégat « ETIC Data » : au vert (False) seulement si TOUTES les bases sont à jour.
     overdue: bool | None = None
+    # Statut par base supervisée (BACKUP_DATABASES + "globals").
+    databases: list[DbDatabaseBackupsOut]
     last_run: BackupRunOut | None = None
     backups: list[BackupFileOut]
 

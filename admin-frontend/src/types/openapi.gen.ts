@@ -1493,6 +1493,13 @@ export interface components {
             created_at: string;
             /** Valid */
             valid: boolean;
+            /** Database */
+            database?: string | null;
+            /**
+             * Legacy
+             * @default false
+             */
+            legacy: boolean;
         };
         /** BackupFreshness */
         BackupFreshness: {
@@ -1526,6 +1533,10 @@ export interface components {
             target: string;
             /** Status */
             status: string;
+            /** Database Name */
+            database_name?: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
             /**
              * Requested At
              * Format: date-time
@@ -1663,9 +1674,29 @@ export interface components {
             last_backup_at?: string | null;
             /** Overdue */
             overdue?: boolean | null;
+            /** Databases */
+            databases: components["schemas"]["DbDatabaseBackupsOut"][];
             last_run?: components["schemas"]["BackupRunOut"] | null;
             /** Backups */
             backups: components["schemas"]["BackupFileOut"][];
+        };
+        /**
+         * DbDatabaseBackupsOut
+         * @description Fraîcheur d'UNE base de l'instance ETIC Data (ou de la pseudo-base "globals").
+         */
+        DbDatabaseBackupsOut: {
+            /** Name */
+            name: string;
+            /** Count */
+            count: number;
+            /** Total Size Bytes */
+            total_size_bytes: number;
+            /** Last Size Bytes */
+            last_size_bytes?: number | null;
+            /** Last Backup At */
+            last_backup_at?: string | null;
+            /** Overdue */
+            overdue?: boolean | null;
         };
         /** DiskMetrics */
         DiskMetrics: {
