@@ -768,6 +768,8 @@
         "columnIds": [
           "ahRsbU33L3uk8poWtWtjC",
           "Y-xgh6cwFsFXgMASFskxx",
+          "l-iTYs2FwCHs0dIqTQJfs",
+          "j9hS-8EN1Kn9JEuwQ5ifd",
           "Z8Wg_dJt69nrNkagWym_u",
           "9VGO2hXfVWrdMmCXR4jLg",
           "Jdp_gHzP9MdDrDGN7kCBt",
@@ -779,6 +781,8 @@
         "seqColumnIds": [
           "ahRsbU33L3uk8poWtWtjC",
           "Y-xgh6cwFsFXgMASFskxx",
+          "l-iTYs2FwCHs0dIqTQJfs",
+          "j9hS-8EN1Kn9JEuwQ5ifd",
           "Z8Wg_dJt69nrNkagWym_u",
           "9VGO2hXfVWrdMmCXR4jLg",
           "Jdp_gHzP9MdDrDGN7kCBt",
@@ -4000,6 +4004,46 @@
         "meta": {
           "updateAt": 1784733200293,
           "createAt": 1784733200293
+        }
+      },
+      "l-iTYs2FwCHs0dIqTQJfs": {
+        "id": "l-iTYs2FwCHs0dIqTQJfs",
+        "tableId": "nQzqnT2zsoseyggclhH9U",
+        "name": "database_name",
+        "comment": "64, nullable, indexé : eticmembers | eticdocs | globals | etic (historique) | NULL (run agrégé/média)",
+        "dataType": "VARCHAR",
+        "default": "",
+        "options": 0,
+        "ui": {
+          "keys": 0,
+          "widthName": 90,
+          "widthComment": 220,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1788100120726,
+          "createAt": 1788100120726
+        }
+      },
+      "j9hS-8EN1Kn9JEuwQ5ifd": {
+        "id": "j9hS-8EN1Kn9JEuwQ5ifd",
+        "tableId": "nQzqnT2zsoseyggclhH9U",
+        "name": "size_bytes",
+        "comment": "taille de l'artefact produit (octets), nullable",
+        "dataType": "BIGINT",
+        "default": "",
+        "options": 0,
+        "ui": {
+          "keys": 0,
+          "widthName": 90,
+          "widthComment": 220,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1788100120726,
+          "createAt": 1788100120726
         }
       }
     },

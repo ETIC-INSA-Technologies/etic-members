@@ -21,7 +21,7 @@ les *consomme* par HTTP, elle ne les réimplémente ni ne les recopie en base.
 | Couche | Choix |
 |---|---|
 | Backend | Python 3.12, **FastAPI**, **SQLAlchemy 2.x** (`Mapped`/`mapped_column`), **Alembic**, **Pydantic v2** + `pydantic-settings` |
-| Base | PostgreSQL 16 (`psycopg` v3), SQLite en mémoire pour les tests |
+| Base | PostgreSQL 18 (`psycopg` v3) — instance mutualisée **ETIC Data**, externe au compose ; SQLite en mémoire pour les tests |
 | Jetons | `python-jose[cryptography]` ≥ 3.4.0 (borne basse = garde de sécurité, cf. CVE-2024-33663) |
 | Frontend | **React 19 + TypeScript + Vite**, `react-router-dom` v7 (data router), **TanStack Query v5** |
 | Outillage front | `vitest`, `oxlint`, `tsc -b`, `openapi-typescript` |
@@ -47,7 +47,7 @@ etic-docs/
   DATABASE.md              # schéma + ERD, tenu à jour avec alembic/versions/
   CAHIER_DES_CHARGES.md    # source de vérité fonctionnelle
   README.md                # dev + déploiement + procédure de restauration
-  docker-compose.yml       # api, postgres, frontend, backup…
+  docker-compose.yml       # api, frontend, backup… (+ postgres de dev ; base de prod externe : ETIC Data)
   .env.example             # TOUTES les variables documentées
   backend/
     app/
@@ -300,8 +300,11 @@ Dependabot est branché sur les deux écosystèmes.
 
 ## 10. Déploiement et exploitation
 
-- `docker-compose.yml` : `postgres`, `api`, `frontend` (nginx), plus les services de
-  sauvegarde. TLS et routage assurés par le **Traefik de Dokploy** sur un réseau externe : la
+- `docker-compose.yml` : `api`, `frontend` (nginx), plus les services de sauvegarde
+  (`postgres` n'existe qu'en profil `dev`). La base de production vit sur l'instance
+  PostgreSQL mutualisée **ETIC Data** (`etic-data-cb7s2d`), sans port publié, avec des
+  rôles séparés : migrations (owner), runtime (app, DML seul), sauvegardes (lecture seule).
+  TLS et routage assurés par le **Traefik de Dokploy** sur un réseau externe : la
   stack n'embarque pas son propre reverse proxy.
 - Migrations Alembic et **seed idempotent** joués au démarrage du conteneur. Le seed est
   délibérément **minimal** : uniquement ce sans quoi l'application ne fonctionne pas
@@ -310,10 +313,14 @@ Dependabot est branché sur les deux écosystèmes.
 - Les objets « cœur » (permissions codées en dur dans les gardes de routes) portent
   `is_system` et sont **indestructibles par l'API**, superadministrateur compris : supprimer
   l'un d'eux mettrait en 403 tous les endpoints qu'il protège.
-- Sauvegardes : dump vérifié (intégrité gzip **et** marqueur de fin) **avant** conservation et
-  avant tout élagage — la fraîcheur n'est pas la validité, un dump tronqué qui respecte la
-  rétention détruit un vrai dump. Tout échec, planifié comme forcé, écrit une trace et un
-  événement serveur critique. La procédure de restauration est **rejouée par un test**.
+- Sauvegardes : le service backup dumpe **toute l'instance ETIC Data** (une base par
+  application + les rôles), chaque artefact vérifié (`pg_restore --list`) **avant**
+  conservation et avant tout élagage — la fraîcheur n'est pas la validité, un dump tronqué
+  qui respecte la rétention détruit un vrai dump. Un run par base : l'échec d'une base ne
+  masque jamais le succès d'une autre, et l'interface expose la fraîcheur par base plus un
+  agrégat au vert seulement si tout est à jour. Tout échec, planifié comme forcé, écrit une
+  trace et un événement serveur critique. La procédure de restauration est **rejouée par un
+  test**.
 
 ---
 

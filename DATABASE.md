@@ -4,10 +4,20 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0026_member_gender`**.
+> Révision Alembic décrite ici : **`0029_logs_append_only`**.
 
-SGBD : PostgreSQL 16. Les tests tournent sur SQLite via les types portables de
-`app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`, `INET` → `VARCHAR(45)`).
+SGBD : PostgreSQL 18 — l'instance mutualisée **ETIC Data** (`etic-data-cb7s2d`), base
+`eticmembers`, externe au compose depuis le 2026-08-30. Trois rôles : `eticmembers_owner`
+(migrations : propriétaire de la base et des tables), `eticmembers_app` (runtime : DML seul)
+et `etic_backup` (lecture seule, pour les sauvegardes de toute l'instance). Voir
+`ARCHITECTURE.md` §3.1 et `scripts/init_db_roles.sql`. Les tests tournent sur SQLite via
+les types portables de `app/models/base.py` (`Uuid` → `CHAR(32)`, `JSONB` → `JSON`,
+`INET` → `VARCHAR(45)`).
+
+Immutabilité du journal d'audit : la migration `0029_logs_append_only` retire
+`UPDATE/DELETE/TRUNCATE` sur **`logs`** au rôle runtime (`eticmembers_app`). Le runtime ne
+peut qu'ajouter et lire — même compromis, il ne réécrit pas l'historique. (PostgreSQL
+uniquement ; simple avertissement si le rôle n'existe pas, pour ne pas casser dev/tests.)
 
 Conventions communes :
 
@@ -260,6 +270,8 @@ erDiagram
     backup_runs {
         uuid id PK
         varchar target "16, indexé : database | media"
+        varchar database_name "64, nullable, indexé : base de l'instance ETIC Data (ou globals)"
+        bigint size_bytes "taille de l'artefact produit, nullable"
         varchar status "16 : pending | running | success | failed"
         uuid requested_by FK "-> members.id, SET NULL"
         timestamptz started_at "null tant que non prise en charge"
@@ -553,10 +565,10 @@ navigateur. Mêmes règles que `handover_drafts` : **un seul brouillon à la foi
   (`member.import_committed`, plus un `member.created` / `member.updated` par membre) et
   l'annulation (`member.import_cancelled`) le sont.
 
-### 2.18 `backup_runs` — sauvegardes forcées depuis l'interface
+### 2.18 `backup_runs` — historique des sauvegardes (forcées et planifiées)
 
 File d'attente du bouton **« Sauvegarder maintenant »** (page « Gestion serveur » →
-« Sauvegardes »). Une ligne = une sauvegarde forcée.
+« Sauvegardes ») ET trace des cycles planifiés.
 
 L'API **ne fait pas** la sauvegarde : les dumps (`pg_dump`) et les snapshots media sont
 produits par les conteneurs `backup` / `media-backup`, et l'API ne monte les volumes de
@@ -567,8 +579,15 @@ cycle habituel et écrit le résultat (`success` / `failed` + `message`).
 
 - `target` : `database` (dump) ou `media` (miroir + snapshot) — les deux cibles sont
   indépendantes (une sauvegarde media n'empêche pas un dump).
+- `database_name` (depuis `0028_backup_run_database`) : le service backup dumpe **toutes**
+  les bases de l'instance ETIC Data — chaque base laisse **son** run (`eticmembers`,
+  `eticdocs`, `globals` pour le dump des rôles/GRANTs), avec `size_bytes` (taille de
+  l'artefact) et la durée (`started_at` → `finished_at`). `NULL` = run **agrégé** d'une
+  sauvegarde forcée (le bilan du cycle complet, écrit à la clôture du run réclamé) ou run
+  `media`. L'historique d'avant la bascule est backfillé avec `'etic'` (l'ancienne base
+  locale) et reste consultable, étiqueté comme tel.
 - `status` : `pending` → `running` → `success` | `failed`. Une ligne réclamée par personne
-  (service arrêté) ou interrompue est passée en `failed` au bout de 15 minutes
+  (service arrêté) ou interrompue est passée en `failed` au bout de 60 minutes
   (`services/backup_runs._STALE_AFTER`), sinon le bouton resterait bloqué « en cours »
   indéfiniment.
 - Une seule sauvegarde active par cible : demander la même pendant qu'une autre tourne

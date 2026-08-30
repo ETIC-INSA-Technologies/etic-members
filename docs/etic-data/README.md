@@ -1,0 +1,80 @@
+# ETIC Data — Instance PostgreSQL mutualisée
+
+Instance PostgreSQL unique du VPS ETIC, hébergeant les bases de données de toutes les applications de l'association (ETIC Members, ETIC Docs). Une base par application, cloisonnée par rôles. Provisionnée et mise en service le 2026-08-30.
+
+## Identité du service
+
+| | |
+|---|---|
+| Déploiement | Projet Dokploy `etic-data`, service base de données natif (service Swarm `etic-data-cb7s2d`) |
+| Image | `postgres:18` (18.6, Debian) |
+| Hôte / port | `etic-data-cb7s2d:5432` — DNS résolu uniquement depuis `dokploy-network` |
+| Exposition | **Aucun port publié.** Injoignable depuis Internet (vérifié : `Endpoint.Ports=null`, scan externe en timeout) |
+| Volume | `etic-data-cb7s2d-data` |
+| Locale / encodage | `en_US.utf8` / UTF8 |
+| Superuser | `etic_admin` — administration uniquement, jamais utilisé par une application |
+
+## Bases et rôles
+
+| Base | Owner (DDL, migrations) | Runtime (DML) | Application |
+|---|---|---|---|
+| `eticmembers` | `eticmembers_owner` | `eticmembers_app` | ETIC Members |
+| `eticdocs` | `eticdocs_owner` | `eticdocs_app` | ETIC Docs |
+
+Rôle transverse : `etic_backup` — lecture seule (`pg_read_all_data`), CONNECT sur les deux bases. Utilisé exclusivement par le service de sauvegarde d'ETIC Members, qui sauvegarde et supervise **toute** l'instance.
+
+**Pourquoi owner/app ?** Le propriétaire d'une table ignore les REVOKE sur ses propres objets. En séparant le rôle qui crée les tables (owner, migrations) du rôle qui les utilise (app, runtime), on peut retirer `UPDATE/DELETE` au runtime sur les journaux d'audit : l'application, même compromise, ne peut pas réécrire l'historique.
+
+**Cloisonnement** : `REVOKE CONNECT ON DATABASE ... FROM PUBLIC` sur chaque base (et sur `postgres`) ; chaque rôle ne peut se connecter qu'à sa base — vérifié par test réel (connexion croisée refusée). `ALTER DEFAULT PRIVILEGES` owner→app est en place : les tables créées par les migrations sont automatiquement accessibles en DML au rôle runtime, sans GRANT manuel.
+
+## Modèle de sécurité
+
+Chaque mur protège contre une menace précise :
+
+| Menace | Protection |
+|---|---|
+| Internet | Aucun port publié |
+| Bug applicatif / injection SQL | Rôle `_app` sans DDL, journal d'audit non modifiable |
+| Fuite du `.env` d'une app | Bases séparées, CONNECT restreint |
+| App compromise → autre app | Rôles et bases distincts, pas de cross-DB (dblink/fdw interdits) |
+| Accès VPS / admin Dokploy | Aucune protection technique possible — gouvernance : cercle SSH/admin restreint et nommé, permissions par projet Dokploy, rotation des secrets à la passation |
+
+Le socket local du conteneur est en auth `trust` : ouvrir un terminal dans le conteneur = tous les droits sur l'instance. Les permissions du projet Dokploy `etic-data` sont donc la vraie frontière d'accès administrateur.
+
+## Traçabilité
+
+Le catalogue est la source de vérité : `\l+` (bases, owners, commentaires), `\du+` (rôles, commentaires). Chaque base et chaque rôle porte un `COMMENT ON` indiquant son usage et sa date de provisionnement. Le provisionnement est rejouable via des scripts SQL idempotents versionnés dans les dépôts applicatifs (`scripts/init_db_roles.sql`), secrets injectés à l'exécution — jamais commités.
+
+## Sauvegardes
+
+Assurées par le service backup d'ETIC Members (rôle `etic_backup`), avec l'interface de gestion serveur d'ETIC Members comme monitoring : par exécution, un `pg_dump -Fc` **par base** + un `pg_dumpall --globals-only --no-role-passwords` (rôles sans mots de passe — ceux-ci vivent dans le gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list`, un run enregistré par base. `pg_dump` ne couvrant qu'une base nommée, toute nouvelle base doit être ajoutée à `BACKUP_DATABASES`.
+
+**Restauration** (opération d'admin, nécessite `etic_admin`) :
+
+```bash
+pg_restore -h etic-data-cb7s2d -U etic_admin -d <base> --clean --if-exists \
+  --no-owner --no-privileges --role=<base>_owner --single-transaction <artefact>.dump
+```
+
+Après restauration d'une base, rejouer son durcissement applicatif — pour `eticmembers` :
+`REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;` (le `--no-privileges`
+fait sauter ce REVOKE et Alembic ne le rejouera pas ; `scripts/restore.sh` d'ETIC Members
+le fait automatiquement). Les globals se rejouent avec `psql -f globals_<horodatage>.sql`,
+puis re-saisie des mots de passe des rôles.
+
+## Administration
+
+Accès : terminal du conteneur via Dokploy (projet `etic-data`) ou SSH, puis `psql -U etic_admin -d postgres`. En scripté : `docker exec -i <conteneur> psql -U etic_admin -d postgres -f - < script.sql`.
+
+Ajouter une application : créer `<app>_owner` + `<app>_app`, la base `OWNER <app>_owner` (`TEMPLATE template0`, locale `en_US.utf8`), `REVOKE CONNECT FROM PUBLIC`, `GRANT CONNECT` aux deux rôles + `etic_backup`, `GRANT USAGE ON SCHEMA public` à `_app`, `ALTER DEFAULT PRIVILEGES` owner→app, `COMMENT ON` base et rôles, puis ajouter la base à `BACKUP_DATABASES`.
+
+Format des URLs applicatives :
+
+```
+DATABASE_URL       = postgresql://<app>_app:<secret>@etic-data-cb7s2d:5432/<base>
+DATABASE_URL_OWNER = postgresql://<app>_owner:<secret>@etic-data-cb7s2d:5432/<base>
+```
+
+## Historique
+
+- **2026-08-30** — Provisionnement (2 bases, 5 rôles) et migration des données ETIC Members : dump `pg_dump -Fc` (client 18) de la base `etic` (PG 16 locale au compose Members), restauration vérifiée (20 tables, comptages identiques). Rollback conservé : dump `/home/debian/etic_members_pre_migration_20260830.dump` + ancien volume `etic-members-app-kconl6_postgres_data` (à purger après validation de la bascule).

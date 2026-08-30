@@ -10,7 +10,7 @@ permissions) exposed to satellite applications through a REST API.
 
 ## Stack
 
-FastAPI · SQLAlchemy 2 · Alembic · Pydantic v2 · PostgreSQL 16 · Docker Compose · Dokploy (Traefik).
+FastAPI · SQLAlchemy 2 · Alembic · Pydantic v2 · PostgreSQL 18 (instance mutualisée **ETIC Data**, externe au compose) · Docker Compose · Dokploy (Traefik).
 
 ## Repository layout
 
@@ -21,7 +21,9 @@ backend/            FastAPI app, models, auth, services, migrations, seeds, test
   seeds/            seed_rbac.py
   tests/            pytest suite
 admin-frontend/     React admin UI (separate component)
-docker-compose.yml  api + postgres + admin-frontend + backup + media-backup (proxied by Dokploy's Traefik)
+docker-compose.yml  api + admin-frontend + backup + media-backup (proxied by Dokploy's Traefik)
+                    + postgres DEV UNIQUEMENT (profil "dev" : simulateur de l'instance ETIC Data)
+scripts/            backup.sh, restore.sh, media_backup.sh, init_db_roles.sql (rôles/bases ETIC Data)
 .env.example        all environment variables
 ```
 
@@ -42,7 +44,12 @@ cp ../.env.example ../.env      # then edit secrets
 # For a purely local run without Google, use mock auth:
 export APP_ENV=development
 export AUTH_MODE=mock
-export DATABASE_URL=postgresql+psycopg://etic:etic@localhost:5432/etic
+# Postgres local du profil dev (simulateur ETIC Data : bases eticmembers + eticdocs,
+# rôles owner/app/backup créés par scripts/init_db_roles.sql) :
+#   docker network create dokploy-network   # une fois
+#   docker compose --profile dev up postgres
+export DATABASE_URL=postgresql+psycopg://eticmembers_app:eticmembers_app@localhost:5432/eticmembers
+export DATABASE_URL_OWNER=postgresql+psycopg://eticmembers_owner:eticmembers_owner@localhost:5432/eticmembers
 ```
 
 With `AUTH_MODE=mock` the API accepts a bearer token that is a base64url/JSON payload
@@ -58,9 +65,13 @@ Mock auth is **automatically refused when `APP_ENV=production`**.
 ### 3. Migrate & seed (run from `backend/`)
 
 ```bash
-alembic upgrade head          # create all tables
+alembic upgrade head          # create all tables (via DATABASE_URL_OWNER — rôle DDL)
 python -m seeds.seed_rbac     # minimal seed: core permissions + superadministrateur group
 ```
+
+Les migrations tournent avec le rôle **owner** (`DATABASE_URL_OWNER`) ; l'application, elle,
+n'utilise que le rôle **app** (`DATABASE_URL`, DML seul). Sans `DATABASE_URL_OWNER`, Alembic
+retombe sur `DATABASE_URL` avec un avertissement (suffisant sur SQLite/dev non cloisonné).
 
 `seed_rbac` is idempotent and create-only (it never overwrites admin edits). If `ADMIN_BOOTSTRAP_EMAIL` is set, that member is granted the
 `superadministrateur` group (a placeholder member is created if none exists and is relinked
@@ -132,19 +143,36 @@ expose their app port.
    the Google Cloud console, not via env — see the `GOOGLE_CLIENT_ID` note in `.env.example`.
 4. **Deploy** — Dokploy builds and starts the stack, then wires the domains into Traefik.
 
+**La base ne fait plus partie de ce compose.** Depuis le 2026-08-30, ETIC Members tourne sur
+l'instance PostgreSQL 18 mutualisée **ETIC Data** (`etic-data-cb7s2d:5432`, projet Dokploy
+`etic-data`, base `eticmembers`), joignable uniquement depuis `dokploy-network` — aucun port
+publié. Trois rôles, provisionnés par l'opérateur (trace : `scripts/init_db_roles.sql`) :
+
+| Rôle | Usage | Qui le détient |
+|---|---|---|
+| `eticmembers_owner` | Migrations Alembic (DDL, propriétaire des tables) | `DATABASE_URL_OWNER` (entrypoint api) |
+| `eticmembers_app` | Runtime (DML seul, pas de CREATE ; ne peut plus modifier `logs`) | `DATABASE_URL` (api, media-backup) |
+| `etic_backup` | Sauvegardes — lecture seule (`pg_read_all_data`) sur TOUTES les bases | variables `BACKUP_*` (service backup) |
+
 The stack brings up:
 
-- **postgres** (16) — data on a named volume, on the private `backend` network, **not
-  published to the host** and **not** on `dokploy-network`.
-- **api** — runs `alembic upgrade head`, `python -m seeds.seed_rbac`, then uvicorn (non-root);
-  on both `backend` (to reach postgres) and `dokploy-network` (to be routed by Traefik).
+- **api** — waits for the DB, runs `alembic upgrade head` (owner role), `python -m
+  seeds.seed_rbac`, then uvicorn (non-root); on `dokploy-network` (Traefik + ETIC Data).
 - **admin-frontend** — React admin UI (nginx); its browser-facing config
   (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
-- **backup** — `pg_dump` on the `db_backup_cron` schedule, keeping the `db_backup_max_count` most
-  recent dumps on the `db_backups` volume. **Every dump is verified before being kept** (gzip
-  integrity + pg_dump's end-of-dump marker) and gets a `.manifest` (sha256). A dump that fails
-  verification is deleted and the run is a **failure** — and nothing is ever pruned on the strength
-  of an unverified dump. This is also the container you **restore** from (`scripts/restore.sh`).
+- **backup** — sauvegarde **toute l'instance ETIC Data** (choix produit : la page « Gestion
+  serveur » d'ETIC Members est le monitoring central de l'association). À chaque cycle
+  (`db_backup_cron`) : un `pg_dump -Fc` **par base** de `BACKUP_DATABASES`
+  (`eticmembers,eticdocs` → `<base>_<horodatage>.dump`) + un `pg_dumpall --globals-only
+  --no-role-passwords` (`globals_<horodatage>.sql` — rôles/GRANTs, sans mots de passe :
+  ils vivent dans le gestionnaire de secrets). **Chaque artefact est vérifié**
+  (`pg_restore --list`) avant de recevoir son `.manifest` (sha256) ; un artefact qui échoue
+  est supprimé et le run de SA base est un **échec** — sans masquer le succès des autres
+  (un run `backup_runs` par base). Rétention `db_backup_max_count` **par base**. Uniquement
+  le rôle `etic_backup` (lecture seule). This is also the container you **restore** from
+  (`scripts/restore.sh`).
+- **postgres** (profil `dev` uniquement) — postgres:18 jetable qui **simule** ETIC Data en
+  local (bases + rôles créés par `scripts/init_db_roles.sql`). N'existe pas en production.
 - **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on the
   persistent `media_data` volume so they survive redeploys.
 - **media-backup** — on the `media_backup_cron` schedule: (1) reaps media no longer
@@ -172,8 +200,10 @@ row and, on failure, a **critical `ServerEvent`**. The wait loop of each backup 
 a watchdog every 10 min — it checks *both* targets (freshness **and** dump integrity), so a dead
 `backup` container is reported by `media-backup` and vice-versa, without anyone opening a page.
 
-> Local run: `docker compose up -d --build` still works if you `docker network create dokploy-network`
-> first (or run Dokploy locally). Without Dokploy's Traefik nothing is published on 80/443.
+> Local run: `docker network create dokploy-network` une fois, puis
+> `docker compose --profile dev up -d --build` (le profil `dev` ajoute le postgres qui simule
+> ETIC Data ; sans lui, l'api attendra une base qui n'existe pas). Without Dokploy's Traefik
+> nothing is published on 80/443.
 
 ### Restauration après sinistre
 
@@ -193,11 +223,37 @@ docker compose exec backup /usr/local/bin/restore.sh             # 4. le faire
 docker compose start api                                         # 5. et on repart
 ```
 
+**Restaurer une base est une opération d'OPÉRATEUR** : elle exige le superuser de l'instance
+ETIC Data, que ni l'application ni le service backup ne détiennent (`etic_backup` est en
+lecture seule, c'est voulu). L'opérateur fournit ses identifiants à l'exécution :
+
+```bash
+docker compose exec -e RESTORE_PGUSER=<superuser> -e RESTORE_PGPASSWORD=<secret> \
+  backup /usr/local/bin/restore.sh
+```
+
+soit, à la main, la commande équivalente pour une base (`--role` = le rôle owner de la base) :
+
+```bash
+pg_restore -h etic-data-cb7s2d -U <superuser> -d <base> --clean --if-exists \
+  --no-owner --no-privileges --role=<base>_owner --single-transaction <artefact>.dump
+```
+
+Les **globals** (rôles/GRANTs) se rejouent à part — `psql -f globals_<horodatage>.sql` —
+suivis d'une **re-saisie des mots de passe** (ils ne figurent pas dans le dump, c'est voulu).
+
+⚠️ Après une restauration **manuelle** de `eticmembers` (sans passer par `restore.sh`),
+re-appliquez l'immutabilité du journal d'audit — `--no-privileges` la fait sauter et
+Alembic ne la rejouera pas (la table `alembic_version` restaurée est déjà à head) :
+`REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;`. `restore.sh` le fait
+automatiquement.
+
 L'étape 4 demande de **taper le nom de la base** pour confirmer (l'opération est destructive). Le
 script :
 
-1. **vérifie** le dump avant tout (gzip + marqueur de fin + sha256 du manifeste) et **écarte** les
-   dumps tronqués — il ne vous proposera jamais, un jour de sinistre, un fichier qui ne contient rien ;
+1. **vérifie** le dump avant tout (manifeste sha256 + `pg_restore --list` pour les `.dump` ;
+   gzip + marqueur de fin pour les anciens `.sql.gz`) et **écarte** les dumps tronqués — il ne
+   vous proposera jamais, un jour de sinistre, un fichier qui ne contient rien ;
 2. **apparie** le dump au snapshot média le plus proche dans le temps et **affiche l'écart** ;
 3. restaure la base en **une seule transaction** (`--single-transaction`, `ON_ERROR_STOP`) : à la
    moindre erreur, tout est annulé et la base reste vide plutôt qu'à moitié restaurée ;
@@ -221,9 +277,14 @@ l'aller-retour complet sur une base jetable dès qu'un PostgreSQL est joignable 
   `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
 - **Rejouez une restauration pour de vrai, périodiquement** (`restore.sh --dry-run` au minimum).
   C'est la seule preuve qu'une sauvegarde en est une.
-- ⚠️ **Les quatre volumes (base, médias, dumps, miroir/snapshots) sont sur le MÊME hôte Docker.**
-  Perdre l'hôte, c'est tout perdre, sauvegardes comprises. Risque **accepté** — voir
-  ARCHITECTURE.md §3.1.
+- ⚠️ **Les sauvegardes résident sur le MÊME hôte que les données** (l'instance ETIC Data et
+  les volumes `db_backups`/`media_backups` vivent sur le même VPS). Perdre l'hôte, c'est tout
+  perdre, sauvegardes comprises. **Limite connue, risque accepté** — compensée côté opérateur
+  (voir ARCHITECTURE.md §3.1).
+- **Rollback (période de transition ETIC Data)** : l'ancien volume `postgres_data`
+  (postgres 16) et un dump pré-migration existent côté opérateur. Revenir en arrière =
+  redéployer l'ancienne révision du compose avec les anciennes variables (`POSTGRES_*`,
+  ancienne `DATABASE_URL`). Le volume sera purgé par l'opérateur une fois la transition actée.
 
 ## Key API surface
 

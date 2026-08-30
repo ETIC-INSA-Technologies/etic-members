@@ -40,9 +40,10 @@ production ; adaptez-les à votre environnement.
 
 Un satellite **appelle une API**, il ne se **connecte pas à la base**. C'est délibéré :
 
-- **La base n'est pas joignable.** Le conteneur PostgreSQL est sur un réseau Docker privé,
-  n'est pas publié sur l'hôte et n'est pas sur le réseau public (voir `README.md`,
-  section « Deploy »). Aucune application externe ne peut l'atteindre, par construction.
+- **La base n'est pas joignable.** L'instance PostgreSQL (ETIC Data) ne publie aucun port
+  sur l'hôte : elle n'est résoluble que depuis le réseau Docker interne de la plateforme
+  (voir `README.md`, section « Deploy »), et chaque application n'a le droit de connexion
+  qu'à SA base. Aucune application externe ne peut l'atteindre, par construction.
 - **Donner un accès SQL ruinerait le modèle de droits.** L'API externe filtre les
   permissions visibles par application, borne les champs lisibles par des *scopes*, ne
   renvoie jamais le wildcard `*` ni les champs sensibles (`google_sub`, jetons, date de
