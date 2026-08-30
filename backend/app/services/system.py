@@ -56,6 +56,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core import cron
+from app.core.backup_crypto import encrypted_size
 from app.core.config import settings
 from app.core.errors import forbidden, not_found
 from app.core.logging import get_logger
@@ -530,7 +531,18 @@ def _real_disk_usage(root: Path) -> int:
     return total
 
 
-def db_backups_inventory(db: Session) -> dict[str, Any]:
+def _offsite_target(offsite_info: dict[str, Any] | None, name: str) -> dict[str, Any]:
+    """Les champs « hors site » d'une cible (base, globals, média) fusionnés dans sa ligne
+    locale : la page n'affiche qu'UNE ligne par base, avec ses deux états."""
+    target = next((t for t in (offsite_info or {}).get("targets", []) if t["name"] == name), None)
+    return {
+        "offsite_count": target["count"] if target else None,
+        "offsite_in_sync": target["in_sync"] if target else None,
+        "offsite_overdue": target["overdue"] if target else None,
+    }
+
+
+def db_backups_inventory(db: Session, offsite_info: dict[str, Any] | None = None) -> dict[str, Any]:
     root = Path(settings.DB_BACKUPS_DIR)
     cron_expr = app_settings.get_value(db, "db_backup_cron")
     info: dict[str, Any] = {
@@ -577,6 +589,18 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
                 "valid": valid,
                 # Quelle base de l'instance cet artefact couvre ("globals" = rôles/GRANTs).
                 "database": _artifact_database(p),
+                # Sa copie dans le bucket : complète, interrompue, absente — ou None si le
+                # bucket n'est pas consultable. La taille chiffrée attendue est déterministe.
+                "offsite": (
+                    offsite.artifact_status(
+                        offsite_info,
+                        _artifact_database(p) or "",
+                        p.name,
+                        encrypted_size(st.st_size),
+                    )
+                    if offsite_info is not None
+                    else None
+                ),
             }
         )
     info["backups"] = dumps
@@ -588,10 +612,14 @@ def db_backups_inventory(db: Session) -> dict[str, Any]:
     info["last_backup_at"] = last_valid_at
     databases, info["databases_source"] = supervised_databases(db)
     info["databases"], info["overdue"] = _db_backup_statuses(str(cron_expr), databases)
+    for status in info["databases"]:
+        status.update(_offsite_target(offsite_info, status["name"]))
     return info
 
 
-def media_backups_inventory(db: Session) -> dict[str, Any]:
+def media_backups_inventory(
+    db: Session, offsite_info: dict[str, Any] | None = None
+) -> dict[str, Any]:
     root = Path(settings.MEDIA_BACKUPS_DIR)
     mirror = root / "mirror"
     snap_dir = root / "snapshots"
@@ -610,6 +638,7 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
         "overdue": None,
         "last_run": backup_runs.run_summary(backup_runs.latest_run(db, "media")),
         "real_disk_usage_bytes": 0,
+        **_offsite_target(offsite_info, offsite.MEDIA_TARGET),
     }
     if not info["available"]:
         return info
@@ -633,6 +662,13 @@ def media_backups_inventory(db: Session) -> dict[str, Any]:
                     "created_at": _snapshot_created_at(p),
                     "file_count": count,
                     "size_bytes": size,
+                    # L'archive chiffrée est construite côté service : taille inattendue ici,
+                    # on ne contrôle que présence + manifeste.
+                    "offsite": (
+                        offsite.artifact_status(offsite_info, offsite.MEDIA_TARGET, p.name, None)
+                        if offsite_info is not None
+                        else None
+                    ),
                 }
             )
     info["snapshots"] = snapshots
@@ -791,11 +827,33 @@ def backups_overview(db: Session) -> dict[str, Any]:
     backup_runs.sweep_stale(db)
     check_backup_health(db)
     disk = shutil.disk_usage("/")
+    off = offsite_inventory(supervised_databases(db)[0])
+    database = db_backups_inventory(db, off)
+    media = media_backups_inventory(db, off)
+    # Chaque artefact local porte désormais son statut hors site : la section « Copie hors
+    # site » ne liste plus que ce qui n'existe QUE dans le bucket (élagué localement, ou
+    # envoyé par une autre source) — sinon chaque fichier apparaîtrait deux fois.
+    local_names = {b["filename"] for b in database["backups"]} | {
+        s["name"] for s in media["snapshots"]
+    }
+    off["bucket_only"] = [
+        o
+        for o in off.pop("objects", [])
+        if o["target"] is None
+        or (
+            o["key"]
+            .rsplit("/", 1)[-1]
+            .removesuffix(offsite.ENC_SUFFIX)
+            .removesuffix(offsite.MEDIA_ARCHIVE_SUFFIX)
+            not in local_names
+        )
+    ]
+    off.pop("_index", None)
     return {
         "generated_at": datetime.now(UTC),
-        "database": db_backups_inventory(db),
-        "media": media_backups_inventory(db),
-        "offsite": offsite_inventory(supervised_databases(db)[0]),
+        "database": database,
+        "media": media,
+        "offsite": off,
         "disk": {
             "total_bytes": disk.total,
             "used_bytes": disk.used,

@@ -1495,6 +1495,8 @@ export interface components {
             valid: boolean;
             /** Database */
             database?: string | null;
+            /** Offsite */
+            offsite?: string | null;
         };
         /** BackupFreshness */
         BackupFreshness: {
@@ -1704,6 +1706,12 @@ export interface components {
             last_backup_at?: string | null;
             /** Overdue */
             overdue?: boolean | null;
+            /** Offsite Count */
+            offsite_count?: number | null;
+            /** Offsite In Sync */
+            offsite_in_sync?: boolean | null;
+            /** Offsite Overdue */
+            offsite_overdue?: boolean | null;
         };
         /** DiskMetrics */
         DiskMetrics: {
@@ -2735,6 +2743,12 @@ export interface components {
             last_run?: components["schemas"]["BackupRunOut"] | null;
             /** Real Disk Usage Bytes */
             real_disk_usage_bytes: number;
+            /** Offsite Count */
+            offsite_count?: number | null;
+            /** Offsite In Sync */
+            offsite_in_sync?: boolean | null;
+            /** Offsite Overdue */
+            offsite_overdue?: boolean | null;
         };
         /** MediaSnapshotOut */
         MediaSnapshotOut: {
@@ -2749,6 +2763,8 @@ export interface components {
             file_count: number;
             /** Size Bytes */
             size_bytes: number;
+            /** Offsite */
+            offsite?: string | null;
         };
         /**
          * MemberBrief
@@ -3270,8 +3286,8 @@ export interface components {
             overdue?: boolean | null;
             /** Targets */
             targets: components["schemas"]["OffsiteTargetOut"][];
-            /** Objects */
-            objects: components["schemas"]["OffsiteObjectOut"][];
+            /** Bucket Only */
+            bucket_only: components["schemas"]["OffsiteObjectOut"][];
         };
         /** OffsiteObjectOut */
         OffsiteObjectOut: {

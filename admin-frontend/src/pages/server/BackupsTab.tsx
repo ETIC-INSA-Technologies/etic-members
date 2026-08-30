@@ -11,8 +11,16 @@ import type {
   BackupTarget,
   DbDatabaseBackups,
   OffsiteBackupsInfo,
-  OffsiteTarget,
 } from "../../types/api";
+
+/*
+ * La page décrit UNE chaîne, en deux temps, pour chaque cible (bases, médias) :
+ *   1. le volume local — copie de travail, vérifiée, sur le MÊME hôte que les données ;
+ *   2. le bucket S3 — copie durable, chiffrée, hors site : la seule qui survive à l'hôte.
+ * Chaque artefact n'apparaît donc qu'UNE fois, avec sa colonne « Hors site » ; la section
+ * « Copie hors site » ne répète rien : elle décrit le bucket et ne liste que ce qui n'existe
+ * plus que là-bas. Tous les états sont calculés par le backend — la page n'infère rien.
+ */
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;
@@ -20,22 +28,45 @@ function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   return <Badge variant="success">✓ À jour</Badge>;
 }
 
-/** Libellés humains des « bases » supervisées ("globals" est le dump des rôles/GRANTs de
- * l'instance, pas une base à proprement parler ; "media" est la cible des snapshots). */
-function databaseLabel(name: string | null): string {
-  if (name === "globals") return "globals (rôles)";
-  if (name === "media") return "média (snapshots)";
-  return name ?? "?";
+/** Synthèse hors site d'une cible (base, globals, média) : son dernier artefact valide
+ * a-t-il sa copie complète dans le bucket ? */
+function OffsiteSyncBadge({
+  inSync,
+  overdue,
+}: {
+  inSync: boolean | null | undefined;
+  overdue: boolean | null | undefined;
+}) {
+  if (inSync === null || inSync === undefined) return <Badge>—</Badge>;
+  if (inSync) return <Badge variant="success">✓ Copié</Badge>;
+  if (overdue) return <Badge variant="danger">⚠ En retard</Badge>;
+  return <Badge variant="warning">En attente</Badge>;
 }
 
-/** État de la copie hors site d'UNE cible, tel que le backend le tranche : l'artefact
- * local le plus récent a-t-il sa copie complète (objet chiffré + manifeste) dans le
- * bucket ? « En retard » = il l'attend depuis plus longtemps que la tolérance. */
-function OffsiteSyncBadge({ target }: { target: OffsiteTarget }) {
-  if (target.in_sync === null) return <Badge>Rien à copier</Badge>;
-  if (target.in_sync) return <Badge variant="success">✓ Copié</Badge>;
-  if (target.overdue) return <Badge variant="danger">⚠ En retard</Badge>;
-  return <Badge variant="warning">Envoi en attente</Badge>;
+/** Statut hors site d'UN artefact (colonne « Hors site » des tables). */
+function ArtifactOffsiteBadge({ status }: { status: string | null | undefined }) {
+  if (status === "copied") return <Badge variant="success">✓ Copié</Badge>;
+  if (status === "incomplete") {
+    return (
+      <span
+        className="badge badge-danger"
+        title="Objet présent mais sans manifeste ou de mauvaise taille : envoi interrompu, renvoyé au prochain cycle."
+      >
+        Incomplet
+      </span>
+    );
+  }
+  if (status === "absent") {
+    return (
+      <span
+        className="badge badge-warning"
+        title="Pas encore dans le bucket : envoi au prochain cycle (ou en échec — voir les incidents)."
+      >
+        Non copié
+      </span>
+    );
+  }
+  return <span className="text-muted">—</span>;
 }
 
 /** Badge d'ensemble de la copie hors site (tuile en tête de page + en-tête de carte). */
@@ -48,152 +79,16 @@ function OffsiteStatusBadge({ offsite }: { offsite: OffsiteBackupsInfo }) {
   return <Badge variant="success">✓ À jour</Badge>;
 }
 
-/** La copie hors site : ce qui survit à la perte de l'hôte. Tout est calculé par le
- * backend (présence, manifeste, taille chiffrée attendue) — la page ne fait qu'afficher. */
-function OffsiteSection({ offsite }: { offsite: OffsiteBackupsInfo }) {
-  return (
-    <div className="card">
-      <div className="card-body">
-        <div className="section-header">
-          <h3 className="section-title">
-            Copie hors site — Object Storage S3 (OVH) <OffsiteStatusBadge offsite={offsite} />
-          </h3>
-        </div>
-        {!offsite.enabled ? (
-          <div className="empty-state">
-            Copie hors site désactivée (<span className="mono">BACKUP_S3_BUCKET</span> vide) — normal
-            en environnement de développement local. En production, les sauvegardes résident alors
-            sur le même hôte que les données : perdre l'hôte, c'est tout perdre.
-          </div>
-        ) : offsite.problem ? (
-          <div className="empty-state">
-            <strong>Configuration inopérante :</strong> {offsite.problem} Aucun artefact ne quitte
-            l'hôte tant que ce n'est pas corrigé.
-          </div>
-        ) : !offsite.reachable ? (
-          <div className="empty-state">
-            <strong>Bucket injoignable :</strong> <span className="mono">{offsite.error}</span>. Les
-            sauvegardes locales continuent, mais plus aucune copie ne quitte l'hôte.
-          </div>
-        ) : (
-          <>
-            <dl className="kv-list" style={{ marginBottom: 12 }}>
-              <dt>Bucket</dt>
-              <dd>
-                <span className="mono">{offsite.bucket}</span>
-                {offsite.prefix ? (
-                  <>
-                    {" "}
-                    · préfixe <span className="mono">{offsite.prefix}</span>
-                  </>
-                ) : null}{" "}
-                · <span className="mono">{offsite.endpoint_url}</span>
-              </dd>
-              <dt>Contenu</dt>
-              <dd>
-                {offsite.object_count} artefact{offsite.object_count > 1 ? "s" : ""} ·{" "}
-                {formatBytes(offsite.total_size_bytes)} · dernier envoi{" "}
-                {formatAge(offsite.last_upload_at)}
-              </dd>
-              <dt>Chiffrement</dt>
-              <dd>
-                AES-256-GCM côté client, clé détenue par l'opérateur (
-                <span className="mono">BACKUP_S3_ENCRYPTION_KEY</span>) — l'hébergeur ne voit jamais
-                un octet en clair. Même rétention que les volumes locaux.
-              </dd>
-            </dl>
-            <div className="table-wrap" style={{ marginBottom: 12 }}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Cible</th>
-                    <th>État</th>
-                    <th>Dernier artefact local</th>
-                    <th>Dernier envoi</th>
-                    <th>Copies</th>
-                    <th>Taille (chiffrée)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {offsite.targets.map((t) => (
-                    <tr key={t.name}>
-                      <td className="mono">{databaseLabel(t.name)}</td>
-                      <td>
-                        <OffsiteSyncBadge target={t} />
-                      </td>
-                      <td className="mono">{t.local_newest ?? "—"}</td>
-                      <td>
-                        {t.last_upload_at ? (
-                          <>
-                            {formatDateTime(t.last_upload_at)}{" "}
-                            <span className="text-muted">({formatAge(t.last_upload_at)})</span>
-                          </>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className="num">{t.count}</td>
-                      <td className="num">{formatBytes(t.total_size_bytes)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {offsite.objects.length === 0 ? (
-              <div className="empty-state">
-                Aucun artefact dans le bucket pour le moment : la première copie part à la fin du
-                prochain cycle de sauvegarde (ou dès le démarrage des services, en rattrapage).
-              </div>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Objet</th>
-                      <th>Cible</th>
-                      <th>Envoyé</th>
-                      <th>Ancienneté</th>
-                      <th>Taille (chiffrée)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {offsite.objects.map((o) => (
-                      <tr key={o.key}>
-                        <td className="mono">
-                          <span className="inline-flex">
-                            {o.key}
-                            {/* Le manifeste est déposé APRÈS l'objet : son absence signe un
-                                envoi interrompu — l'objet existe, mais ce n'est pas une copie. */}
-                            {!o.has_manifest && (
-                              <span
-                                className="badge badge-danger"
-                                title="Objet sans manifeste : envoi interrompu, renvoyé au prochain cycle. Ne comptez pas dessus."
-                              >
-                                incomplet
-                              </span>
-                            )}
-                          </span>
-                        </td>
-                        <td className="mono">{databaseLabel(o.target)}</td>
-                        <td>{formatDateTime(o.last_modified)}</td>
-                        <td className="text-muted">{formatAge(o.last_modified)}</td>
-                        <td className="num">{formatBytes(o.size_bytes)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
+/** Libellés humains des cibles ("globals" est le dump des rôles/GRANTs de l'instance, pas
+ * une base à proprement parler ; "media" est la cible des snapshots). */
+function targetLabel(name: string | null): string {
+  if (name === "globals") return "globals (rôles)";
+  if (name === "media") return "média (snapshots)";
+  return name ?? "?";
 }
 
-/** Vue PAR BASE de l'instance ETIC Data : chaque base (et les globals) avec sa propre
- * fraîcheur — l'agrégat, lui, vit dans la tuile « Instance ETIC Data » en tête de page.
- * C'est le backend qui calcule tout (statut par base ET agrégat) : le front n'infère rien. */
+/** Une ligne PAR BASE de l'instance, avec ses DEUX états : fraîcheur locale et copie hors
+ * site. C'est la vue de synthèse ; la table des fichiers, en dessous, en est le détail. */
 function DatabasesStatus({ databases }: { databases: DbDatabaseBackups[] }) {
   return (
     <div className="table-wrap" style={{ marginBottom: 12 }}>
@@ -201,16 +96,16 @@ function DatabasesStatus({ databases }: { databases: DbDatabaseBackups[] }) {
         <thead>
           <tr>
             <th>Base</th>
-            <th>État</th>
+            <th>Volume local</th>
             <th>Dernière sauvegarde valide</th>
-            <th>Dernier artefact</th>
-            <th>Conservés</th>
+            <th>Hors site (S3)</th>
+            <th>Conservés (local / bucket)</th>
           </tr>
         </thead>
         <tbody>
           {databases.map((d) => (
             <tr key={d.name}>
-              <td className="mono">{databaseLabel(d.name)}</td>
+              <td className="mono">{targetLabel(d.name)}</td>
               <td>
                 <FreshnessBadge overdue={d.overdue} />
               </td>
@@ -218,14 +113,20 @@ function DatabasesStatus({ databases }: { databases: DbDatabaseBackups[] }) {
                 {d.last_backup_at ? (
                   <>
                     {formatDateTime(d.last_backup_at)}{" "}
-                    <span className="text-muted">({formatAge(d.last_backup_at)})</span>
+                    <span className="text-muted">
+                      ({formatAge(d.last_backup_at)} · {formatBytes(d.last_size_bytes)})
+                    </span>
                   </>
                 ) : (
                   "—"
                 )}
               </td>
-              <td className="num">{formatBytes(d.last_size_bytes)}</td>
-              <td className="num">{d.count}</td>
+              <td>
+                <OffsiteSyncBadge inSync={d.offsite_in_sync} overdue={d.offsite_overdue} />
+              </td>
+              <td className="num">
+                {d.count} / {d.offsite_count ?? "—"}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -294,8 +195,8 @@ function LastRunStatus({ run }: { run: BackupRun | null }) {
   if (run.status === "running") {
     return (
       <p className="help-text">
-        <Badge variant="warning">En cours</Badge> Sauvegarde en cours — la page se met à jour à la
-        fin.
+        <Badge variant="warning">En cours</Badge> Sauvegarde en cours (dump, vérification, puis
+        envoi chiffré vers le bucket) — la page se met à jour à la fin.
       </p>
     );
   }
@@ -336,6 +237,8 @@ interface BackupRow {
   invalid?: boolean;
   /** Base de l'instance couverte par l'artefact ("globals" = rôles). */
   database?: string | null;
+  /** Sa copie dans le bucket : "copied" | "incomplete" | "absent" | null (bucket non consultable). */
+  offsite: string | null;
 }
 
 /** Shared table for both backup lists (DB dumps and media snapshots) so they render
@@ -363,6 +266,7 @@ function BackupTable({
             <th>Date</th>
             <th>Ancienneté</th>
             <th>{sizeLabel}</th>
+            <th>Hors site</th>
           </tr>
         </thead>
         <tbody>
@@ -375,22 +279,147 @@ function BackupTable({
                       dans cette liste. Sans ce marqueur, l'exploitant voit « en retard »
                       sans savoir DEPUIS QUEL fichier il peut restaurer. */}
                   {r.invalid && (
-                    <span className="badge badge-danger" title="Artefact corrompu, tronqué ou jamais vérifié : il ne restaurera rien. Ne comptez pas dessus.">
+                    <span
+                      className="badge badge-danger"
+                      title="Artefact corrompu, tronqué ou jamais vérifié : il ne restaurera rien, et ne sera jamais envoyé hors site."
+                    >
                       illisible
                     </span>
                   )}
                 </span>
               </td>
-              {withDatabase && (
-                <td className="mono">{databaseLabel(r.database ?? null)}</td>
-              )}
+              {withDatabase && <td className="mono">{targetLabel(r.database ?? null)}</td>}
               <td>{formatDateTime(r.created_at)}</td>
               <td className="text-muted">{formatAge(r.created_at)}</td>
               <td className="num">{formatBytes(r.size_bytes)}</td>
+              <td>
+                <ArtifactOffsiteBadge status={r.offsite} />
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** Le bucket lui-même : où, comment (chiffrement), et ce qui n'existe plus QUE là-bas. Les
+ * artefacts du volume portent déjà leur statut hors site dans leur propre table : ils ne
+ * sont pas répétés ici. */
+function OffsiteSection({ offsite }: { offsite: OffsiteBackupsInfo }) {
+  return (
+    <div className="card">
+      <div className="card-body">
+        <div className="section-header">
+          <h3 className="section-title">
+            Copie hors site — bucket S3 <OffsiteStatusBadge offsite={offsite} />
+          </h3>
+        </div>
+        {!offsite.enabled ? (
+          <div className="empty-state">
+            Copie hors site désactivée (<span className="mono">BACKUP_S3_BUCKET</span> vide) — normal
+            en environnement de développement local. En production, les sauvegardes résident alors
+            sur le même hôte que les données : perdre l'hôte, c'est tout perdre.
+          </div>
+        ) : offsite.problem ? (
+          <div className="empty-state">
+            <strong>Configuration inopérante :</strong> {offsite.problem} Aucun artefact ne quitte
+            l'hôte tant que ce n'est pas corrigé.
+          </div>
+        ) : !offsite.reachable ? (
+          <div className="empty-state">
+            <strong>Bucket injoignable :</strong> <span className="mono">{offsite.error}</span>. Les
+            sauvegardes locales continuent, mais plus aucune copie ne quitte l'hôte.
+          </div>
+        ) : (
+          <>
+            <dl className="kv-list" style={{ marginBottom: 12 }}>
+              <dt>Bucket</dt>
+              <dd>
+                <span className="mono">{offsite.bucket}</span>
+                {offsite.prefix ? (
+                  <>
+                    {" "}
+                    · préfixe <span className="mono">{offsite.prefix}</span>
+                  </>
+                ) : null}{" "}
+                · <span className="mono">{offsite.endpoint_url}</span> · un dossier par base (
+                <span className="mono">eticmembers/</span>, <span className="mono">globals/</span>,{" "}
+                <span className="mono">media/</span>…)
+              </dd>
+              <dt>Contenu</dt>
+              <dd>
+                {offsite.object_count} artefact{offsite.object_count > 1 ? "s" : ""} chiffré
+                {offsite.object_count > 1 ? "s" : ""} · {formatBytes(offsite.total_size_bytes)} ·
+                dernier envoi {formatAge(offsite.last_upload_at)}
+                {offsite.checked_at ? (
+                  <span className="text-muted"> · bucket consulté {formatAge(offsite.checked_at)}</span>
+                ) : null}
+              </dd>
+              <dt>Chiffrement</dt>
+              <dd>
+                AES-256-GCM côté client, clé détenue par l'opérateur (
+                <span className="mono">BACKUP_S3_ENCRYPTION_KEY</span>) : l'hébergeur ne voit jamais un
+                octet en clair. Sans la clé, le bucket est illisible — y compris pour nous.
+              </dd>
+              <dt>Cycle</dt>
+              <dd>
+                Après chaque sauvegarde, tout artefact vérifié du volume qui manque au bucket y est
+                envoyé (un envoi raté est retenté au cycle suivant) ; le bucket est ensuite élagué à la
+                même rétention que le volume, seulement si aucun envoi n'a échoué.
+              </dd>
+            </dl>
+            {offsite.bucket_only.length > 0 ? (
+              <>
+                <p className="help-text">
+                  Objets présents <strong>uniquement</strong> dans le bucket (plus sur le volume) :
+                </p>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Objet</th>
+                        <th>Cible</th>
+                        <th>Envoyé</th>
+                        <th>Ancienneté</th>
+                        <th>Taille (chiffrée)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {offsite.bucket_only.map((o) => (
+                        <tr key={o.key}>
+                          <td className="mono">
+                            <span className="inline-flex">
+                              {o.key}
+                              {!o.has_manifest && (
+                                <span
+                                  className="badge badge-danger"
+                                  title="Objet sans manifeste : envoi interrompu. Ne comptez pas dessus."
+                                >
+                                  incomplet
+                                </span>
+                              )}
+                            </span>
+                          </td>
+                          <td className="mono">{targetLabel(o.target)}</td>
+                          <td>{formatDateTime(o.last_modified)}</td>
+                          <td className="text-muted">{formatAge(o.last_modified)}</td>
+                          <td className="num">{formatBytes(o.size_bytes)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p className="help-text">
+                Le bucket ne contient rien que le volume n'ait aussi : chaque artefact listé plus
+                haut porte l'état de sa copie dans la colonne « Hors site ».
+              </p>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -411,28 +440,27 @@ export function BackupsTab() {
     <div className="stack-gap">
       <div className="stat-grid" style={{ marginBottom: 0 }}>
         {/* AGRÉGAT « ETIC Data » : au vert seulement si TOUTES les bases de l'instance
-            (eticmembers, eticdocs, globals) sont à jour — c'est le backend qui tranche. */}
+            (découvertes dans le catalogue) et les globals sont à jour sur le volume. */}
         <div className="stat-tile">
-          <div className="stat-label">Instance ETIC Data</div>
+          <div className="stat-label">Bases — volume local</div>
           <div className="stat-value">
             <FreshnessBadge overdue={db.available ? db.overdue : null} />
           </div>
           <div className="stat-hint">
             {db.available && db.overdue
               ? "au moins une base en retard"
-              : formatAge(db.last_backup_at)}
+              : `dernier dump valide ${formatAge(db.last_backup_at)}`}
           </div>
         </div>
         <div className="stat-tile">
-          <div className="stat-label">Dumps conservés</div>
-          <div className="stat-value">{db.available ? db.count : "—"}</div>
-          <div className="stat-hint">{formatBytes(db.total_size_bytes)} au total</div>
-        </div>
-        <div className="stat-tile">
-          <div className="stat-label">Snapshots media</div>
-          <div className="stat-value">{media.available ? media.snapshots.length : "—"}</div>
+          <div className="stat-label">Médias — volume local</div>
+          <div className="stat-value">
+            <FreshnessBadge overdue={media.available ? media.overdue : null} />
+          </div>
           <div className="stat-hint">
-            {formatBytes(media.real_disk_usage_bytes)} réellement occupés
+            {media.available
+              ? `${media.snapshots.length} snapshot${media.snapshots.length > 1 ? "s" : ""} · ${formatBytes(media.real_disk_usage_bytes)} occupés`
+              : "volume non monté"}
           </div>
         </div>
         {/* COPIE HORS SITE : la seule qui survive à la perte de l'hôte. Au vert seulement si
@@ -451,7 +479,7 @@ export function BackupsTab() {
                   ? "bucket injoignable"
                   : offsite.overdue
                     ? "au moins une cible en attente"
-                    : `${offsite.object_count} artefact${offsite.object_count > 1 ? "s" : ""} chiffré${offsite.object_count > 1 ? "s" : ""} · ${formatAge(offsite.last_upload_at)}`}
+                    : `${offsite.object_count} artefact${offsite.object_count > 1 ? "s" : ""} chiffré${offsite.object_count > 1 ? "s" : ""} · dernier envoi ${formatAge(offsite.last_upload_at)}`}
           </div>
         </div>
         <div className="stat-tile">
@@ -461,11 +489,20 @@ export function BackupsTab() {
         </div>
       </div>
 
+      {/* Ce que la page décrit : une chaîne en deux temps, pour chaque cible. */}
+      <p className="help-text">
+        Chaque sauvegarde est d'abord écrite et <strong>vérifiée</strong> sur le volume local (copie de
+        travail, sur le même hôte que les données), puis <strong>chiffrée</strong> et envoyée dans le
+        bucket S3 (copie durable, hors site — la seule qui survive à la perte du serveur). Les deux
+        états sont affichés côte à côte ; la restauration se fait depuis le volume, ou depuis le bucket
+        si l'hôte est perdu.
+      </p>
+
       <div className="card">
         <div className="card-body">
           <SectionHeader
             // « Sauvegarder maintenant » dumpe TOUTE l'instance : chaque base + globals.
-            title="Bases de données — instance ETIC Data (pg_dump par base)"
+            title="Bases de données — instance ETIC Data"
             target="database"
             lastRun={db.last_run}
             // Nothing to back up to: the volume is not mounted (local dev).
@@ -485,22 +522,29 @@ export function BackupsTab() {
             <>
               <DatabasesStatus databases={db.databases} />
               <dl className="kv-list" style={{ marginBottom: 12 }}>
-                <dt>Cadence / rétention</dt>
+                <dt>À chaque cycle</dt>
                 <dd>
-                  <Cadence cron={db.cron} nextRunAt={db.next_run_at} /> · {db.max_count} sauvegardes
-                  conservées par base
+                  un <span className="mono">pg_dump</span> par base + les globals (rôles), chacun
+                  vérifié par <span className="mono">pg_restore --list</span> avant d'être conservé,
+                  puis envoyé chiffré dans son dossier du bucket
                 </dd>
                 <dt>Bases supervisées</dt>
                 <dd>
                   {db.databases_source === "instance"
-                    ? "découvertes dans le catalogue de l'instance à chaque cycle (toute base créée sur ETIC Data est dumpée et suivie automatiquement)"
+                    ? "découvertes dans le catalogue de l'instance à chaque cycle : toute base créée sur ETIC Data est dumpée et suivie automatiquement"
                     : db.databases_source === "env"
                       ? "liste fixée par BACKUP_DATABASES"
                       : "instance injoignable : bases connues du volume de sauvegardes"}
                 </dd>
-                <dt>Répertoire</dt>
+                <dt>Cadence / rétention</dt>
                 <dd>
-                  <span className="mono">{db.directory}</span>
+                  <Cadence cron={db.cron} nextRunAt={db.next_run_at} /> · {db.max_count} dumps
+                  conservés par base, sur le volume comme dans le bucket
+                </dd>
+                <dt>Volume local</dt>
+                <dd>
+                  <span className="mono">{db.directory}</span> · {db.count} fichier
+                  {db.count > 1 ? "s" : ""} · {formatBytes(db.total_size_bytes)}
                 </dd>
               </dl>
               <BackupTable
@@ -513,6 +557,7 @@ export function BackupsTab() {
                   size_bytes: b.size_bytes,
                   invalid: !b.valid,
                   database: b.database,
+                  offsite: b.offsite,
                 }))}
               />
             </>
@@ -523,46 +568,53 @@ export function BackupsTab() {
       <div className="card">
         <div className="card-body">
           <SectionHeader
-            title="Media (photos & PDF d'adhésion)"
+            title="Médias (photos & bulletins d'adhésion)"
             target="media"
             lastRun={media.last_run}
             disabled={!media.available}
           />
           {!media.available ? (
             <div className="empty-state">
-              Volume de sauvegardes media non monté ({media.directory}) — normal en environnement
+              Volume de sauvegardes média non monté ({media.directory}) — normal en environnement
               de développement local.
             </div>
           ) : (
             <>
               <dl className="kv-list" style={{ marginBottom: 12 }}>
+                <dt>À chaque cycle</dt>
+                <dd>
+                  purge des fichiers orphelins, miroir complet des médias vivants, puis snapshot daté ;
+                  chaque snapshot part ensuite dans le bucket sous forme d'archive chiffrée complète
+                </dd>
                 <dt>Miroir (copie de référence)</dt>
                 <dd>
                   {media.mirror_file_count} fichier{media.mirror_file_count > 1 ? "s" : ""} ·{" "}
                   {formatBytes(media.mirror_size_bytes)} · mis à jour{" "}
                   {formatAge(media.mirror_updated_at)}
+                  <span className="text-muted">
+                    {" "}
+                    — redondance, jamais un point de restauration : on restaure depuis un snapshot
+                  </span>
                 </dd>
-                {media.snapshots.length > 0 ? (
-                  <>
-                    <dt>Dernier snapshot</dt>
-                    <dd>
-                      {media.snapshots[0].file_count} fichier
-                      {media.snapshots[0].file_count > 1 ? "s" : ""} ·{" "}
-                      {formatBytes(media.snapshots[0].size_bytes)} ·{" "}
-                      {formatAge(media.snapshots[0].created_at)}
-                    </dd>
-                  </>
-                ) : null}
+                <dt>Hors site</dt>
+                <dd>
+                  <OffsiteSyncBadge inSync={media.offsite_in_sync} overdue={media.offsite_overdue} />{" "}
+                  {media.offsite_count !== null && media.offsite_count !== undefined
+                    ? `${media.offsite_count} archive${media.offsite_count > 1 ? "s" : ""} dans le bucket`
+                    : "bucket non consultable"}
+                </dd>
                 <dt>Cadence / rétention</dt>
                 <dd>
                   <Cadence cron={media.cron} nextRunAt={media.next_run_at} /> ·{" "}
-                  {media.max_snapshots} snapshots conservés
+                  {media.max_snapshots} snapshots conservés, sur le volume comme dans le bucket
                 </dd>
-                <dt>Espace réellement occupé</dt>
+                <dt>Volume local</dt>
                 <dd>
-                  {formatBytes(media.real_disk_usage_bytes)}{" "}
+                  <span className="mono">{media.directory}</span> ·{" "}
+                  {formatBytes(media.real_disk_usage_bytes)} réellement occupés{" "}
                   <span className="text-muted">
-                    (les snapshots partagent les fichiers inchangés avec le miroir)
+                    (les snapshots partagent les fichiers inchangés avec le miroir ; dans le bucket,
+                    chaque archive est complète)
                   </span>
                 </dd>
               </dl>
@@ -577,6 +629,7 @@ export function BackupsTab() {
                     name: s.name,
                     created_at: s.created_at,
                     size_bytes: s.size_bytes,
+                    offsite: s.offsite,
                   }))}
                 />
               )}
@@ -586,13 +639,6 @@ export function BackupsTab() {
       </div>
 
       <OffsiteSection offsite={offsite} />
-
-      {/* La somme des tailles logiques dépasse l'espace réellement occupé : sans cette note,
-          l'écart passe pour un bug. */}
-      <div className="page-footnote">
-        La taille logique dépasse l'espace réellement occupé : les snapshots partagent chaque
-        fichier inchangé, stocké une seule fois.
-      </div>
     </div>
   );
 }

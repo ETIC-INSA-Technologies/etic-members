@@ -468,7 +468,13 @@ def test_overview_reports_offsite_in_sync_after_a_sync(s3, client, make_member, 
     assert (
         by_name["media"]["in_sync"] is None and by_name["media"]["overdue"] is None
     )  # rien à copier
-    assert all(o["has_manifest"] for o in off["objects"]) and len(off["objects"]) == 3
+    assert off["bucket_only"] == []  # tout ce qui est dans le bucket est aussi sur le volume
+    # Chaque artefact local porte son statut hors site, et chaque base sa synthèse.
+    db_info = body["database"]
+    assert {b["offsite"] for b in db_info["backups"]} == {"copied"}
+    for status in db_info["databases"]:
+        assert status["offsite_in_sync"] is True and status["offsite_count"] == 1
+    assert body["media"]["offsite_in_sync"] is None and body["media"]["offsite_count"] == 0
 
     metrics = client.get("/api/v1/system/metrics", headers=h).json()["backups"]
     assert metrics["offsite_enabled"] is True and metrics["offsite_backup_overdue"] is False
@@ -495,11 +501,16 @@ def test_a_verified_artifact_still_missing_offsite_after_the_grace_is_an_inciden
     offsite.invalidate_cache()
 
     h = _system_admin(make_member, grant_permission)
-    off = client.get("/api/v1/system/backups", headers=h).json()["offsite"]
+    body = client.get("/api/v1/system/backups", headers=h).json()
+    off = body["offsite"]
     members = next(t for t in off["targets"] if t["name"] == "eticmembers")
     assert members["in_sync"] is False and members["overdue"] is True
     assert members["local_newest"] == fresh.name
     assert off["overdue"] is True
+    by_file = {b["filename"]: b["offsite"] for b in body["database"]["backups"]}
+    assert by_file == {fresh.name: "absent", old.name: "copied"}
+    row = next(d for d in body["database"]["databases"] if d["name"] == "eticmembers")
+    assert row["offsite_in_sync"] is False and row["offsite_overdue"] is True
 
     events = client.get("/api/v1/system/events", params={"resolved": "false"}, headers=h).json()[
         "items"
@@ -581,6 +592,26 @@ def test_bucket_layout_is_one_folder_per_database():
     assert offsite.describe("_probe/x") is None
     with pytest.raises(ValueError):
         offsite.db_object_names("notes.txt")
+
+
+def test_bucket_only_lists_what_the_volume_no_longer_has(s3, client, make_member, grant_permission):
+    """Un objet élagué localement mais encore dans le bucket n'est listé QUE là ; un objet
+    présent des deux côtés n'apparaît qu'avec son fichier local (jamais deux fois)."""
+    from app.maintenance import offsite as cli
+
+    kept = _write_db_artifact(s3.db_dir, f"eticmembers_{TS}.dump", b"PGDMP" * 100)
+    gone = _write_db_artifact(s3.db_dir, f"eticmembers_{OLDER}.dump", b"PGDMP-old" * 100)
+    _write_snapshot(s3.media_dir, TS, {"photos/a.bin": b"x"})
+    assert cli.sync_database().ok and cli.sync_media().ok
+    gone.unlink()
+    Path(f"{gone}.manifest").unlink()
+
+    h = _system_admin(make_member, grant_permission)
+    body = client.get("/api/v1/system/backups", headers=h).json()
+    assert [o["key"] for o in body["offsite"]["bucket_only"]] == [f"eticmembers/{gone.name}.enc"]
+    assert [b["filename"] for b in body["database"]["backups"]] == [kept.name]
+    assert body["media"]["snapshots"][0]["offsite"] == "copied"
+    assert body["media"]["offsite_count"] == 1 and body["media"]["offsite_in_sync"] is True
 
 
 def test_check_probes_read_write_delete(s3, capsys):

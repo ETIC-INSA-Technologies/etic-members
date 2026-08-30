@@ -287,6 +287,29 @@ def _target_status(
     }
 
 
+# Statut hors site d'UN artefact local — ce que la page affiche à côté de chaque fichier.
+COPIED = "copied"  # objet chiffré de la taille attendue + manifeste : la copie est complète
+INCOMPLETE = (
+    "incomplete"  # objet présent mais sans manifeste ou de mauvaise taille : envoi interrompu
+)
+ABSENT = "absent"  # rien dans le bucket (envoi à venir, ou en échec)
+
+
+def artifact_status(
+    inv: dict[str, Any], target: str, artifact: str, expected_size: int | None
+) -> str | None:
+    """``COPIED`` / ``INCOMPLETE`` / ``ABSENT`` pour un artefact local, ou None quand le
+    bucket n'est pas consultable (copie désactivée, mal configurée, injoignable)."""
+    index = inv.get("_index")
+    if index is None:
+        return None
+    entry = index.get((target, artifact))
+    if entry is None:
+        return ABSENT
+    size_ok = entry["size"] == expected_size if expected_size is not None else entry["size"] > 0
+    return COPIED if entry["has_manifest"] and size_ok else INCOMPLETE
+
+
 def inventory(
     *,
     local_db_newest: dict[str, Path | None],
@@ -377,6 +400,16 @@ def inventory(
         info["overdue"] = False
 
     manifested = {(d["target"], d["artifact"]) for _, d in described if d and d["manifest"]}
+    # Index privé (cible, artefact) -> objet, pour le statut PAR ARTEFACT local
+    # (``artifact_status``) ; jamais sérialisé (clé absente du schéma).
+    info["_index"] = {
+        (d["target"], d["artifact"]): {
+            "size": o.size,
+            "has_manifest": (d["target"], d["artifact"]) in manifested,
+        }
+        for o, d in described
+        if d and not d["manifest"]
+    }
     info["objects"] = [
         {
             "key": o.name,

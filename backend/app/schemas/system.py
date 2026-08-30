@@ -118,6 +118,9 @@ class BackupFileOut(BaseModel):
     # Base de l'instance ETIC Data couverte par l'artefact ("eticmembers", "eticdocs",
     # "globals" pour les rôles/GRANTs), ou None si le nom de fichier est illisible.
     database: str | None = None
+    # Sa copie dans le bucket S3 : "copied" (objet chiffré de la taille attendue + manifeste),
+    # "incomplete" (envoi interrompu), "absent" ; None si le bucket n'est pas consultable.
+    offsite: str | None = None
 
 
 class DbDatabaseBackupsOut(BaseModel):
@@ -130,6 +133,11 @@ class DbDatabaseBackupsOut(BaseModel):
     last_backup_at: datetime | None = None
     # Même sémantique que ``DbBackupsOut.overdue``, mais pour cette base seule.
     overdue: bool | None = None
+    # Sa copie hors site : copies dans le bucket, dernier artefact valide copié ou non
+    # (``in_sync``), et retard de copie. None quand le bucket n'est pas consultable.
+    offsite_count: int | None = None
+    offsite_in_sync: bool | None = None
+    offsite_overdue: bool | None = None
 
 
 class BackupRunOut(BaseModel):
@@ -181,6 +189,8 @@ class MediaSnapshotOut(BaseModel):
     created_at: datetime
     file_count: int
     size_bytes: int
+    # Copie dans le bucket (archive chiffrée complète) : "copied" / "incomplete" / "absent".
+    offsite: str | None = None
 
 
 class MediaBackupsOut(BaseModel):
@@ -198,6 +208,10 @@ class MediaBackupsOut(BaseModel):
     last_run: BackupRunOut | None = None
     # True bytes consumed (hardlinked snapshot files counted once).
     real_disk_usage_bytes: int
+    # Copie hors site des snapshots (archives complètes dans le bucket, pas de liens durs).
+    offsite_count: int | None = None
+    offsite_in_sync: bool | None = None
+    offsite_overdue: bool | None = None
 
 
 class OffsiteTargetOut(BaseModel):
@@ -248,7 +262,10 @@ class OffsiteBackupsOut(BaseModel):
     # Agrégat : True dès qu'une cible attend sa copie au-delà de la tolérance.
     overdue: bool | None = None
     targets: list[OffsiteTargetOut]
-    objects: list[OffsiteObjectOut]
+    # Objets du bucket SANS contrepartie sur le volume (élagués localement, envoyés par une
+    # autre source, ou étrangers à la disposition). Les artefacts locaux portent leur propre
+    # statut ``offsite`` : ils ne sont pas répétés ici.
+    bucket_only: list[OffsiteObjectOut]
 
 
 class BackupsOverviewOut(BaseModel):
