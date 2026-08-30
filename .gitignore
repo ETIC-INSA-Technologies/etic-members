@@ -64,6 +64,8 @@ uploads/
 backups/
 *.sql
 *.dump
+# Exception : le provisionnement ETIC Data est du code versionné, pas un dump.
+!scripts/init_db_roles.sql
 
 # ---------------------------------------------------------------------------
 # Docker / logs

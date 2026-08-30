@@ -17,7 +17,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, uuid_pk
@@ -29,6 +29,14 @@ class BackupRun(Base, TimestampMixin):
     id: Mapped[uuid.UUID] = uuid_pk()
     # "database" (pg_dump) or "media" (mirror + snapshot) — see services/backup_runs.TARGETS.
     target: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    # Pour un run "database" : la base de l'instance ETIC Data concernée ("eticmembers",
+    # "eticdocs"), ou "globals" pour le dump des rôles/GRANTs (pg_dumpall --globals-only,
+    # une fois par exécution). NULL = run agrégé (une exécution forcée couvrant toutes les
+    # bases), run "media", ou ligne antérieure à la bascule sur ETIC Data non backfillée.
+    # L'historique de l'ancienne base locale est backfillé avec 'etic' (migration 0028).
+    database_name: Mapped[str | None] = mapped_column(String(64), index=True)
+    # Taille de l'artefact produit (octets), renseignée par le service backup sur succès.
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     # pending -> running -> success | failed. ``created_at`` is the moment it was asked for.
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     requested_by: Mapped[uuid.UUID | None] = mapped_column(

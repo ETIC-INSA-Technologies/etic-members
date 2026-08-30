@@ -77,8 +77,17 @@ class Settings(BaseSettings):
     APP_ENV: AppEnv = "production"
     LOG_LEVEL: str = "info"
 
-    # Default targets the docker-compose postgres service. Overridden in tests.
-    DATABASE_URL: str = "postgresql+psycopg://etic:etic@localhost:5432/etic"
+    # RUNTIME connection — rôle `eticmembers_app` (DML seul : SELECT/INSERT/UPDATE/DELETE,
+    # pas de CREATE). En production la base vit sur l'instance mutualisée ETIC Data
+    # (hôte `etic-data-cb7s2d`, base `eticmembers`) ; le défaut ci-dessous cible le
+    # postgres de dev du compose (profil "dev"), qui simule cette instance. Overridden in tests.
+    DATABASE_URL: str = "postgresql+psycopg://eticmembers_app:eticmembers_app@localhost:5432/eticmembers"
+    # MIGRATIONS connection — rôle `eticmembers_owner` (propriétaire de la base : DDL).
+    # Lue par alembic/env.py, qui retombe sur DATABASE_URL avec un avertissement si absente.
+    # La séparation owner/app est ce qui permet de retirer UPDATE/DELETE au runtime sur le
+    # journal d'audit (migration 0029) : le rôle app ne possède aucune table, ses REVOKE
+    # tiennent. Ne jamais donner cette URL à l'application elle-même.
+    DATABASE_URL_OWNER: str | None = None
 
     # Appel sortant BLOQUANT depuis un endpoint non authentifié (api/v1/auth.py) : chaque seconde
     # d'attente est un worker du threadpool anyio confisqué par un attaquant. Court exprès ;
@@ -129,8 +138,15 @@ class Settings(BaseSettings):
     INTERNAL_JWT_SECRET: str = ""
 
     ADMIN_BOOTSTRAP_EMAIL: str | None = None
-    # Number of db dumps to keep (see scripts/backup.sh). Older ones are pruned.
+    # Number of db dumps to keep PER BASE (see scripts/backup.sh). Older ones are pruned.
     BACKUP_MAX_COUNT: int = 8
+    # Bases de l'instance ETIC Data que le service backup dumpe et que la page « Gestion
+    # serveur » supervise (une entrée par base, séparées par des virgules). Le service
+    # backup d'ETIC Members est le plan de sauvegarde de TOUTE l'instance mutualisée —
+    # y compris `eticdocs`, qu'il ne fait que lire (rôle etic_backup, lecture seule).
+    # Toute nouvelle base créée sur l'instance doit être ajoutée ici (pg_dump ne couvre
+    # qu'une base nommée).
+    BACKUP_DATABASES: str = "eticmembers,eticdocs"
 
     # These are only the DEFAULTS. The live values are stored in the ``app_settings``
     # table so an admin can change them from the "Paramètres" page without a redeploy
@@ -235,6 +251,10 @@ class Settings(BaseSettings):
     @property
     def allowed_origins_list(self) -> list[str]:
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def backup_databases_list(self) -> list[str]:
+        return [d.strip() for d in self.BACKUP_DATABASES.split(",") if d.strip()]
 
     @property
     def is_production(self) -> bool:
