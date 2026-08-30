@@ -81,7 +81,9 @@ class Settings(BaseSettings):
     # pas de CREATE). En production la base vit sur l'instance mutualisée ETIC Data
     # (hôte `etic-data-cb7s2d`, base `eticmembers`) ; le défaut ci-dessous cible le
     # postgres de dev du compose (profil "dev"), qui simule cette instance. Overridden in tests.
-    DATABASE_URL: str = "postgresql+psycopg://eticmembers_app:eticmembers_app@localhost:5432/eticmembers"
+    DATABASE_URL: str = (
+        "postgresql+psycopg://eticmembers_app:eticmembers_app@localhost:5432/eticmembers"
+    )
     # MIGRATIONS connection — rôle `eticmembers_owner` (propriétaire de la base : DDL).
     # Lue par alembic/env.py, qui retombe sur DATABASE_URL avec un avertissement si absente.
     # La séparation owner/app est ce qui permet de retirer UPDATE/DELETE au runtime sur le
@@ -147,6 +149,28 @@ class Settings(BaseSettings):
     # Toute nouvelle base créée sur l'instance doit être ajoutée ici (pg_dump ne couvre
     # qu'une base nommée).
     BACKUP_DATABASES: str = "eticmembers,eticdocs"
+
+    # ── Copie HORS SITE des sauvegardes : Object Storage S3 (OVH, bucket « ETIC Data ») ──
+    # Les volumes db_backups/media_backups vivent sur le MÊME hôte que l'instance ETIC Data :
+    # perdre l'hôte, c'était tout perdre. Après chaque cycle réussi, les services backup et
+    # media-backup poussent donc chaque artefact vérifié (dumps, globals, snapshots média)
+    # dans ce bucket, CHIFFRÉ côté client (AES-256-GCM, core/backup_crypto.py) — le cahier
+    # §21.4 exige le chiffrement de toute sauvegarde stockée hors de l'infrastructure
+    # principale, et l'hébergeur ne doit jamais voir une base nominative en clair. L'API se
+    # contente d'inventorier le bucket pour la page « Gestion serveur » (services/offsite.py).
+    # Bucket vide = copie hors site DÉSACTIVÉE (dev local) ; l'API l'annonce en production.
+    BACKUP_S3_ENDPOINT_URL: str = ""
+    BACKUP_S3_BUCKET: str = ""
+    BACKUP_S3_REGION: str = ""
+    BACKUP_S3_ACCESS_KEY_ID: str = ""
+    BACKUP_S3_SECRET_ACCESS_KEY: str = ""
+    # Préfixe optionnel des clés dans le bucket (« etic-members/ » si le bucket est partagé).
+    BACKUP_S3_PREFIX: str = ""
+    # Clé de chiffrement des artefacts : 32 octets en hexadécimal (`openssl rand -hex 32`).
+    # OBLIGATOIRE dès que le bucket est renseigné : rien ne part jamais en clair. À conserver
+    # HORS de l'hôte (gestionnaire de secrets) — sans elle, la copie hors site est illisible,
+    # ce qui est précisément son intérêt le jour où l'hôte est compromis.
+    BACKUP_S3_ENCRYPTION_KEY: str = ""
 
     # These are only the DEFAULTS. The live values are stored in the ``app_settings``
     # table so an admin can change them from the "Paramètres" page without a redeploy
@@ -257,6 +281,48 @@ class Settings(BaseSettings):
         return [d.strip() for d in self.BACKUP_DATABASES.split(",") if d.strip()]
 
     @property
+    def offsite_backup_enabled(self) -> bool:
+        """Copie hors site configurée (bucket S3 renseigné) — clé de chiffrement comprise ou
+        non : voir :func:`offsite_backup_problem` pour la validité."""
+        return bool(self.BACKUP_S3_BUCKET.strip())
+
+    def offsite_backup_problem(self) -> str | None:
+        """Pourquoi la copie hors site ne peut PAS fonctionner telle que configurée, ou None.
+
+        Utilisé par la garde de démarrage de l'API (avertissement), par l'inventaire de la
+        page « Gestion serveur » (statut « mal configuré ») et par le CLI de synchronisation,
+        qui REFUSE d'envoyer quoi que ce soit tant qu'un problème subsiste — jamais un
+        artefact en clair « en attendant ».
+        """
+        if not self.offsite_backup_enabled:
+            return None
+        missing = [
+            name
+            for name in (
+                "BACKUP_S3_ENDPOINT_URL",
+                "BACKUP_S3_ACCESS_KEY_ID",
+                "BACKUP_S3_SECRET_ACCESS_KEY",
+            )
+            if not getattr(self, name).strip()
+        ]
+        if missing:
+            return f"{', '.join(missing)} manquant(s) alors que BACKUP_S3_BUCKET est renseigné."
+        key = self.BACKUP_S3_ENCRYPTION_KEY.strip()
+        if not key:
+            return (
+                "BACKUP_S3_ENCRYPTION_KEY est vide : les artefacts ne partiront pas en clair "
+                "vers l'hébergeur (cahier §21.4). Générez-la : openssl rand -hex 32."
+            )
+        if key.lower() in PLACEHOLDER_SECRETS:
+            return "BACKUP_S3_ENCRYPTION_KEY vaut encore le placeholder de .env.example."
+        if len(key) != 64 or any(c not in "0123456789abcdefABCDEF" for c in key):
+            return (
+                "BACKUP_S3_ENCRYPTION_KEY doit faire exactement 64 caractères hexadécimaux "
+                "(32 octets) : openssl rand -hex 32."
+            )
+        return None
+
+    @property
     def is_production(self) -> bool:
         return self.APP_ENV == "production"
 
@@ -343,7 +409,19 @@ def check_startup_configuration(settings: Settings) -> list[str]:
             "l'association (ex. etic-insa.com), ou laissez AUTO_ENROLL=false."
         )
 
+    # Copie hors site : une configuration incohérente (bucket sans clé, clé illisible…) n'est
+    # pas fatale pour l'API — elle n'envoie rien elle-même — mais elle doit être dite dès le
+    # démarrage, pas découverte des semaines plus tard sur la page « Sauvegardes ».
+    offsite_problem = settings.offsite_backup_problem()
+    if offsite_problem:
+        warnings.append(f"Copie hors site des sauvegardes inopérante : {offsite_problem}")
+
     if settings.is_production:
+        if not settings.offsite_backup_enabled:
+            warnings.append(
+                "BACKUP_S3_BUCKET est vide : aucune copie hors site des sauvegardes — perdre "
+                "l'hôte, c'est perdre les données ET leurs sauvegardes (cahier §21.4)."
+            )
         if settings.AUTH_MODE != "google":
             errors.append("AUTH_MODE doit valoir 'google' en production (mode mock interdit).")
         if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:

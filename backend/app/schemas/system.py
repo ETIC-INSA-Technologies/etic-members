@@ -90,6 +90,11 @@ class BackupFreshness(BaseModel):
     db_backup_overdue: bool | None = None
     last_media_snapshot_at: datetime | None = None
     media_backup_overdue: bool | None = None
+    # Copie hors site (bucket S3). ``offsite_backup_overdue`` : None = désactivée, injoignable
+    # ou rien à copier ; True = un artefact local valide attend sa copie depuis trop longtemps.
+    offsite_enabled: bool = False
+    offsite_backup_overdue: bool | None = None
+    last_offsite_upload_at: datetime | None = None
 
 
 class SystemMetricsOut(BaseModel):
@@ -105,18 +110,14 @@ class BackupFileOut(BaseModel):
     filename: str
     size_bytes: int
     created_at: datetime
-    # Intégrité de l'artefact. Format historique (.sql.gz) : gzip complet ET marqueur de fin
-    # de pg_dump. Artefacts ETIC Data (.dump/globals_*.sql) : manifeste présent (écrit par le
-    # service backup APRÈS un `pg_restore --list` réussi) et empreinte sha256 concordante.
-    # Un dump tronqué est non vide, d'horodatage frais : rien ne le distingue à l'œil. C'est
-    # ce champ qui permet à la page « Sauvegardes » de dire lequel ne restaurera rien.
+    # Intégrité de l'artefact : manifeste présent (écrit par le service backup APRÈS un
+    # `pg_restore --list` réussi) et empreinte sha256 concordante. Un dump tronqué est non
+    # vide, d'horodatage frais : rien ne le distingue à l'œil. C'est ce champ qui permet à la
+    # page « Sauvegardes » de dire lequel ne restaurera rien.
     valid: bool
     # Base de l'instance ETIC Data couverte par l'artefact ("eticmembers", "eticdocs",
     # "globals" pour les rôles/GRANTs), ou None si le nom de fichier est illisible.
     database: str | None = None
-    # True = dump de l'ancienne base locale, antérieur à la bascule ETIC Data (historique
-    # consultable, plus jamais produit).
-    legacy: bool = False
 
 
 class DbDatabaseBackupsOut(BaseModel):
@@ -196,10 +197,62 @@ class MediaBackupsOut(BaseModel):
     real_disk_usage_bytes: int
 
 
+class OffsiteTargetOut(BaseModel):
+    """Une cible de la copie hors site : une base de l'instance, « globals », ou « media »."""
+
+    name: str
+    # Objets (artefacts chiffrés, manifestes exclus) présents dans le bucket pour cette cible.
+    count: int
+    total_size_bytes: int
+    last_upload_at: datetime | None = None
+    last_object: str | None = None
+    # L'artefact local VALIDE le plus récent, celui dont on attend la copie (None : aucun).
+    local_newest: str | None = None
+    # True : cet artefact local a sa copie COMPLÈTE (objet chiffré de la taille attendue +
+    # manifeste) dans le bucket. None : rien à copier.
+    in_sync: bool | None = None
+    # True : l'artefact local attend sa copie depuis plus longtemps que la tolérance.
+    overdue: bool | None = None
+
+
+class OffsiteObjectOut(BaseModel):
+    key: str  # relative au préfixe : « db/eticmembers_20260830-030000.dump.enc »
+    target: str | None = None  # base, « globals », « media » — None : objet étranger
+    timestamp: str | None = None  # YYYYMMDD-HHMMSS porté par le nom
+    size_bytes: int
+    last_modified: datetime
+    # Manifeste déposé APRÈS l'objet : absent = envoi interrompu, pas une copie.
+    has_manifest: bool
+
+
+class OffsiteBackupsOut(BaseModel):
+    """Copie hors site des sauvegardes — Object Storage S3 (OVH), artefacts chiffrés."""
+
+    enabled: bool
+    # Pourquoi la copie ne peut pas fonctionner telle que configurée (clé absente…), ou None.
+    problem: str | None = None
+    endpoint_url: str | None = None
+    bucket: str | None = None
+    prefix: str | None = None
+    # Toujours vrai : rien ne part en clair (cahier §21.4). Exposé pour que l'UI le dise.
+    encrypted: bool = True
+    reachable: bool
+    error: str | None = None
+    checked_at: datetime | None = None
+    object_count: int
+    total_size_bytes: int
+    last_upload_at: datetime | None = None
+    # Agrégat : True dès qu'une cible attend sa copie au-delà de la tolérance.
+    overdue: bool | None = None
+    targets: list[OffsiteTargetOut]
+    objects: list[OffsiteObjectOut]
+
+
 class BackupsOverviewOut(BaseModel):
     generated_at: datetime
     database: DbBackupsOut
     media: MediaBackupsOut
+    offsite: OffsiteBackupsOut
     disk: DiskMetrics
 
 

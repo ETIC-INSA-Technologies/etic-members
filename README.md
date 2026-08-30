@@ -169,8 +169,10 @@ The stack brings up:
   (`pg_restore --list`) avant de recevoir son `.manifest` (sha256) ; un artefact qui échoue
   est supprimé et le run de SA base est un **échec** — sans masquer le succès des autres
   (un run `backup_runs` par base). Rétention `db_backup_max_count` **par base**. Uniquement
-  le rôle `etic_backup` (lecture seule). This is also the container you **restore** from
-  (`scripts/restore.sh`).
+  le rôle `etic_backup` (lecture seule). En fin de cycle, chaque artefact vérifié part
+  **chiffré** (AES-256-GCM, `BACKUP_S3_ENCRYPTION_KEY`) vers le bucket S3 **hors site**
+  (OVH, `BACKUP_S3_*`) — voir « Copie hors site » ci-dessous. This is also the container
+  you **restore** from (`scripts/restore.sh`).
 - **postgres** (profil `dev` uniquement) — postgres:18 jetable qui **simule** ETIC Data en
   local (bases + rôles créés par `scripts/init_db_roles.sql`). N'existe pas en production.
 - **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on the
@@ -181,7 +183,44 @@ The stack brings up:
   history — into the `media_backups` volume, with a `.manifest` next to it.
   If the reaper **refuses to act** (exit code 2: it detected an anomaly and deleted nothing), the
   cycle fails and the `rsync --delete` is **skipped entirely** — that is the lock that stops a
-  destruction from propagating into the backup mirror.
+  destruction from propagating into the backup mirror. Chaque snapshot manifesté part ensuite
+  **chiffré** (archive `tar.gz`) vers le bucket S3 hors site, même rétention.
+
+### Copie hors site (bucket S3 « ETIC Data », OVH)
+
+Les volumes `db_backups`/`media_backups` sont sur le **même hôte** que l'instance ETIC Data :
+la copie hors site est ce qui survit à la perte de l'hôte. Après chaque cycle, `backup` et
+`media-backup` lancent `python -m app.maintenance.offsite sync database|media` :
+
+- **chiffrement côté client** (AES-256-GCM, clé `BACKUP_S3_ENCRYPTION_KEY` — 32 octets hex,
+  `openssl rand -hex 32`, à conserver **hors de l'hôte**) : le bucket ne contient jamais un
+  octet en clair, comme l'exige le cahier §21.4 ; le CLI **refuse d'envoyer** sans clé ;
+- **vérifié** : seuls les artefacts porteurs d'un manifeste concordant partent ; l'objet est
+  relu après envoi, et le manifeste n'est déposé **qu'ensuite** (pas de manifeste = pas de
+  copie) ;
+- **idempotent et rattrapant** : tout artefact local manquant dans le bucket est (r)envoyé à
+  chaque cycle et au démarrage du service ; l'élagage (même rétention que le volume) n'a
+  lieu qu'après un passage **sans échec** ;
+- **visible** : la page Gestion serveur → Sauvegardes affiche la tuile « Copie hors site » et
+  une section par cible (bases, globals, média : copié / en attente / en retard) ; un échec
+  d'envoi fait échouer le bilan du cycle (incident critique), et le chien de garde signale
+  une configuration inopérante, un bucket injoignable ou une copie en retard.
+
+Configuration (Dokploy → Environment, cf. `.env.example`) : `BACKUP_S3_ENDPOINT_URL`
+(`https://s3.sbg.io.cloud.ovh.net/`), `BACKUP_S3_BUCKET` (`etic-data-backups`),
+`BACKUP_S3_REGION` (`sbg`), `BACKUP_S3_ACCESS_KEY_ID` / `BACKUP_S3_SECRET_ACCESS_KEY`
+(utilisateur Object Storage OVH dédié), `BACKUP_S3_ENCRYPTION_KEY`. Bucket vide = copie
+désactivée (dev local ; l'API l'annonce en production). Sonde de bout en bout après
+configuration :
+
+```bash
+docker compose exec backup python -m app.maintenance.offsite check   # identifiants, droits, clé
+docker compose exec backup python -m app.maintenance.offsite list    # ce que contient le bucket
+```
+
+Limite connue : les identifiants S3 vivent sur l'hôte et peuvent supprimer — un attaquant
+maître de l'hôte peut purger le bucket. Versioning / verrouillage d'objets côté OVH est la
+parade, côté opérateur.
 
 Both backup services read their cadence and retention from the `app_settings` table before every
 cycle, so the "Paramètres" admin page changes them with no redeploy; `BACKUP_DB_CRON`,
@@ -251,8 +290,8 @@ automatiquement.
 L'étape 4 demande de **taper le nom de la base** pour confirmer (l'opération est destructive). Le
 script :
 
-1. **vérifie** le dump avant tout (manifeste sha256 + `pg_restore --list` pour les `.dump` ;
-   gzip + marqueur de fin pour les anciens `.sql.gz`) et **écarte** les dumps tronqués — il ne
+1. **vérifie** le dump avant tout (manifeste sha256 + `pg_restore --list`) et **écarte** les
+   dumps tronqués ou jamais vérifiés — il ne
    vous proposera jamais, un jour de sinistre, un fichier qui ne contient rien ;
 2. **apparie** le dump au snapshot média le plus proche dans le temps et **affiche l'écart** ;
 3. restaure la base en **une seule transaction** (`--single-transaction`, `ON_ERROR_STOP`) : à la
@@ -263,6 +302,21 @@ script :
 
 Options utiles : `--dump <fichier>` / `--snapshot <horodatage>` (forcer un couple), `--db-only`,
 `--media-only`, `--yes` (sans confirmation, pour un script).
+
+**L'hôte est perdu (volumes compris)** : on redéploie la stack (avec les `BACKUP_S3_*` et la
+clé de chiffrement — sans elle, rien n'est lisible), puis on **ramène** les artefacts depuis
+le bucket avant de restaurer comme ci-dessus. `pull` télécharge, **déchiffre et
+authentifie**, contrôle le sha256 contre le manifeste, et ne laisse rien sur le disque sans
+cela :
+
+```bash
+docker compose exec backup python -m app.maintenance.offsite list
+docker compose exec backup python -m app.maintenance.offsite \
+    pull db/eticmembers_<ts>.dump --dest /backups          # idem globals_<ts>.sql, eticdocs_<ts>.dump
+docker compose exec media-backup python -m app.maintenance.offsite \
+    pull media/<ts> --dest /backups/snapshots               # le snapshot média apparié
+docker compose exec backup /usr/local/bin/restore.sh --list  # puis la procédure habituelle
+```
 
 Le test `backend/tests/test_system.py::test_restore_really_replays_on_a_throwaway_database` rejoue
 l'aller-retour complet sur une base jetable dès qu'un PostgreSQL est joignable (`PGHOST`).
@@ -277,14 +331,10 @@ l'aller-retour complet sur une base jetable dès qu'un PostgreSQL est joignable 
   `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
 - **Rejouez une restauration pour de vrai, périodiquement** (`restore.sh --dry-run` au minimum).
   C'est la seule preuve qu'une sauvegarde en est une.
-- ⚠️ **Les sauvegardes résident sur le MÊME hôte que les données** (l'instance ETIC Data et
-  les volumes `db_backups`/`media_backups` vivent sur le même VPS). Perdre l'hôte, c'est tout
-  perdre, sauvegardes comprises. **Limite connue, risque accepté** — compensée côté opérateur
-  (voir ARCHITECTURE.md §3.1).
-- **Rollback (période de transition ETIC Data)** : l'ancien volume `postgres_data`
-  (postgres 16) et un dump pré-migration existent côté opérateur. Revenir en arrière =
-  redéployer l'ancienne révision du compose avec les anciennes variables (`POSTGRES_*`,
-  ancienne `DATABASE_URL`). Le volume sera purgé par l'opérateur une fois la transition actée.
+- **Les volumes de sauvegarde résident sur le même hôte que les données** ; c'est la copie
+  hors site (bucket S3 OVH, chiffrée) qui survit à la perte de l'hôte. Gardez
+  `BACKUP_S3_ENCRYPTION_KEY` **hors de l'hôte** et vérifiez la tuile « Copie hors site »
+  de la page Sauvegardes (voir ARCHITECTURE.md §3.1).
 
 ## Key API surface
 

@@ -51,6 +51,7 @@ etic_members/
         logging.py           # structured logging + token/secret redaction
         errors.py            # standard error envelope + exception handlers
         db.py                # engine, SessionLocal, get_db dependency
+        backup_crypto.py     # chiffrement AES-256-GCM des artefacts avant copie hors site (S3)
       models/                # SQLAlchemy models
         __init__.py
         base.py              # DeclarativeBase, TimestampMixin, UUID pk helper
@@ -79,9 +80,11 @@ etic_members/
         poles.py positions.py app_settings.py server_events.py system.py
         directory.py           # annuaire externe (champs/scopes, requêtes filtrées M2M)
         backup_runs.py       # file d'attente des sauvegardes forcées (bouton « Sauvegarder maintenant »)
+        offsite.py           # copie hors site : config S3, inventaire du bucket (page « Gestion serveur »)
       maintenance/
         media.py             # reaper de fond : purge des fichiers média orphelins
         schedule.py          # CLI des services de sauvegarde : cadence CRON vivante + sauvegardes forcées
+        offsite.py           # CLI copie hors site : sync (chiffré) / check / list / pull (restauration)
       api/v1/
         __init__.py          # aggregates all feature routers into api_v1 router
         auth.py me.py authz.py health.py
@@ -153,9 +156,9 @@ gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list` puis
 |---|---|---|
 | *(instance ETIC Data)* | les bases (hors compose ; volume Dokploy du projet etic-data) | postgres 18 |
 | `media_data` | photos + bulletins d'adhésion (`MEDIA_ROOT`) | api |
-| `db_backups` | `<base>_YYYYMMDD-HHMMSS.dump` + `globals_YYYYMMDD-HHMMSS.sql` + `.manifest` (+ anciens `etic-*.sql.gz`, historiques) | `backup` (scripts/backup.sh) |
+| `db_backups` | `<base>_YYYYMMDD-HHMMSS.dump` + `globals_YYYYMMDD-HHMMSS.sql` + `.manifest` | `backup` (scripts/backup.sh) |
 | `media_backups` | `mirror/` + `snapshots/YYYYMMDD-HHMMSS/` + `.manifest` | `media-backup` (scripts/media_backup.sh) |
-| `postgres_data` | l'ANCIENNE base locale (postgres 16) — filet de rollback, plus monté par personne | (plus personne) |
+| *(bucket S3 `etic-data-backups`, OVH Strasbourg)* | **copie hors site, chiffrée**, de `db_backups` (`db/<artefact>.enc` + `.manifest`) et des snapshots média (`media/<ts>.tar.gz.enc` + `.manifest`) | `backup` + `media-backup` (`app.maintenance.offsite sync`) |
 
 Les cadences (`db_backup_cron`, `media_backup_cron`) et les rétentions vivent dans `app_settings` :
 les scripts les relisent avant chaque cycle, donc la page « Paramètres » les change sans
@@ -163,25 +166,61 @@ redéploiement. Tout est en **UTC**. La page « Sauvegardes » expose la fraîch
 ET l'agrégat « ETIC Data » — au vert seulement si *toutes* les bases sont à jour ; l'échec
 d'une base ne masque jamais le succès d'une autre (runs et statuts indépendants).
 
-### ⚠️ Risque accepté : aucune copie hors-site, aucun chiffrement des dumps
+### Copie hors site : le bucket S3 « ETIC Data » (OVH)
 
-**L'instance ETIC Data et tous les volumes de sauvegarde sont sur le même hôte Docker.**
-Perdre l'hôte (disque mort, hébergeur qui disparaît, suppression accidentelle du serveur,
-rançongiciel sur la machine) = **perte totale, les sauvegardes comprises**. Les dumps sont en
-clair sur ce même hôte : quiconque obtient un accès disque obtient toute la base nominative.
+**L'instance ETIC Data et les volumes de sauvegarde sont sur le même hôte Docker.** Sans
+copie ailleurs, perdre l'hôte (disque mort, hébergeur disparu, suppression accidentelle du
+serveur, rançongiciel) = perte totale, sauvegardes comprises. Depuis le 2026-08-30, cette
+brique existe : à la fin de chaque cycle, `backup` et `media-backup` poussent chaque
+artefact **vérifié** dans un bucket Object Storage S3 chez OVH (Strasbourg), via
+`python -m app.maintenance.offsite sync database|media` (`backend/app/maintenance/offsite.py`).
 
-C'est une **décision**, pas un oubli : le stockage hors-site et le chiffrement des dumps sont
-hors cahier des charges pour l'instant. Ce qui est couvert aujourd'hui : la corruption logique
-(suppression accidentelle, purge trop zélée, migration ratée), pas le sinistre matériel.
-Le jour où ce risque n'est plus acceptable, la brique à ajouter est une copie chiffrée des volumes
-`db_backups` et `media_backups` vers un stockage tiers — le reste de la chaîne est déjà en place.
+Ce que ça garantit, et comment :
+
+- **Chiffré côté client, toujours.** Le cahier §21.4 exige le chiffrement de toute
+  sauvegarde stockée hors de l'infrastructure principale — et une base nominative en clair
+  chez un hébergeur est une fuite qui attend son heure. Chaque artefact est chiffré
+  **avant** de partir (`core/backup_crypto.py` : AES-256-GCM par blocs de 1 Mio, format
+  `ETICBKP1`, drapeau « dernier bloc » authentifié — retirer la fin d'un fichier chiffré
+  ne donne pas un clair « valide » plus court). La clé (`BACKUP_S3_ENCRYPTION_KEY`,
+  32 octets hex) est détenue par l'opérateur, **hors de l'hôte** : le CLI **refuse
+  d'envoyer quoi que ce soit** sans elle, jamais « en clair en attendant ». La perdre,
+  c'est perdre la copie hors site — c'est le prix de son intérêt.
+- **Vérifié avant, vérifié après.** Ne partent que les artefacts porteurs d'un manifeste
+  concordant (même règle que l'API). Après l'envoi, l'objet est relu (`HEAD`, taille
+  identique) ; le **manifeste** (celui du volume, complété de l'empreinte du chiffré) n'est
+  déposé **qu'ensuite** : comme sur le volume, *pas de manifeste = pas de copie*. L'API,
+  qui n'a pas la clé, contrôle ce qu'elle peut : présence du manifeste et taille chiffrée
+  **exacte** — déterministe à partir de la taille du clair (`encrypted_size`).
+- **Idempotent et rattrapant.** `sync` parcourt *tous* les artefacts locaux, envoie ceux
+  qui manquent ou dont la copie est incomplète : un envoi raté hier part aujourd'hui, et
+  un service redéployé rattrape au démarrage. L'élagage du bucket (même rétention que le
+  volume : `db_backup_max_count` par base, `media_backup_max_count` snapshots) n'a lieu
+  **qu'après un passage sans échec** — jamais retirer une vieille copie quand la nouvelle
+  n'est pas arrivée. Un snapshot média = une archive `tar.gz` chiffrée (S3 n'a ni
+  répertoires ni liens durs).
+- **Un échec se voit.** L'échec de la copie fait échouer le **bilan** du cycle (incident
+  critique, message sous le bouton), sans toucher aux runs par base — le dump local, lui,
+  est bon. Le chien de garde ajoute trois incidents propres : configuration inopérante
+  (bucket sans clé…), bucket injoignable, artefact local vérifié **sans copie complète
+  au-delà de la tolérance** (2 h) — nommé par cible.
+
+**Ce que ça ne couvre pas.** Les identifiants S3 vivent sur l'hôte (`.env`) et peuvent
+supprimer : un attaquant maître de l'hôte peut purger le bucket. La parade — versioning /
+verrouillage d'objets côté OVH, ou identifiants en écriture seule — est côté opérateur, hors
+dépôt. Le chiffrement, lui, ne dépend de rien d'autre que de la clé.
+
+**Restaurer depuis le bucket** (l'hôte est perdu) : `offsite pull` ramène un artefact sur
+le volume — téléchargé, **déchiffré et authentifié**, sha256 contrôlé contre le manifeste,
+et rien n'est laissé sur le disque sans cela — après quoi `restore.sh` le voit comme
+n'importe quel artefact local. Commandes : README → « Restauration après sinistre ».
 
 ### Trois règles, apprises à la dure
 
 1. **La fraîcheur n'est pas la validité.** Un `pg_dump` interrompu laisse un fichier *non
    vide, d'horodatage frais* que rien ne distingue à l'œil. Tout artefact est donc **vérifié**
-   (`pg_restore --list` pour les `.dump`, en-tête + CREATE ROLE pour les globals ; gzip +
-   marqueur de fin pour les anciens `.sql.gz`) **avant d'être conservé et avant tout
+   (`pg_restore --list` pour les `.dump`, en-tête + CREATE ROLE pour les globals) **avant
+   d'être conservé et avant tout
    élagage** ; un artefact qui échoue est supprimé et le run de SA base est un échec. Le
    `.manifest` (taille + sha256) n'est écrit **qu'après** cette vérification :
    `services/system.py` — dont le conteneur n'a pas de client pg — s'appuie dessus pour
@@ -219,7 +258,8 @@ chien de garde (toutes les 10 min) et surveille les **deux** cibles : un contene
 signalé par `media-backup`, et réciproquement. Trois anomalies sont détectées sans qu'un
 administrateur ait à ouvrir la page — et **par base de l'instance** : cadence CRON impossible,
 dernier artefact d'une base inexploitable, sauvegarde d'une base en retard (l'incident nomme
-la base fautive).
+la base fautive). S'y ajoutent, pour la copie hors site : configuration inopérante, bucket
+injoignable, copie d'une cible en retard.
 
 ### Restaurer
 
@@ -235,18 +275,15 @@ pg_restore -h etic-data-cb7s2d -U <superuser> -d <base> --clean --if-exists \
   --no-owner --no-privileges --role=<base>_owner --single-transaction <artefact>.dump
 ```
 
+Si l'hôte est perdu, on ramène d'abord les artefacts depuis le bucket S3 (déchiffrés et
+vérifiés) : `python -m app.maintenance.offsite pull db/<artefact> --dest /backups` dans le
+conteneur `backup`, `pull media/<ts> --dest /backups/snapshots` dans `media-backup`.
+
 Les globals se rejouent avec `psql -f globals_<horodatage>.sql`, suivis d'une re-saisie des
 mots de passe (absents du dump, c'est voulu). Après restauration de `eticmembers`,
 re-appliquer le REVOKE d'immutabilité du journal (`0029_logs_append_only`) — `restore.sh`
 le fait ; une restauration manuelle doit le rejouer :
 `REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;`.
-
-### Rollback (période de transition ETIC Data)
-
-L'ancien volume `postgres_data` (postgres 16, données figées au 2026-08-30) et un dump
-pré-migration existent côté opérateur. Revenir en arrière = redéployer l'ancienne révision du
-compose avec les anciennes variables (`POSTGRES_*`, ancienne `DATABASE_URL`). La purge du
-volume, une fois la transition actée, est une opération d'opérateur.
 
 ## 4. Router convention
 

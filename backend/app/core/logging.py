@@ -34,6 +34,12 @@ SENSITIVE_KEYS = (
     "set-cookie",
     "api_key",
     "apikey",
+    # Copie hors site (S3) : identifiants du bucket et clé de chiffrement des artefacts.
+    "secret_access_key",
+    "aws_secret_access_key",
+    "backup_s3_secret_access_key",
+    "encryption_key",
+    "backup_s3_encryption_key",
 )
 _SENSITIVE_KEY_SET = frozenset(SENSITIVE_KEYS)
 

@@ -44,8 +44,6 @@ services:
       POSTGRES_USER: ${DEV_POSTGRES_SUPERUSER:-postgres}
       POSTGRES_PASSWORD: ${DEV_POSTGRES_SUPERPASSWORD:-postgres}
     volumes:
-      # Volume NEUF (postgres 18) : l'ancien volume `postgres_data` (postgres 16) est
-      # conservé plus bas comme filet de rollback et ne doit pas être monté ici.
       - postgres_dev_data:/var/lib/postgresql
       # Init une seule fois, à la création du volume : bases eticmembers + eticdocs,
       # rôles owner/app/backup, cloisonnement — à l'image de la prod. Le .sql est monté
@@ -148,6 +146,11 @@ services:
   # la cadence et la rétention sont éditables par l'admin et vivent dans app_settings —
   # le script les lit via l'ORM de l'app avant chaque cycle. Voir scripts/backup.sh.
   #
+  # Après chaque cycle, il pousse chaque artefact vérifié — CHIFFRÉ (AES-256-GCM, clé
+  # BACKUP_S3_ENCRYPTION_KEY) — dans le bucket S3 « ETIC Data » (OVH, variables
+  # BACKUP_S3_*, voir .env.example) : c'est la copie HORS SITE, celle qui survit à la
+  # perte de l'hôte. Tout passe par le .env (env_file) ; aucun volume supplémentaire.
+  #
   # C'est aussi le conteneur d'où l'on RESTAURE (scripts/restore.sh) : c'est le seul qui
   # réunit pg_restore/psql, rsync, les dumps, les snapshots média et MEDIA_ROOT. D'où les
   # montages supplémentaires ci-dessous. La restauration d'une base est une opération
@@ -181,9 +184,8 @@ services:
     # Starts as root only to adopt a possibly root-owned db_backups volume; the script
     # drops to appuser (10001) before doing anything else. See scripts/backup.sh.
     user: "0:0"
-    # bash, PAS sh : /bin/sh est dash dans python:3.12-slim et ne connaît pas `pipefail` —
-    # historiquement, `pg_dump | gzip` rapportait le succès de gzip et un dump tronqué
-    # passait pour une sauvegarde réussie. Voir l'en-tête de scripts/backup.sh.
+    # bash, PAS sh : /bin/sh est dash dans python:3.12-slim et ne connaît pas `pipefail`.
+    # Voir l'en-tête de scripts/backup.sh.
     entrypoint: ["/bin/bash", "/usr/local/bin/backup.sh"]
     # La boucle d'attente (`app.maintenance.schedule`) rafraîchit /tmp/db-heartbeat à chaque
     # échange réussi avec la base : un heartbeat périmé signifie « base injoignable » (ou
@@ -214,7 +216,8 @@ services:
   # has the app (ORM reaper + app_settings cadence), DATABASE_URL and rsync. Shares the
   # media_data volume read-write with api (it deletes orphans) and writes to media_backups.
   # Il ne touche pas à la base autrement que par l'ORM (rôle app) — mais cette base étant
-  # désormais externe, il rejoint `dokploy-network` comme l'api.
+  # désormais externe, il rejoint `dokploy-network` comme l'api. Il pousse aussi chaque
+  # snapshot (archive chiffrée) dans le bucket S3 hors site, comme le service backup.
   media-backup:
     build:
       context: ./backend
@@ -257,15 +260,11 @@ services:
       - data
 
 volumes:
-  # ANCIENNE base locale (postgres 16), conservée comme FILET DE ROLLBACK pendant la
-  # période de transition vers ETIC Data : plus AUCUN service ne la monte. Revenir en
-  # arrière = redéployer l'ancienne révision du compose avec les anciennes variables
-  # (voir ARCHITECTURE.md § rollback). La purge de ce volume, une fois la transition
-  # actée, est une opération d'opérateur — ne pas la faire d'ici là.
-  postgres_data:
   # Postgres jetable du profil "dev" (postgres 18). `docker volume rm` pour repartir de
   # zéro (l'init ne rejoue qu'à la création du volume).
   postgres_dev_data:
+  # Copiés HORS SITE (chiffrés) dans le bucket S3 « ETIC Data » après chaque cycle — voir
+  # BACKUP_S3_* dans .env.example et ARCHITECTURE.md §3.1.
   db_backups:
   media_data:
   media_backups:

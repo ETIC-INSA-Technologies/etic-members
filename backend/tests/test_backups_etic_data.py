@@ -143,9 +143,9 @@ def test_a_dump_without_manifest_is_not_a_backup(
     events = client.get(
         "/api/v1/system/events", headers=h, params={"source": "backup", "resolved": "false"}
     ).json()["items"]
-    assert any(
-        "inexploitable" in e["message"] and "eticmembers" in e["message"] for e in events
-    ), events
+    assert any("inexploitable" in e["message"] and "eticmembers" in e["message"] for e in events), (
+        events
+    )
 
 
 def test_an_altered_dump_fails_the_manifest_check(

@@ -13,8 +13,13 @@
 #      `schedule record --database …` : l'échec d'une base ne masque jamais le succès
 #      de l'autre ;
 #   4. la rétention (db_backup_max_count) s'applique PAR base : N dumps de eticmembers,
-#      N de eticdocs, N de globals. Les dumps de l'ancienne base locale
-#      (`etic-*.sql.gz`, format historique) ne sont JAMAIS élagués par ce script.
+#      N de eticdocs, N de globals ;
+#   5. COPIE HORS SITE : chaque artefact vérifié est CHIFFRÉ (AES-256-GCM, clé
+#      BACKUP_S3_ENCRYPTION_KEY) et poussé dans le bucket S3 « ETIC Data » (OVH), avec la
+#      même rétention par base (`app.maintenance.offsite sync database`). Idempotent et
+#      rattrapant : un envoi raté est retenté au cycle suivant, et l'échec de la copie
+#      fait échouer le BILAN du cycle (incident critique) sans toucher aux runs par base
+#      — le dump local, lui, est bon. Bucket non configuré (dev) : étape sautée.
 #
 # Le service n'utilise QUE le rôle `etic_backup` (lecture seule, pg_read_all_data) : ni
 # le superuser de l'instance, ni les rôles owner/app. Il tourne avec des binaires client
@@ -27,7 +32,7 @@
 # (`app.maintenance.schedule`) avant chaque cycle. Les valeurs du .env ne sont que les défauts.
 #
 # ── Vérification AVANT confiance ─────────────────────────────────────────────────────
-# Leçon des huit pannes silencieuses de l'ancien format (voir l'historique de ce fichier) :
+# Leçon apprise à la dure (huit pannes silencieuses, voir l'historique de ce fichier) :
 # un dump interrompu peut laisser un fichier non vide, d'horodatage frais, que rien ne
 # distingue à l'œil. Ici : `pg_restore --list` doit réussir ET lister des entrées avant
 # qu'un artefact ne prenne son nom définitif ; le `.manifest` (taille + sha256) n'est écrit
@@ -38,8 +43,7 @@
 #
 # ── bash, pas sh ─────────────────────────────────────────────────────────────────────
 # /bin/sh est dash dans python:3.12-slim et ne connaît pas `set -o pipefail` ; on garde
-# bash par uniformité avec les autres scripts, même si le pipe gzip a disparu (-Fc
-# compresse nativement).
+# bash par uniformité avec les autres scripts (-Fc compresse nativement, aucun pipe).
 set -euo pipefail
 
 BACKUP_DIR="/backups"
@@ -52,6 +56,10 @@ PGUSER="${BACKUP_PGUSER:-etic_backup}"
 # être ajoutée ici ET dans la variable BACKUP_DATABASES de l'api (supervision).
 DATABASES="${BACKUP_DATABASES:-eticmembers,eticdocs}"
 SCHEDULE=(python -m app.maintenance.schedule)
+OFFSITE=(python -m app.maintenance.offsite)
+# Fichiers chiffrés en transit vers le bucket : sur le volume (qui a la place), dans un
+# répertoire caché que ni l'API ni les globs de ce script ne regardent. Nettoyé par le CLI.
+export BACKUP_S3_STAGING_DIR="${BACKUP_DIR}/.offsite"
 
 # pg_dump/pg_dumpall lisent le mot de passe dans PGPASSWORD. Le défaut ne vaut que pour le
 # postgres jetable du profil dev (scripts/init_db_roles.sql) — en prod, l'opérateur fournit
@@ -145,8 +153,7 @@ verify_manifest() {
 }
 
 # N'élague QUE des artefacts vérifiés (manifeste concordant), et seulement quand il en
-# reste assez de bons — PAR motif, donc par base. Les dumps historiques `*.sql.gz` ne
-# matchent aucun motif passé ici : jamais touchés.
+# reste assez de bons — PAR motif, donc par base.
 prune() {
   local max_count="$1" pattern="$2"
   # Défensif : une valeur non numérique ferait exploser le compteur — on préfère ne pas élaguer.
@@ -264,10 +271,31 @@ dump_globals() {
   return 0
 }
 
-# Un cycle complet : toutes les bases + les globals. Statuts INDÉPENDANTS (l'échec d'une
-# base ne saute pas les suivantes) ; retourne un échec si au moins un artefact a échoué.
-# AGG_MESSAGE résume le cycle pour le run agrégé d'une sauvegarde forcée.
+# Copie hors site de TOUS les artefacts vérifiés du volume (pas seulement ceux du cycle :
+# un envoi raté hier part aujourd'hui). Code 3 = bucket non configuré : rien à faire, on ne
+# crie pas. Tout autre échec est remonté dans FAILURE — mais n'annule évidemment pas les
+# dumps locaux, déjà écrits et vérifiés.
+sync_offsite() {
+  local summary status=0
+  summary="$("${OFFSITE[@]}" sync database)" || status=$?
+  case "$status" in
+    0) log "copie hors site : ${summary}"; OFFSITE_RESULT="hors site: ok (${summary})"; return 0 ;;
+    3) OFFSITE_RESULT=""; return 0 ;;
+    *)
+      FAILURE="La copie hors site (S3) a échoué : ${summary:-voir les journaux du service backup}. Les dumps locaux sont bons ; le prochain cycle réessaie."
+      warn "ÉCHEC: ${FAILURE}"
+      OFFSITE_RESULT="hors site: ÉCHEC — ${summary:-?}"
+      return 1
+      ;;
+  esac
+}
+
+# Un cycle complet : toutes les bases + les globals, puis la copie hors site. Statuts
+# INDÉPENDANTS (l'échec d'une base ne saute pas les suivantes) ; retourne un échec si au
+# moins un artefact — ou la copie hors site — a échoué. AGG_MESSAGE résume le cycle pour
+# le run agrégé d'une sauvegarde forcée.
 AGG_MESSAGE=""
+OFFSITE_RESULT=""
 run_cycle() {
   local max_count ts db ok=1 results=()
   FAILURE=""
@@ -289,6 +317,12 @@ run_cycle() {
     results+=("globals: ÉCHEC — ${FAILURE}")
     ok=0
   fi
+
+  # Après les dumps, jamais avant : on ne copie que des artefacts vérifiés et manifestés.
+  if ! sync_offsite; then
+    ok=0
+  fi
+  [ -n "$OFFSITE_RESULT" ] && results+=("$OFFSITE_RESULT")
 
   AGG_MESSAGE="$(printf '%s; ' "${results[@]}")"
   AGG_MESSAGE="${AGG_MESSAGE%; }"
@@ -313,6 +347,9 @@ done
 if [ "$NEED_GLOBALS" = 1 ] && [ -z "$(ls -1 "${BACKUP_DIR}/globals_"*.sql 2>/dev/null || true)" ]; then
   dump_globals "$FIRST_MAX" "$FIRST_TS" || true
 fi
+# Et un rattrapage hors site au démarrage : un conteneur redéployé après une panne réseau
+# ne doit pas attendre le prochain tick pour pousser ce qui manque dans le bucket.
+sync_offsite || true
 
 while true; do
   # Bloque jusqu'à ce que la minute courante corresponde au CRON stocké dans app_settings,

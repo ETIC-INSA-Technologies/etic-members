@@ -2626,8 +2626,31 @@ silencieuse.
 
 Comme pour la base, ces sauvegardes doivent être stockées hors du conteneur
 applicatif, protégées contre les accès non autorisés, et — pour une redondance
-réelle face à une perte de disque ou d’hôte — idéalement répliquées hors site
+réelle face à une perte de disque ou d’hôte — répliquées hors site
 (stockage objet distant).
+
+### Copie hors site
+
+Les volumes de sauvegarde vivent sur le même hôte que les données : la copie hors site
+est ce qui survit à la perte de l’hôte. **Décision (2026-08-30)** : après chaque cycle,
+les services de sauvegarde poussent chaque artefact vérifié (dumps par base, globals,
+instantanés média sous forme d’archive) dans un bucket Object Storage S3 tiers (OVH,
+bucket « ETIC Data »), avec la même rétention que le volume local. Règles :
+
+* **chiffrement côté client obligatoire** (AES-256-GCM, clé détenue par l’opérateur et
+  conservée hors de l’hôte) : conformément à l’exigence ci-dessus, aucun artefact ne
+  quitte l’infrastructure en clair, et l’envoi est refusé en l’absence de clé ;
+* **vérification avant et après** : seuls les artefacts déjà vérifiés partent ; l’objet
+  est relu après envoi et son manifeste n’est déposé qu’ensuite (pas de manifeste = pas
+  de copie) ;
+* **idempotence** : tout artefact local absent du bucket est renvoyé au cycle suivant ;
+  l’élagage du bucket n’a lieu qu’après un passage sans échec ;
+* **supervision** : la page « Gestion serveur » → « Sauvegardes » affiche l’état de la
+  copie par cible (base, globals, média) ; un échec d’envoi, une configuration inopérante,
+  un bucket injoignable ou une copie en retard sont des incidents techniques (§8.14) ;
+* **restauration** : un artefact ramené depuis le bucket est déchiffré, authentifié et
+  contrôlé (sha256 du manifeste) avant d’être proposé à la procédure de restauration
+  habituelle.
 
 ### Sauvegarde à la demande
 
@@ -2837,8 +2860,8 @@ Livrables :
 * exemples de code ;
 * procédure d’ajout d’une nouvelle application satellite.
 
-Les évolutions envisageables au-delà (non engagées) : sessions internes / SSO avancé (§9.6),
-réplication hors site des sauvegardes (§21.4).
+Les évolutions envisageables au-delà (non engagées) : sessions internes / SSO avancé (§9.6).
+La réplication hors site des sauvegardes (§21.4) est réalisée depuis le 2026-08-30.
 
 ---
 

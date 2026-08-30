@@ -429,9 +429,13 @@ export type MediaBackupsInfo = NarrowFields<
   Res<Schemas["MediaBackupsOut"]>,
   { last_run: BackupRun | null }
 >;
+/** Copie hors site (bucket S3 OVH, artefacts chiffrés) : une cible par base + « media ». */
+export type OffsiteTarget = Res<Schemas["OffsiteTargetOut"]>;
+export type OffsiteObject = Res<Schemas["OffsiteObjectOut"]>;
+export type OffsiteBackupsInfo = Res<Schemas["OffsiteBackupsOut"]>;
 export type BackupsOverview = NarrowFields<
   Res<Schemas["BackupsOverviewOut"]>,
-  { database: DbBackupsInfo; media: MediaBackupsInfo }
+  { database: DbBackupsInfo; media: MediaBackupsInfo; offsite: OffsiteBackupsInfo }
 >;
 
 // Gestion serveur : stockage média interne

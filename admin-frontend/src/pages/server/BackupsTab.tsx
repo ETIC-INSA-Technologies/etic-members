@@ -6,7 +6,13 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { Loading } from "../../components/Loading";
 import { formatAge, formatBytes } from "./format";
 import { formatDateTime } from "../../utils/date";
-import type { BackupRun, BackupTarget, DbDatabaseBackups } from "../../types/api";
+import type {
+  BackupRun,
+  BackupTarget,
+  DbDatabaseBackups,
+  OffsiteBackupsInfo,
+  OffsiteTarget,
+} from "../../types/api";
 
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
   if (overdue === null) return <Badge>Aucune sauvegarde</Badge>;
@@ -15,10 +21,174 @@ function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
 }
 
 /** Libellés humains des « bases » supervisées ("globals" est le dump des rôles/GRANTs de
- * l'instance, pas une base à proprement parler). */
+ * l'instance, pas une base à proprement parler ; "media" est la cible des snapshots). */
 function databaseLabel(name: string | null): string {
   if (name === "globals") return "globals (rôles)";
+  if (name === "media") return "média (snapshots)";
   return name ?? "?";
+}
+
+/** État de la copie hors site d'UNE cible, tel que le backend le tranche : l'artefact
+ * local le plus récent a-t-il sa copie complète (objet chiffré + manifeste) dans le
+ * bucket ? « En retard » = il l'attend depuis plus longtemps que la tolérance. */
+function OffsiteSyncBadge({ target }: { target: OffsiteTarget }) {
+  if (target.in_sync === null) return <Badge>Rien à copier</Badge>;
+  if (target.in_sync) return <Badge variant="success">✓ Copié</Badge>;
+  if (target.overdue) return <Badge variant="danger">⚠ En retard</Badge>;
+  return <Badge variant="warning">Envoi en attente</Badge>;
+}
+
+/** Badge d'ensemble de la copie hors site (tuile en tête de page + en-tête de carte). */
+function OffsiteStatusBadge({ offsite }: { offsite: OffsiteBackupsInfo }) {
+  if (!offsite.enabled) return <Badge>Désactivée</Badge>;
+  if (offsite.problem) return <Badge variant="danger">⚠ Mal configurée</Badge>;
+  if (!offsite.reachable) return <Badge variant="danger">⚠ Injoignable</Badge>;
+  if (offsite.overdue) return <Badge variant="danger">⚠ En retard</Badge>;
+  if (offsite.overdue === null) return <Badge>Rien à copier</Badge>;
+  return <Badge variant="success">✓ À jour</Badge>;
+}
+
+/** La copie hors site : ce qui survit à la perte de l'hôte. Tout est calculé par le
+ * backend (présence, manifeste, taille chiffrée attendue) — la page ne fait qu'afficher. */
+function OffsiteSection({ offsite }: { offsite: OffsiteBackupsInfo }) {
+  return (
+    <div className="card">
+      <div className="card-body">
+        <div className="section-header">
+          <h3 className="section-title">
+            Copie hors site — Object Storage S3 (OVH) <OffsiteStatusBadge offsite={offsite} />
+          </h3>
+        </div>
+        {!offsite.enabled ? (
+          <div className="empty-state">
+            Copie hors site désactivée (<span className="mono">BACKUP_S3_BUCKET</span> vide) — normal
+            en environnement de développement local. En production, les sauvegardes résident alors
+            sur le même hôte que les données : perdre l'hôte, c'est tout perdre.
+          </div>
+        ) : offsite.problem ? (
+          <div className="empty-state">
+            <strong>Configuration inopérante :</strong> {offsite.problem} Aucun artefact ne quitte
+            l'hôte tant que ce n'est pas corrigé.
+          </div>
+        ) : !offsite.reachable ? (
+          <div className="empty-state">
+            <strong>Bucket injoignable :</strong> <span className="mono">{offsite.error}</span>. Les
+            sauvegardes locales continuent, mais plus aucune copie ne quitte l'hôte.
+          </div>
+        ) : (
+          <>
+            <dl className="kv-list" style={{ marginBottom: 12 }}>
+              <dt>Bucket</dt>
+              <dd>
+                <span className="mono">{offsite.bucket}</span>
+                {offsite.prefix ? (
+                  <>
+                    {" "}
+                    · préfixe <span className="mono">{offsite.prefix}</span>
+                  </>
+                ) : null}{" "}
+                · <span className="mono">{offsite.endpoint_url}</span>
+              </dd>
+              <dt>Contenu</dt>
+              <dd>
+                {offsite.object_count} artefact{offsite.object_count > 1 ? "s" : ""} ·{" "}
+                {formatBytes(offsite.total_size_bytes)} · dernier envoi{" "}
+                {formatAge(offsite.last_upload_at)}
+              </dd>
+              <dt>Chiffrement</dt>
+              <dd>
+                AES-256-GCM côté client, clé détenue par l'opérateur (
+                <span className="mono">BACKUP_S3_ENCRYPTION_KEY</span>) — l'hébergeur ne voit jamais
+                un octet en clair. Même rétention que les volumes locaux.
+              </dd>
+            </dl>
+            <div className="table-wrap" style={{ marginBottom: 12 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cible</th>
+                    <th>État</th>
+                    <th>Dernier artefact local</th>
+                    <th>Dernier envoi</th>
+                    <th>Copies</th>
+                    <th>Taille (chiffrée)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {offsite.targets.map((t) => (
+                    <tr key={t.name}>
+                      <td className="mono">{databaseLabel(t.name)}</td>
+                      <td>
+                        <OffsiteSyncBadge target={t} />
+                      </td>
+                      <td className="mono">{t.local_newest ?? "—"}</td>
+                      <td>
+                        {t.last_upload_at ? (
+                          <>
+                            {formatDateTime(t.last_upload_at)}{" "}
+                            <span className="text-muted">({formatAge(t.last_upload_at)})</span>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="num">{t.count}</td>
+                      <td className="num">{formatBytes(t.total_size_bytes)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {offsite.objects.length === 0 ? (
+              <div className="empty-state">
+                Aucun artefact dans le bucket pour le moment : la première copie part à la fin du
+                prochain cycle de sauvegarde (ou dès le démarrage des services, en rattrapage).
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Objet</th>
+                      <th>Cible</th>
+                      <th>Envoyé</th>
+                      <th>Ancienneté</th>
+                      <th>Taille (chiffrée)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {offsite.objects.map((o) => (
+                      <tr key={o.key}>
+                        <td className="mono">
+                          <span className="inline-flex">
+                            {o.key}
+                            {/* Le manifeste est déposé APRÈS l'objet : son absence signe un
+                                envoi interrompu — l'objet existe, mais ce n'est pas une copie. */}
+                            {!o.has_manifest && (
+                              <span
+                                className="badge badge-danger"
+                                title="Objet sans manifeste : envoi interrompu, renvoyé au prochain cycle. Ne comptez pas dessus."
+                              >
+                                incomplet
+                              </span>
+                            )}
+                          </span>
+                        </td>
+                        <td className="mono">{databaseLabel(o.target)}</td>
+                        <td>{formatDateTime(o.last_modified)}</td>
+                        <td className="text-muted">{formatAge(o.last_modified)}</td>
+                        <td className="num">{formatBytes(o.size_bytes)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 
 /** Vue PAR BASE de l'instance ETIC Data : chaque base (et les globals) avec sa propre
@@ -161,14 +331,11 @@ interface BackupRow {
   name: string;
   created_at: string;
   size_bytes: number;
-  /** Artefact corrompu : vérification d'intégrité en échec (manifeste absent/discordant
-   * pour un .dump, gzip/marqueur de fin pour l'ancien format). Absent pour les snapshots
-   * média, dont l'intégrité ne se vérifie pas de cette façon. */
+  /** Artefact corrompu : vérification d'intégrité en échec (manifeste absent/discordant).
+   * Absent pour les snapshots média, dont l'intégrité ne se vérifie pas de cette façon. */
   invalid?: boolean;
   /** Base de l'instance couverte par l'artefact ("globals" = rôles). */
   database?: string | null;
-  /** Dump de l'ancienne base locale, antérieur à la bascule ETIC Data. */
-  legacy?: boolean;
 }
 
 /** Shared table for both backup lists (DB dumps and media snapshots) so they render
@@ -215,19 +382,7 @@ function BackupTable({
                 </span>
               </td>
               {withDatabase && (
-                <td>
-                  <span className="mono">{databaseLabel(r.database ?? null)}</span>
-                  {/* L'historique d'avant la bascule ETIC Data reste consultable, étiqueté
-                      comme tel : il ne compte plus dans la fraîcheur des bases. */}
-                  {r.legacy && (
-                    <span
-                      className="badge"
-                      title="Dump de l'ancienne base locale, antérieur à la bascule sur l'instance ETIC Data (2026-08-30). Conservé pour la période de rollback."
-                    >
-                      ancienne base
-                    </span>
-                  )}
-                </td>
+                <td className="mono">{databaseLabel(r.database ?? null)}</td>
               )}
               <td>{formatDateTime(r.created_at)}</td>
               <td className="text-muted">{formatAge(r.created_at)}</td>
@@ -250,6 +405,7 @@ export function BackupsTab() {
 
   const db = data.database;
   const media = data.media;
+  const offsite = data.offsite;
 
   return (
     <div className="stack-gap">
@@ -277,6 +433,25 @@ export function BackupsTab() {
           <div className="stat-value">{media.available ? media.snapshots.length : "—"}</div>
           <div className="stat-hint">
             {formatBytes(media.real_disk_usage_bytes)} réellement occupés
+          </div>
+        </div>
+        {/* COPIE HORS SITE : la seule qui survive à la perte de l'hôte. Au vert seulement si
+            chaque cible (bases, globals, média) a sa copie complète dans le bucket. */}
+        <div className="stat-tile">
+          <div className="stat-label">Copie hors site (S3)</div>
+          <div className="stat-value">
+            <OffsiteStatusBadge offsite={offsite} />
+          </div>
+          <div className="stat-hint">
+            {!offsite.enabled
+              ? "aucune copie hors de l'hôte"
+              : offsite.problem
+                ? "configuration à corriger"
+                : !offsite.reachable
+                  ? "bucket injoignable"
+                  : offsite.overdue
+                    ? "au moins une cible en attente"
+                    : `${offsite.object_count} artefact${offsite.object_count > 1 ? "s" : ""} chiffré${offsite.object_count > 1 ? "s" : ""} · ${formatAge(offsite.last_upload_at)}`}
           </div>
         </div>
         <div className="stat-tile">
@@ -330,7 +505,6 @@ export function BackupsTab() {
                   size_bytes: b.size_bytes,
                   invalid: !b.valid,
                   database: b.database,
-                  legacy: b.legacy,
                 }))}
               />
             </>
@@ -402,6 +576,8 @@ export function BackupsTab() {
           )}
         </div>
       </div>
+
+      <OffsiteSection offsite={offsite} />
 
       {/* La somme des tailles logiques dépasse l'espace réellement occupé : sans cette note,
           l'écart passe pour un bug. */}

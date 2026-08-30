@@ -19,6 +19,11 @@
 #                 durs vers le miroir : un snapshot sans changement coûte ~0 octet.
 #                 C'est lui, et lui seul, qui donne la récupération à un instant T.
 #   4. ÉLAGAGE  — ne garder que les `media_backup_max_count` snapshots les plus récents.
+#   5. HORS SITE — chaque snapshot manifesté est archivé (tar.gz), CHIFFRÉ (AES-256-GCM,
+#                 clé BACKUP_S3_ENCRYPTION_KEY) et poussé dans le bucket S3 « ETIC Data »
+#                 (OVH), même rétention (`app.maintenance.offsite sync media`). Idempotent
+#                 et rattrapant. L'échec de la copie fait échouer le cycle (incident) mais
+#                 le snapshot local, lui, existe. Bucket non configuré (dev) : sauté.
 #
 # ── ON NE RESTAURE JAMAIS DEPUIS LE MIROIR ────────────────────────────────────────────
 # Le miroir suit les médias VIVANTS. Restaurer un dump de dimanche avec le miroir
@@ -43,6 +48,10 @@ BACKUP_DIR="/backups"
 MIRROR_DIR="${BACKUP_DIR}/mirror"
 SNAP_DIR="${BACKUP_DIR}/snapshots"
 SCHEDULE=(python -m app.maintenance.schedule)
+OFFSITE=(python -m app.maintenance.offsite)
+# Archives/chiffrés en transit vers le bucket : sur le volume, hors de snapshots/ (donc
+# jamais pris pour un snapshot), nettoyé par le CLI.
+export BACKUP_S3_STAGING_DIR="${BACKUP_DIR}/.offsite"
 
 # Contrat avec le « reaper » (app/maintenance/media.py) :
 #   0            = ok
@@ -190,7 +199,22 @@ run_cycle() {
 
   # 4. Élagage : ne garder que les ${snapshots} plus récents. Après le snapshot, jamais avant.
   prune "$snapshots"
+
+  # 5. Copie hors site de tous les snapshots manifestés (rattrape ceux qui manquent).
+  sync_offsite || return 1
   return 0
+}
+
+# Code 3 = bucket non configuré : rien à faire. Autre échec : le cycle est un échec (le
+# snapshot local est là, mais la protection contre la perte de l'hôte, elle, n'y est pas).
+sync_offsite() {
+  local summary status=0
+  summary="$("${OFFSITE[@]}" sync media)" || status=$?
+  case "$status" in
+    0) log "copie hors site : ${summary}"; return 0 ;;
+    3) return 0 ;;
+    *) fail "La copie hors site (S3) des snapshots a échoué : ${summary:-voir les journaux du service media-backup}. Le snapshot local existe ; le prochain cycle réessaie." ;;
+  esac
 }
 
 log "service démarré; cron=$("${SCHEDULE[@]}" get media_backup_cron) media=${MEDIA_ROOT}"

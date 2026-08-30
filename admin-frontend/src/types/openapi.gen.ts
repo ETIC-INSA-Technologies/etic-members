@@ -1511,6 +1511,15 @@ export interface components {
             last_media_snapshot_at?: string | null;
             /** Media Backup Overdue */
             media_backup_overdue?: boolean | null;
+            /**
+             * Offsite Enabled
+             * @default false
+             */
+            offsite_enabled: boolean;
+            /** Offsite Backup Overdue */
+            offsite_backup_overdue?: boolean | null;
+            /** Last Offsite Upload At */
+            last_offsite_upload_at?: string | null;
         };
         /** BackupRunIn */
         BackupRunIn: {
@@ -1558,6 +1567,7 @@ export interface components {
             generated_at: string;
             database: components["schemas"]["DbBackupsOut"];
             media: components["schemas"]["MediaBackupsOut"];
+            offsite: components["schemas"]["OffsiteBackupsOut"];
             disk: components["schemas"]["DiskMetrics"];
         };
         /** BoardMemberItem */
@@ -3226,6 +3236,85 @@ export interface components {
             pole: string;
             /** Mandate Year */
             mandate_year: string;
+        };
+        /**
+         * OffsiteBackupsOut
+         * @description Copie hors site des sauvegardes — Object Storage S3 (OVH), artefacts chiffrés.
+         */
+        OffsiteBackupsOut: {
+            /** Enabled */
+            enabled: boolean;
+            /** Problem */
+            problem?: string | null;
+            /** Endpoint Url */
+            endpoint_url?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Prefix */
+            prefix?: string | null;
+            /**
+             * Encrypted
+             * @default true
+             */
+            encrypted: boolean;
+            /** Reachable */
+            reachable: boolean;
+            /** Error */
+            error?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /** Object Count */
+            object_count: number;
+            /** Total Size Bytes */
+            total_size_bytes: number;
+            /** Last Upload At */
+            last_upload_at?: string | null;
+            /** Overdue */
+            overdue?: boolean | null;
+            /** Targets */
+            targets: components["schemas"]["OffsiteTargetOut"][];
+            /** Objects */
+            objects: components["schemas"]["OffsiteObjectOut"][];
+        };
+        /** OffsiteObjectOut */
+        OffsiteObjectOut: {
+            /** Key */
+            key: string;
+            /** Target */
+            target?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Last Modified
+             * Format: date-time
+             */
+            last_modified: string;
+            /** Has Manifest */
+            has_manifest: boolean;
+        };
+        /**
+         * OffsiteTargetOut
+         * @description Une cible de la copie hors site : une base de l'instance, « globals », ou « media ».
+         */
+        OffsiteTargetOut: {
+            /** Name */
+            name: string;
+            /** Count */
+            count: number;
+            /** Total Size Bytes */
+            total_size_bytes: number;
+            /** Last Upload At */
+            last_upload_at?: string | null;
+            /** Last Object */
+            last_object?: string | null;
+            /** Local Newest */
+            local_newest?: string | null;
+            /** In Sync */
+            in_sync?: boolean | null;
+            /** Overdue */
+            overdue?: boolean | null;
         };
         /** OkResponse */
         OkResponse: {

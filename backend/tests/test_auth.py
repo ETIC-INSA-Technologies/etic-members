@@ -739,12 +739,36 @@ def _valid_settings(**overrides) -> Settings:
         "GOOGLE_CLIENT_SECRET": "secret",
         "ALLOWED_ORIGINS": "https://admin.etic-insa.com",
         "AUTH_MODE": "google",
+        # Copie hors site configurée : en production, son absence est un avertissement.
+        "BACKUP_S3_ENDPOINT_URL": "https://s3.example.test/",
+        "BACKUP_S3_BUCKET": "etic-data-backups",
+        "BACKUP_S3_ACCESS_KEY_ID": "key",
+        "BACKUP_S3_SECRET_ACCESS_KEY": "secret",
+        "BACKUP_S3_ENCRYPTION_KEY": "c" * 64,
     }
     return Settings(_env_file=None, **(base | overrides))
 
 
 def test_startup_accepts_a_correct_configuration():
     assert check_startup_configuration(_valid_settings()) == []
+
+
+def test_startup_warns_without_offsite_copy_in_production():
+    """Sans bucket S3, les sauvegardes vivent sur le même hôte que les données : l'API le
+    dit au démarrage plutôt que de laisser découvrir la limite un jour de sinistre."""
+    warnings = check_startup_configuration(_valid_settings(BACKUP_S3_BUCKET=""))
+    assert any("BACKUP_S3_BUCKET" in w for w in warnings)
+    # Hors production (dev local), aucun bruit.
+    assert (
+        check_startup_configuration(_valid_settings(APP_ENV="development", BACKUP_S3_BUCKET=""))
+        == []
+    )
+
+
+def test_startup_warns_on_an_inoperative_offsite_configuration():
+    """Bucket renseigné mais clé de chiffrement absente : rien ne partira — à dire d'emblée."""
+    warnings = check_startup_configuration(_valid_settings(BACKUP_S3_ENCRYPTION_KEY=""))
+    assert any("ENCRYPTION_KEY" in w for w in warnings)
 
 
 @pytest.mark.parametrize("env", ["development", "test", "production"])

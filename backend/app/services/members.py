@@ -134,9 +134,7 @@ def _assert_profile_access(
     one's own, ``self_code`` is enough — but ``other_code`` also grants it, since it is
     strictly broader: an admin who may edit every member must not be locked out of their own
     record just because they lack the self permission."""
-    if not _has_profile_access(
-        db, current, member, self_code=self_code, other_code=other_code
-    ):
+    if not _has_profile_access(db, current, member, self_code=self_code, other_code=other_code):
         raise forbidden(required_permission=other_code if current.id != member.id else self_code)
 
 
