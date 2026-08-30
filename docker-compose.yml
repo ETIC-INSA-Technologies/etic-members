@@ -11,30 +11,57 @@
 #   Domain 1 -> service: api            host: ${API_HOST}    container port: 8000
 #   Domain 2 -> service: admin-frontend host: ${ADMIN_HOST}  container port: 80
 #
-# Services: api (FastAPI), postgres (16, NOT exposed publicly), admin-frontend (React,
-# served by nginx), backup + media-backup (scheduled by the CRON expressions stored in
-# the app_settings table, editable from the "Paramètres" page). Set the domains and secrets
+# ── Base de données : EXTERNE (instance mutualisée ETIC Data) ────────────────────────
+# Depuis le 2026-08-30, la base ne vit PLUS dans ce compose : elle est hébergée par
+# l'instance PostgreSQL 18 mutualisée `etic-data-cb7s2d` (projet Dokploy etic-data),
+# joignable UNIQUEMENT depuis `dokploy-network` (aucun port publié — c'est le mur côté
+# Internet ; le cloisonnement inter-applications, lui, repose sur la séparation
+# bases/rôles — voir docs/etic-data/README.md et scripts/init_db_roles.sql).
+# Choix assumé : PAS de réseau Docker dédié aux données en prod — tout passe par
+# `dokploy-network`. Ne pas en réintroduire un.
+#
+# Le service `postgres` ci-dessous n'existe qu'en DEV (profil "dev") : il SIMULE
+# l'instance ETIC Data (postgres:18, deux bases + trois rôles, init par
+# scripts/init_db_roles.sql). En dev local :
+#   docker network create dokploy-network   # une fois (le réseau est "external")
+#   docker compose --profile dev up
+#
+# Services: api (FastAPI), admin-frontend (React, served by nginx), backup +
+# media-backup (scheduled by the CRON expressions stored in the app_settings table,
+# editable from the "Paramètres" page), postgres (DEV ONLY). Set the domains and secrets
 # through Dokploy's Environment settings (which are materialised into a .env file here).
 
 services:
+  # DEV ONLY — simulateur de l'instance ETIC Data. N'existe pas en production (la vraie
+  # instance est un service Dokploy séparé). Version alignée sur la prod : postgres:18.
   postgres:
-    image: postgres:16
+    profiles: ["dev"]
+    image: postgres:18
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-etic}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-etic}
-      POSTGRES_DB: ${POSTGRES_DB:-etic}
+      # Superuser du postgres JETABLE de dev — sans rapport avec le superuser de la
+      # vraie instance, dont les identifiants n'apparaissent jamais dans ce dépôt.
+      POSTGRES_USER: ${DEV_POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${DEV_POSTGRES_SUPERPASSWORD:-postgres}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Volume NEUF (postgres 18) : l'ancien volume `postgres_data` (postgres 16) est
+      # conservé plus bas comme filet de rollback et ne doit pas être monté ici.
+      - postgres_dev_data:/var/lib/postgresql
+      # Init une seule fois, à la création du volume : bases eticmembers + eticdocs,
+      # rôles owner/app/backup, cloisonnement — à l'image de la prod. Le .sql est monté
+      # HORS de initdb.d (le wrapper l'exécute avec les variables de mot de passe).
+      - ./scripts/init-dev-etic-data.sh:/docker-entrypoint-initdb.d/10-init-etic-data.sh:ro
+      - ./scripts/init_db_roles.sql:/init_db_roles.sql:ro
     # Intentionally NOT published to the host (cahier §20.4: DB not publicly exposed).
-    # Only reachable by api/backup on the private `backend` network.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-etic} -d ${POSTGRES_DB:-etic}"]
+      # La santé = « l'init a produit la base applicative », pas seulement « postgres
+      # répond » : les services qui attendent ce healthcheck se connectent à eticmembers.
+      test: ["CMD-SHELL", "pg_isready -U ${DEV_POSTGRES_SUPERUSER:-postgres} -d eticmembers"]
       interval: 10s
       timeout: 5s
       retries: 5
     networks:
-      - backend
+      - data
 
   api:
     build:
@@ -47,15 +74,21 @@ services:
       # civil date (`date.today()`): without a zone the container runs in UTC and the
       # changeover would land two hours into the previous day, French time.
       TZ: ${TZ:-Europe/Paris}
+    # La base est externe : AUCUNE dépendance inconditionnelle. `required: false` fait
+    # ignorer cette entrée quand le profil "dev" est inactif (prod) ; en dev elle attend
+    # le postgres local. Dans les deux cas, l'entrypoint boucle de toute façon jusqu'à ce
+    # que la base réponde (l'ordre de démarrage n'est plus garanti par le compose).
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
     # No command/entrypoint override here: the image's own CMD (docker-entrypoint.sh)
-    # already applies migrations + seed then starts uvicorn, and — unlike a plain
-    # `sh -c "…"` override — it also adopts media_data at container start if it isn't
-    # already owned by appuser (see backend/Dockerfile and docker-entrypoint.sh). It
-    # starts as root for that; explicit here for parity with backup/media-backup, which
-    # do the same root-then-drop dance for their own volumes.
+    # already waits for the DB, applies migrations (rôle owner via DATABASE_URL_OWNER) +
+    # seed then starts uvicorn, and — unlike a plain `sh -c "…"` override — it also
+    # adopts media_data at container start if it isn't already owned by appuser (see
+    # backend/Dockerfile and docker-entrypoint.sh). It starts as root for that; explicit
+    # here for parity with backup/media-backup, which do the same root-then-drop dance
+    # for their own volumes.
     user: "0:0"
     # Member photos + membership-form PDFs (MEDIA_ROOT=/app/var/media) MUST live on a
     # persistent volume, otherwise they are wiped on every redeploy. Shared with the
@@ -69,20 +102,21 @@ services:
     # Plafond mémoire : les envois de fichiers sont lus EN RAM avant d'être écrits sur
     # disque (services/files.py) — plusieurs envois simultanés au plafond de 8 Mo, plus
     # l'inventaire du stockage, peuvent faire gonfler le process. Sans limite, un pic fait
-    # intervenir l'OOM-killer du NOYAU, qui tue le plus gros consommateur de l'hôte : ce
-    # peut être postgres. Avec une limite, c'est le conteneur api qui meurt, seul, et que
-    # `restart: unless-stopped` relève — la base ne bouge pas. `mem_limit` (Compose) et
-    # `deploy.resources` (Swarm) : l'un est ignoré par l'autre, on met les deux.
+    # intervenir l'OOM-killer du NOYAU, qui tue le plus gros consommateur de l'hôte.
+    # Avec une limite, c'est le conteneur api qui meurt, seul, et que
+    # `restart: unless-stopped` relève. `mem_limit` (Compose) et `deploy.resources`
+    # (Swarm) : l'un est ignoré par l'autre, on met les deux.
     mem_limit: 1g
     deploy:
       resources:
         limits:
           memory: 1g
     # Routing/TLS handled by Dokploy — add a Domain in the UI (service: api, port: 8000).
-    # On `backend` to reach postgres, on `dokploy-network` to be reachable by Traefik.
+    # `dokploy-network` : Traefik ET l'instance ETIC Data (prod). `data` : le postgres
+    # de dev (profil "dev" ; réseau interne sans usage réel en prod).
     networks:
-      - backend
       - dokploy-network
+      - data
 
   admin-frontend:
     build:
@@ -103,14 +137,22 @@ services:
     networks:
       - dokploy-network
 
-  # pg_dump périodique VÉRIFIÉ, avec rétention. Construit depuis l'image api (étage
-  # `pgclient` : même app + pg_dump/psql 16) parce que la cadence et la rétention sont
-  # éditables par l'admin et vivent dans app_settings — le script les lit via l'ORM de
-  # l'app avant chaque cycle. Voir scripts/backup.sh.
+  # Sauvegarde de TOUTE l'instance ETIC Data (bases eticmembers + eticdocs + globals),
+  # vérifiée (pg_restore --list), avec rétention PAR base. RESTE EN PROD : c'est le plan
+  # de sauvegarde et de supervision central de l'association — l'interface « Gestion
+  # serveur » d'ETIC Members en est le monitoring. N'utilise QUE le rôle etic_backup
+  # (lecture seule, variables BACKUP_*), jamais le superuser ni les rôles owner/app.
+  #
+  # Construit depuis l'image api (étage `pgclient` : même app + client PostgreSQL 18,
+  # aligné sur la version du serveur — un client plus ancien refuse de dumper) parce que
+  # la cadence et la rétention sont éditables par l'admin et vivent dans app_settings —
+  # le script les lit via l'ORM de l'app avant chaque cycle. Voir scripts/backup.sh.
   #
   # C'est aussi le conteneur d'où l'on RESTAURE (scripts/restore.sh) : c'est le seul qui
-  # réunit psql, rsync, les dumps, les snapshots média et MEDIA_ROOT. D'où les montages
-  # supplémentaires ci-dessous.
+  # réunit pg_restore/psql, rsync, les dumps, les snapshots média et MEDIA_ROOT. D'où les
+  # montages supplémentaires ci-dessous. La restauration d'une base est une opération
+  # d'OPÉRATEUR : elle exige les identifiants du superuser de l'instance, que ce service
+  # ne détient pas (voir ARCHITECTURE.md § restauration).
   backup:
     build:
       context: ./backend
@@ -121,6 +163,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
     volumes:
       - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
       - ./scripts/restore.sh:/usr/local/bin/restore.sh:ro
@@ -139,8 +182,8 @@ services:
     # drops to appuser (10001) before doing anything else. See scripts/backup.sh.
     user: "0:0"
     # bash, PAS sh : /bin/sh est dash dans python:3.12-slim et ne connaît pas `pipefail` —
-    # sans lui, `pg_dump | gzip` rapporte le succès de gzip et un dump tronqué passe pour
-    # une sauvegarde réussie. Voir l'en-tête de scripts/backup.sh.
+    # historiquement, `pg_dump | gzip` rapportait le succès de gzip et un dump tronqué
+    # passait pour une sauvegarde réussie. Voir l'en-tête de scripts/backup.sh.
     entrypoint: ["/bin/bash", "/usr/local/bin/backup.sh"]
     # La boucle d'attente (`app.maintenance.schedule`) rafraîchit /tmp/db-heartbeat à chaque
     # échange réussi avec la base : un heartbeat périmé signifie « base injoignable » (ou
@@ -160,13 +203,18 @@ services:
       resources:
         limits:
           memory: 512m
+    # `dokploy-network` pour joindre l'instance ETIC Data (prod), `data` pour le postgres
+    # de dev.
     networks:
-      - backend
+      - dokploy-network
+      - data
 
   # Media backup: reaps orphaned files then keeps a redundant mirror + cheap
   # hardlinked snapshots of MEDIA_ROOT (photos/PDFs). Built from the api image so it
   # has the app (ORM reaper + app_settings cadence), DATABASE_URL and rsync. Shares the
   # media_data volume read-write with api (it deletes orphans) and writes to media_backups.
+  # Il ne touche pas à la base autrement que par l'ORM (rôle app) — mais cette base étant
+  # désormais externe, il rejoint `dokploy-network` comme l'api.
   media-backup:
     build:
       context: ./backend
@@ -176,6 +224,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
     volumes:
       - ./scripts/media_backup.sh:/usr/local/bin/media_backup.sh:ro
       - media_data:/app/var/media
@@ -204,17 +253,30 @@ services:
         limits:
           memory: 512m
     networks:
-      - backend
+      - dokploy-network
+      - data
 
 volumes:
+  # ANCIENNE base locale (postgres 16), conservée comme FILET DE ROLLBACK pendant la
+  # période de transition vers ETIC Data : plus AUCUN service ne la monte. Revenir en
+  # arrière = redéployer l'ancienne révision du compose avec les anciennes variables
+  # (voir ARCHITECTURE.md § rollback). La purge de ce volume, une fois la transition
+  # actée, est une opération d'opérateur — ne pas la faire d'ici là.
   postgres_data:
+  # Postgres jetable du profil "dev" (postgres 18). `docker volume rm` pour repartir de
+  # zéro (l'init ne rejoue qu'à la création du volume).
+  postgres_dev_data:
   db_backups:
   media_data:
   media_backups:
 
 networks:
-  # Private network for the DB tier — not reachable from Dokploy's Traefik.
-  backend:
-  # Shared network created and managed by Dokploy; its Traefik lives here.
+  # Shared network created and managed by Dokploy; its Traefik lives here — ainsi que
+  # l'instance ETIC Data (aucun port publié : seule la résolution DNS interne du réseau
+  # permet de la joindre). En dev local : `docker network create dokploy-network`.
   dokploy-network:
     external: true
+  # Réseau interne : n'a d'usage réel qu'en profil "dev" (postgres jetable). Conservé en
+  # prod par symétrie, sans effet — la base de prod, elle, vit sur dokploy-network.
+  data:
+    internal: true

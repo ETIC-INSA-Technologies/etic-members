@@ -37,10 +37,10 @@ RUN chmod +x docker-entrypoint.sh \
     && mkdir -p /backups /app/var/media \
     && chown -R appuser:appuser /app /backups
 
-# The `backup` service runs pg_dump against the postgres:16 server. pg_dump refuses a
-# server newer than itself, and Debian's own package tracks the distro rather than our
-# server, so pin client 16 from the PostgreSQL APT repository. Its own stage: the api
-# image has no use for a pg client.
+# The `backup` service runs pg_dump/pg_dumpall/pg_restore against the shared ETIC Data
+# instance (postgres:18). pg_dump refuses a server newer than itself, and Debian's own
+# package tracks the distro rather than our server, so pin client 18 from the PostgreSQL
+# APT repository. Its own stage: the api image has no use for a pg client.
 FROM base AS pgclient
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates gnupg \
@@ -49,7 +49,7 @@ RUN apt-get update \
     && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] http://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client-16 \
+    && apt-get install -y --no-install-recommends postgresql-client-18 \
     && rm -rf /var/lib/apt/lists/*
 USER appuser
 
