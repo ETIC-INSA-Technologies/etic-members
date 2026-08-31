@@ -1,11 +1,12 @@
 """Historique des sauvegardes (forcées ET planifiées) — file d'attente et cycle de vie.
 
-The API cannot take a backup itself: pg_dump and the media rsync run in the ``backup`` /
-``media-backup`` containers, and the API mounts the backup volumes read-only. So the
-button *queues* a run here (``request_run``) and the backup service — which already polls
-the database every few seconds while waiting for its CRON tick — claims it on its next
-poll (``claim_pending``, via ``app.maintenance.schedule wait``), runs its normal cycle and
-reports the outcome (``finish``).
+The API cannot take a backup itself: pg_dump and the media archive run in the ``backup``
+container (``app.maintenance.backup``), the only one holding the PostgreSQL client and the
+encryption key of the S3 bucket where every backup lives. So the button *queues* a run
+here (``request_run``) and the backup service — which already polls the database every
+few seconds while waiting for its CRON tick — claims it on its next poll
+(``claim_pending``, via ``app.maintenance.schedule.wait_for_any``), runs its normal cycle
+and reports the outcome (``finish``).
 
 Consequences of that design, all handled here:
 
@@ -53,10 +54,11 @@ _TARGET_LABELS: dict[str, str] = {
 # A run that has not reached a terminal state within this delay is considered lost: the
 # backup service never claimed it (container down), or died while running it.
 #
-# Une heure, pas quinze minutes : un cycle média forcé (reap + miroir + snapshot rsync sur
-# un volume chargé) dépasse facilement le quart d'heure, et le marquer « échoué » pendant
-# qu'il tourne encore est un faux négatif qui décrédibilise toute la page. Le seul coût
-# d'un délai plus long est un bouton désactivé plus longtemps quand le service est mort.
+# Une heure, pas quinze minutes : un cycle média forcé (purge + archive + chiffrement +
+# envoi vers le bucket d'un stock chargé) dépasse facilement le quart d'heure, et le
+# marquer « échoué » pendant qu'il tourne encore est un faux négatif qui décrédibilise
+# toute la page. Le seul coût d'un délai plus long est un bouton désactivé plus longtemps
+# quand le service est mort.
 _STALE_AFTER = timedelta(minutes=60)
 
 _ACTIVE = ("pending", "running")
@@ -171,8 +173,8 @@ def request_run(
 def claim_pending(db: Session, target: str) -> BackupRun | None:
     """Take ownership of the oldest pending run for ``target`` and mark it running.
 
-    ``SKIP LOCKED`` so the two backup services (and a hypothetical second replica) can
-    poll concurrently without ever claiming the same row twice.
+    ``SKIP LOCKED`` so a hypothetical second replica of the backup service can poll
+    concurrently without ever claiming the same row twice.
     """
     stmt = (
         select(BackupRun)

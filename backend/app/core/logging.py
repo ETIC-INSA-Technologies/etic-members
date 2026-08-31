@@ -34,7 +34,10 @@ SENSITIVE_KEYS = (
     "set-cookie",
     "api_key",
     "apikey",
-    # Copie hors site (S3) : identifiants du bucket et clé de chiffrement des artefacts.
+    # Stockage des sauvegardes (S3) : identifiants du bucket, clé de chiffrement des
+    # artefacts, mot de passe du rôle etic_backup (PGPASSWORD du service backup).
+    "pgpassword",
+    "backup_pgpassword",
     "secret_access_key",
     "aws_secret_access_key",
     "backup_s3_secret_access_key",

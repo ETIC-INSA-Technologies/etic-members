@@ -14,8 +14,8 @@ avec la base » traite toute base *vide ou incomplète* comme la preuve que TOUT
 orphelin. Scénario réel : le volume Postgres est perdu ou recréé (redéploiement mal configuré,
 restauration, mauvaise ``DATABASE_URL``) → l'API migre et re-seede une base **vide et valide** →
 le volume média, lui, a survécu avec ses centaines de photos et bulletins → au cycle suivant, le
-reaper les supprimait *tous*, définitivement. Et comme il tourne AVANT le miroir, le
-``rsync --delete`` propageait ensuite la destruction dans la sauvegarde.
+reaper les supprimait *tous*, définitivement. Et comme il tourne AVANT l'archive de sauvegarde,
+la destruction aurait ensuite été archivée comme l'état « normal » du stock.
 
 Trois garde-fous, tous en « refus global » (on ne supprime RIEN, on sort en code 2) :
 1. **Sentinelle de volume** : la racine média doit porter son marqueur ``.media-root``
@@ -26,12 +26,15 @@ Trois garde-fous, tous en « refus global » (on ne supprime RIEN, on sort en co
 3. **Plafond de volume** : si le nombre de suppressions dépasse ``max(10, 10 % du stock)``, la
    divergence est trop grosse pour être une purge ordinaire : refus.
 
-CONTRAT DE SORTIE (respecté par ``scripts/media_backup.sh``) :
+CONTRAT (respecté par le service backup, ``app.maintenance.backup.run_media_cycle``, qui appelle
+``reap_orphans`` directement ; le CLI ``python -m app.maintenance.media`` rend les mêmes verdicts
+en codes de sortie) :
 - ``0`` : cycle nominal (0 ou n orphelins supprimés) ;
-- ``2`` : REFUS — anomalie détectée, **rien n'a été supprimé** ; l'appelant doit traiter le cycle
-  comme un échec et **sauter entièrement le ``rsync --delete``**, sans quoi une destruction (ou
-  une base vide) se propagerait au miroir ;
-- autre code non nul : erreur inattendue.
+- ``2`` / ``ReapRefused`` : REFUS — anomalie détectée, **rien n'a été supprimé** ; le cycle de
+  sauvegarde est un échec et **aucune archive n'est prise** (une archive prise dans cet état,
+  puis élaguée avec les bonnes, entérinerait l'anomalie) ;
+- autre code non nul / exception : erreur inattendue (la sauvegarde, elle, a lieu : la source est
+  intacte).
 """
 
 from __future__ import annotations
@@ -196,8 +199,7 @@ def main() -> int:
     except ReapRefused as exc:
         logger.critical(
             "media reaper: REFUS D'AGIR — %s. AUCUN fichier supprimé. Le cycle de sauvegarde "
-            "doit être traité comme un échec (pas de rsync --delete). Intervention humaine "
-            "requise.",
+            "doit être traité comme un échec (aucune archive). Intervention humaine requise.",
             exc,
         )
         return 2

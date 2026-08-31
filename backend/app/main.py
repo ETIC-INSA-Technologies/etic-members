@@ -365,7 +365,7 @@ async def _lifespan(app: FastAPI):
         settings.AUTH_MODE,
     )
     # Materialise the default application settings so the app_settings table is
-    # self-describing and external readers (backup scripts) always find a row.
+    # self-describing and external readers (the backup service) always find a row.
     # Idempotent and never overwrites an admin override.
     try:
         from app.core.db import SessionLocal

@@ -2491,10 +2491,9 @@ La documentation doit inclure :
 
 ```text
 api            # backend FastAPI
-postgres       # base de données
 admin-frontend # interface d’administration (nginx)
-backup         # dumps PostgreSQL périodiques
-media-backup   # nettoyage + miroir + instantanés des médias
+backup         # sauvegardes (bases + médias) vers le bucket S3, chiffrées
+postgres       # base de données — DEV UNIQUEMENT (simulateur de l’instance ETIC Data)
 ```
 
 TLS/HTTPS est terminé par le **Traefik de Dokploy** sur le réseau externe `dokploy-network` :
@@ -2606,51 +2605,45 @@ Les sauvegardes doivent être :
 
 Les médias doivent disposer d’au moins une copie de secours **en tout temps**, tout
 en évitant l’accumulation inutile de stockage. Le cycle de sauvegarde s’exécute
-périodiquement (quotidien par défaut) et enchaîne :
+périodiquement et enchaîne :
 
 1. **Nettoyage** — exécution du reaper (voir §18.8) : suppression des fichiers non
-   référencés, pour ne jamais sauvegarder de données inutiles ;
-2. **Miroir** — une copie complète et à jour des médias, présente en permanence
-   (redondance) et qui répercute les suppressions : elle ne grossit jamais au-delà
-   de ce qui est réellement utilisé ;
-3. **Instantanés datés** — des instantanés en liens physiques (*hardlinks*) vers le
-   miroir : les fichiers inchangés ne consomment quasiment aucun espace
-   supplémentaire, ce qui offre une restauration à un instant donné (protection
-   contre une suppression accidentelle) à moindre coût. Seuls les
-   `MEDIA_BACKUP_SNAPSHOTS` instantanés les plus récents sont conservés.
+   référencés, pour ne jamais sauvegarder de données inutiles. Un **refus** du reaper
+   (anomalie détectée, rien supprimé) est un échec de cycle : rien n’est archivé ;
+2. **Archive complète** — une archive datée de l’ensemble des médias vivants, chiffrée
+   et envoyée dans le stockage objet distant (voir ci-dessous). Chaque archive est un
+   point de restauration autonome ; seules les `MEDIA_BACKUP_SNAPSHOTS` archives les
+   plus récentes sont conservées.
 
-Garde-fou : la synchronisation refuse d’écraser un miroir non vide lorsque la source
-est vide (par exemple si le volume des médias n’est pas monté), afin de transformer
-une panne de montage en erreur visible et récupérable plutôt qu’en perte de données
-silencieuse.
+Garde-fous : l’archivage refuse d’opérer si le volume média n’est pas identifiable
+(sentinelle absente : montage manquant ou chemin erroné), et refuse d’archiver un stock
+vide lorsque l’archive précédente contenait des fichiers — afin de transformer une panne
+de montage en erreur visible et récupérable plutôt qu’en perte de données silencieuse.
 
-Comme pour la base, ces sauvegardes doivent être stockées hors du conteneur
-applicatif, protégées contre les accès non autorisés, et — pour une redondance
-réelle face à une perte de disque ou d’hôte — répliquées hors site
-(stockage objet distant).
+### Stockage des sauvegardes : objet distant, chiffré (S3)
 
-### Copie hors site
-
-Les volumes de sauvegarde vivent sur le même hôte que les données : la copie hors site
-est ce qui survit à la perte de l’hôte. **Décision (2026-08-30)** : après chaque cycle,
-les services de sauvegarde poussent chaque artefact vérifié (dumps par base, globals,
-instantanés média sous forme d’archive) dans un bucket Object Storage S3 tiers (OVH,
-bucket « ETIC Data »), avec la même rétention que le volume local. Règles :
+**Décision (2026-08-30, révisée le jour même : « S3 seul »)** : les sauvegardes ne sont
+plus stockées sur l’hôte — ni dumps locaux, ni miroir, ni instantanés. Le service de
+sauvegarde pousse chaque artefact vérifié (dumps par base, globals, archives média) dans
+un bucket Object Storage S3 tiers (OVH, bucket « ETIC Data »), **seul lieu où une
+sauvegarde existe** ; il survit par construction à la perte de l’hôte. Règles :
 
 * **chiffrement côté client obligatoire** (AES-256-GCM, clé détenue par l’opérateur et
   conservée hors de l’hôte) : conformément à l’exigence ci-dessus, aucun artefact ne
   quitte l’infrastructure en clair, et l’envoi est refusé en l’absence de clé ;
-* **vérification avant et après** : seuls les artefacts déjà vérifiés partent ; l’objet
-  est relu après envoi et son manifeste n’est déposé qu’ensuite (pas de manifeste = pas
-  de copie) ;
-* **idempotence** : tout artefact local absent du bucket est renvoyé au cycle suivant ;
-  l’élagage du bucket n’a lieu qu’après un passage sans échec ;
-* **supervision** : la page « Gestion serveur » → « Sauvegardes » affiche l’état de la
-  copie par cible (base, globals, média) ; un échec d’envoi, une configuration inopérante,
-  un bucket injoignable ou une copie en retard sont des incidents techniques (§8.14) ;
+* **vérification avant et après** : seuls les artefacts vérifiés partent ; l’objet est
+  relu après envoi et son manifeste n’est déposé qu’ensuite (pas de manifeste = pas de
+  sauvegarde — un envoi interrompu n’est jamais compté ni proposé à la restauration) ;
+* **rétention par cible, élagage prudent** : `db_backup_max_count` dumps par base,
+  `media_backup_max_count` archives média ; une cible n’est élaguée qu’après un envoi
+  réussi de cette cible ;
+* **supervision** : la page « Gestion serveur » → « Sauvegardes » est l’inventaire du
+  bucket (état par base, artefacts complets/incomplets) ; un stockage non configuré (en
+  production), une configuration inopérante, un bucket injoignable, une sauvegarde en
+  retard ou un envoi interrompu sont des incidents techniques (§8.14) ;
 * **restauration** : un artefact ramené depuis le bucket est déchiffré, authentifié et
-  contrôlé (sha256 du manifeste) avant d’être proposé à la procédure de restauration
-  habituelle.
+  contrôlé (sha256 du manifeste, `pg_restore --list` rejoué) avant toute écriture ; la
+  procédure apparie le dump avec l’archive média la plus proche dans le temps.
 
 ### Sauvegarde à la demande
 
@@ -2861,7 +2854,7 @@ Livrables :
 * procédure d’ajout d’une nouvelle application satellite.
 
 Les évolutions envisageables au-delà (non engagées) : sessions internes / SSO avancé (§9.6).
-La réplication hors site des sauvegardes (§21.4) est réalisée depuis le 2026-08-30.
+Le stockage hors site des sauvegardes (§21.4) est réalisé depuis le 2026-08-30 — et c’est depuis le même jour le seul stockage de sauvegarde (« S3 seul »).
 
 ---
 

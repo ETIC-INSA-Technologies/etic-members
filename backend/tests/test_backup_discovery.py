@@ -1,15 +1,16 @@
 """Découverte des bases à sauvegarder (``BACKUP_DATABASES=auto``).
 
 Le service backup et la page « Gestion serveur » doivent voir les MÊMES bases : ici la
-liste vient du catalogue de l'instance quand elle répond, du volume sinon, ou d'une
-liste explicite si l'opérateur fige le périmètre.
+liste vient du catalogue de l'instance quand elle répond, du bucket sinon (les bases dont
+on a déjà des sauvegardes), ou d'une liste explicite si l'opérateur fige le périmètre.
 """
 
 from __future__ import annotations
 
-import hashlib
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from app.services import backup_storage as storage
 from app.services import system as system_service
 
 
@@ -29,53 +30,49 @@ class _PgSession:
         return SimpleNamespace(scalars=lambda: iter(self._names))
 
 
-def _artifact(db_dir, name):
-    payload = b"PGDMP" * 10
-    (db_dir / name).write_bytes(payload)
-    (db_dir / f"{name}.manifest").write_text(
-        f"size_bytes={len(payload)}\nsha256={hashlib.sha256(payload).hexdigest()}\n"
-        "verified=pg_restore_list\n"
+def _catalogue(*names: str) -> storage.Catalogue:
+    now = datetime.now(UTC)
+    return storage.build_catalogue(
+        [storage.S3Object(key=n, name=n, size=10, last_modified=now) for n in names]
     )
 
 
-def test_auto_reads_the_instance_catalogue(monkeypatch, tmp_path):
+def test_auto_reads_the_instance_catalogue(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "BACKUP_DATABASES", "auto")
-    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(tmp_path))
     assert system_service.supervised_databases(
         _PgSession(["eticdocs", "eticmembers", "newapp"])
-    ) == (
-        ["eticdocs", "eticmembers", "newapp"],
-        "instance",
+    ) == (["eticdocs", "eticmembers", "newapp"], "instance")
+
+
+def test_auto_falls_back_to_the_bucket_when_the_instance_is_down(monkeypatch):
+    """Base injoignable : on continue de surveiller les bases dont on a des sauvegardes —
+    c'est exactement là qu'un retard compte. Les globals et les médias ne sont pas des bases."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "BACKUP_DATABASES", "auto")
+    cat = _catalogue(
+        "eticmembers/eticmembers_20260830-030000.dump.enc",
+        "eticmembers/eticmembers_20260830-030000.dump.manifest",
+        "eticdocs/eticdocs_20260823-030000.dump.enc",  # incomplet, mais la base existe
+        "globals/globals_20260830-030000.sql.enc",
+        "media/20260830-030000.tar.gz.enc",
     )
-
-
-def test_auto_falls_back_to_the_volume_when_the_instance_is_down(monkeypatch, tmp_path):
-    """Base injoignable : on continue de surveiller les bases dont on a des dumps — c'est
-    exactement là qu'un retard compte. Les globals ne sont pas une base."""
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "BACKUP_DATABASES", "auto")
-    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(tmp_path))
-    _artifact(tmp_path, "eticmembers_20260830-030000.dump")
-    _artifact(tmp_path, "eticdocs_20260823-030000.dump")
-    _artifact(tmp_path, "globals_20260830-030000.sql")
     down = _PgSession(ConnectionError("instance injoignable"))
-    assert system_service.supervised_databases(down) == (["eticdocs", "eticmembers"], "volume")
+    assert system_service.supervised_databases(down, cat) == (["eticdocs", "eticmembers"], "bucket")
 
 
-def test_auto_on_sqlite_uses_the_volume(db, monkeypatch, tmp_path):
+def test_auto_on_sqlite_uses_the_bucket(db, monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "BACKUP_DATABASES", "auto")
-    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(tmp_path))
-    assert system_service.supervised_databases(db) == ([], "volume")
-    _artifact(tmp_path, "eticmembers_20260830-030000.dump")
-    assert system_service.supervised_databases(db) == (["eticmembers"], "volume")
+    assert system_service.supervised_databases(db, _catalogue()) == ([], "bucket")
+    cat = _catalogue("eticmembers/eticmembers_20260830-030000.dump.enc")
+    assert system_service.supervised_databases(db, cat) == (["eticmembers"], "bucket")
 
 
-def test_an_explicit_list_freezes_the_scope(monkeypatch, tmp_path):
+def test_an_explicit_list_freezes_the_scope(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "BACKUP_DATABASES", " eticmembers, eticdocs ")
@@ -86,32 +83,21 @@ def test_an_explicit_list_freezes_the_scope(monkeypatch, tmp_path):
     )
 
 
-def test_overview_exposes_the_source_and_a_new_database_appears_unprompted(
-    client, make_member, grant_permission, monkeypatch, tmp_path
-):
-    """Sur l'instance, une base créée apparaît sur la page sans redéploiement — « aucune
-    sauvegarde » tant que le service ne l'a pas dumpée, donc agrégat inconnu, pas vert."""
-    from app.core.config import settings
-    from tests.conftest import auth_headers
-
-    monkeypatch.setattr(settings, "BACKUP_DATABASES", "auto")
-    monkeypatch.setattr(settings, "DB_BACKUPS_DIR", str(tmp_path))
-    monkeypatch.setattr(settings, "MEDIA_BACKUPS_DIR", str(tmp_path / "media"))
-    _artifact(tmp_path, "eticmembers_20260830-030000.dump")
-    _artifact(tmp_path, "globals_20260830-030000.sql")
-    monkeypatch.setattr(
-        system_service,
-        "supervised_databases",
-        lambda db: (["eticmembers", "newapp"], "instance"),
+def test_the_catalogue_pairs_objects_with_their_manifests():
+    cat = _catalogue(
+        "eticmembers/eticmembers_20260830-030000.dump.enc",
+        "eticmembers/eticmembers_20260830-030000.dump.manifest",
+        "eticmembers/eticmembers_20260823-030000.dump.enc",
+        "media/20260830-030000.manifest",  # manifeste orphelin : pas un artefact
+        "_probe/abc",  # sonde : ignorée
+        "db/eticmembers_20260101-030000.dump.enc",  # ancien rangement : étranger
     )
-    grant_permission("membre", "eticmembers.system.manage")
-    m = make_member(groups=["membre"])
-    body = client.get("/api/v1/system/backups", headers=auth_headers(m.google_sub, m.email)).json()[
-        "database"
+    assert cat.reachable
+    assert [(a.name, a.complete) for a in cat.artifacts] == [
+        ("eticmembers_20260830-030000.dump", True),
+        ("eticmembers_20260823-030000.dump", False),
     ]
-    assert body["databases_source"] == "instance"
-    by_name = {d["name"]: d for d in body["databases"]}
-    assert set(by_name) == {"eticmembers", "newapp", "globals"}
-    assert by_name["eticmembers"]["overdue"] is False
-    assert by_name["newapp"]["overdue"] is None and by_name["newapp"]["count"] == 0
-    assert body["overdue"] is None
+    assert cat.newest_complete("eticmembers").timestamp == "20260830-030000"
+    assert cat.newest_complete("media") is None
+    assert [o.name for o in cat.foreign] == ["db/eticmembers_20260101-030000.dump.enc"]
+    assert cat.artifacts[0].taken_at == datetime(2026, 8, 30, 3, 0, tzinfo=UTC)

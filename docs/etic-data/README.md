@@ -49,9 +49,17 @@ Le catalogue est la source de vérité : `\l+` (bases, owners, commentaires), `\
 
 Assurées par le service backup d'ETIC Members (rôle `etic_backup`), avec l'interface de gestion serveur d'ETIC Members comme monitoring : par exécution, un `pg_dump -Fc` **par base** + un `pg_dumpall --globals-only --no-role-passwords` (rôles sans mots de passe — ceux-ci vivent dans le gestionnaire de secrets), chaque artefact vérifié par `pg_restore --list`, un run enregistré par base. Les bases sont **découvertes dans le catalogue** (`pg_database`, hors templates et `postgres`) à chaque cycle, côté service et côté page de supervision : une base créée sur l'instance est dumpée et surveillée sans redéploiement, dès lors que `etic_backup` a `CONNECT` dessus (sinon : run en échec + incident nommant la base — bruyant, pas silencieux).
 
-**Copie hors site** : chaque artefact vérifié est ensuite chiffré côté client (AES-256-GCM, clé détenue par l'opérateur — jamais sur le bucket) et poussé dans le bucket Object Storage S3 `etic-data-backups` (OVH, Strasbourg, endpoint `https://s3.sbg.io.cloud.ovh.net/`), un dossier par base (`eticmembers/`, `eticdocs/`, `globals/`, `media/`), même rétention par base. C'est la seule copie qui survit à la perte du VPS. Retour d'un artefact : `python -m app.maintenance.offsite pull <base>_<ts>.dump --dest /backups` dans le conteneur `backup` d'ETIC Members (déchiffré + vérifié), puis restauration ci-dessous.
+**Le bucket S3 est le seul lieu de stockage des sauvegardes** (« S3 seul », 2026-08-30) : aucun volume de sauvegarde sur le VPS. Chaque artefact vérifié est chiffré côté client (AES-256-GCM, clé détenue par l'opérateur — jamais sur le bucket ni sur l'hôte) et poussé dans le bucket Object Storage S3 `etic-data-backups` (OVH, Strasbourg, endpoint `https://s3.sbg.io.cloud.ovh.net/`), un dossier par base (`eticmembers/`, `eticdocs/`, `globals/`, `media/`), rétention par base. Le manifeste d'un objet n'est déposé qu'après vérification et relecture : un objet sans manifeste est un envoi interrompu, jamais compté. ⚠️ La clé `BACKUP_S3_ENCRYPTION_KEY` vit dans le gestionnaire de secrets : la perdre, c'est perdre toutes les sauvegardes.
 
-**Restauration** (opération d'admin, nécessite `etic_admin`) :
+**Restauration** (opération d'admin, nécessite `etic_admin`) — depuis le conteneur `backup` d'ETIC Members, tout vient du bucket :
+
+```bash
+docker compose exec backup python -m app.maintenance.restore --list     # que restaurer ?
+docker compose exec -e RESTORE_PGUSER=etic_admin -e RESTORE_PGPASSWORD=… \
+  backup python -m app.maintenance.restore --dump <base>_<ts>.dump      # base (+ médias appariés si eticmembers)
+```
+
+soit, à la main : `python -m app.maintenance.restore --pull <base>_<ts>.dump --dest /tmp/r` (téléchargé, déchiffré, vérifié), puis :
 
 ```bash
 pg_restore -h etic-data-cb7s2d -U etic_admin -d <base> --clean --if-exists \
@@ -60,9 +68,9 @@ pg_restore -h etic-data-cb7s2d -U etic_admin -d <base> --clean --if-exists \
 
 Après restauration d'une base, rejouer son durcissement applicatif — pour `eticmembers` :
 `REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;` (le `--no-privileges`
-fait sauter ce REVOKE et Alembic ne le rejouera pas ; `scripts/restore.sh` d'ETIC Members
-le fait automatiquement). Les globals se rejouent avec `psql -f globals_<horodatage>.sql`,
-puis re-saisie des mots de passe des rôles.
+fait sauter ce REVOKE et Alembic ne le rejouera pas ; `app.maintenance.restore` d'ETIC
+Members le fait automatiquement). Les globals se rejouent avec `psql -f globals_<ts>.sql`
+(récupéré par `--pull`), puis re-saisie des mots de passe des rôles.
 
 ## Administration
 
@@ -82,4 +90,4 @@ DATABASE_URL_OWNER = postgresql+psycopg://<app>_owner:<secret>@etic-data-cb7s2d:
 
 ## Historique
 
-- **2026-08-30** — Provisionnement (2 bases, 5 rôles) et migration des données ETIC Members : dump `pg_dump -Fc` (client 18) de la base `etic` (PG 16 locale au compose Members), restauration vérifiée (20 tables, comptages identiques). Filet de rollback (dump `/home/debian/etic_members_pre_migration_20260830.dump`, ancien volume `etic-members-app-kconl6_postgres_data`, anciens `etic-*.sql.gz` du volume `db_backups`) : **à purger une fois la nouvelle stack déployée et la copie hors site vérifiée** — à partir de là, la seule sauvegarde durable est le bucket S3.
+- **2026-08-30** — Provisionnement (2 bases, 5 rôles) et migration des données ETIC Members : dump `pg_dump -Fc` (client 18) de la base `etic` (PG 16 locale au compose Members), restauration vérifiée (20 tables, comptages identiques). Le même jour : sauvegardes basculées en « **S3 seul** » (bucket `etic-data-backups`, artefacts chiffrés, plus aucun volume de sauvegarde sur le VPS) et purge du filet de rollback de la migration (dump pré-migration, ancien volume postgres du compose Members, anciens `etic-*.sql.gz`).

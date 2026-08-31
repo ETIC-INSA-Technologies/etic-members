@@ -496,9 +496,9 @@ des sauvegardes, date de bascule de l'année de mandat.
 par défaut du `.env` » (voir `app.core.config.Settings` et `app.services.app_settings`). Les
 valeurs sont stockées en texte et converties vers leur type réel par le registre de réglages.
 
-Cette table est lue **hors requête HTTP** : les services `backup` et `media-backup` y relisent
-leur cadence CRON et leur rétention avant chaque cycle (`app.maintenance.schedule`). Une valeur
-écrite ici change donc le comportement réel des sauvegardes, sans redémarrage des conteneurs.
+Cette table est lue **hors requête HTTP** : le service `backup` y relit ses cadences CRON et
+ses rétentions avant chaque cycle (`app.maintenance.schedule`). Une valeur écrite ici change
+donc le comportement réel des sauvegardes, sans redémarrage des conteneurs.
 
 ### 2.15 `scheduled_status_changes` — changements de statut programmés (passation)
 
@@ -570,15 +570,15 @@ navigateur. Mêmes règles que `handover_drafts` : **un seul brouillon à la foi
 File d'attente du bouton **« Sauvegarder maintenant »** (page « Gestion serveur » →
 « Sauvegardes ») ET trace des cycles planifiés.
 
-L'API **ne fait pas** la sauvegarde : les dumps (`pg_dump`) et les snapshots media sont
-produits par les conteneurs `backup` / `media-backup`, et l'API ne monte les volumes de
-sauvegarde qu'en **lecture seule**. Le bouton dépose donc une ligne `pending` ici ; le
-service de sauvegarde, qui interroge déjà la base toutes les quelques secondes en
-attendant son prochain tick CRON (`app.maintenance.schedule wait`), la réclame, lance son
-cycle habituel et écrit le résultat (`success` / `failed` + `message`).
+L'API **ne fait pas** la sauvegarde : les dumps (`pg_dump`) et les archives média sont
+produits par le conteneur `backup` — le seul à détenir le client PostgreSQL et la clé de
+chiffrement du bucket S3 où vivent toutes les sauvegardes. Le bouton dépose donc une ligne
+`pending` ici ; le service de sauvegarde, qui interroge déjà la base toutes les quelques
+secondes en attendant son prochain tick CRON (`app.maintenance.schedule.wait_for_any`), la
+réclame, lance son cycle habituel et écrit le résultat (`success` / `failed` + `message`).
 
-- `target` : `database` (dump) ou `media` (miroir + snapshot) — les deux cibles sont
-  indépendantes (une sauvegarde media n'empêche pas un dump).
+- `target` : `database` (dumps par base) ou `media` (archive complète) — les deux cibles
+  sont indépendantes (une sauvegarde media n'empêche pas un dump).
 - `database_name` (depuis `0028_backup_run_database`) : le service backup dumpe **toutes**
   les bases de l'instance ETIC Data — chaque base laisse **son** run (`eticmembers`,
   `eticdocs`, `globals` pour le dump des rôles/GRANTs), avec `size_bytes` (taille de

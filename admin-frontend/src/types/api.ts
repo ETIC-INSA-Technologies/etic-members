@@ -403,9 +403,11 @@ export type ServerEventBulkResolveOut = Res<Schemas["ServerEventBulkResolveOut"]
 export type DiskMetrics = Res<Schemas["DiskMetrics"]>;
 export type SystemMetrics = Res<Schemas["SystemMetricsOut"]>;
 
-// Gestion serveur : inventaire des sauvegardes
+// Gestion serveur : inventaire des sauvegardes (lu depuis le bucket S3 — le seul lieu
+// où une sauvegarde existe)
 
-export type BackupFile = Res<Schemas["BackupFileOut"]>;
+/** Un dump de base (ou des globals) dans le bucket : chiffré, complet s'il a son manifeste. */
+export type BackupArtifact = Res<Schemas["BackupArtifactOut"]>;
 
 /**
  * Une sauvegarde forcée. C'est le service de sauvegarde qui l'exécute, pas l'API :
@@ -424,18 +426,19 @@ export type DbBackupsInfo = NarrowFields<
   Res<Schemas["DbBackupsOut"]>,
   { last_run: BackupRun | null }
 >;
-export type MediaSnapshot = Res<Schemas["MediaSnapshotOut"]>;
+/** Une archive média : image complète de MEDIA_ROOT à un instant (tar.gz chiffré). */
+export type MediaArchive = Res<Schemas["MediaArchiveOut"]>;
 export type MediaBackupsInfo = NarrowFields<
   Res<Schemas["MediaBackupsOut"]>,
   { last_run: BackupRun | null }
 >;
-/** Copie hors site (bucket S3 OVH, artefacts chiffrés) : une cible par base + « media ». */
-export type OffsiteTarget = Res<Schemas["OffsiteTargetOut"]>;
-export type OffsiteObject = Res<Schemas["OffsiteObjectOut"]>;
-export type OffsiteBackupsInfo = Res<Schemas["OffsiteBackupsOut"]>;
+/** Objet du bucket étranger à la disposition : montré, jamais compté ni élagué. */
+export type ForeignObject = Res<Schemas["ForeignObjectOut"]>;
+/** Le stockage lui-même (bucket S3 OVH) : configuration, joignabilité, contenu. */
+export type BackupStorageInfo = Res<Schemas["BackupStorageOut"]>;
 export type BackupsOverview = NarrowFields<
   Res<Schemas["BackupsOverviewOut"]>,
-  { database: DbBackupsInfo; media: MediaBackupsInfo; offsite: OffsiteBackupsInfo }
+  { database: DbBackupsInfo; media: MediaBackupsInfo }
 >;
 
 // Gestion serveur : stockage média interne

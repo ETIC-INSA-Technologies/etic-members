@@ -1480,43 +1480,47 @@ export interface components {
             /** Permission */
             permission: string;
         };
-        /** BackupFileOut */
-        BackupFileOut: {
-            /** Filename */
-            filename: string;
-            /** Size Bytes */
-            size_bytes: number;
+        /**
+         * BackupArtifactOut
+         * @description Une sauvegarde de base dans le bucket (dump d'une base, ou globals).
+         */
+        BackupArtifactOut: {
+            /** Name */
+            name: string;
+            /** Database */
+            database: string;
             /**
-             * Created At
+             * Taken At
              * Format: date-time
              */
-            created_at: string;
-            /** Valid */
-            valid: boolean;
-            /** Database */
-            database?: string | null;
-            /** Offsite */
-            offsite?: string | null;
+            taken_at: string;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            uploaded_at: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Complete */
+            complete: boolean;
         };
         /** BackupFreshness */
         BackupFreshness: {
+            /**
+             * Storage Configured
+             * @default false
+             */
+            storage_configured: boolean;
+            /** Storage Reachable */
+            storage_reachable?: boolean | null;
             /** Last Db Backup At */
             last_db_backup_at?: string | null;
             /** Db Backup Overdue */
             db_backup_overdue?: boolean | null;
-            /** Last Media Snapshot At */
-            last_media_snapshot_at?: string | null;
+            /** Last Media Backup At */
+            last_media_backup_at?: string | null;
             /** Media Backup Overdue */
             media_backup_overdue?: boolean | null;
-            /**
-             * Offsite Enabled
-             * @default false
-             */
-            offsite_enabled: boolean;
-            /** Offsite Backup Overdue */
-            offsite_backup_overdue?: boolean | null;
-            /** Last Offsite Upload At */
-            last_offsite_upload_at?: string | null;
         };
         /** BackupRunIn */
         BackupRunIn: {
@@ -1555,6 +1559,43 @@ export interface components {
             /** Message */
             message?: string | null;
         };
+        /**
+         * BackupStorageOut
+         * @description Le stockage des sauvegardes — Object Storage S3 (OVH), artefacts chiffrés. Le seul.
+         */
+        BackupStorageOut: {
+            /** Configured */
+            configured: boolean;
+            /** Problem */
+            problem?: string | null;
+            /** Endpoint Url */
+            endpoint_url?: string | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Prefix */
+            prefix?: string | null;
+            /**
+             * Encrypted
+             * @default true
+             */
+            encrypted: boolean;
+            /** Reachable */
+            reachable: boolean;
+            /** Error */
+            error?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /** Artifact Count */
+            artifact_count: number;
+            /** Incomplete Count */
+            incomplete_count: number;
+            /** Total Size Bytes */
+            total_size_bytes: number;
+            /** Last Upload At */
+            last_upload_at?: string | null;
+            /** Foreign */
+            foreign: components["schemas"]["ForeignObjectOut"][];
+        };
         /** BackupsOverviewOut */
         BackupsOverviewOut: {
             /**
@@ -1562,10 +1603,9 @@ export interface components {
              * Format: date-time
              */
             generated_at: string;
+            storage: components["schemas"]["BackupStorageOut"];
             database: components["schemas"]["DbBackupsOut"];
             media: components["schemas"]["MediaBackupsOut"];
-            offsite: components["schemas"]["OffsiteBackupsOut"];
-            disk: components["schemas"]["DiskMetrics"];
         };
         /** BoardMemberItem */
         BoardMemberItem: {
@@ -1665,8 +1705,6 @@ export interface components {
         DbBackupsOut: {
             /** Available */
             available: boolean;
-            /** Directory */
-            directory: string;
             /** Max Count */
             max_count: number;
             /** Cron */
@@ -1687,7 +1725,7 @@ export interface components {
             databases_source?: string | null;
             last_run?: components["schemas"]["BackupRunOut"] | null;
             /** Backups */
-            backups: components["schemas"]["BackupFileOut"][];
+            backups: components["schemas"]["BackupArtifactOut"][];
         };
         /**
          * DbDatabaseBackupsOut
@@ -1706,12 +1744,6 @@ export interface components {
             last_backup_at?: string | null;
             /** Overdue */
             overdue?: boolean | null;
-            /** Offsite Count */
-            offsite_count?: number | null;
-            /** Offsite In Sync */
-            offsite_in_sync?: boolean | null;
-            /** Offsite Overdue */
-            offsite_overdue?: boolean | null;
         };
         /** DiskMetrics */
         DiskMetrics: {
@@ -1977,6 +2009,22 @@ export interface components {
             member_id: string;
             /** Url */
             url: string;
+        };
+        /**
+         * ForeignObjectOut
+         * @description Un objet du bucket étranger à la disposition (posé à la main, ancien rangement) :
+         *     montré à l'opérateur, jamais compté ni élagué.
+         */
+        ForeignObjectOut: {
+            /** Key */
+            key: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Last Modified
+             * Format: date-time
+             */
+            last_modified: string;
         };
         /**
          * GoogleTokenRequest
@@ -2716,55 +2764,52 @@ export interface components {
             /** Notes */
             notes?: string | null;
         };
+        /**
+         * MediaArchiveOut
+         * @description Une archive média du bucket : image COMPLÈTE de MEDIA_ROOT à un instant (tar.gz
+         *     chiffré) — un point de restauration à elle seule.
+         */
+        MediaArchiveOut: {
+            /** Name */
+            name: string;
+            /**
+             * Taken At
+             * Format: date-time
+             */
+            taken_at: string;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            uploaded_at: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** File Count */
+            file_count?: number | null;
+            /** Complete */
+            complete: boolean;
+        };
         /** MediaBackupsOut */
         MediaBackupsOut: {
             /** Available */
             available: boolean;
-            /** Directory */
-            directory: string;
             /** Cron */
             cron: string;
             /** Next Run At */
             next_run_at?: string | null;
-            /** Max Snapshots */
-            max_snapshots: number;
-            /** Mirror File Count */
-            mirror_file_count: number;
-            /** Mirror Size Bytes */
-            mirror_size_bytes: number;
-            /** Mirror Updated At */
-            mirror_updated_at?: string | null;
-            /** Snapshots */
-            snapshots: components["schemas"]["MediaSnapshotOut"][];
-            /** Last Snapshot At */
-            last_snapshot_at?: string | null;
+            /** Max Count */
+            max_count: number;
+            /** Count */
+            count: number;
+            /** Total Size Bytes */
+            total_size_bytes: number;
+            /** Last Backup At */
+            last_backup_at?: string | null;
             /** Overdue */
             overdue?: boolean | null;
             last_run?: components["schemas"]["BackupRunOut"] | null;
-            /** Real Disk Usage Bytes */
-            real_disk_usage_bytes: number;
-            /** Offsite Count */
-            offsite_count?: number | null;
-            /** Offsite In Sync */
-            offsite_in_sync?: boolean | null;
-            /** Offsite Overdue */
-            offsite_overdue?: boolean | null;
-        };
-        /** MediaSnapshotOut */
-        MediaSnapshotOut: {
-            /** Name */
-            name: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** File Count */
-            file_count: number;
-            /** Size Bytes */
-            size_bytes: number;
-            /** Offsite */
-            offsite?: string | null;
+            /** Archives */
+            archives: components["schemas"]["MediaArchiveOut"][];
         };
         /**
          * MemberBrief
@@ -3249,85 +3294,6 @@ export interface components {
             pole: string;
             /** Mandate Year */
             mandate_year: string;
-        };
-        /**
-         * OffsiteBackupsOut
-         * @description Copie hors site des sauvegardes — Object Storage S3 (OVH), artefacts chiffrés.
-         */
-        OffsiteBackupsOut: {
-            /** Enabled */
-            enabled: boolean;
-            /** Problem */
-            problem?: string | null;
-            /** Endpoint Url */
-            endpoint_url?: string | null;
-            /** Bucket */
-            bucket?: string | null;
-            /** Prefix */
-            prefix?: string | null;
-            /**
-             * Encrypted
-             * @default true
-             */
-            encrypted: boolean;
-            /** Reachable */
-            reachable: boolean;
-            /** Error */
-            error?: string | null;
-            /** Checked At */
-            checked_at?: string | null;
-            /** Object Count */
-            object_count: number;
-            /** Total Size Bytes */
-            total_size_bytes: number;
-            /** Last Upload At */
-            last_upload_at?: string | null;
-            /** Overdue */
-            overdue?: boolean | null;
-            /** Targets */
-            targets: components["schemas"]["OffsiteTargetOut"][];
-            /** Bucket Only */
-            bucket_only: components["schemas"]["OffsiteObjectOut"][];
-        };
-        /** OffsiteObjectOut */
-        OffsiteObjectOut: {
-            /** Key */
-            key: string;
-            /** Target */
-            target?: string | null;
-            /** Timestamp */
-            timestamp?: string | null;
-            /** Size Bytes */
-            size_bytes: number;
-            /**
-             * Last Modified
-             * Format: date-time
-             */
-            last_modified: string;
-            /** Has Manifest */
-            has_manifest: boolean;
-        };
-        /**
-         * OffsiteTargetOut
-         * @description Une cible de la copie hors site : une base de l'instance, « globals », ou « media ».
-         */
-        OffsiteTargetOut: {
-            /** Name */
-            name: string;
-            /** Count */
-            count: number;
-            /** Total Size Bytes */
-            total_size_bytes: number;
-            /** Last Upload At */
-            last_upload_at?: string | null;
-            /** Last Object */
-            last_object?: string | null;
-            /** Local Newest */
-            local_newest?: string | null;
-            /** In Sync */
-            in_sync?: boolean | null;
-            /** Overdue */
-            overdue?: boolean | null;
         };
         /** OkResponse */
         OkResponse: {

@@ -1,7 +1,7 @@
-"""Tests for the CLI the backup services call (app.maintenance.schedule).
+"""Tests for the wait loop of the backup service (app.maintenance.schedule).
 
-``wait`` is what actually makes an admin-set cadence fire, and ``effective`` is what
-keeps a broken database from taking the backup services down with it.
+``wait_for_any`` is what actually makes an admin-set cadence fire, and ``effective`` is
+what keeps a broken database from taking the backup service down with it.
 """
 
 from __future__ import annotations
@@ -40,6 +40,8 @@ def _isolated_db_state(tmp_path, monkeypatch):
     """Heartbeat sous tmp_path (pas le /tmp réel) et suivi de coupure remis à zéro."""
     monkeypatch.setattr(schedule, "_HEARTBEAT_FILE", tmp_path / "db-heartbeat")
     monkeypatch.setattr(schedule, "_db_down_since", None)
+    monkeypatch.setattr(schedule, "_last_fired", {})
+    monkeypatch.setattr(schedule, "_last_expr", {})
 
 
 def test_wait_skips_the_minute_it_started_in(clock, monkeypatch):
@@ -242,3 +244,54 @@ def test_wait_ignores_forced_runs_of_the_other_target(clock, monkeypatch):
 
     # Returns on the CRON tick (None), not on the media run.
     assert schedule.wait_until_due("db_backup_cron", "database") is None
+
+
+def test_wait_for_any_returns_every_target_due_in_the_same_minute(clock, monkeypatch):
+    """Les deux cadences (bases, médias) sont servies par la MÊME boucle : réglées sur la
+    même minute, elles doivent rendre les DEUX cibles — pas la première seulement."""
+    monkeypatch.setattr(schedule, "effective", lambda key: "5 12 * * *")
+
+    due = schedule.wait_for_any([("database", "db_backup_cron"), ("media", "media_backup_cron")])
+
+    assert due == [("database", None), ("media", None)]
+    assert clock.now_value.replace(second=0, microsecond=0) == datetime(
+        2026, 7, 9, 12, 5, tzinfo=UTC
+    )
+
+
+def test_an_occurrence_missed_during_a_long_cycle_is_caught_up(clock, monkeypatch):
+    """Un cycle média de 3 min pendant lequel le tick « bases » survient : l'occurrence
+    n'est pas perdue, elle est rendue au retour dans la boucle."""
+    monkeypatch.setattr(schedule, "effective", lambda key: "2 12 * * *")
+
+    assert schedule.wait_for_any([("database", "db_backup_cron")]) == [("database", None)]
+    clock.advance(4 * 60)  # 12:06 — le cycle a duré 4 minutes, rien de nouveau : on attend
+    stored = {"value": "2 12 * * *"}
+    monkeypatch.setattr(schedule, "effective", lambda key: stored["value"])
+    # Une occurrence survenue PENDANT un cycle (simulée : dernière honorée = 12:01) est due.
+    schedule._last_fired["db_backup_cron"] = datetime(2026, 7, 9, 12, 1, tzinfo=UTC)
+    assert schedule.wait_for_any([("database", "db_backup_cron")]) == [("database", None)]
+    assert clock.now_value.replace(second=0, microsecond=0) == datetime(
+        2026, 7, 9, 12, 6, tzinfo=UTC
+    )
+
+
+def test_a_cadence_changed_in_settings_starts_afresh(clock, monkeypatch):
+    """Passer d'une cadence hebdomadaire à « tous les jours à 04:00 » un mercredi à midi ne
+    doit PAS déclencher un cycle immédiat au titre du 04:00 déjà passé."""
+    stored = {"value": "0 3 * * 0"}
+    monkeypatch.setattr(schedule, "effective", lambda key: stored["value"])
+    original_sleep = schedule.time.sleep
+
+    def sleep_then_edit(seconds):
+        original_sleep(seconds)
+        if clock.now_value.minute == 1:
+            stored["value"] = "0 4 * * *"
+        if clock.now_value.minute == 3:
+            stored["value"] = "4 12 * * *"
+
+    monkeypatch.setattr(schedule.time, "sleep", sleep_then_edit)
+    assert schedule.wait_until_due("db_backup_cron") is None
+    assert clock.now_value.replace(second=0, microsecond=0) == datetime(
+        2026, 7, 9, 12, 4, tzinfo=UTC
+    )

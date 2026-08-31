@@ -1,49 +1,34 @@
-"""System introspection for the "Gestion serveur" page: health metrics, an
-inventory of the backup volumes and of the internal media storage.
+"""System introspection for the "Gestion serveur" page: health metrics, the inventory
+of the backups — read from the S3 bucket, the only place they exist — and of the internal
+media storage.
 
-Everything here is read-only and stdlib-based (no psutil): load average and
-memory come from the OS, disk from ``shutil.disk_usage``, the database size from
-``pg_database_size`` (PostgreSQL only). Filesystem scans of the backup volumes
-are defensive — a missing mount (local dev, misconfigured compose) degrades to
-``available: False`` instead of erroring.
+Everything here is read-only and stdlib-based (no psutil): load average and memory come
+from the OS, disk from ``shutil.disk_usage``, the database size from ``pg_database_size``
+(PostgreSQL only). The bucket is read through ``services/backup_storage`` (boto3, listage
+en cache 60 s) and degrades — ``available: False`` + the error — instead of failing the page
+when the endpoint does not answer.
 
-Backup layout (see docker-compose.yml + scripts/):
-- DB dumps:   ``DB_BACKUPS_DIR/<base>_YYYYMMDD-HHMMSS.dump`` (pg_dump -Fc, un par base de
-              l'instance ETIC Data — découvertes dans le catalogue, élagués par base)
-              ``DB_BACKUPS_DIR/globals_YYYYMMDD-HHMMSS.sql`` (rôles/GRANTs de l'instance,
-              pg_dumpall --globals-only, un par exécution)
-              ``DB_BACKUPS_DIR/<artefact>.manifest`` (empreinte, écrit APRÈS vérification)
-- Media:      ``MEDIA_BACKUPS_DIR/mirror/`` (full copy, always current)
-              ``MEDIA_BACKUPS_DIR/snapshots/YYYYMMDD-HHMMSS/`` (hardlinked)
-- Hors site : bucket S3 (``services/offsite.py``) — copie chiffrée des deux volumes,
-              inventoriée ici (présence, manifeste, taille chiffrée attendue) et surveillée
-              par ``check_backup_health``.
+Disposition des sauvegardes : voir ``services/backup_storage.py``. Cadences et rétentions
+viennent de ``app_settings`` — les mêmes lignes que le service backup obéit — donc la page
+décrit toujours la cadence réellement en vigueur.
 
-Cadences and retention counts are read from ``app_settings`` — the same rows the backup
-services obey — so the page always describes the schedule that is actually in force.
+**La fraîcheur n'est pas la validité.** Un envoi interrompu laisse dans le bucket un objet
+chiffré non vide, d'horodatage frais, sans manifeste. Le service backup ne dépose le
+manifeste QU'APRÈS avoir vérifié l'artefact (``pg_restore --list``) et relu l'objet envoyé :
+un artefact sans manifeste n'est PAS une sauvegarde. Toute décision de fraîcheur ne regarde
+donc que les artefacts COMPLETS, datés par l'horodatage porté par leur nom (l'instant du
+dump, pas celui de l'envoi).
 
-**La fraîcheur n'est pas la validité.** Un `pg_dump` interrompu laisse derrière lui un
-fichier non vide, d'horodatage frais, que rien ne distingue à l'œil : la page le verrait
-« à jour » (badge vert) alors qu'il ne contient rien. Toute décision de fraîcheur passe
-donc par ``_dump_is_valid`` et un dump qui ne passe pas la vérification n'est PAS une
-sauvegarde. Ce conteneur n'embarque pas de client PostgreSQL : la vérification
-``pg_restore --list`` est faite par le service backup, qui n'écrit le ``.manifest``
-QU'APRÈS l'avoir réussie. Côté API, un artefact est valide si son manifeste existe et que
-taille + sha256 correspondent toujours au fichier : manifeste absent = jamais vérifié ;
-empreinte différente = altéré depuis.
-
-**Vue par base ET agrégat.** Le service backup sauvegarde toute l'instance ETIC Data :
-la fraîcheur se mesure PAR base (``supervised_databases`` + les globals), et l'agrégat n'est
-au vert que si toutes les bases sont à jour — une base jamais sauvegardée le laisse
-« inconnu », jamais « à jour ».
+**Vue par base ET agrégat.** Le service backup sauvegarde toute l'instance ETIC Data : la
+fraîcheur se mesure PAR base (``supervised_databases`` + les globals), et l'agrégat n'est au
+vert que si toutes les bases sont à jour — une base jamais sauvegardée le laisse « inconnu »,
+jamais « à jour ».
 """
 
 from __future__ import annotations
 
-import hashlib
 import os
 import platform
-import re
 import shutil
 import time
 import uuid
@@ -56,12 +41,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core import cron
-from app.core.backup_crypto import encrypted_size
 from app.core.config import settings
 from app.core.errors import forbidden, not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
-from app.services import app_settings, audit, backup_runs, offsite, rbac, server_events
+from app.services import app_settings, audit, backup_runs, backup_storage, rbac, server_events
+from app.services.backup_storage import GLOBALS_TARGET, MEDIA_TARGET, Catalogue
 from app.services.files import (
     _FORM_SUBDIR,
     _PHOTO_SUBDIR,
@@ -75,114 +60,18 @@ logger = get_logger("app.system")
 _PROCESS_STARTED = time.time()
 
 # Slack between a scheduled instant and the moment we call the backup late: it covers
-# the job's own runtime plus clock skew, so a dump still in flight never raises an alarm.
+# the job's own runtime (dump + chiffrement + envoi) plus clock skew, so a backup still in
+# flight never raises an alarm.
 _OVERDUE_GRACE = timedelta(hours=2)
-
-# Vérifier un artefact = le relire en entier (sha256). C'est le seul contrôle un peu coûteux
-# de la page, d'où le cache — clé (chemin, taille, mtime), donc un fichier réécrit est
-# revérifié, et une vérification n'a lieu qu'une fois par dump.
-_dump_validity_cache: dict[tuple[str, int, float], bool] = {}
-
-
-def _mtime_dt(path: Path) -> datetime:
-    return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
-
-
-def _snapshot_created_at(path: Path) -> datetime:
-    """When a media snapshot was actually taken.
-
-    Read from the directory *name* — the ``YYYYMMDD-HHMMSS`` UTC stamp
-    scripts/media_backup.sh gives it — and **not** from its mtime: ``rsync -a`` copies the
-    source directory's modification time onto the destination, so a snapshot taken today of
-    media untouched for a week carries a week-old mtime and would be reported as a week-old
-    backup. The name is the only trace of the real instant. Fall back to the mtime for a
-    directory that does not follow the convention (hand-made, restored by other means).
-    """
-    try:
-        return datetime.strptime(path.name, "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
-    except ValueError:
-        return _mtime_dt(path)
-
-
-def _read_manifest(path: Path) -> dict[str, str]:
-    """Lit un ``.manifest`` (lignes ``clé=valeur``, écrit par scripts/backup.sh)."""
-    out: dict[str, str] = {}
-    try:
-        for line in path.read_text().splitlines():
-            key, sep, value = line.partition("=")
-            if sep:
-                out[key.strip()] = value.strip()
-    except (OSError, UnicodeDecodeError):
-        pass
-    return out
-
-
-def _verify_manifest(path: Path) -> bool:
-    """Validité d'un artefact (``.dump`` custom ou ``globals_*.sql``).
-
-    L'API n'embarque pas de client PostgreSQL : ``pg_restore --list`` est exécuté par le
-    service backup, qui n'écrit le manifeste QU'APRÈS une vérification réussie. Ici on
-    contrôle que le manifeste existe (sinon : artefact jamais vérifié) et que taille +
-    sha256 correspondent toujours au fichier (sinon : altéré/tronqué depuis).
-    """
-    manifest = _read_manifest(Path(f"{path}.manifest"))
-    expected_sha = manifest.get("sha256")
-    if not expected_sha or not manifest.get("verified"):
-        return False
-    try:
-        st = path.stat()
-        if manifest.get("size_bytes") and int(manifest["size_bytes"]) != st.st_size:
-            return False
-        digest = hashlib.sha256()
-        with open(path, "rb") as fh:
-            while chunk := fh.read(1 << 20):
-                digest.update(chunk)
-    except (OSError, ValueError):
-        return False
-    return digest.hexdigest() == expected_sha
-
-
-def _dump_is_valid(path: Path) -> bool:
-    try:
-        st = path.stat()
-    except OSError:
-        return False
-    key = (str(path), st.st_size, st.st_mtime)
-    cached = _dump_validity_cache.get(key)
-    if cached is None:
-        cached = _verify_manifest(path)
-        if len(_dump_validity_cache) > 256:  # borne mémoire ; la rétention est de ~8 dumps
-            _dump_validity_cache.clear()
-        _dump_validity_cache[key] = cached
-    return cached
-
-
-# Artefacts : `<base>_YYYYMMDD-HHMMSS.dump` et `globals_YYYYMMDD-HHMMSS.sql`.
-_DUMP_NAME_RE = re.compile(r"^(?P<base>[A-Za-z0-9][A-Za-z0-9_-]*)_(?P<ts>\d{8}-\d{6})\.dump$")
-_GLOBALS_NAME_RE = re.compile(r"^globals_(?P<ts>\d{8}-\d{6})\.sql$")
-
-# Pseudo-base sous laquelle la page range le dump des rôles/GRANTs de l'instance
-# (pg_dumpall --globals-only, un artefact par exécution, rétention propre).
-GLOBALS_NAME = "globals"
-
-
-def _artifact_database(path: Path) -> str | None:
-    """Base couverte par un artefact du volume (``GLOBALS_NAME`` pour les globals), ou None
-    si le nom ne suit pas la convention (fichier étranger : jamais compté)."""
-    if _GLOBALS_NAME_RE.match(path.name):
-        return GLOBALS_NAME
-    if m := _DUMP_NAME_RE.match(path.name):
-        return m.group("base")
-    return None
 
 
 def _is_overdue(last: datetime | None, cron_expr: str) -> bool | None:
-    """Whether the last *valid* backup predates the run the schedule expected by now.
+    """Whether the last *complete* backup predates the run the schedule expected by now.
 
     - ``True``  : la cadence attendait une sauvegarde plus récente — ou l'expression CRON
       est impossible / illisible, auquel cas plus AUCUNE sauvegarde ne partira jamais.
       Une expression qui ne se déclenche jamais est une alarme, pas une inconnue.
-    - ``None``  : aucune sauvegarde valide trouvée pour l'instant (installation neuve) —
+    - ``None``  : aucune sauvegarde complète trouvée pour l'instant (installation neuve) —
       affiché comme tel, sans alarme.
     - ``False`` : à jour.
     """
@@ -253,50 +142,28 @@ def _db_metrics(db: Session) -> dict[str, Any]:
     return info
 
 
-def _dump_files() -> list[Path]:
-    """Tous les artefacts du volume de sauvegardes DB, du plus récent au plus ancien :
-    dumps (``*.dump``) et globals (``globals_*.sql``). Les fichiers temporaires du service
-    backup portent un suffixe ``.partial`` et n'apparaissent donc jamais ici."""
-    d = Path(settings.DB_BACKUPS_DIR)
-    try:
-        files = [
-            p
-            for pattern in ("*.dump", "globals_*.sql")
-            for p in d.glob(pattern)
-            if not p.name.startswith(".")
-        ]
-        return sorted(set(files), key=lambda p: p.stat().st_mtime, reverse=True)
-    except OSError:
-        return []
+# ── Sauvegardes ─────────────────────────────────────────────────────────────────────────
 
-
-def _last_db_backup_at() -> datetime | None:
-    """Horodatage du dump **valide** le plus récent (les dumps tronqués ne comptent pas),
-    toutes bases confondues."""
-    try:
-        return max((_mtime_dt(p) for p in _dump_files() if _dump_is_valid(p)), default=None)
-    except OSError:
-        return None
-
-
-# Bases du catalogue qui ne sont pas des bases applicatives : jamais dumpées.
-_DISCOVERY_SQL = text(
+# Bases du catalogue qui ne sont pas des bases applicatives : jamais dumpées. MÊME requête
+# côté service backup (app.maintenance.backup.discover_databases) : le service et la page
+# voient les mêmes bases.
+DISCOVERY_SQL = (
     "SELECT datname FROM pg_database "
     "WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY datname"
 )
+_DISCOVERY_SQL = text(DISCOVERY_SQL)
 
 
-def supervised_databases(db: Session) -> tuple[list[str], str]:
+def supervised_databases(db: Session, catalogue: Catalogue | None = None) -> tuple[list[str], str]:
     """Les bases de l'instance à dumper et à surveiller, et d'où vient cette liste.
 
     - ``BACKUP_DATABASES`` explicite → cette liste (source ``env``) ;
     - ``auto`` (défaut) → le catalogue de l'instance (source ``instance``) : même requête
-      que scripts/backup.sh, donc le service et la page voient les mêmes bases — une base
+      que le service backup, donc le service et la page voient les mêmes bases — une base
       créée sur l'instance apparaît ici sans redéploiement ;
     - instance injoignable, ou pas un PostgreSQL (tests, dev SQLite) → les bases dont le
-      volume porte au moins un artefact (source ``volume``) : en panne de base, on
-      continue de surveiller ce qu'on sait exister — c'est précisément là qu'un retard de
-      sauvegarde compte.
+      bucket porte au moins un artefact (source ``bucket``) : en panne de base, on continue
+      de surveiller ce qu'on sait exister — c'est précisément là qu'un retard compte.
     """
     if not settings.backup_databases_auto:
         return settings.backup_databases_list, "env"
@@ -304,44 +171,33 @@ def supervised_databases(db: Session) -> tuple[list[str], str]:
         if db.get_bind().dialect.name == "postgresql":
             return [str(name) for name in db.execute(_DISCOVERY_SQL).scalars()], "instance"
     except Exception as exc:  # noqa: BLE001 - la supervision doit survivre à l'instance
-        logger.warning("découverte des bases impossible (%s) — repli sur le volume", exc)
-    known = {base for p in _dump_files() if (base := _artifact_database(p)) != GLOBALS_NAME}
-    return sorted(b for b in known if b), "volume"
+        logger.warning("découverte des bases impossible (%s) — repli sur le bucket", exc)
+    cat = catalogue if catalogue is not None else backup_storage.catalogue()
+    return cat.databases(), "bucket"
 
 
 def _db_backup_statuses(
-    cron_expr: str, databases: list[str]
+    cron_expr: str, databases: list[str], cat: Catalogue
 ) -> tuple[list[dict[str, Any]], bool | None]:
     """Fraîcheur PAR base de l'instance ETIC Data, et verdict agrégé.
 
     Retourne ``(statuts, overdue_agrégé)`` où chaque statut décrit une base supervisée
-    (``databases`` + les globals) : dernier artefact valide, retard vis-à-vis de la
-    cadence, nombre et taille des artefacts. L'agrégat « ETIC Data » n'est au vert que si
-    TOUTES les bases sont à jour : un seul retard le fait basculer, une base jamais
-    sauvegardée le laisse inconnu.
+    (``databases`` + les globals) : dernière sauvegarde complète, retard vis-à-vis de la
+    cadence, nombre et taille des artefacts dans le bucket. L'agrégat « ETIC Data » n'est
+    au vert que si TOUTES les bases sont à jour : un seul retard le fait basculer, une base
+    jamais sauvegardée le laisse inconnu.
     """
-    by_base: dict[str, list[Path]] = {}
-    for p in _dump_files():  # déjà triés du plus récent au plus ancien
-        base = _artifact_database(p)
-        if base is not None:
-            by_base.setdefault(base, []).append(p)
-
     statuses: list[dict[str, Any]] = []
-    for name in [*databases, GLOBALS_NAME]:
-        artifacts = by_base.get(name, [])
-        valid = [p for p in artifacts if _dump_is_valid(p)]
-        last_at = _mtime_dt(valid[0]) if valid else None
-        try:
-            sizes = [p.stat().st_size for p in artifacts]
-            last_size = valid[0].stat().st_size if valid else None
-        except OSError:
-            sizes, last_size = [], None
+    for name in [*databases, GLOBALS_TARGET]:
+        artifacts = cat.for_target(name)
+        newest = cat.newest_complete(name)
+        last_at = newest.taken_at if newest else None
         statuses.append(
             {
                 "name": name,
                 "count": len(artifacts),
-                "total_size_bytes": sum(sizes),
-                "last_size_bytes": last_size,
+                "total_size_bytes": sum(a.size_bytes for a in artifacts),
+                "last_size_bytes": newest.size_bytes if newest else None,
                 "last_backup_at": last_at,
                 "overdue": _is_overdue(last_at, cron_expr),
             }
@@ -358,58 +214,41 @@ def _db_backup_statuses(
     return statuses, aggregated
 
 
-def _last_media_snapshot_at() -> datetime | None:
-    d = Path(settings.MEDIA_BACKUPS_DIR) / "snapshots"
-    try:
-        snaps = [p for p in d.iterdir() if p.is_dir()]
-        return max((_snapshot_created_at(p) for p in snaps), default=None)
-    except OSError:
-        return None
-
-
-_SNAPSHOT_NAME_RE = re.compile(r"^\d{8}-\d{6}$")
-
-
-def _local_db_newest(databases: list[str]) -> dict[str, Path | None]:
-    """Par base supervisée (+ globals) : l'artefact local VALIDE le plus récent — ce que la
-    copie hors site est censée détenir."""
-    newest: dict[str, Path | None] = dict.fromkeys([*databases, GLOBALS_NAME])
-    for p in _dump_files():  # du plus récent au plus ancien
-        base = _artifact_database(p)
-        if base in newest and newest[base] is None and _dump_is_valid(p):
-            newest[base] = p
-    return newest
-
-
-def _local_media_newest() -> tuple[str | None, datetime | None]:
-    """(horodatage, date) du snapshot média local le plus récent porteur d'un manifeste."""
-    d = Path(settings.MEDIA_BACKUPS_DIR) / "snapshots"
-    try:
-        snaps = sorted(
-            (
-                p
-                for p in d.iterdir()
-                if p.is_dir()
-                and _SNAPSHOT_NAME_RE.match(p.name)
-                and (d / f"{p.name}.manifest").is_file()
-            ),
-            reverse=True,
-        )
-    except OSError:
-        return None, None
-    if not snaps:
-        return None, None
-    return snaps[0].name, _snapshot_created_at(snaps[0])
-
-
-def offsite_inventory(databases: list[str]) -> dict[str, Any]:
-    """État de la copie hors site (bucket S3), confrontée aux artefacts locaux."""
-    ts, at = _local_media_newest()
-    return offsite.inventory(
-        local_db_newest=_local_db_newest(databases),
-        local_media_newest_ts=ts,
-        local_media_newest_at=at,
+def _last_db_backup_at(cat: Catalogue) -> datetime | None:
+    """Horodatage de la sauvegarde de base COMPLÈTE la plus récente, toutes bases confondues."""
+    return max(
+        (a.taken_at for a in cat.artifacts if a.complete and a.target != MEDIA_TARGET),
+        default=None,
     )
+
+
+def _last_media_backup_at(cat: Catalogue) -> datetime | None:
+    newest = cat.newest_complete(MEDIA_TARGET)
+    return newest.taken_at if newest else None
+
+
+def storage_status(cat: Catalogue) -> dict[str, Any]:
+    """Ce que la page montre du bucket lui-même : configuration, joignabilité, contenu."""
+    complete = [a for a in cat.artifacts if a.complete]
+    return {
+        "configured": backup_storage.is_configured(),
+        "problem": backup_storage.configuration_problem(),
+        "endpoint_url": settings.BACKUP_S3_ENDPOINT_URL.strip() or None,
+        "bucket": backup_storage.bucket() or None,
+        "prefix": backup_storage.prefix() or None,
+        "encrypted": True,
+        "reachable": cat.reachable,
+        "error": cat.error,
+        "checked_at": cat.checked_at,
+        "artifact_count": len(complete),
+        "incomplete_count": len(cat.artifacts) - len(complete),
+        "total_size_bytes": sum(a.size_bytes for a in cat.artifacts),
+        "last_upload_at": max((a.uploaded_at for a in cat.artifacts), default=None),
+        "foreign": [
+            {"key": o.name, "size_bytes": o.size, "last_modified": o.last_modified}
+            for o in cat.foreign
+        ],
+    }
 
 
 def collect_metrics(db: Session) -> dict[str, Any]:
@@ -440,11 +279,10 @@ def collect_metrics(db: Session) -> dict[str, Any]:
         .where(ServerEvent.created_at >= datetime.now(UTC) - timedelta(hours=24))
     ).scalar_one()
 
-    last_db_backup = _last_db_backup_at()
-    last_media_snapshot = _last_media_snapshot_at()
     live = app_settings.get_all(db)  # the cadences an admin set, not the .env defaults
-    databases, _source = supervised_databases(db)
-    offsite_info = offsite_inventory(databases)
+    cat = backup_storage.catalogue()
+    databases, _source = supervised_databases(db, cat)
+    last_media = _last_media_backup_at(cat)
 
     return {
         "generated_at": datetime.now(UTC),
@@ -473,81 +311,30 @@ def collect_metrics(db: Session) -> dict[str, Any]:
             "last_24h": last_24h,
         },
         "backups": {
-            "last_db_backup_at": last_db_backup,
+            # Le bucket est le seul lieu des sauvegardes : non configuré = aucune sauvegarde.
+            "storage_configured": backup_storage.is_configured(),
+            "storage_reachable": cat.reachable if backup_storage.is_configured() else None,
+            "last_db_backup_at": _last_db_backup_at(cat),
             # Agrégat ETIC Data : au vert seulement si TOUTES les bases sont à jour.
-            "db_backup_overdue": _db_backup_statuses(str(live["db_backup_cron"]), databases)[1],
-            "last_media_snapshot_at": last_media_snapshot,
-            "media_backup_overdue": _is_overdue(last_media_snapshot, live["media_backup_cron"]),
-            # Copie hors site (S3) : None si désactivée / injoignable, True si un artefact
-            # local valide attend sa copie depuis plus longtemps que la tolérance.
-            "offsite_enabled": offsite_info["enabled"],
-            "offsite_backup_overdue": offsite_info["overdue"],
-            "last_offsite_upload_at": offsite_info["last_upload_at"],
+            "db_backup_overdue": (
+                _db_backup_statuses(str(live["db_backup_cron"]), databases, cat)[1]
+                if cat.reachable
+                else None
+            ),
+            "last_media_backup_at": last_media,
+            "media_backup_overdue": (
+                _is_overdue(last_media, live["media_backup_cron"]) if cat.reachable else None
+            ),
         },
     }
 
 
-def _dir_inventory(root: Path) -> tuple[int, int, datetime | None, set[int]]:
-    """Walk ``root``: (file_count, logical_size, latest_mtime, inodes seen)."""
-    count = 0
-    size = 0
-    latest: datetime | None = None
-    inodes: set[int] = set()
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for name in filenames:
-            p = Path(dirpath) / name
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            count += 1
-            size += st.st_size
-            inodes.add(st.st_ino)
-            mtime = datetime.fromtimestamp(st.st_mtime, tz=UTC)
-            if latest is None or mtime > latest:
-                latest = mtime
-    return count, size, latest, inodes
-
-
-def _real_disk_usage(root: Path) -> int:
-    """Real bytes consumed under ``root``, counting each hardlinked inode once.
-
-    Media snapshots are hardlinked against the mirror (scripts/media_backup.sh),
-    so summing logical sizes would overstate usage ~15x.
-    """
-    seen: set[int] = set()
-    total = 0
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for name in filenames:
-            p = Path(dirpath) / name
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            if st.st_ino in seen:
-                continue
-            seen.add(st.st_ino)
-            total += st.st_size
-    return total
-
-
-def _offsite_target(offsite_info: dict[str, Any] | None, name: str) -> dict[str, Any]:
-    """Les champs « hors site » d'une cible (base, globals, média) fusionnés dans sa ligne
-    locale : la page n'affiche qu'UNE ligne par base, avec ses deux états."""
-    target = next((t for t in (offsite_info or {}).get("targets", []) if t["name"] == name), None)
-    return {
-        "offsite_count": target["count"] if target else None,
-        "offsite_in_sync": target["in_sync"] if target else None,
-        "offsite_overdue": target["overdue"] if target else None,
-    }
-
-
-def db_backups_inventory(db: Session, offsite_info: dict[str, Any] | None = None) -> dict[str, Any]:
-    root = Path(settings.DB_BACKUPS_DIR)
+def db_backups_inventory(db: Session, cat: Catalogue) -> dict[str, Any]:
     cron_expr = app_settings.get_value(db, "db_backup_cron")
     info: dict[str, Any] = {
-        "available": root.is_dir(),
-        "directory": str(root),
+        # False : bucket non configuré, mal configuré ou injoignable — la page montre
+        # alors l'état du stockage (``storage``), pas un inventaire vide.
+        "available": cat.reachable,
         "max_count": app_settings.get_value(db, "db_backup_max_count"),
         "cron": cron_expr,
         "next_run_at": _next_run_at(cron_expr),
@@ -555,135 +342,91 @@ def db_backups_inventory(db: Session, offsite_info: dict[str, Any] | None = None
         "total_size_bytes": 0,
         "last_backup_at": None,
         "overdue": None,
-        # Statut PAR base de l'instance ETIC Data (BACKUP_DATABASES + globals) : le front
+        # Statut PAR base de l'instance ETIC Data (bases supervisées + globals) : le front
         # n'a rien à deviner, le back expose la fraîcheur de chaque base ET l'agrégat.
         "databases": [],
         # D'où vient la liste des bases supervisées : "instance" (catalogue, mode auto),
-        # "env" (BACKUP_DATABASES explicite) ou "volume" (repli, instance injoignable).
+        # "env" (BACKUP_DATABASES explicite) ou "bucket" (repli, instance injoignable).
         "databases_source": None,
         # Last forced run (« Sauvegarder maintenant »), so the page can show it still
-        # pending/running and report a failure the volume alone cannot reveal.
+        # pending/running and report a failure the bucket alone cannot reveal.
         "last_run": backup_runs.run_summary(backup_runs.latest_run(db, "database")),
         "backups": [],
     }
     if not info["available"]:
         return info
 
-    dumps = []
-    last_valid_at: datetime | None = None
-    for p in _dump_files():
-        st = p.stat()
-        created_at = datetime.fromtimestamp(st.st_mtime, tz=UTC)
-        valid = _dump_is_valid(p)
-        if valid and last_valid_at is None:
-            last_valid_at = created_at
-        dumps.append(
-            {
-                "filename": p.name,
-                "size_bytes": st.st_size,
-                "created_at": created_at,
-                # La validité était déjà calculée ici, puis jetée : seule la date du dernier dump
-                # valide survivait. L'exploitant voyait donc « sauvegarde en retard » sans pouvoir
-                # dire QUEL fichier est corrompu — or c'est précisément ce qu'il doit savoir pour
-                # choisir depuis quel dump restaurer. Le coût est nul (résultat mémoïsé).
-                "valid": valid,
-                # Quelle base de l'instance cet artefact couvre ("globals" = rôles/GRANTs).
-                "database": _artifact_database(p),
-                # Sa copie dans le bucket : complète, interrompue, absente — ou None si le
-                # bucket n'est pas consultable. La taille chiffrée attendue est déterministe.
-                "offsite": (
-                    offsite.artifact_status(
-                        offsite_info,
-                        _artifact_database(p) or "",
-                        p.name,
-                        encrypted_size(st.st_size),
-                    )
-                    if offsite_info is not None
-                    else None
-                ),
-            }
-        )
-    info["backups"] = dumps
-    info["count"] = len(dumps)
-    info["total_size_bytes"] = sum(d["size_bytes"] for d in dumps)
-    # La fraîcheur se mesure sur le dernier dump VALIDE : un dump tronqué a un mtime frais
-    # et ferait passer le badge au vert alors qu'il n'y a rien à restaurer. Le verdict
-    # global vient de la vue par base : toutes à jour, sinon rien.
-    info["last_backup_at"] = last_valid_at
-    databases, info["databases_source"] = supervised_databases(db)
-    info["databases"], info["overdue"] = _db_backup_statuses(str(cron_expr), databases)
-    for status in info["databases"]:
-        status.update(_offsite_target(offsite_info, status["name"]))
+    artifacts = [a for a in cat.artifacts if a.target != MEDIA_TARGET]
+    info["backups"] = [
+        {
+            "name": a.name,
+            "database": a.target,
+            "taken_at": a.taken_at,
+            "uploaded_at": a.uploaded_at,
+            "size_bytes": a.size_bytes,
+            # Un objet sans manifeste est un envoi interrompu : il existe, sa date est
+            # fraîche, mais il ne restaurera rien. C'est ce champ qui permet à la page de
+            # dire lequel.
+            "complete": a.complete,
+        }
+        for a in artifacts
+    ]
+    info["count"] = len(artifacts)
+    info["total_size_bytes"] = sum(a.size_bytes for a in artifacts)
+    # La fraîcheur se mesure sur la dernière sauvegarde COMPLÈTE : un envoi interrompu a un
+    # horodatage frais et ferait passer le badge au vert alors qu'il n'y a rien à restaurer.
+    info["last_backup_at"] = _last_db_backup_at(cat)
+    databases, info["databases_source"] = supervised_databases(db, cat)
+    info["databases"], info["overdue"] = _db_backup_statuses(str(cron_expr), databases, cat)
     return info
 
 
-def media_backups_inventory(
-    db: Session, offsite_info: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    root = Path(settings.MEDIA_BACKUPS_DIR)
-    mirror = root / "mirror"
-    snap_dir = root / "snapshots"
+def media_backups_inventory(db: Session, cat: Catalogue) -> dict[str, Any]:
     cron_expr = app_settings.get_value(db, "media_backup_cron")
     info: dict[str, Any] = {
-        "available": root.is_dir(),
-        "directory": str(root),
+        "available": cat.reachable,
         "cron": cron_expr,
         "next_run_at": _next_run_at(cron_expr),
-        "max_snapshots": app_settings.get_value(db, "media_backup_max_count"),
-        "mirror_file_count": 0,
-        "mirror_size_bytes": 0,
-        "mirror_updated_at": None,
-        "snapshots": [],
-        "last_snapshot_at": None,
+        "max_count": app_settings.get_value(db, "media_backup_max_count"),
+        "count": 0,
+        "total_size_bytes": 0,
+        "last_backup_at": None,
         "overdue": None,
         "last_run": backup_runs.run_summary(backup_runs.latest_run(db, "media")),
-        "real_disk_usage_bytes": 0,
-        **_offsite_target(offsite_info, offsite.MEDIA_TARGET),
+        "archives": [],
     }
     if not info["available"]:
         return info
 
-    if mirror.is_dir():
-        count, size, _latest, _ = _dir_inventory(mirror)
-        info["mirror_file_count"] = count
-        info["mirror_size_bytes"] = size
-        # When the mirror was last *refreshed*, which is the mtime the backup script stamps
-        # on the directory at the end of each cycle — not the mtime of the files it holds
-        # (``rsync -a`` preserves those from the source, so they date the media, not the copy).
-        info["mirror_updated_at"] = _mtime_dt(mirror)
-
-    snapshots = []
-    if snap_dir.is_dir():
-        for p in sorted((d for d in snap_dir.iterdir() if d.is_dir()), reverse=True):
-            count, size, _latest, _ = _dir_inventory(p)
-            snapshots.append(
-                {
-                    "name": p.name,
-                    "created_at": _snapshot_created_at(p),
-                    "file_count": count,
-                    "size_bytes": size,
-                    # L'archive chiffrée est construite côté service : taille inattendue ici,
-                    # on ne contrôle que présence + manifeste.
-                    "offsite": (
-                        offsite.artifact_status(offsite_info, offsite.MEDIA_TARGET, p.name, None)
-                        if offsite_info is not None
-                        else None
-                    ),
-                }
-            )
-    info["snapshots"] = snapshots
-    info["last_snapshot_at"] = snapshots[0]["created_at"] if snapshots else None
-    info["overdue"] = _is_overdue(info["last_snapshot_at"], cron_expr)
-    # Snapshots hardlink into the mirror: dedupe by inode for the true footprint.
-    info["real_disk_usage_bytes"] = _real_disk_usage(root)
+    archives = cat.for_target(MEDIA_TARGET)
+    rows = []
+    for a in archives:
+        manifest = backup_storage.read_manifest(a) if a.complete else {}
+        count = manifest.get("file_count", "")
+        rows.append(
+            {
+                "name": a.name,
+                "taken_at": a.taken_at,
+                "uploaded_at": a.uploaded_at,
+                "size_bytes": a.size_bytes,
+                "file_count": int(count) if count.isdigit() else None,
+                "complete": a.complete,
+            }
+        )
+    info["archives"] = rows
+    info["count"] = len(archives)
+    info["total_size_bytes"] = sum(a.size_bytes for a in archives)
+    info["last_backup_at"] = _last_media_backup_at(cat)
+    info["overdue"] = _is_overdue(info["last_backup_at"], cron_expr)
     return info
 
 
-# Surveillance des sauvegardes, indépendante de la page : une sauvegarde en retard, un dump
-# tronqué ou une cadence impossible deviennent des ``ServerEvent`` critiques dès leur
-# détection, sans attendre qu'un admin ouvre la page. Appelé par la page (metrics + overview)
-# et par la boucle d'attente des deux services de sauvegarde (toutes les 10 min) — chacun
-# surveille aussi la cible de l'autre, donc un conteneur mort est signalé par son pair.
+# Surveillance des sauvegardes, indépendante de la page : une sauvegarde en retard, un
+# artefact incomplet, une cadence impossible ou un bucket injoignable deviennent des
+# ``ServerEvent`` critiques dès leur détection, sans attendre qu'un admin ouvre la page.
+# Appelé par la page (metrics + overview) et par la boucle d'attente du service backup
+# (toutes les 10 min) — la surveillance ne dépend donc pas de la survie de l'API, ni
+# l'inverse.
 _HEALTH_CHECK_MIN_INTERVAL = 600.0  # s — ne pas réécrire le même incident à chaque poll
 _last_health_check: float = 0.0
 
@@ -704,10 +447,11 @@ def _has_open_backup_event(db: Session, message: str) -> bool:
 def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
     """Détecte les pannes silencieuses de la sauvegarde et les transforme en incidents.
 
-    Trois anomalies, toutes invisibles avant : (1) une expression CRON impossible — plus
-    aucune sauvegarde ne partira jamais ; (2) le dump le plus récent est tronqué — le badge
-    était vert parce que son mtime était frais ; (3) la dernière sauvegarde valide est plus
-    ancienne que ce que la cadence exigeait.
+    Anomalies, toutes invisibles avant : (1) une expression CRON impossible — plus aucune
+    sauvegarde ne partira jamais ; (2) un stockage non configuré (en production),
+    inopérant ou injoignable — plus aucune sauvegarde n'existe nulle part ; (3) la dernière
+    sauvegarde complète d'une base (ou des médias) est plus ancienne que ce que la cadence
+    exigeait ; (4) le dernier artefact d'une cible est incomplet — l'envoi a été coupé.
 
     Idempotent : tant qu'un incident identique est ouvert, il n'en crée pas un second.
     Retourne les messages émis (pour les tests).
@@ -719,7 +463,6 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
     _last_health_check = now
 
     live = app_settings.get_all(db)
-    databases, _source = supervised_databases(db)
     emitted: list[str] = []
 
     def raise_incident(message: str, detail: str) -> None:
@@ -728,29 +471,16 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
         server_events.record(level="critical", source="backup", message=message, detail=detail)
         emitted.append(message)
 
-    def _db_verdicts(expr: str) -> list[tuple[str, bool | None]]:
-        """Un verdict PAR base de l'instance ETIC Data — l'échec d'une base ne doit pas
-        se cacher derrière la fraîcheur d'une autre."""
-        statuses, _aggregated = _db_backup_statuses(expr, databases)
-        return [(f"base de données — {s['name']}", s["overdue"]) for s in statuses]
-
-    targets = (
-        ("db_backup_cron", "base de données", Path(settings.DB_BACKUPS_DIR), _db_verdicts),
-        (
-            "media_backup_cron",
-            "médias",
-            Path(settings.MEDIA_BACKUPS_DIR),
-            lambda expr: [("médias", _is_overdue(_last_media_snapshot_at(), expr))],
-        ),
-    )
-    for key, label, directory, verdicts in targets:
+    cron_ok: dict[str, bool] = {}
+    for key, label in (("db_backup_cron", "base de données"), ("media_backup_cron", "médias")):
         # La valeur BRUTE (ligne app_settings, sinon .env), pas la valeur effective :
         # ``get_all`` masque silencieusement une cadence illisible en retombant sur le
         # défaut. Ce repli protège le service — mais personne n'en est averti, et la page
         # affiche une cadence que l'exploitant n'a jamais saisie. C'est ici qu'on le dit.
         raw = str(app_settings.raw_value(db, key))
         expr = str(live[key])
-        if not cron.is_reachable(raw):
+        cron_ok[key] = cron.is_reachable(raw)
+        if not cron_ok[key]:
             raise_incident(
                 f"Cadence de sauvegarde impossible ({label})",
                 f"L'expression CRON configurée, « {raw} », est syntaxiquement correcte mais "
@@ -758,66 +488,70 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
                 f"sauvegarde ne partirait. La cadence de repli « {expr} » s'applique en "
                 "attendant. Corrigez la valeur dans « Paramètres ».",
             )
-            continue  # inutile de crier « en retard » par-dessus : la cause est identifiée
-        if not directory.is_dir():
-            continue  # volume non monté (dev/tests) : rien à dire
-        for verdict_label, overdue in verdicts(expr):
-            if overdue is True:
-                raise_incident(
-                    f"Sauvegarde en retard ({verdict_label})",
-                    f"Aucune sauvegarde valide plus récente que l'occurrence attendue par la "
-                    f"cadence « {expr} ». Service de sauvegarde arrêté, ou dumps "
-                    "inexploitables.",
-                )
 
-    # Dernier artefact de CHAQUE base : un dump tronqué de eticdocs ne doit pas passer
-    # inaperçu parce qu'un dump de eticmembers, plus récent, est lui valide.
-    newest_by_base: dict[str, Path] = {}
-    for p in _dump_files():  # du plus récent au plus ancien
-        if (base := _artifact_database(p)) is not None:
-            newest_by_base.setdefault(base, p)
-    for base, newest in newest_by_base.items():
-        if not _dump_is_valid(newest):
+    # Le bucket est le SEUL lieu des sauvegardes : non configuré = aucune sauvegarde.
+    # Toléré en développement (pas de bucket sur un poste), dénoncé en production.
+    if not backup_storage.is_configured():
+        if settings.is_production:
             raise_incident(
-                f"Dernier dump de base inexploitable ({base})",
-                f"« {newest.name} » ne passe pas la vérification d'intégrité (archive "
-                "corrompue/tronquée, ou manifeste absent ou discordant) : le fichier existe, "
-                "sa date est fraîche, mais il n'est PAS restaurable.",
+                "Stockage des sauvegardes non configuré",
+                "BACKUP_S3_BUCKET est vide : le service backup ne peut RIEN sauvegarder — il "
+                "n'existe plus de volume de sauvegarde sur l'hôte. Renseignez BACKUP_S3_* et "
+                "BACKUP_S3_ENCRYPTION_KEY (voir .env.example).",
+            )
+        return emitted
+    problem = backup_storage.configuration_problem()
+    if problem:
+        raise_incident(
+            "Stockage des sauvegardes inopérant (configuration)",
+            f"{problem} Aucune sauvegarde ne part tant que ce n'est pas corrigé : le "
+            "service backup refuse d'envoyer quoi que ce soit en clair.",
+        )
+        return emitted
+    cat = backup_storage.catalogue()
+    if not cat.reachable:
+        raise_incident(
+            "Stockage des sauvegardes injoignable",
+            f"Le bucket « {backup_storage.bucket()} » "
+            f"({settings.BACKUP_S3_ENDPOINT_URL.strip()}) ne répond pas : {cat.error}. "
+            "Aucune sauvegarde ne peut être prise ni restaurée tant que ça dure.",
+        )
+        return emitted
+
+    databases, _source = supervised_databases(db, cat)
+    if cron_ok["db_backup_cron"]:
+        # Un verdict PAR base de l'instance ETIC Data — l'échec d'une base ne doit pas se
+        # cacher derrière la fraîcheur d'une autre.
+        statuses, _aggregated = _db_backup_statuses(str(live["db_backup_cron"]), databases, cat)
+        for status in statuses:
+            if status["overdue"] is True:
+                raise_incident(
+                    f"Sauvegarde en retard (base de données — {status['name']})",
+                    "Aucune sauvegarde complète plus récente que l'occurrence attendue par la "
+                    f"cadence « {live['db_backup_cron']} ». Service de sauvegarde arrêté, dumps "
+                    "en échec, ou envois interrompus — voir ses journaux.",
+                )
+    if cron_ok["media_backup_cron"]:
+        if _is_overdue(_last_media_backup_at(cat), str(live["media_backup_cron"])) is True:
+            raise_incident(
+                "Sauvegarde en retard (médias)",
+                "Aucune archive média complète plus récente que l'occurrence attendue par la "
+                f"cadence « {live['media_backup_cron']} ». Service de sauvegarde arrêté, "
+                "archive en échec, ou envoi interrompu — voir ses journaux.",
             )
 
-    # Copie hors site (bucket S3). Trois pannes silencieuses de plus : configuration
-    # inopérante (bucket sans clé…), bucket injoignable, et un artefact local valide qui
-    # attend sa copie au-delà de la tolérance — c'est-à-dire un hôte dont la perte, ce
-    # jour-là, emporterait la dernière sauvegarde. Désactivée (dev) : rien à dire.
-    if offsite.is_enabled():
-        problem = offsite.configuration_problem()
-        if problem:
+    # Dernier artefact de CHAQUE cible : un envoi interrompu d'eticdocs ne doit pas passer
+    # inaperçu parce qu'un dump d'eticmembers, plus récent, est lui complet.
+    for name in [*databases, GLOBALS_TARGET, MEDIA_TARGET]:
+        artifacts = cat.for_target(name)
+        if artifacts and not artifacts[0].complete:
+            label = "médias" if name == MEDIA_TARGET else name
             raise_incident(
-                "Copie hors site inopérante (configuration)",
-                f"{problem} Aucun artefact ne quitte l'hôte tant que ce n'est pas corrigé : "
-                "les sauvegardes existent, mais sur le même serveur que les données.",
+                f"Dernière sauvegarde incomplète ({label})",
+                f"« {artifacts[0].name} » est dans le bucket sans son manifeste : l'envoi a "
+                "été interrompu (réseau, conteneur arrêté). L'objet existe, sa date est "
+                "fraîche, mais il n'est PAS restaurable. Le prochain cycle réussi le retire.",
             )
-        else:
-            inv = offsite_inventory(databases)
-            if not inv["reachable"]:
-                raise_incident(
-                    "Stockage hors site injoignable",
-                    f"Le bucket « {inv['bucket']} » ({inv['endpoint_url']}) ne répond pas : "
-                    f"{inv['error']}. Les sauvegardes locales continuent, mais plus aucune "
-                    "copie ne quitte l'hôte.",
-                )
-            else:
-                for target in inv["targets"]:
-                    if target["overdue"] is True:
-                        name = target["name"]
-                        label = "médias" if name == offsite.MEDIA_TARGET else name
-                        raise_incident(
-                            f"Copie hors site en retard ({label})",
-                            f"L'artefact local « {target['local_newest']} » est vérifié mais n'a "
-                            "toujours pas sa copie complète (objet + manifeste, taille attendue) "
-                            "dans le bucket. Envoi en échec — voir les journaux du service de "
-                            "sauvegarde concerné ; le prochain cycle réessaie.",
-                        )
     return emitted
 
 
@@ -826,39 +560,12 @@ def backups_overview(db: Session) -> dict[str, Any]:
     # (and keep the button disabled): time it out before reporting it.
     backup_runs.sweep_stale(db)
     check_backup_health(db)
-    disk = shutil.disk_usage("/")
-    off = offsite_inventory(supervised_databases(db)[0])
-    database = db_backups_inventory(db, off)
-    media = media_backups_inventory(db, off)
-    # Chaque artefact local porte désormais son statut hors site : la section « Copie hors
-    # site » ne liste plus que ce qui n'existe QUE dans le bucket (élagué localement, ou
-    # envoyé par une autre source) — sinon chaque fichier apparaîtrait deux fois.
-    local_names = {b["filename"] for b in database["backups"]} | {
-        s["name"] for s in media["snapshots"]
-    }
-    off["bucket_only"] = [
-        o
-        for o in off.pop("objects", [])
-        if o["target"] is None
-        or (
-            o["key"]
-            .rsplit("/", 1)[-1]
-            .removesuffix(offsite.ENC_SUFFIX)
-            .removesuffix(offsite.MEDIA_ARCHIVE_SUFFIX)
-            not in local_names
-        )
-    ]
-    off.pop("_index", None)
+    cat = backup_storage.catalogue()
     return {
         "generated_at": datetime.now(UTC),
-        "database": database,
-        "media": media,
-        "offsite": off,
-        "disk": {
-            "total_bytes": disk.total,
-            "used_bytes": disk.used,
-            "free_bytes": disk.free,
-        },
+        "storage": storage_status(cat),
+        "database": db_backups_inventory(db, cat),
+        "media": media_backups_inventory(db, cat),
     }
 
 

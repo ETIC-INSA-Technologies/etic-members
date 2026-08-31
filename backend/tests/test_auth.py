@@ -739,7 +739,7 @@ def _valid_settings(**overrides) -> Settings:
         "GOOGLE_CLIENT_SECRET": "secret",
         "ALLOWED_ORIGINS": "https://admin.etic-insa.com",
         "AUTH_MODE": "google",
-        # Copie hors site configurée : en production, son absence est un avertissement.
+        # Stockage des sauvegardes configuré : en production, son absence est un avertissement.
         "BACKUP_S3_ENDPOINT_URL": "https://s3.example.test/",
         "BACKUP_S3_BUCKET": "etic-data-backups",
         "BACKUP_S3_ACCESS_KEY_ID": "key",
@@ -753,9 +753,9 @@ def test_startup_accepts_a_correct_configuration():
     assert check_startup_configuration(_valid_settings()) == []
 
 
-def test_startup_warns_without_offsite_copy_in_production():
-    """Sans bucket S3, les sauvegardes vivent sur le même hôte que les données : l'API le
-    dit au démarrage plutôt que de laisser découvrir la limite un jour de sinistre."""
+def test_startup_warns_without_backup_storage_in_production():
+    """Sans bucket S3, il n'existe AUCUNE sauvegarde : l'API le dit au démarrage plutôt que
+    de laisser découvrir le vide un jour de sinistre."""
     warnings = check_startup_configuration(_valid_settings(BACKUP_S3_BUCKET=""))
     assert any("BACKUP_S3_BUCKET" in w for w in warnings)
     # Hors production (dev local), aucun bruit.
@@ -765,7 +765,7 @@ def test_startup_warns_without_offsite_copy_in_production():
     )
 
 
-def test_startup_warns_on_an_inoperative_offsite_configuration():
+def test_startup_warns_on_an_inoperative_backup_storage_configuration():
     """Bucket renseigné mais clé de chiffrement absente : rien ne partira — à dire d'emblée."""
     warnings = check_startup_configuration(_valid_settings(BACKUP_S3_ENCRYPTION_KEY=""))
     assert any("ENCRYPTION_KEY" in w for w in warnings)

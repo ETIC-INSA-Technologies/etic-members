@@ -108,25 +108,25 @@ export function MetricsTab() {
         <div className="stat-tile">
           <div className="stat-label">Sauvegardes</div>
           <div className="stat-value">
-            {m.backups.db_backup_overdue ||
-            m.backups.media_backup_overdue ||
-            m.backups.offsite_backup_overdue ? (
+            {/* Le bucket S3 est le SEUL lieu des sauvegardes : non configuré ou injoignable,
+                il n'y a rien à dater — c'est l'alerte prioritaire de cette tuile. */}
+            {!m.backups.storage_configured ? (
+              <Badge variant="danger">✗ Aucune</Badge>
+            ) : m.backups.storage_reachable === false ? (
+              <Badge variant="danger">⚠ Bucket injoignable</Badge>
+            ) : m.backups.db_backup_overdue || m.backups.media_backup_overdue ? (
               <Badge variant="danger">⚠ En retard</Badge>
             ) : m.backups.last_db_backup_at === null &&
-              m.backups.last_media_snapshot_at === null ? (
+              m.backups.last_media_backup_at === null ? (
               <span className="text-muted">Inconnues</span>
             ) : (
               <Badge variant="success">✓ À jour</Badge>
             )}
           </div>
           <div className="stat-hint">
-            BDD {formatAgeShort(m.backups.last_db_backup_at)} · media{" "}
-            {formatAgeShort(m.backups.last_media_snapshot_at)}
-            {/* La copie hors site est ce qui survit à la perte de l'hôte : elle a sa place
-                dans la même tuile, pas dans un onglet qu'on n'ouvre qu'un jour de sinistre. */}
-            {m.backups.offsite_enabled
-              ? ` · hors site ${formatAgeShort(m.backups.last_offsite_upload_at)}`
-              : " · hors site désactivée"}
+            {!m.backups.storage_configured
+              ? "bucket S3 non configuré"
+              : `BDD ${formatAgeShort(m.backups.last_db_backup_at)} · médias ${formatAgeShort(m.backups.last_media_backup_at)}`}
           </div>
         </div>
 

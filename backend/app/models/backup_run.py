@@ -1,8 +1,8 @@
 """Table backing the « Sauvegarder maintenant » button of the "Gestion serveur" page.
 
-The dumps and the media snapshots are not taken by the API: they are taken by the
-``backup`` / ``media-backup`` containers (scripts/backup.sh, scripts/media_backup.sh),
-and the API only mounts the backup volumes *read-only*. So the API cannot run a backup
+The dumps and the media archives are not taken by the API: they are taken by the
+``backup`` container (``app.maintenance.backup``), which alone holds the PostgreSQL client
+and the encryption key, and ships them to the S3 bucket. So the API cannot run a backup
 itself — it queues a row here, and the backup service, which already polls the database
 while waiting for its next CRON tick (``app.maintenance.schedule``), picks it up on its
 next poll, runs its normal cycle and writes the outcome back.
@@ -27,7 +27,7 @@ class BackupRun(Base, TimestampMixin):
     __tablename__ = "backup_runs"
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    # "database" (pg_dump) or "media" (mirror + snapshot) — see services/backup_runs.TARGETS.
+    # "database" (pg_dump par base) or "media" (archive) — see services/backup_runs.TARGETS.
     target: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     # Pour un run "database" : la base de l'instance ETIC Data concernée ("eticmembers",
     # "eticdocs"), ou "globals" pour le dump des rôles/GRANTs (pg_dumpall --globals-only,

@@ -140,7 +140,8 @@ class Settings(BaseSettings):
     INTERNAL_JWT_SECRET: str = ""
 
     ADMIN_BOOTSTRAP_EMAIL: str | None = None
-    # Number of db dumps to keep PER BASE (see scripts/backup.sh). Older ones are pruned.
+    # Nombre de dumps conservés PAR BASE dans le bucket (défaut du réglage
+    # `db_backup_max_count`, éditable dans « Paramètres »). Les plus anciens sont élagués.
     BACKUP_MAX_COUNT: int = 8
     # Bases de l'instance ETIC Data que le service backup dumpe et que la page « Gestion
     # serveur » supervise. Le service backup d'ETIC Members est le plan de sauvegarde de
@@ -151,16 +152,32 @@ class Settings(BaseSettings):
     # que `etic_backup` ait CONNECT dessus ; sinon la panne est bruyante, pas silencieuse).
     # Une liste explicite (`eticmembers,eticdocs`) fige le périmètre si besoin.
     BACKUP_DATABASES: str = "auto"
+    # Connexion du service backup à l'instance ETIC Data : le rôle `etic_backup` (lecture
+    # seule, `pg_read_all_data`), JAMAIS le superuser ni les rôles owner/app. Les défauts
+    # visent le postgres jetable du profil dev (scripts/init_db_roles.sql) ; en prod,
+    # Dokploy fournit BACKUP_PGHOST=etic-data-cb7s2d et BACKUP_PGPASSWORD.
+    BACKUP_PGHOST: str = "postgres"
+    BACKUP_PGPORT: int = 5432
+    BACKUP_PGUSER: str = "etic_backup"
+    BACKUP_PGPASSWORD: str = "etic_backup"
+    # Base de RATTACHEMENT des requêtes de catalogue (découverte, pg_dumpall --globals-only) :
+    # etic_backup n'a pas CONNECT sur `postgres` (cloisonnement voulu) — on passe par une base
+    # applicative, pg_database étant global.
+    BACKUP_PGDATABASE: str = "eticmembers"
+    # Répertoire de travail du service backup (dumps et archives en transit, le temps de
+    # les vérifier, chiffrer et envoyer ; nettoyé après chaque artefact). Vide = le tmp du
+    # conteneur. Ce n'est PAS un lieu de stockage : rien n'y survit à un cycle.
+    BACKUP_WORK_DIR: str = ""
 
-    # ── Copie HORS SITE des sauvegardes : Object Storage S3 (OVH, bucket « ETIC Data ») ──
-    # Les volumes db_backups/media_backups vivent sur le MÊME hôte que l'instance ETIC Data :
-    # perdre l'hôte, c'était tout perdre. Après chaque cycle réussi, les services backup et
-    # media-backup poussent donc chaque artefact vérifié (dumps, globals, snapshots média)
-    # dans ce bucket, CHIFFRÉ côté client (AES-256-GCM, core/backup_crypto.py) — le cahier
-    # §21.4 exige le chiffrement de toute sauvegarde stockée hors de l'infrastructure
-    # principale, et l'hébergeur ne doit jamais voir une base nominative en clair. L'API se
-    # contente d'inventorier le bucket pour la page « Gestion serveur » (services/offsite.py).
-    # Bucket vide = copie hors site DÉSACTIVÉE (dev local) ; l'API l'annonce en production.
+    # ── STOCKAGE des sauvegardes : Object Storage S3 (OVH, bucket « ETIC Data ») ─────────
+    # Depuis la bascule « S3 seul », le bucket est le SEUL endroit où une sauvegarde existe :
+    # plus aucun volume de sauvegarde sur l'hôte. Le service backup y pousse chaque artefact
+    # vérifié (dumps par base, globals, archives média), CHIFFRÉ côté client (AES-256-GCM,
+    # core/backup_crypto.py) — le cahier §21.4 exige le chiffrement de toute sauvegarde
+    # stockée hors de l'infrastructure principale, et l'hébergeur ne doit jamais voir une
+    # base nominative en clair. L'API se contente d'inventorier le bucket pour la page
+    # « Gestion serveur » (services/backup_storage.py). Bucket vide = AUCUNE sauvegarde :
+    # toléré en développement local, dénoncé en production (démarrage + incident).
     BACKUP_S3_ENDPOINT_URL: str = ""
     BACKUP_S3_BUCKET: str = ""
     BACKUP_S3_REGION: str = ""
@@ -170,8 +187,8 @@ class Settings(BaseSettings):
     BACKUP_S3_PREFIX: str = ""
     # Clé de chiffrement des artefacts : 32 octets en hexadécimal (`openssl rand -hex 32`).
     # OBLIGATOIRE dès que le bucket est renseigné : rien ne part jamais en clair. À conserver
-    # HORS de l'hôte (gestionnaire de secrets) — sans elle, la copie hors site est illisible,
-    # ce qui est précisément son intérêt le jour où l'hôte est compromis.
+    # HORS de l'hôte (gestionnaire de secrets) — sans elle, les sauvegardes sont illisibles,
+    # ce qui est précisément leur intérêt le jour où l'hôte est compromis.
     BACKUP_S3_ENCRYPTION_KEY: str = ""
 
     # These are only the DEFAULTS. The live values are stored in the ``app_settings``
@@ -197,15 +214,8 @@ class Settings(BaseSettings):
     # the current mandate year (see services/mandates.selectable_mandate_years).
     MANDATE_START_YEAR: int = 2010
 
-    # Where the backup volumes are mounted (read-only) inside the api container so
-    # the "Gestion serveur" page can inventory them. See docker-compose.yml: the
-    # `backup` service writes db dumps to db_backups, `media-backup` writes the
-    # mirror + snapshots to media_backups. Empty/missing directory = feature shows
-    # "volume non monté" instead of failing.
-    DB_BACKUPS_DIR: str = "./var/backups/db"
-    MEDIA_BACKUPS_DIR: str = "./var/backups/media"
-    # Number of media snapshots to keep (see scripts/media_backup.sh). Default for the
-    # admin-overridable `media_backup_max_count` setting, like BACKUP_MAX_COUNT above.
+    # Nombre d'archives média conservées dans le bucket. Défaut du réglage
+    # `media_backup_max_count` (éditable dans « Paramètres »), comme BACKUP_MAX_COUNT.
     MEDIA_BACKUP_SNAPSHOTS: int = 4  # aligné sur .env.example (valeur déployée)
     # Grace period for the media reaper: a file younger than this is NEVER deleted,
     # even if it currently looks unreferenced. An upload writes the file to disk
@@ -292,20 +302,21 @@ class Settings(BaseSettings):
         return [d.strip() for d in self.BACKUP_DATABASES.split(",") if d.strip()]
 
     @property
-    def offsite_backup_enabled(self) -> bool:
-        """Copie hors site configurée (bucket S3 renseigné) — clé de chiffrement comprise ou
-        non : voir :func:`offsite_backup_problem` pour la validité."""
+    def backup_storage_configured(self) -> bool:
+        """Stockage des sauvegardes configuré (bucket S3 renseigné) — clé de chiffrement
+        comprise ou non : voir :func:`backup_storage_problem` pour la validité."""
         return bool(self.BACKUP_S3_BUCKET.strip())
 
-    def offsite_backup_problem(self) -> str | None:
-        """Pourquoi la copie hors site ne peut PAS fonctionner telle que configurée, ou None.
+    def backup_storage_problem(self) -> str | None:
+        """Pourquoi le stockage des sauvegardes ne peut PAS fonctionner tel que configuré,
+        ou None.
 
         Utilisé par la garde de démarrage de l'API (avertissement), par l'inventaire de la
-        page « Gestion serveur » (statut « mal configuré ») et par le CLI de synchronisation,
-        qui REFUSE d'envoyer quoi que ce soit tant qu'un problème subsiste — jamais un
-        artefact en clair « en attendant ».
+        page « Gestion serveur » (statut « mal configuré ») et par le service backup, qui
+        REFUSE d'envoyer quoi que ce soit tant qu'un problème subsiste — jamais un artefact
+        en clair « en attendant ».
         """
-        if not self.offsite_backup_enabled:
+        if not self.backup_storage_configured:
             return None
         missing = [
             name
@@ -420,18 +431,19 @@ def check_startup_configuration(settings: Settings) -> list[str]:
             "l'association (ex. etic-insa.com), ou laissez AUTO_ENROLL=false."
         )
 
-    # Copie hors site : une configuration incohérente (bucket sans clé, clé illisible…) n'est
-    # pas fatale pour l'API — elle n'envoie rien elle-même — mais elle doit être dite dès le
-    # démarrage, pas découverte des semaines plus tard sur la page « Sauvegardes ».
-    offsite_problem = settings.offsite_backup_problem()
-    if offsite_problem:
-        warnings.append(f"Copie hors site des sauvegardes inopérante : {offsite_problem}")
+    # Stockage des sauvegardes : une configuration incohérente (bucket sans clé, clé
+    # illisible…) n'est pas fatale pour l'API — elle n'envoie rien elle-même — mais elle doit
+    # être dite dès le démarrage, pas découverte des semaines plus tard sur la page
+    # « Sauvegardes ». Le service backup, lui, refuse de sauvegarder tant que ça dure.
+    storage_problem = settings.backup_storage_problem()
+    if storage_problem:
+        warnings.append(f"Stockage des sauvegardes inopérant : {storage_problem}")
 
     if settings.is_production:
-        if not settings.offsite_backup_enabled:
+        if not settings.backup_storage_configured:
             warnings.append(
-                "BACKUP_S3_BUCKET est vide : aucune copie hors site des sauvegardes — perdre "
-                "l'hôte, c'est perdre les données ET leurs sauvegardes (cahier §21.4)."
+                "BACKUP_S3_BUCKET est vide : AUCUNE sauvegarde ne sera prise — le bucket S3 "
+                "est le seul lieu où une sauvegarde existe (cahier §21.4)."
             )
         if settings.AUTH_MODE != "google":
             errors.append("AUTH_MODE doit valoir 'google' en production (mode mock interdit).")

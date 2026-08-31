@@ -161,8 +161,8 @@ internal Docker service name — adjust per your Traefik/Nginx routing setup.
 - `/poles` — list, add, remove.
 - `/logs` — read-only audit table (actor, action, resource, timestamps,
   expandable old/new value diff), filterable by action/resource type.
-- `/server` — server management: backups (dump / snapshot now, history),
-  disk usage, server events.
+- `/server` — server management: backups (bucket S3 inventory, backup now,
+  history), server events, media storage.
 - `/settings` — application settings (backup cadence/retention, mandate
   changeover date, …).
 

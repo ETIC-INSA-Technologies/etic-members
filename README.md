@@ -21,9 +21,9 @@ backend/            FastAPI app, models, auth, services, migrations, seeds, test
   seeds/            seed_rbac.py
   tests/            pytest suite
 admin-frontend/     React admin UI (separate component)
-docker-compose.yml  api + admin-frontend + backup + media-backup (proxied by Dokploy's Traefik)
+docker-compose.yml  api + admin-frontend + backup (proxied by Dokploy's Traefik)
                     + postgres DEV UNIQUEMENT (profil "dev" : simulateur de l'instance ETIC Data)
-scripts/            backup.sh, restore.sh, media_backup.sh, init_db_roles.sql (rôles/bases ETIC Data)
+scripts/            init_db_roles.sql + init-dev-etic-data.sh (rôles/bases ETIC Data), test-all.sh
 .env.example        all environment variables
 ```
 
@@ -151,7 +151,7 @@ publié. Trois rôles, provisionnés par l'opérateur (trace : `scripts/init_db_
 | Rôle | Usage | Qui le détient |
 |---|---|---|
 | `eticmembers_owner` | Migrations Alembic (DDL, propriétaire des tables) | `DATABASE_URL_OWNER` (entrypoint api) |
-| `eticmembers_app` | Runtime (DML seul, pas de CREATE ; ne peut plus modifier `logs`) | `DATABASE_URL` (api, media-backup) |
+| `eticmembers_app` | Runtime (DML seul, pas de CREATE ; ne peut plus modifier `logs`) | `DATABASE_URL` (api, backup — purge des médias) |
 | `etic_backup` | Sauvegardes — lecture seule (`pg_read_all_data`) sur TOUTES les bases | variables `BACKUP_*` (service backup) |
 
 The stack brings up:
@@ -160,85 +160,84 @@ The stack brings up:
   seeds.seed_rbac`, then uvicorn (non-root); on `dokploy-network` (Traefik + ETIC Data).
 - **admin-frontend** — React admin UI (nginx); its browser-facing config
   (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
-- **backup** — sauvegarde **toute l'instance ETIC Data** (choix produit : la page « Gestion
-  serveur » d'ETIC Members est le monitoring central de l'association). À chaque cycle
-  (`db_backup_cron`) : un `pg_dump -Fc` **par base de l'instance**, découvertes dans le
-  catalogue (`BACKUP_DATABASES=auto` ; liste explicite possible) → `<base>_<horodatage>.dump`,
-  + un `pg_dumpall --globals-only
-  --no-role-passwords` (`globals_<horodatage>.sql` — rôles/GRANTs, sans mots de passe :
-  ils vivent dans le gestionnaire de secrets). **Chaque artefact est vérifié**
-  (`pg_restore --list`) avant de recevoir son `.manifest` (sha256) ; un artefact qui échoue
-  est supprimé et le run de SA base est un **échec** — sans masquer le succès des autres
-  (un run `backup_runs` par base). Rétention `db_backup_max_count` **par base**. Uniquement
-  le rôle `etic_backup` (lecture seule). En fin de cycle, chaque artefact vérifié part
-  **chiffré** (AES-256-GCM, `BACKUP_S3_ENCRYPTION_KEY`) vers le bucket S3 **hors site**
-  (OVH, `BACKUP_S3_*`) — voir « Copie hors site » ci-dessous. This is also the container
-  you **restore** from (`scripts/restore.sh`).
+- **backup** — LE service de sauvegarde, seul détenteur du client PostgreSQL et de la clé
+  de chiffrement. Il sauvegarde **toute l'instance ETIC Data** (choix produit : la page
+  « Gestion serveur » d'ETIC Members est le monitoring central de l'association) ET les
+  médias, directement dans le **bucket S3** — il n'existe plus aucun volume de sauvegarde
+  sur l'hôte. À chaque cycle `db_backup_cron` : un `pg_dump -Fc` **par base de l'instance**,
+  découvertes dans le catalogue (`BACKUP_DATABASES=auto` ; liste explicite possible), + un
+  `pg_dumpall --globals-only --no-role-passwords` (rôles/GRANTs, sans mots de passe : ils
+  vivent dans le gestionnaire de secrets). **Chaque artefact est vérifié** (`pg_restore
+  --list`), **chiffré** (AES-256-GCM, `BACKUP_S3_ENCRYPTION_KEY`) puis envoyé ; le manifeste
+  n'est déposé **qu'après** relecture de l'objet — *pas de manifeste = pas de sauvegarde*.
+  Un run `backup_runs` par base : l'échec d'une base ne masque jamais le succès des autres,
+  et n'élague rien. À chaque cycle `media_backup_cron` : purge des médias orphelins (reaper —
+  un REFUS, code 2, est un échec de cycle : rien n'est archivé), puis archive `tar.gz`
+  **complète** de MEDIA_ROOT, même chaîne vérifiée/chiffrée. Rétentions `db_backup_max_count`
+  (par base) et `media_backup_max_count`, appliquées dans le bucket. Uniquement le rôle
+  `etic_backup` (lecture seule). C'est aussi le conteneur d'où l'on **restaure**
+  (`python -m app.maintenance.restore`). Voir `backend/app/maintenance/backup.py`.
 - **postgres** (profil `dev` uniquement) — postgres:18 jetable qui **simule** ETIC Data en
   local (bases + rôles créés par `scripts/init_db_roles.sql`). N'existe pas en production.
-- **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on the
-  persistent `media_data` volume so they survive redeploys.
-- **media-backup** — on the `media_backup_cron` schedule: (1) reaps media no longer
-  referenced by the DB so nothing unused accumulates, (2) refreshes a full redundant `mirror`, and
-  (3) takes a hardlinked dated snapshot (keeps `media_backup_max_count`) — cheap point-in-time
-  history — into the `media_backups` volume, with a `.manifest` next to it.
-  If the reaper **refuses to act** (exit code 2: it detected an anomaly and deleted nothing), the
-  cycle fails and the `rsync --delete` is **skipped entirely** — that is the lock that stops a
-  destruction from propagating into the backup mirror. Chaque snapshot manifesté part ensuite
-  **chiffré** (archive `tar.gz`) vers le bucket S3 hors site, même rétention.
+- **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on
+  the persistent `media_data` volume so they survive redeploys. Leur *sauvegarde*, elle, vit
+  dans le bucket (archives média du service backup).
 
-### Copie hors site (bucket S3 « ETIC Data », OVH)
+### Le stockage des sauvegardes : le bucket S3 « ETIC Data » (OVH)
 
-Les volumes `db_backups`/`media_backups` sont sur le **même hôte** que l'instance ETIC Data :
-la copie hors site est ce qui survit à la perte de l'hôte. Après chaque cycle, `backup` et
-`media-backup` lancent `python -m app.maintenance.offsite sync database|media` :
+**Le bucket est le seul endroit où une sauvegarde existe.** Les anciens volumes
+`db_backups` / `media_backups` (dumps locaux, miroir, snapshots hardlinkés) ont été
+supprimés : perdre l'hôte ne perd plus que l'hôte, et il n'y a qu'UNE chaîne à surveiller.
 
-- **chiffrement côté client** (AES-256-GCM, clé `BACKUP_S3_ENCRYPTION_KEY` — 32 octets hex,
-  `openssl rand -hex 32`, à conserver **hors de l'hôte**) : le bucket ne contient jamais un
-  octet en clair, comme l'exige le cahier §21.4 ; le CLI **refuse d'envoyer** sans clé ;
-- **vérifié** : seuls les artefacts porteurs d'un manifeste concordant partent ; l'objet est
-  relu après envoi, et le manifeste n'est déposé **qu'ensuite** (pas de manifeste = pas de
-  copie) ;
-- **idempotent et rattrapant** : tout artefact local manquant dans le bucket est (r)envoyé à
-  chaque cycle et au démarrage du service ; l'élagage (même rétention que le volume) n'a
-  lieu qu'après un passage **sans échec** ;
-- **visible** : la page Gestion serveur → Sauvegardes affiche la tuile « Copie hors site » et
-  une section par cible (bases, globals, média : copié / en attente / en retard) ; un échec
-  d'envoi fait échouer le bilan du cycle (incident critique), et le chien de garde signale
-  une configuration inopérante, un bucket injoignable ou une copie en retard.
+- **chiffrement côté client, toujours** (AES-256-GCM, clé `BACKUP_S3_ENCRYPTION_KEY` —
+  32 octets hex, `openssl rand -hex 32`, à conserver **hors de l'hôte**, gestionnaire de
+  secrets) : le bucket ne contient jamais un octet en clair, comme l'exige le cahier §21.4 ;
+  le service **refuse d'envoyer** sans clé valide, jamais « en clair en attendant » ;
+- **vérifié avant, vérifié après** : `pg_restore --list` avant chiffrement, relecture de
+  l'objet après envoi, manifeste (sha256 du clair ET du chiffré) déposé en dernier. Un objet
+  sans manifeste est un envoi interrompu : jamais compté, retiré au cycle réussi suivant ;
+- **rétention par cible, élagage prudent** : on n'élague une cible (une base, les globals,
+  les médias) qu'après un envoi réussi de CETTE cible — jamais retirer une vieille copie
+  quand la nouvelle n'est pas arrivée ;
+- **visible** : la page Gestion serveur → Sauvegardes est l'inventaire du bucket (fraîcheur
+  par base, artefacts complets/incomplets, objets étrangers) ; configuration inopérante,
+  bucket injoignable, sauvegarde en retard ou envoi interrompu sont des incidents critiques.
 
 Configuration (Dokploy → Environment, cf. `.env.example`) : `BACKUP_S3_ENDPOINT_URL`
 (`https://s3.sbg.io.cloud.ovh.net/`), `BACKUP_S3_BUCKET` (`etic-data-backups`),
 `BACKUP_S3_REGION` (`sbg`), `BACKUP_S3_ACCESS_KEY_ID` / `BACKUP_S3_SECRET_ACCESS_KEY`
-(utilisateur Object Storage OVH dédié), `BACKUP_S3_ENCRYPTION_KEY`. Bucket vide = copie
-désactivée (dev local ; l'API l'annonce en production). Sonde de bout en bout après
-configuration :
+(utilisateur Object Storage OVH dédié), `BACKUP_S3_ENCRYPTION_KEY`. Bucket vide = AUCUNE
+sauvegarde (toléré en dev local ; incident critique en production). Sonde de bout en bout :
 
 ```bash
-docker compose exec backup python -m app.maintenance.offsite check   # identifiants, droits, clé
-docker compose exec backup python -m app.maintenance.offsite list    # ce que contient le bucket
+docker compose exec backup python -m app.maintenance.backup check  # identifiants, droits, clé
+docker compose exec backup python -m app.maintenance.backup list   # ce que contient le bucket
 ```
 
 Limite connue : les identifiants S3 vivent sur l'hôte et peuvent supprimer — un attaquant
 maître de l'hôte peut purger le bucket. Versioning / verrouillage d'objets côté OVH est la
-parade, côté opérateur.
+parade, côté opérateur. Le chiffrement, lui, ne dépend que de la clé.
 
-Both backup services read their cadence and retention from the `app_settings` table before every
-cycle, so the "Paramètres" admin page changes them with no redeploy; `BACKUP_DB_CRON`,
-`BACKUP_MEDIA_CRON`, `BACKUP_MAX_COUNT` and `MEDIA_BACKUP_SNAPSHOTS` are only the defaults used on
-a fresh database. CRON expressions are interpreted in **UTC**, and one that never fires (`0 0 30 2 *`)
-is rejected with a 422 rather than silently disabling backups forever.
+The backup service reads its cadences and retentions from the `app_settings` table before
+every cycle, so the "Paramètres" admin page changes them with no redeploy; `BACKUP_DB_CRON`,
+`BACKUP_MEDIA_CRON`, `BACKUP_MAX_COUNT` and `MEDIA_BACKUP_SNAPSHOTS` are only the defaults
+used on a fresh database. CRON expressions are interpreted in **UTC**, and one that never
+fires (`0 0 30 2 *`) is rejected with a 422 rather than silently disabling backups forever.
+Les deux cadences (bases, médias) sont servies par la **même boucle** : réglées sur la même
+minute, elles donnent deux cycles ; une occurrence survenue pendant un cycle est rattrapée.
 
-The same poll doubles as the "backup now" channel: the **Sauvegarder maintenant** button (page
-Gestion serveur → Sauvegardes) cannot dump anything itself — the api container mounts the backup
-volumes read-only — so it queues a row in `backup_runs`, which the service claims on its next poll,
-runs, and reports back (`success`/`failed`, shown under the button). One run at a time per target;
-a run no service ever claims expires so the button cannot stay stuck.
+The same poll doubles as the "backup now" channel: the **Sauvegarder maintenant** button
+(page Gestion serveur → Sauvegardes) cannot dump anything itself — the api container has
+neither a PostgreSQL client nor the encryption key — so it queues a row in `backup_runs`,
+which the service claims on its next poll, runs, and reports back (`success`/`failed`,
+shown under the button). One run at a time per target; a run no service ever claims expires
+so the button cannot stay stuck.
 
-**Scheduled runs leave the same trace as forced ones**: a CRON tick writes its own `backup_runs`
-row and, on failure, a **critical `ServerEvent`**. The wait loop of each backup service also acts as
-a watchdog every 10 min — it checks *both* targets (freshness **and** dump integrity), so a dead
-`backup` container is reported by `media-backup` and vice-versa, without anyone opening a page.
+**Scheduled runs leave the same trace as forced ones**: a CRON tick writes its own
+`backup_runs` row and, on failure, a **critical `ServerEvent`**. The wait loop also acts as
+a watchdog every 10 min — it reads the bucket and checks both targets (freshness **and**
+artifact completeness) — and the api runs the same check when the page is read, so a dead
+`backup` container is still reported.
 
 > Local run: `docker network create dokploy-network` une fois, puis
 > `docker compose --profile dev up -d --build` (le profil `dev` ajoute le postgres qui simule
@@ -247,80 +246,49 @@ a watchdog every 10 min — it checks *both* targets (freshness **and** dump int
 
 ### Restauration après sinistre
 
-**On ne restaure JAMAIS depuis le miroir** (`media_backups/mirror`). Le miroir suit les médias
-*vivants* : il a déjà perdu les fichiers purgés depuis le dump et porte la version *actuelle* des
-photos remplacées depuis. Le restaurer avec un dump plus ancien ressuscite des membres dont la photo
-n'existe plus → références cassées, systématiquement. Le miroir est une **redondance**, pas un point
-de restauration. `restore.sh` restaure depuis le **snapshot le plus proche du dump**, et le dit.
-
-Les quatre commandes, dans cet ordre :
+**Tout vient du bucket.** `app.maintenance.restore` choisit un dump **complet** (jamais un
+envoi interrompu), l'**apparie** avec l'archive média la plus proche dans le temps, ramène
+les artefacts (téléchargés, **déchiffrés et authentifiés**, sha256 contrôlé contre le
+manifeste, `pg_restore --list` rejoué), et ne restaure qu'ensuite. Les quatre commandes :
 
 ```bash
-docker compose stop api                                          # 1. plus personne n'écrit
-docker compose exec backup /usr/local/bin/restore.sh --list      # 2. que puis-je restaurer ?
-docker compose exec backup /usr/local/bin/restore.sh --dry-run   # 3. ce qui serait fait
-docker compose exec backup /usr/local/bin/restore.sh             # 4. le faire
-docker compose start api                                         # 5. et on repart
+docker compose stop api                                                  # 1. plus personne n'écrit
+docker compose exec backup python -m app.maintenance.restore --list      # 2. que puis-je restaurer ?
+docker compose exec backup python -m app.maintenance.restore --dry-run   # 3. ce qui serait fait
+docker compose exec -e RESTORE_PGUSER=<superuser> -e RESTORE_PGPASSWORD=<secret> \
+  backup python -m app.maintenance.restore                               # 4. le faire
+docker compose start api                                                 # 5. et on repart
 ```
 
 **Restaurer une base est une opération d'OPÉRATEUR** : elle exige le superuser de l'instance
 ETIC Data, que ni l'application ni le service backup ne détiennent (`etic_backup` est en
-lecture seule, c'est voulu). L'opérateur fournit ses identifiants à l'exécution :
+lecture seule, c'est voulu). `--list` et `--dry-run` n'ont pas besoin d'identifiants.
 
-```bash
-docker compose exec -e RESTORE_PGUSER=<superuser> -e RESTORE_PGPASSWORD=<secret> \
-  backup /usr/local/bin/restore.sh
-```
+L'étape 4 demande de **taper le nom de la base** pour confirmer (l'opération est
+destructive). La restauration de la base est **une seule transaction**
+(`--single-transaction`) : à la moindre erreur, tout est annulé. Les médias deviennent
+l'image exacte de l'archive, et les **références média pendantes** restantes (conséquence de
+l'écart dump ↔ archive, toujours affiché) sont listées — `--clear-dangling` les efface.
+Options : `--dump <fichier>` / `--archive <horodatage>` (forcer un couple), `--db-only`,
+`--media-only`, `--yes` (sans confirmation), `--pull <nom> --dest <dir>` (ramener un artefact
+déchiffré sans restaurer — c'est ainsi qu'on récupère `globals_<ts>.sql`, à rejouer avec
+`psql -f` puis re-saisie des mots de passe : ils ne figurent pas dans le dump, c'est voulu).
 
-soit, à la main, la commande équivalente pour une base (`--role` = le rôle owner de la base) :
+Restauration **manuelle** d'une base (équivalent de ce que fait le module) :
 
 ```bash
 pg_restore -h etic-data-cb7s2d -U <superuser> -d <base> --clean --if-exists \
   --no-owner --no-privileges --role=<base>_owner --single-transaction <artefact>.dump
 ```
 
-Les **globals** (rôles/GRANTs) se rejouent à part — `psql -f globals_<horodatage>.sql` —
-suivis d'une **re-saisie des mots de passe** (ils ne figurent pas dans le dump, c'est voulu).
+⚠️ Après une restauration **manuelle** de `eticmembers`, re-appliquez l'immutabilité du
+journal d'audit — `--no-privileges` la fait sauter et Alembic ne la rejouera pas :
+`REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;`. `app.maintenance.restore`
+le fait automatiquement.
 
-⚠️ Après une restauration **manuelle** de `eticmembers` (sans passer par `restore.sh`),
-re-appliquez l'immutabilité du journal d'audit — `--no-privileges` la fait sauter et
-Alembic ne la rejouera pas (la table `alembic_version` restaurée est déjà à head) :
-`REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;`. `restore.sh` le fait
-automatiquement.
-
-L'étape 4 demande de **taper le nom de la base** pour confirmer (l'opération est destructive). Le
-script :
-
-1. **vérifie** le dump avant tout (manifeste sha256 + `pg_restore --list`) et **écarte** les
-   dumps tronqués ou jamais vérifiés — il ne
-   vous proposera jamais, un jour de sinistre, un fichier qui ne contient rien ;
-2. **apparie** le dump au snapshot média le plus proche dans le temps et **affiche l'écart** ;
-3. restaure la base en **une seule transaction** (`--single-transaction`, `ON_ERROR_STOP`) : à la
-   moindre erreur, tout est annulé et la base reste vide plutôt qu'à moitié restaurée ;
-4. restaure les médias depuis le snapshot ;
-5. **liste les références média pendantes** qui subsistent (conséquence de l'écart dump ↔ snapshot).
-   `--clear-dangling` les efface pour que la base redevienne cohérente.
-
-Options utiles : `--dump <fichier>` / `--snapshot <horodatage>` (forcer un couple), `--db-only`,
-`--media-only`, `--yes` (sans confirmation, pour un script).
-
-**L'hôte est perdu (volumes compris)** : on redéploie la stack (avec les `BACKUP_S3_*` et la
-clé de chiffrement — sans elle, rien n'est lisible), puis on **ramène** les artefacts depuis
-le bucket avant de restaurer comme ci-dessus. `pull` télécharge, **déchiffre et
-authentifie**, contrôle le sha256 contre le manifeste, et ne laisse rien sur le disque sans
-cela :
-
-```bash
-docker compose exec backup python -m app.maintenance.offsite list
-docker compose exec backup python -m app.maintenance.offsite \
-    pull eticmembers_<ts>.dump --dest /backups             # idem globals_<ts>.sql, eticdocs_<ts>.dump
-docker compose exec media-backup python -m app.maintenance.offsite \
-    pull media/<ts> --dest /backups/snapshots               # le snapshot média apparié
-docker compose exec backup /usr/local/bin/restore.sh --list  # puis la procédure habituelle
-```
-
-Le test `backend/tests/test_system.py::test_restore_really_replays_on_a_throwaway_database` rejoue
-l'aller-retour complet sur une base jetable dès qu'un PostgreSQL est joignable (`PGHOST`).
+Le test `backend/tests/test_backups.py::test_restore_really_replays_on_a_throwaway_database`
+rejoue l'aller-retour complet (dump par le service → sinistre → restauration depuis le
+bucket) dès qu'un PostgreSQL est joignable (`PGHOST`).
 
 ### Production notes
 
@@ -330,12 +298,13 @@ l'aller-retour complet sur une base jetable dès qu'un PostgreSQL est joignable 
 - Secrets come only from the environment; never commit `.env`. Rotate on leak/departure.
 - TLS, HSTS and HTTP→HTTPS redirect are handled by Dokploy's Traefik; the app also sets
   `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
-- **Rejouez une restauration pour de vrai, périodiquement** (`restore.sh --dry-run` au minimum).
-  C'est la seule preuve qu'une sauvegarde en est une.
-- **Les volumes de sauvegarde résident sur le même hôte que les données** ; c'est la copie
-  hors site (bucket S3 OVH, chiffrée) qui survit à la perte de l'hôte. Gardez
-  `BACKUP_S3_ENCRYPTION_KEY` **hors de l'hôte** et vérifiez la tuile « Copie hors site »
-  de la page Sauvegardes (voir ARCHITECTURE.md §3.1).
+- **Rejouez une restauration pour de vrai, périodiquement**
+  (`python -m app.maintenance.restore --dry-run` au minimum). C'est la seule preuve qu'une
+  sauvegarde en est une.
+- **Aucune sauvegarde ne vit sur l'hôte** : tout est dans le bucket S3 (chiffré). Gardez
+  `BACKUP_S3_ENCRYPTION_KEY` **hors de l'hôte** (gestionnaire de secrets — la perdre, c'est
+  perdre toutes les sauvegardes) et vérifiez la tuile « Stockage (bucket S3) » de la page
+  Sauvegardes (voir ARCHITECTURE.md §3.1).
 
 ## Key API surface
 

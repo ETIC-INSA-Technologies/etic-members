@@ -84,17 +84,16 @@ class IncidentMetrics(BaseModel):
 
 
 class BackupFreshness(BaseModel):
+    # Le bucket S3 est le SEUL lieu des sauvegardes : non configuré = aucune sauvegarde.
+    storage_configured: bool = False
+    # None = non configuré ; False = bucket injoignable ou configuration inopérante.
+    storage_reachable: bool | None = None
     last_db_backup_at: datetime | None = None
-    # None = unknown (no backup yet, or an unparsable cadence); True = the schedule
-    # expected a more recent run than the newest backup on disk.
+    # None = unknown (no backup yet, bucket unreachable, or an unparsable cadence); True = the
+    # schedule expected a more recent COMPLETE backup than the newest one in the bucket.
     db_backup_overdue: bool | None = None
-    last_media_snapshot_at: datetime | None = None
+    last_media_backup_at: datetime | None = None
     media_backup_overdue: bool | None = None
-    # Copie hors site (bucket S3). ``offsite_backup_overdue`` : None = désactivée, injoignable
-    # ou rien à copier ; True = un artefact local valide attend sa copie depuis trop longtemps.
-    offsite_enabled: bool = False
-    offsite_backup_overdue: bool | None = None
-    last_offsite_upload_at: datetime | None = None
 
 
 class SystemMetricsOut(BaseModel):
@@ -106,38 +105,32 @@ class SystemMetricsOut(BaseModel):
     backups: BackupFreshness
 
 
-class BackupFileOut(BaseModel):
-    filename: str
-    size_bytes: int
-    created_at: datetime
-    # Intégrité de l'artefact : manifeste présent (écrit par le service backup APRÈS un
-    # `pg_restore --list` réussi) et empreinte sha256 concordante. Un dump tronqué est non
-    # vide, d'horodatage frais : rien ne le distingue à l'œil. C'est ce champ qui permet à la
-    # page « Sauvegardes » de dire lequel ne restaurera rien.
-    valid: bool
-    # Base de l'instance ETIC Data couverte par l'artefact ("eticmembers", "eticdocs",
-    # "globals" pour les rôles/GRANTs), ou None si le nom de fichier est illisible.
-    database: str | None = None
-    # Sa copie dans le bucket S3 : "copied" (objet chiffré de la taille attendue + manifeste),
-    # "incomplete" (envoi interrompu), "absent" ; None si le bucket n'est pas consultable.
-    offsite: str | None = None
+class BackupArtifactOut(BaseModel):
+    """Une sauvegarde de base dans le bucket (dump d'une base, ou globals)."""
+
+    name: str  # « eticmembers_20260830-030000.dump », « globals_20260830-030000.sql »
+    # Base de l'instance ETIC Data couverte ("eticmembers", "eticdocs", "globals" pour les
+    # rôles/GRANTs).
+    database: str
+    taken_at: datetime  # l'instant du dump (horodatage porté par le nom)
+    uploaded_at: datetime
+    size_bytes: int  # taille CHIFFRÉE, telle qu'occupée dans le bucket
+    # Manifeste présent — déposé par le service backup APRÈS `pg_restore --list` et relecture
+    # de l'objet envoyé. Un objet sans manifeste est un envoi interrompu : non vide, daté de
+    # frais, mais il ne restaurera rien. C'est ce champ qui permet à la page de le dire.
+    complete: bool
 
 
 class DbDatabaseBackupsOut(BaseModel):
     """Fraîcheur d'UNE base de l'instance ETIC Data (ou de la pseudo-base "globals")."""
 
     name: str
-    count: int
+    count: int  # artefacts dans le bucket, complets ou non
     total_size_bytes: int
     last_size_bytes: int | None = None
-    last_backup_at: datetime | None = None
+    last_backup_at: datetime | None = None  # dernière sauvegarde COMPLÈTE
     # Même sémantique que ``DbBackupsOut.overdue``, mais pour cette base seule.
     overdue: bool | None = None
-    # Sa copie hors site : copies dans le bucket, dernier artefact valide copié ou non
-    # (``in_sync``), et retard de copie. None quand le bucket n'est pas consultable.
-    offsite_count: int | None = None
-    offsite_in_sync: bool | None = None
-    offsite_overdue: bool | None = None
 
 
 class BackupRunOut(BaseModel):
@@ -151,7 +144,7 @@ class BackupRunOut(BaseModel):
     # Pour un run "database" : la base concernée ("eticmembers"/"eticdocs"/"globals"),
     # None pour un run agrégé (exécution forcée couvrant toute l'instance) ou média.
     database_name: str | None = None
-    # Taille de l'artefact produit, quand le run en a produit un.
+    # Taille de l'artefact produit (en clair), quand le run en a produit un.
     size_bytes: int | None = None
     requested_at: datetime
     started_at: datetime | None = None
@@ -164,8 +157,8 @@ class BackupRunIn(BaseModel):
 
 
 class DbBackupsOut(BaseModel):
+    # False : bucket non configuré, inopérant ou injoignable (voir ``storage``).
     available: bool
-    directory: str
     max_count: int
     # Live cadence from ``app_settings`` (5-field CRON, UTC) and the instant it next fires.
     cron: str
@@ -177,76 +170,52 @@ class DbBackupsOut(BaseModel):
     overdue: bool | None = None
     # Statut par base supervisée (+ "globals"), et provenance de la liste : "instance"
     # (découverte dans le catalogue — mode auto), "env" (BACKUP_DATABASES explicite),
-    # "volume" (repli : instance injoignable, on surveille les bases connues du volume).
+    # "bucket" (repli : instance injoignable, on surveille les bases connues du bucket).
     databases: list[DbDatabaseBackupsOut]
     databases_source: str | None = None
     last_run: BackupRunOut | None = None
-    backups: list[BackupFileOut]
+    backups: list[BackupArtifactOut]
 
 
-class MediaSnapshotOut(BaseModel):
-    name: str
-    created_at: datetime
-    file_count: int
-    size_bytes: int
-    # Copie dans le bucket (archive chiffrée complète) : "copied" / "incomplete" / "absent".
-    offsite: str | None = None
+class MediaArchiveOut(BaseModel):
+    """Une archive média du bucket : image COMPLÈTE de MEDIA_ROOT à un instant (tar.gz
+    chiffré) — un point de restauration à elle seule."""
+
+    name: str  # YYYYMMDD-HHMMSS
+    taken_at: datetime
+    uploaded_at: datetime
+    size_bytes: int  # taille chiffrée dans le bucket
+    file_count: int | None = None  # d'après le manifeste (None : archive incomplète)
+    complete: bool
 
 
 class MediaBackupsOut(BaseModel):
     available: bool
-    directory: str
     cron: str
     next_run_at: datetime | None = None
-    max_snapshots: int
-    mirror_file_count: int
-    mirror_size_bytes: int
-    mirror_updated_at: datetime | None = None
-    snapshots: list[MediaSnapshotOut]
-    last_snapshot_at: datetime | None = None
-    overdue: bool | None = None
-    last_run: BackupRunOut | None = None
-    # True bytes consumed (hardlinked snapshot files counted once).
-    real_disk_usage_bytes: int
-    # Copie hors site des snapshots (archives complètes dans le bucket, pas de liens durs).
-    offsite_count: int | None = None
-    offsite_in_sync: bool | None = None
-    offsite_overdue: bool | None = None
-
-
-class OffsiteTargetOut(BaseModel):
-    """Une cible de la copie hors site : une base de l'instance, « globals », ou « media »."""
-
-    name: str
-    # Objets (artefacts chiffrés, manifestes exclus) présents dans le bucket pour cette cible.
+    max_count: int
     count: int
     total_size_bytes: int
-    last_upload_at: datetime | None = None
-    last_object: str | None = None
-    # L'artefact local VALIDE le plus récent, celui dont on attend la copie (None : aucun).
-    local_newest: str | None = None
-    # True : cet artefact local a sa copie COMPLÈTE (objet chiffré de la taille attendue +
-    # manifeste) dans le bucket. None : rien à copier.
-    in_sync: bool | None = None
-    # True : l'artefact local attend sa copie depuis plus longtemps que la tolérance.
+    last_backup_at: datetime | None = None
     overdue: bool | None = None
+    last_run: BackupRunOut | None = None
+    archives: list[MediaArchiveOut]
 
 
-class OffsiteObjectOut(BaseModel):
-    key: str  # relative au préfixe : « db/eticmembers_20260830-030000.dump.enc »
-    target: str | None = None  # base, « globals », « media » — None : objet étranger
-    timestamp: str | None = None  # YYYYMMDD-HHMMSS porté par le nom
+class ForeignObjectOut(BaseModel):
+    """Un objet du bucket étranger à la disposition (posé à la main, ancien rangement) :
+    montré à l'opérateur, jamais compté ni élagué."""
+
+    key: str
     size_bytes: int
     last_modified: datetime
-    # Manifeste déposé APRÈS l'objet : absent = envoi interrompu, pas une copie.
-    has_manifest: bool
 
 
-class OffsiteBackupsOut(BaseModel):
-    """Copie hors site des sauvegardes — Object Storage S3 (OVH), artefacts chiffrés."""
+class BackupStorageOut(BaseModel):
+    """Le stockage des sauvegardes — Object Storage S3 (OVH), artefacts chiffrés. Le seul."""
 
-    enabled: bool
-    # Pourquoi la copie ne peut pas fonctionner telle que configurée (clé absente…), ou None.
+    configured: bool
+    # Pourquoi le stockage ne peut pas fonctionner tel que configuré (clé absente…), ou None.
     problem: str | None = None
     endpoint_url: str | None = None
     bucket: str | None = None
@@ -256,24 +225,18 @@ class OffsiteBackupsOut(BaseModel):
     reachable: bool
     error: str | None = None
     checked_at: datetime | None = None
-    object_count: int
+    artifact_count: int  # sauvegardes complètes (bases + globals + médias)
+    incomplete_count: int  # envois interrompus encore présents
     total_size_bytes: int
     last_upload_at: datetime | None = None
-    # Agrégat : True dès qu'une cible attend sa copie au-delà de la tolérance.
-    overdue: bool | None = None
-    targets: list[OffsiteTargetOut]
-    # Objets du bucket SANS contrepartie sur le volume (élagués localement, envoyés par une
-    # autre source, ou étrangers à la disposition). Les artefacts locaux portent leur propre
-    # statut ``offsite`` : ils ne sont pas répétés ici.
-    bucket_only: list[OffsiteObjectOut]
+    foreign: list[ForeignObjectOut]
 
 
 class BackupsOverviewOut(BaseModel):
     generated_at: datetime
+    storage: BackupStorageOut
     database: DbBackupsOut
     media: MediaBackupsOut
-    offsite: OffsiteBackupsOut
-    disk: DiskMetrics
 
 
 class StoredFileOut(BaseModel):

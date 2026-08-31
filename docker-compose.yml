@@ -26,10 +26,17 @@
 #   docker network create dokploy-network   # une fois (le réseau est "external")
 #   docker compose --profile dev up
 #
-# Services: api (FastAPI), admin-frontend (React, served by nginx), backup +
-# media-backup (scheduled by the CRON expressions stored in the app_settings table,
-# editable from the "Paramètres" page), postgres (DEV ONLY). Set the domains and secrets
-# through Dokploy's Environment settings (which are materialised into a .env file here).
+# Services: api (FastAPI), admin-frontend (React, served by nginx), backup (bases ETIC
+# Data + médias → bucket S3 chiffré, cadences CRON stockées dans app_settings et éditables
+# depuis la page "Paramètres"), postgres (DEV ONLY). Set the domains and secrets through
+# Dokploy's Environment settings (which are materialised into a .env file here).
+#
+# ── Sauvegardes : S3 SEUL ────────────────────────────────────────────────────────────
+# Aucun volume de sauvegarde n'existe plus sur l'hôte (les anciens `db_backups` et
+# `media_backups` — miroir + snapshots — ont été retirés). Toute sauvegarde vit dans le
+# bucket S3 « ETIC Data » (OVH), chiffrée côté client ; le service `backup` y écrit, l'api
+# le lit pour la page « Gestion serveur », et on restaure depuis lui
+# (python -m app.maintenance.restore). Voir ARCHITECTURE.md §3.1.
 
 services:
   # DEV ONLY — simulateur de l'instance ETIC Data. N'existe pas en production (la vraie
@@ -84,19 +91,15 @@ services:
     # already waits for the DB, applies migrations (rôle owner via DATABASE_URL_OWNER) +
     # seed then starts uvicorn, and — unlike a plain `sh -c "…"` override — it also
     # adopts media_data at container start if it isn't already owned by appuser (see
-    # backend/Dockerfile and docker-entrypoint.sh). It starts as root for that; explicit
-    # here for parity with backup/media-backup, which do the same root-then-drop dance
-    # for their own volumes.
+    # backend/Dockerfile and docker-entrypoint.sh). It starts as root for that.
     user: "0:0"
     # Member photos + membership-form PDFs (MEDIA_ROOT=/app/var/media) MUST live on a
     # persistent volume, otherwise they are wiped on every redeploy. Shared with the
-    # media-backup service, which reaps + backs them up.
-    # The backup volumes are mounted READ-ONLY so the "Gestion serveur" admin page
-    # can inventory them (paths match DB_BACKUPS_DIR / MEDIA_BACKUPS_DIR defaults).
+    # backup service, which reaps orphans, archives them to the bucket, and restores them.
+    # La page « Gestion serveur » n'inventorie AUCUN volume de sauvegarde : elle lit le
+    # bucket S3 (BACKUP_S3_* du .env, en lecture).
     volumes:
       - media_data:/app/var/media
-      - db_backups:/app/var/backups/db:ro
-      - media_backups:/app/var/backups/media:ro
     # Plafond mémoire : les envois de fichiers sont lus EN RAM avant d'être écrits sur
     # disque (services/files.py) — plusieurs envois simultanés au plafond de 8 Mo, plus
     # l'inventaire du stockage, peuvent faire gonfler le process. Sans limite, un pic fait
@@ -135,27 +138,28 @@ services:
     networks:
       - dokploy-network
 
-  # Sauvegarde de TOUTE l'instance ETIC Data (bases eticmembers + eticdocs + globals),
-  # vérifiée (pg_restore --list), avec rétention PAR base. RESTE EN PROD : c'est le plan
-  # de sauvegarde et de supervision central de l'association — l'interface « Gestion
-  # serveur » d'ETIC Members en est le monitoring. N'utilise QUE le rôle etic_backup
-  # (lecture seule, variables BACKUP_*), jamais le superuser ni les rôles owner/app.
+  # LE service de sauvegarde — un seul conteneur, zéro volume de sauvegarde. Il dumpe
+  # TOUTE l'instance ETIC Data (chaque base découverte dans le catalogue + les globals),
+  # archive les médias d'ETIC Members, vérifie chaque artefact, le CHIFFRE (AES-256-GCM,
+  # clé BACKUP_S3_ENCRYPTION_KEY) et l'envoie dans le bucket S3 « ETIC Data » (OVH,
+  # variables BACKUP_S3_*, voir .env.example) — la seule copie qui existe, et celle qui
+  # survit à la perte de l'hôte. RESTE EN PROD : c'est le plan de sauvegarde et de
+  # supervision central de l'association ; la page « Gestion serveur » d'ETIC Members en
+  # est le monitoring. N'utilise QUE le rôle etic_backup (lecture seule, variables
+  # BACKUP_PG*), jamais le superuser ni les rôles owner/app.
   #
   # Construit depuis l'image api (étage `pgclient` : même app + client PostgreSQL 18,
   # aligné sur la version du serveur — un client plus ancien refuse de dumper) parce que
   # la cadence et la rétention sont éditables par l'admin et vivent dans app_settings —
-  # le script les lit via l'ORM de l'app avant chaque cycle. Voir scripts/backup.sh.
+  # le service les relit avant chaque cycle (app.maintenance.schedule). Les deux
+  # cadences (bases, médias) sont servies par la même boucle ; deux cadences réglées sur
+  # la même minute donnent deux cycles, aucune occurrence n'est perdue.
   #
-  # Après chaque cycle, il pousse chaque artefact vérifié — CHIFFRÉ (AES-256-GCM, clé
-  # BACKUP_S3_ENCRYPTION_KEY) — dans le bucket S3 « ETIC Data » (OVH, variables
-  # BACKUP_S3_*, voir .env.example) : c'est la copie HORS SITE, celle qui survit à la
-  # perte de l'hôte. Tout passe par le .env (env_file) ; aucun volume supplémentaire.
-  #
-  # C'est aussi le conteneur d'où l'on RESTAURE (scripts/restore.sh) : c'est le seul qui
-  # réunit pg_restore/psql, rsync, les dumps, les snapshots média et MEDIA_ROOT. D'où les
-  # montages supplémentaires ci-dessous. La restauration d'une base est une opération
-  # d'OPÉRATEUR : elle exige les identifiants du superuser de l'instance, que ce service
-  # ne détient pas (voir ARCHITECTURE.md § restauration).
+  # C'est aussi le conteneur d'où l'on RESTAURE (python -m app.maintenance.restore) :
+  # le seul qui réunisse pg_restore, la clé de déchiffrement et MEDIA_ROOT — d'où le
+  # montage du volume média en écriture (la purge des orphelins y supprime aussi). La
+  # restauration d'une base est une opération d'OPÉRATEUR : elle exige les identifiants
+  # du superuser de l'instance, que ce service ne détient pas (ARCHITECTURE.md §3.1).
   backup:
     build:
       context: ./backend
@@ -168,38 +172,23 @@ services:
         condition: service_healthy
         required: false
     volumes:
-      - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
-      - ./scripts/restore.sh:/usr/local/bin/restore.sh:ro
-      # Écriture des dumps.
-      - db_backups:/backups
-      # Les MÊMES volumes, montés en lecture seule aux chemins canoniques (DB_BACKUPS_DIR /
-      # MEDIA_BACKUPS_DIR du .env) : c'est ce que lit le chien de garde embarqué dans la
-      # boucle d'attente (`app.maintenance.schedule`), qui surveille les DEUX cibles. Ainsi
-      # un conteneur `media-backup` mort est signalé par celui-ci, et réciproquement — sans
-      # qu'aucun administrateur n'ait à ouvrir la page. C'est aussi ce que lit restore.sh.
-      - db_backups:/app/var/backups/db:ro
-      - media_backups:/app/var/backups/media:ro
-      # Cible de la restauration des médias (restore.sh) — en écriture, donc.
       - media_data:/app/var/media
-    # Starts as root only to adopt a possibly root-owned db_backups volume; the script
-    # drops to appuser (10001) before doing anything else. See scripts/backup.sh.
-    user: "0:0"
-    # bash, PAS sh : /bin/sh est dash dans python:3.12-slim et ne connaît pas `pipefail`.
-    # Voir l'en-tête de scripts/backup.sh.
-    entrypoint: ["/bin/bash", "/usr/local/bin/backup.sh"]
+    command: ["python", "-m", "app.maintenance.backup", "run"]
     # La boucle d'attente (`app.maintenance.schedule`) rafraîchit /tmp/db-heartbeat à chaque
     # échange réussi avec la base : un heartbeat périmé signifie « base injoignable » (ou
     # boucle morte) et rend le conteneur UNHEALTHY — visible dans `docker ps` et l'UI
     # Dokploy. Sans cela, un postgres disparu (panne du 09/07/2026) laissait ce service
     # boucler des JOURS en silence : le chien de garde et les ServerEvent passent par la
     # base, donc précisément par ce qui était tombé. Seuil 30 min : large devant le poll
-    # (10 s), et tolérant aux cycles de dump pendant lesquels la boucle ne bat pas.
+    # (10 s), et tolérant aux cycles pendant lesquels la boucle ne bat pas.
     healthcheck:
       test: ["CMD-SHELL", "find /tmp/db-heartbeat -mmin -30 | grep -q ."]
       interval: 60s
       timeout: 5s
       retries: 3
       start_period: 120s
+    # Dumps et archives transitent par le tmp du conteneur (BACKUP_WORK_DIR), chiffrés par
+    # blocs de 1 Mio : la mémoire ne dépend pas de la taille des artefacts.
     mem_limit: 512m
     deploy:
       resources:
@@ -211,63 +200,13 @@ services:
       - dokploy-network
       - data
 
-  # Media backup: reaps orphaned files then keeps a redundant mirror + cheap
-  # hardlinked snapshots of MEDIA_ROOT (photos/PDFs). Built from the api image so it
-  # has the app (ORM reaper + app_settings cadence), DATABASE_URL and rsync. Shares the
-  # media_data volume read-write with api (it deletes orphans) and writes to media_backups.
-  # Il ne touche pas à la base autrement que par l'ORM (rôle app) — mais cette base étant
-  # désormais externe, il rejoint `dokploy-network` comme l'api. Il pousse aussi chaque
-  # snapshot (archive chiffrée) dans le bucket S3 hors site, comme le service backup.
-  media-backup:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    env_file: .env
-    depends_on:
-      postgres:
-        condition: service_healthy
-        required: false
-    volumes:
-      - ./scripts/media_backup.sh:/usr/local/bin/media_backup.sh:ro
-      - media_data:/app/var/media
-      - media_backups:/backups
-      # Chemins canoniques en lecture seule, pour le chien de garde (voir le service backup) :
-      # ce conteneur surveille aussi la fraîcheur et l'INTÉGRITÉ des dumps de base.
-      - db_backups:/app/var/backups/db:ro
-      - media_backups:/app/var/backups/media:ro
-    # Same root-then-drop dance as `backup`, for the media_backups volume.
-    user: "0:0"
-    # bash : `set -e` ne rattrapait rien dans ce script (corps de fonction appelé depuis un
-    # `if`), et le rsync du snapshot n'était pas testé. Voir l'en-tête de media_backup.sh.
-    entrypoint: ["/bin/bash", "/usr/local/bin/media_backup.sh"]
-    # Même heartbeat que le service backup (voir son commentaire). Remplace aussi le
-    # HEALTHCHECK hérité de l'étage runtime de l'image api (curl :8000/health) : aucun
-    # serveur n'écoute ici, ce conteneur était donc marqué unhealthy en permanence.
-    healthcheck:
-      test: ["CMD-SHELL", "find /tmp/db-heartbeat -mmin -30 | grep -q ."]
-      interval: 60s
-      timeout: 5s
-      retries: 3
-      start_period: 120s
-    mem_limit: 512m
-    deploy:
-      resources:
-        limits:
-          memory: 512m
-    networks:
-      - dokploy-network
-      - data
-
 volumes:
   # Postgres jetable du profil "dev" (postgres 18). `docker volume rm` pour repartir de
   # zéro (l'init ne rejoue qu'à la création du volume).
   postgres_dev_data:
-  # Copiés HORS SITE (chiffrés) dans le bucket S3 « ETIC Data » après chaque cycle — voir
-  # BACKUP_S3_* dans .env.example et ARCHITECTURE.md §3.1.
-  db_backups:
+  # Les médias vivants (photos, bulletins). Leur sauvegarde ne vit PAS ici : archives
+  # chiffrées dans le bucket S3 « ETIC Data » (service backup, ARCHITECTURE.md §3.1).
   media_data:
-  media_backups:
 
 networks:
   # Shared network created and managed by Dokploy; its Traefik lives here — ainsi que
