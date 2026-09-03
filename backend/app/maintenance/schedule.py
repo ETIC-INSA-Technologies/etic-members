@@ -55,9 +55,10 @@ from app.services import app_settings, backup_runs, server_events
 
 logger = get_logger("maintenance.schedule")
 
-# Must stay comfortably below 60s: a minute that is never sampled is a run that never
-# happens. It also bounds how long a forced backup sits in the queue before the service
-# notices it, hence the short value — the poll is two indexed reads, so this is cheap.
+# Borne le temps qu'une sauvegarde forcée passe en file avant que le service ne la
+# remarque, d'où la valeur courte — c'est ce délai que voit l'admin qui vient de cliquer,
+# pas la cadence CRON (une occurrence manquée est rattrapée, cf. ``_due_now``). Le scrutin
+# est deux lectures indexées par cible : sonder souvent ne coûte rien.
 _POLL_SECONDS = 10.0
 
 # Le chien de garde liste le bucket : une fois toutes les 10 minutes suffit largement pour
