@@ -656,6 +656,14 @@ textarea:focus-visible {
   min-height: var(--control-height);
 }
 
+/* Un champ de dialogue peut grouper son contrôle avec un bouton (`.control-row`) : l'input
+   n'est plus enfant direct de `.field` et perdrait la largeur pleine ci-dessus. */
+.modal-body .field > .control-row > input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--control-height);
+}
+
 .modal-body .field > textarea {
   min-height: calc(var(--control-height) * 2);
   line-height: 1.4;
@@ -1146,6 +1154,14 @@ tbody tr:hover {
 .alert-info {
   background: var(--color-neutral-bg);
   color: var(--color-text);
+}
+
+/* Ni une erreur ni une simple information : une conséquence à connaître avant de fermer la
+   fenêtre (un secret affiché une seule fois, un ancien secret invalidé). */
+.alert-warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
 }
 
 .alert details {
@@ -1734,6 +1750,19 @@ tr.is-clickable:hover {
   margin: 4px 0 0;
 }
 
+/* Bloc de configuration à recopier tel quel (extrait de `.env`, commande) : encadré comme un
+   champ en lecture seule, et il défile plutôt que de forcer la largeur du dialogue. */
+.code-block {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  background: var(--color-neutral-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  white-space: pre;
+  line-height: 1.6;
+}
+
 /* Discreet footnote closing a page, set off from the content above it: the `google_sub`
    line under a member's detail, the media directory under the storage table, the departure
    rule under the handover table. Single definition so the three read identically. */
@@ -1966,6 +1995,141 @@ tr.is-clickable:hover {
 
 td.num {
   font-variant-numeric: tabular-nums;
+}
+
+/* --- Panneau de verdict (page « Sauvegardes ») -------------------------------------- */
+
+/* La réponse en une ligne à « est-ce que tout est sauvegardé ? », avec l'action qui la
+   corrige juste à côté. La couleur porte l'état, le signe le redit pour qui ne la voit pas. */
+.status-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.status-panel-mark {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.status-panel-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.status-panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.status-panel-detail {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.status-panel.is-ok {
+  border-color: color-mix(in srgb, var(--color-success) 35%, var(--color-border));
+}
+
+.status-panel.is-ok .status-panel-mark {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.status-panel.is-warn {
+  border-color: color-mix(in srgb, var(--color-warning) 40%, var(--color-border));
+}
+
+.status-panel.is-warn .status-panel-mark {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.status-panel.is-down {
+  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
+}
+
+.status-panel.is-down .status-panel-mark {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+/* Une carte se lit d'un coup d'œil : une phrase d'accroche, quelques faits, et le reste
+   sous un repli. */
+.card-lede {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+.card-facts {
+  margin: 12px 0 0;
+}
+
+/* Repli : l'inventaire fichier par fichier et les détails techniques restent à un clic
+   sans encombrer la lecture. Chevron maison — le marqueur natif diffère d'un moteur à
+   l'autre et disparaît dès que le summary devient une boîte flex. */
+.disclosure {
+  margin-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  padding: 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure > summary::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 5px solid currentColor;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.15s ease;
+}
+
+.disclosure[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.disclosure > summary:hover {
+  color: var(--color-text);
+}
+
+.disclosure-body {
+  padding: 10px 0 4px;
+}
+
+/* Phrase d'introduction d'un repli : elle ouvre le bloc, elle ne le suit pas. */
+.disclosure-body > .help-text:first-child {
+  margin: 0 0 8px;
 }
 
 /* --- Utilitaire de passation (handover) -------------------------------------------- */

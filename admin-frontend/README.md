@@ -154,7 +154,10 @@ internal Docker service name — adjust per your Traefik/Nginx routing setup.
 - `/groups/:id` — edit (blocked for system groups), members of the group,
   permissions of the group (attach/detach).
 - `/permissions` — list, create, edit, delete (blocked for `is_system`).
-- `/applications` — list, create, edit, activate/revoke, delete.
+- `/applications` — list, create, edit, activate/revoke, delete, and rotate the
+  application secret. The plaintext secret exists only in the response to a
+  create or rotate call (the server keeps a hash), so both open a dialog that
+  shows it once, with the ready-to-paste `.env` block for the satellite.
 - `/mandate` — current board, mandate history, create mandate.
 - `/mandate/handover` — annual handover utility (deferred status changes,
   single server-side draft, double permission).

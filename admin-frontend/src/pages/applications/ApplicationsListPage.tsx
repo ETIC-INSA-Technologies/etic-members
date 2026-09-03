@@ -13,8 +13,9 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ApplicationFormModal } from "./ApplicationFormModal";
+import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
 import { isRowActivation } from "../../utils/rowActivation";
-import type { Application } from "../../types/api";
+import type { Application, ApplicationCreatedResponse } from "../../types/api";
 
 export function ApplicationsListPage() {
   return (
@@ -35,13 +36,32 @@ function ApplicationsListPageContent() {
   }
   const [editing, setEditing] = useState<Application | null>(null);
   const [toDelete, setToDelete] = useState<Application | null>(null);
+  const [toRotate, setToRotate] = useState<Application | null>(null);
+  // Le secret en clair ne vit que dans cet état, le temps que l'utilisateur le copie :
+  // il n'est jamais remis dans le cache de la liste, que `invalidate()` referait tourner.
+  const [revealed, setRevealed] = useState<{
+    application: ApplicationCreatedResponse;
+    mode: "created" | "rotated";
+  } | null>(null);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["applications"] });
 
   const createMutation = useMutation({
     mutationFn: applicationsApi.create,
-    onSuccess: () => {
+    onSuccess: (application) => {
       setShowCreate(false);
+      // Seule occasion où le serveur livre le secret en clair : l'afficher immédiatement,
+      // sans quoi il est perdu et l'application doit repasser par une régénération.
+      setRevealed({ application, mode: "created" });
+      invalidate();
+    },
+  });
+
+  const rotateMutation = useMutation({
+    mutationFn: (id: string) => applicationsApi.rotateSecret(id),
+    onSuccess: (application) => {
+      setToRotate(null);
+      setRevealed({ application, mode: "rotated" });
       invalidate();
     },
   });
@@ -117,6 +137,14 @@ function ApplicationsListPageContent() {
                       <RowActions>
                         <Button
                           size="sm"
+                          disabled={rotateMutation.isPending}
+                          onClick={() => setToRotate(a)}
+                          title="Générer un nouveau secret d'application"
+                        >
+                          Régénérer le secret
+                        </Button>
+                        <Button
+                          size="sm"
                           disabled={toggleActiveMutation.isPending}
                           onClick={() =>
                             toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
@@ -161,6 +189,35 @@ function ApplicationsListPageContent() {
           // The modal always returns `code`, but PATCH forbids it (immutable field):
           // strip it before sending.
           onSubmit={({ code: _code, ...values }) => updateMutation.mutate(values)}
+        />
+      ) : null}
+
+      {toRotate ? (
+        <ConfirmDialog
+          title="Régénérer le secret"
+          message={
+            <>
+              Générer un nouveau secret pour « {toRotate.name} » ? L'actuel cessera
+              immédiatement de fonctionner : l'application recevra des 401 jusqu'à ce que son{" "}
+              <span className="mono">ETIC_APP_SECRET</span> soit mis à jour et redéployé.
+            </>
+          }
+          confirmLabel="Régénérer"
+          error={rotateMutation.error}
+          busy={rotateMutation.isPending}
+          onConfirm={() => rotateMutation.mutate(toRotate.id)}
+          onCancel={() => {
+            setToRotate(null);
+            rotateMutation.reset();
+          }}
+        />
+      ) : null}
+
+      {revealed ? (
+        <ApplicationSecretDialog
+          application={revealed.application}
+          mode={revealed.mode}
+          onClose={() => setRevealed(null)}
         />
       ) : null}
 

@@ -67,7 +67,9 @@ Dans l'admin ETIC Members (page **Applications**, permission `eticmembers.access
 1. **Déclarer l'application** : `code` (stable, snake_case — il préfixe toutes les
    permissions de l'app, ex. `mon-app`), nom, description.
 2. Noter le **secret** affiché à la création : il n'est montré **qu'une seule fois** (seul
-   son hash SHA-256 est stocké). En cas de perte : « rotate secret ».
+   son hash SHA-256 est stocké). La fenêtre propose aussi le bloc `.env` complet, prêt à
+   coller côté satellite. En cas de perte : bouton **« Régénérer le secret »** sur la ligne
+   de l'application — l'ancien secret cesse alors immédiatement de fonctionner.
 3. Pour le SSO (§3) : cocher **SSO activé** et renseigner les **URLs de retour** (une par
    ligne). La comparaison est **exacte** — `https://mon-app.etic-insa.com/auth/callback`
    n'autorise ni `…/auth/callback/` ni `…/auth/callback?x=1`. HTTPS obligatoire (hors

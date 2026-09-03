@@ -10,6 +10,9 @@ interface CopyButtonProps {
   /** Label shown briefly after a successful copy. Defaults to "Copié !". */
   copiedLabel?: string;
   size?: ButtonSize;
+  /** Called after a successful copy — for callers that must know the value left the page
+   *  (e.g. a one-time secret whose dialog stops warning once it has been taken). */
+  onCopied?: () => void;
 }
 
 /** Best-effort clipboard write: uses the async Clipboard API when available and
@@ -44,6 +47,7 @@ export function CopyButton({
   label = "Copier",
   copiedLabel = "Copié !",
   size = "sm",
+  onCopied,
 }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -58,6 +62,7 @@ export function CopyButton({
     const ok = await writeToClipboard(value);
     if (!ok) return;
     setCopied(true);
+    onCopied?.();
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => setCopied(false), 2000);
   }
