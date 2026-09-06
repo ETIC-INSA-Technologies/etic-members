@@ -263,6 +263,7 @@ def introspect(
         "active": True,
         "member_id": member.id,
         "email": member.email,
+        "display_name": member.display_label,
         "first_name": member.first_name,
         "last_name": member.last_name,
         "status": member.status,

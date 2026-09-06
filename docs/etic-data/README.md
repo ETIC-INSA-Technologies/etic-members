@@ -1,5 +1,8 @@
 # ETIC Data — Instance PostgreSQL mutualisée
 
+> **Version du document** 1.0 · **Révision** 2026-09-05 · **Décrit** l'instance `etic-data-cb7s2d` (PostgreSQL 18.6), en service depuis le 2026-08-30.
+> Historique et règle de versionnage : « Historique des versions du document » en fin de page. La section « Historique » ci-dessous, elle, retrace la vie de l'instance.
+
 Instance PostgreSQL unique du VPS ETIC, hébergeant les bases de données de toutes les applications de l'association (ETIC Members, ETIC Docs). Une base par application, cloisonnée par rôles. Provisionnée et mise en service le 2026-08-30.
 
 ## Identité du service
@@ -91,3 +94,13 @@ DATABASE_URL_OWNER = postgresql+psycopg://<app>_owner:<secret>@etic-data-cb7s2d:
 ## Historique
 
 - **2026-08-30** — Provisionnement (2 bases, 5 rôles) et migration des données ETIC Members : dump `pg_dump -Fc` (client 18) de la base `etic` (PG 16 locale au compose Members), restauration vérifiée (20 tables, comptages identiques). Le même jour : sauvegardes basculées en « **S3 seul** » (bucket `etic-data-backups`, artefacts chiffrés, plus aucun volume de sauvegarde sur le VPS) et purge du filet de rollback de la migration (dump pré-migration, ancien volume postgres du compose Members, anciens `etic-*.sql.gz`).
+
+---
+
+## Historique des versions du document
+
+| Version | Date | Changements |
+|---|---|---|
+| **1.0** | 2026-09-05 | Première version numérotée. Identité du service, bases et rôles, sauvegardes « S3 seul », restauration, administration, format des URLs applicatives. |
+
+**Règle de versionnage** — *majeure* (1.x → 2.0) : un changement structurel de l'instance (base, rôle, stratégie de sauvegarde, hôte) qui invalide une procédure décrite ici. *Mineure* (1.0 → 1.1) : un ajout ou une précision (nouvelle application hébergée, complément de procédure). Une correction de forme ne change que la **date de révision**. Le numéro et la date sont mis à jour dans le commit qui modifie le document.

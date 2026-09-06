@@ -1937,6 +1937,8 @@ export interface components {
             member_id: string;
             /** Email */
             email: string;
+            /** Display Name */
+            display_name: string;
             /** First Name */
             first_name?: string | null;
             /** Last Name */
@@ -1964,6 +1966,8 @@ export interface components {
             id: string;
             /** Email */
             email: string;
+            /** Display Name */
+            display_name: string;
             /** First Name */
             first_name?: string | null;
             /** Last Name */
@@ -3777,6 +3781,8 @@ export interface components {
             member_id?: string | null;
             /** Email */
             email?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /** First Name */
             first_name?: string | null;
             /** Last Name */

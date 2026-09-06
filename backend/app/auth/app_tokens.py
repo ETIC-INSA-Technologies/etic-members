@@ -75,6 +75,10 @@ def mint_app_token(member: Member, app: Application, settings: Settings) -> tupl
         # Display-convenience claims; the introspection response is the authoritative,
         # up-to-date source (these freeze the values at mint time).
         "email": member.email,
+        # OIDC ``name``: the ready-to-display label (person: "Prénom Nom"; functional
+        # account: its role; else the e-mail). A satellite that decodes the token to fill
+        # its own session gets a correct label without knowing the rule — or an extra call.
+        "name": member.display_label,
         "given_name": member.first_name,
         "family_name": member.last_name,
         # Correlation id for audit trails; the token itself is never logged.

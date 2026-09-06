@@ -118,10 +118,11 @@ def make_member():
         email: str | None = None,
         status: str = "active",
         groups: list[str] | None = None,
-        first_name: str = "Test",
-        last_name: str = "Member",
+        first_name: str | None = "Test",
+        last_name: str | None = "Member",
         gender: str | None = None,
         account_type: str = "person",
+        role: str | None = None,
     ) -> Member:
         session = SessionLocal()
         try:
@@ -134,6 +135,7 @@ def make_member():
                 gender=gender,
                 first_name=first_name,
                 last_name=last_name,
+                role=role,
                 status=status,
                 account_type=account_type,
             )

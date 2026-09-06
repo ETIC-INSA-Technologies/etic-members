@@ -467,6 +467,17 @@ administratifs), les groupes effectifs, le mandat courant et l'historique des ma
 `schemas/ext.py`, volontairement disjoints des schémas admin : leur surface est un contrat
 avec chaque satellite.
 
+**Libellé d'affichage.** Le contrat SSO ne transporte ni `role` ni `account_type` (data
+minimization) : un satellite ne pourrait donc pas nommer un compte fonctionnel, dont
+`first_name`/`last_name` sont NULL. Toutes les réponses qui identifient un membre
+(`/sso/token`, `/sso/introspect`, `/me`, et l'annuaire via `fields=display_name`) portent
+donc `display_name`, la valeur de `Member.display_label` — « Prénom Nom », le `role` pour un
+compte fonctionnel, l'e-mail en dernier recours ; jamais nul. Le jeton d'app porte le même
+libellé dans son claim OIDC `name` (figé à l'émission, contrairement à l'introspection qui
+relit le membre). Une seule règle d'affichage donc, partagée par le back
+(`Member.display_label`), l'admin (`memberDisplayName`, `admin-frontend/src/utils/memberName.ts`)
+et les satellites.
+
 ### Annuaire externe (`/api/ext/v1/directory/*`, M2M pur)
 
 Lecture seule, identifiants d'application **seuls** (aucun jeton utilisateur) : c'est la

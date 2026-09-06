@@ -68,6 +68,7 @@ def get_ext_me(
     return ExtMeResponse(
         member_id=member.id,
         email=member.email,
+        display_name=member.display_label,
         first_name=member.first_name,
         last_name=member.last_name,
         profile_picture_url=member.profile_picture_url,

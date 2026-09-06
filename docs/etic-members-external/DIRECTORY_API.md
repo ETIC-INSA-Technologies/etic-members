@@ -1,5 +1,8 @@
 # Lire les données membres via l'annuaire (API externe)
 
+> **Version du document** 1.0 · **Révision** 2026-09-05 · **Se réfère à** l'API externe ETIC Members **v1**, endpoints `/api/ext/v1/directory/*`.
+> Historique et règle de versionnage : §5 en fin de document.
+
 L'annuaire permet à une application (automatisation, génération de documents, script…) de
 récupérer des ensembles précis de **données membres** en machine-à-machine, **sans
 utilisateur connecté** : seuls les identifiants d'application suffisent. C'est le pendant
@@ -70,6 +73,12 @@ Le paramètre `fields=` (liste CSV) choisit les champs retournés :
 > Les champs sensibles (`google_sub`, jetons, date de naissance, URLs média, horodatages
 > admin…) ne sont **jamais** atteignables par cette API, quels que soient les scopes : la
 > liste ci-dessus est exhaustive.
+
+> **Pour afficher un membre, demandez `display_name`** : le libellé prêt à afficher calculé
+> par ETIC Members (personne : « Prénom Nom » ; compte fonctionnel : son `role` ; sinon
+> l'e-mail), jamais vide dès lors qu'il est demandé. Même règle et même champ que dans le
+> SSO (`AUTHENTICATION.md` §3.5) — concaténer `first_name` + `last_name` afficherait une
+> chaîne vide sur un compte fonctionnel, qui n'a ni prénom ni nom.
 
 Les objets `position` et `pole` décrivent le poste tenu **sur l'année de mandat visée par la
 requête** (paramètre `mandate_year`, défaut : année courante). `position` =
@@ -168,3 +177,13 @@ Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details
 - **Mettez en cache** côté satellite ce qui change rarement (dirigeants, référentiels).
 - Ces lectures sont **rate-limitées** et **journalisées** dans l'audit d'ETIC Members (une
   trace par application, endpoint et jeu de champs) : évitez les boucles serrées.
+
+---
+
+## 5. Historique des versions
+
+| Version | Date | Changements |
+|---|---|---|
+| **1.0** | 2026-09-05 | Première version numérotée. Annuaire machine-à-machine : scopes `directory.read` / `directory.contact`, sélection `fields=`, filtres, pagination, référentiels, erreurs. Ajout du champ `display_name` (§2) — additif. |
+
+**Règle de versionnage** — *majeure* (1.x → 2.0) : un changement qui casse une intégration existante (champ retiré ou renommé, comportement ou prérequis modifié). *Mineure* (1.0 → 1.1) : un ajout rétrocompatible ou une précision (nouveau champ, nouvel endpoint, exemple). Une correction de forme ne change que la **date de révision**. Le numéro et la date sont mis à jour dans le commit qui modifie le document.

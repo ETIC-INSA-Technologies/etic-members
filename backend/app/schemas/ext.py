@@ -24,6 +24,13 @@ class SsoTokenRequest(BaseModel):
 class ExtMemberBrief(BaseModel):
     id: uuid.UUID
     email: str
+    #: Ready-to-display label: "Prénom Nom" for a person, the role for a functional account
+    #: (which has neither first nor last name), the e-mail when nothing else is set. Never
+    #: null, never empty — this is what a satellite should print, rather than concatenating
+    #: first_name/last_name (both NULL on a functional account, so the concatenation would
+    #: render as an empty string, and ``role`` is deliberately not part of this contract).
+    #: Computed by ``Member.display_label``: one display rule for the whole ecosystem.
+    display_name: str
     first_name: str | None = None
     last_name: str | None = None
 
@@ -48,6 +55,9 @@ class SsoIntrospectResponse(BaseModel):
     active: bool
     member_id: uuid.UUID | None = None
     email: str | None = None
+    #: Ready-to-display label (see :class:`ExtMemberBrief`); always present when ``active``
+    #: — unlike first/last name, which ``exclude_none`` drops on a functional account.
+    display_name: str | None = None
     first_name: str | None = None
     last_name: str | None = None
     status: str | None = None
@@ -85,6 +95,8 @@ class ExtMandateBrief(BaseModel):
 class ExtMeResponse(BaseModel):
     member_id: uuid.UUID
     email: str
+    #: Ready-to-display label (see :class:`ExtMemberBrief`) — never null.
+    display_name: str
     first_name: str | None = None
     last_name: str | None = None
     profile_picture_url: str | None = None
@@ -119,6 +131,7 @@ class ExtDirectoryMember(BaseModel):
     id: uuid.UUID | None = None
     first_name: str | None = None
     last_name: str | None = None
+    #: Ready-to-display label (see :class:`ExtMemberBrief`); non-null whenever requested.
     display_name: str | None = None
     gender: str | None = None
     status: str | None = None

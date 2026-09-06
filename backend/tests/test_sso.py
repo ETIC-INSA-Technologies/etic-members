@@ -22,6 +22,7 @@ from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.models import (
     Application,
+    Member,
     SsoAuthorizationCode,
 )
 from app.services import sso as sso_service
@@ -163,6 +164,90 @@ def test_ext_me_includes_current_mandate_and_inherited_groups(
     assert me["current_mandate"]["position"]["code"] == "respo_cave"
     assert me["current_mandate"]["pole"]["code"] == "cave_pole"
     assert [g["code"] for g in me["groups"]] == ["bureau_cave"]  # inherited, not direct
+
+
+# --- display_name (libellé d'affichage) ------------------------------------------
+# Le contrat SSO ne transporte ni ``role`` ni ``account_type`` : sans ``display_name``, un
+# satellite ne pourrait pas nommer un compte fonctionnel (first_name/last_name NULL) et
+# afficherait une chaîne vide. Ces tests fixent la règle sur les trois surfaces + le jeton.
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        pytest.param({}, "Test Member", id="person"),
+        pytest.param(
+            {"first_name": None, "last_name": None},
+            "sans-nom@etic-insa.com",
+            id="person-without-name-falls-back-to-email",
+        ),
+        pytest.param(
+            {"account_type": "functional", "first_name": None, "last_name": None, "role": "DSI"},
+            "DSI",
+            id="functional-uses-its-role",
+        ),
+        pytest.param(
+            {"account_type": "functional", "first_name": None, "last_name": None},
+            "sans-nom@etic-insa.com",
+            id="functional-without-role-falls-back-to-email",
+        ),
+    ],
+)
+def test_display_name_on_every_sso_surface(client, make_member, make_app, kwargs, expected):
+    app, secret = make_app()
+    member = make_member(email="sans-nom@etic-insa.com", **kwargs)
+
+    token_body = redeem(client, app, secret, obtain_code(client, member)).json()
+    assert token_body["member"]["display_name"] == expected
+
+    token = token_body["access_token"]
+    # Claim OIDC ``name`` : un satellite qui décode le jeton a le même libellé.
+    assert jwt.get_unverified_claims(token)["name"] == expected
+
+    data = introspect(client, app, secret, token).json()
+    assert data["display_name"] == expected
+
+    me = client.get(
+        "/api/ext/v1/me",
+        headers={**app_headers(app, secret), "Authorization": f"Bearer {token}"},
+    ).json()
+    assert me["display_name"] == expected
+
+
+def test_display_name_survives_exclude_none_on_introspection(client, make_member, make_app):
+    """``/introspect`` est sérialisé en ``exclude_none`` : sur un compte fonctionnel,
+    ``first_name``/``last_name`` disparaissent du JSON. ``display_name``, lui, n'est jamais
+    nul — c'est ce qui en fait un champ sur lequel un satellite peut compter."""
+    app, secret = make_app()
+    member = make_member(
+        account_type="functional", first_name=None, last_name=None, role="Responsable DSI"
+    )
+
+    token = redeem(client, app, secret, obtain_code(client, member)).json()["access_token"]
+    data = introspect(client, app, secret, token).json()
+
+    assert "first_name" not in data
+    assert "last_name" not in data
+    assert data["display_name"] == "Responsable DSI"
+
+
+def test_display_name_follows_the_member_after_a_rename(client, make_member, make_app):
+    """Le libellé du jeton est figé à l'émission (claim ``name``) ; l'introspection, elle,
+    relit le membre — c'est la source de vérité pour l'affichage."""
+    app, secret = make_app()
+    member = make_member(first_name="Ada", last_name="Lovelace")
+
+    token = redeem(client, app, secret, obtain_code(client, member)).json()["access_token"]
+    assert introspect(client, app, secret, token).json()["display_name"] == "Ada Lovelace"
+
+    session = SessionLocal()
+    try:
+        session.get(Member, member.id).last_name = "Byron"
+        session.commit()
+    finally:
+        session.close()
+
+    assert introspect(client, app, secret, token).json()["display_name"] == "Ada Byron"
 
 
 # --- authorize errors ------------------------------------------------------------
