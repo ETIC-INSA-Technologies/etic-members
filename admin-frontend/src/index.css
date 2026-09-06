@@ -3051,3 +3051,67 @@ a.mobile-topbar-brand:focus-visible {
     transition: none;
   }
 }
+
+/* --- Gestion serveur sur mobile ------------------------------------------------------ */
+
+/* La barre d'onglets (« Métriques · Erreurs · Sauvegardes · Stockage interne ») dépasse
+   320px : elle défile latéralement plutôt que de déborder de la page ou de casser un libellé
+   sur deux lignes. L'onglet coupé au bord droit dit de lui-même qu'il y a une suite. */
+.app-shell.is-mobile .tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.app-shell.is-mobile .tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.app-shell.is-mobile .tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Panneau de verdict : « Sauvegarder maintenant » prend sa propre ligne, pleine largeur.
+   Sur la même ligne que le texte, il ne lui laissait que quelques dizaines de pixels — le
+   corps est en `flex: 1`, donc de base nulle : il ne réclame jamais assez de place pour
+   pousser le bouton à la ligne, et c'était le titre qui se brisait mot à mot. */
+.app-shell.is-mobile .status-panel > .btn {
+  flex: 1 0 100%;
+  justify-content: center;
+  min-height: var(--control-height);
+}
+
+.app-shell.is-mobile .status-panel-detail {
+  overflow-wrap: anywhere;
+}
+
+/* Paires libellé/valeur en une seule colonne : le libellé au-dessus, la valeur en dessous sur
+   toute la largeur. Les valeurs citent des jetons insécables (URL du bucket, nom de fichier,
+   commande de restauration) qui, sans `overflow-wrap`, sortaient de la carte ; et un élément
+   de grille a `min-width: auto` par défaut, ce qui élargit sa colonne au-delà du conteneur. */
+.app-shell.is-mobile .kv-list {
+  grid-template-columns: 1fr;
+  gap: 2px;
+}
+
+.app-shell.is-mobile .kv-list dt:not(:first-child) {
+  margin-top: 10px;
+}
+
+.app-shell.is-mobile .kv-list dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Même précaution pour la prose qui cite une erreur, un chemin ou une variable. */
+.app-shell.is-mobile .empty-state,
+.app-shell.is-mobile .help-text,
+.app-shell.is-mobile .card-lede {
+  overflow-wrap: anywhere;
+}
+
+/* 40px de marge verticale sur un état vide, c'est un écran de téléphone à moitié blanc. */
+.app-shell.is-mobile .empty-state {
+  padding: 24px 12px;
+}
