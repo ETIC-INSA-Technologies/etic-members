@@ -10,6 +10,7 @@ import {
   isProfilePromptDismissed,
   shouldPromptProfileCompletion,
 } from "../utils/profileCompletion";
+import { clearAuthorizeAttempts, registerAuthorizeAttempt } from "../utils/ssoLoopGuard";
 
 /** sessionStorage key holding the /authorize URL to resume after a login round-trip. */
 export const SSO_RESUME_KEY = "etic_sso_resume";
@@ -58,6 +59,20 @@ export function AuthorizePage() {
 
     ran.current = true;
     sessionStorage.removeItem(SSO_RESUME_KEY);
+
+    // Le satellite nous a déjà renvoyés ici plusieurs fois de suite : il ne parvient pas à
+    // ouvrir sa session et le va-et-vient ne s'arrêtera pas tout seul (cf. ssoLoopGuard).
+    if (registerAuthorizeAttempt(appCode)) {
+      setError(
+        new Error(
+          `Redirections en boucle avec l'application « ${appCode} » : elle nous renvoie ici au ` +
+            `lieu d'ouvrir la session. Son URL de retour n'aboutit pas — l'anomalie est dans le ` +
+            `déploiement de l'application, pas dans vos droits.`,
+        ),
+      );
+      return;
+    }
+
     ssoApi
       .authorize({ app_code: appCode, redirect_uri: redirectUri, state: state ?? undefined })
       .then(({ redirect_url, app_name }) => {
@@ -82,7 +97,15 @@ export function AuthorizePage() {
         {paramsValid && !error ? (
           <Loading label={appName ? `Redirection vers ${appName}…` : "Vérification…"} />
         ) : (
-          <Button style={{ width: "100%" }} onClick={() => navigate("/", { replace: true })}>
+          <Button
+            style={{ width: "100%" }}
+            onClick={() => {
+              // Repartir d'une série vide : réessayer le lien juste après ne doit pas être
+              // bloqué par les passages qui viennent d'échouer.
+              clearAuthorizeAttempts();
+              navigate("/", { replace: true });
+            }}
+          >
             Retour à ETIC Members
           </Button>
         )}
