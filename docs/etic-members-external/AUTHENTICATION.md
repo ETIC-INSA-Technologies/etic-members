@@ -1,7 +1,6 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **Version du document** 1.0 · **Révision** 2026-09-05 · **Se réfère à** l'API externe ETIC Members **v1** (`/api/ext/v1`), déploiement de référence `auth.etic-insa.com`.
-> Historique et règle de versionnage : §7 en fin de document.
+> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit le même contrat
 
 ETIC Members est la brique centrale d'authentification, d'identité et de droits du SI
 d'ETIC. Une application interne (« satellite ») n'implémente **ni login, ni mots de passe,
@@ -389,12 +388,3 @@ Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "
 (sauf l'introspection, toujours `200`). Chaque émission de code, chaque jeton délivré et
 chaque échec sont journalisés dans l'audit d'ETIC Members avec l'application concernée.
 
----
-
-## 7. Historique des versions
-
-| Version | Date | Changements |
-|---|---|---|
-| **1.0** | 2026-09-05 | Première version numérotée. Identifiants d'application, flux SSO (code à usage unique → jeton d'app), introspection, `/me`, contrats et erreurs. Ajout de `display_name` dans `/sso/token`, `/sso/introspect` et `/me` (§3.5) — champ additif, aucune rupture. |
-
-**Règle de versionnage** — *majeure* (1.x → 2.0) : un changement qui casse une intégration existante (champ retiré ou renommé, comportement ou prérequis modifié). *Mineure* (1.0 → 1.1) : un ajout rétrocompatible ou une précision (nouveau champ, nouvel endpoint, exemple). Une correction de forme ne change que la **date de révision**. Le numéro et la date sont mis à jour dans le commit qui modifie le document.

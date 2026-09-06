@@ -1,7 +1,6 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
-> **Version du document** 1.0 · **Révision** 2026-09-05 · **Décrit** ETIC Members à la révision Alembic `0029_logs_append_only` (base `eticmembers` sur l'instance mutualisée ETIC Data, PostgreSQL 18).
-> Historique et règle de versionnage : §12 en fin de document.
+> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit les mêmes conventions
 
 Ce document décrit **comment ETIC Members est construit**, à destination des agents qui
 développent une autre application de la suite ETIC (ex. **ETIC Docs**). Objectif : que la
@@ -355,12 +354,3 @@ Dependabot est branché sur les deux écosystèmes.
 - le stockage d'un secret d'application côté navigateur ;
 - l'ajout de CORS sur une surface serveur-à-serveur.
 
----
-
-## 12. Historique des versions
-
-| Version | Date | Changements |
-|---|---|---|
-| **1.0** | 2026-09-05 | Première version numérotée. Stack, couches, conventions de code, tests/CI, déploiement et exploitation d'ETIC Members, et ce qu'une application sœur reprend ou non. Précision sur `display_name` dans le rappel du modèle d'authentification (§6). |
-
-**Règle de versionnage** — *majeure* (1.x → 2.0) : une convention change, si bien que du code déjà écrit d'après ce document n'est plus conforme. *Mineure* (1.0 → 1.1) : un ajout ou une précision qui laisse l'existant valide. Une correction de forme ne change que la **date de révision**. Le numéro, la date et la révision Alembic citée en tête sont mis à jour dans le commit qui modifie le document.

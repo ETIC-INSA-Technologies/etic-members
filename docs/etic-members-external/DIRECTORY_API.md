@@ -1,7 +1,6 @@
 # Lire les données membres via l'annuaire (API externe)
 
-> **Version du document** 1.0 · **Révision** 2026-09-05 · **Se réfère à** l'API externe ETIC Members **v1**, endpoints `/api/ext/v1/directory/*`.
-> Historique et règle de versionnage : §5 en fin de document.
+> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit le même contrat
 
 L'annuaire permet à une application (automatisation, génération de documents, script…) de
 récupérer des ensembles précis de **données membres** en machine-à-machine, **sans
@@ -178,12 +177,3 @@ Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details
 - Ces lectures sont **rate-limitées** et **journalisées** dans l'audit d'ETIC Members (une
   trace par application, endpoint et jeu de champs) : évitez les boucles serrées.
 
----
-
-## 5. Historique des versions
-
-| Version | Date | Changements |
-|---|---|---|
-| **1.0** | 2026-09-05 | Première version numérotée. Annuaire machine-à-machine : scopes `directory.read` / `directory.contact`, sélection `fields=`, filtres, pagination, référentiels, erreurs. Ajout du champ `display_name` (§2) — additif. |
-
-**Règle de versionnage** — *majeure* (1.x → 2.0) : un changement qui casse une intégration existante (champ retiré ou renommé, comportement ou prérequis modifié). *Mineure* (1.0 → 1.1) : un ajout rétrocompatible ou une précision (nouveau champ, nouvel endpoint, exemple). Une correction de forme ne change que la **date de révision**. Le numéro et la date sont mis à jour dans le commit qui modifie le document.
