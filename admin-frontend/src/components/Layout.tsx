@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { useIsMobile } from "../hooks/useIsMobile";
 import { useMember } from "../hooks/useMembers";
 import { Button } from "./Button";
 import { Avatar } from "./Avatar";
@@ -72,10 +73,57 @@ const NAV_SECTIONS: NavSection[] = [
   },
 ];
 
+/** `id` de la colonne latérale, pour l'`aria-controls` du bouton qui l'ouvre sur mobile. */
+const SIDEBAR_ID = "app-sidebar";
+
 export function Layout() {
   const { me, hasPermission, logout } = useAuth();
   const location = useLocation();
+  const isMobile = useIsMobile();
   const [confirmLogout, setConfirmLogout] = useState(false);
+
+  const path = location.pathname;
+
+  // Sur mobile, la colonne latérale devient un tiroir. Son état n'est pas un booléen mais le
+  // chemin sur lequel il a été ouvert : il se referme donc de lui-même à la moindre navigation
+  // (lien du menu, fiche de l'utilisateur, marque…) et dès que la fenêtre repasse sur
+  // ordinateur — sans effet de synchronisation, l'ouverture est simplement dérivée.
+  const [openedOnPath, setOpenedOnPath] = useState<string | null>(null);
+  const navOpen = isMobile && openedOnPath === path;
+  const openNav = () => setOpenedOnPath(path);
+  const closeNav = () => setOpenedOnPath(null);
+
+  // Le focus suit le tiroir : sur le bouton « Fermer » à l'ouverture, retour sur le bouton
+  // qui l'a ouvert à la fermeture — y compris une fermeture par navigation, où repartir du
+  // haut de la page est le bon endroit.
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (navOpen) {
+      wasOpen.current = true;
+      closeRef.current?.focus();
+    } else if (wasOpen.current) {
+      wasOpen.current = false;
+      toggleRef.current?.focus();
+    }
+  }, [navOpen]);
+
+  // Tiroir ouvert : Échap le referme, et la page derrière ne défile plus (on fait défiler le
+  // menu, pas le contenu qu'il recouvre).
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenedOnPath(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [navOpen]);
 
   // Profile-completion prompt: shown once per login when required info is missing
   // ("Ignorer" silences it for the session — see utils/profileCompletion.ts).
@@ -91,7 +139,6 @@ export function Layout() {
     ),
   })).filter((section) => section.items.length > 0);
 
-  const path = location.pathname;
   // The member detail page (/members/:id) serves both account types, so the URL alone
   // can't say which nav item to highlight. Read the member from the same query the page
   // uses (deduped, and served synchronously from cache when available) so the highlight
@@ -135,9 +182,55 @@ export function Layout() {
     </>
   ) : null;
 
+  const sidebarClass = `sidebar${isMobile ? " sidebar-drawer" : ""}${navOpen ? " open" : ""}`;
+
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={`app-shell${isMobile ? " is-mobile" : ""}`}>
+      {isMobile ? (
+        // Point d'entrée du menu sur mobile : la colonne latérale n'est plus à l'écran.
+        // `inert` pendant l'ouverture, comme le contenu : le tiroir est alors le seul monde.
+        <header className="mobile-topbar" inert={navOpen}>
+          <button
+            type="button"
+            ref={toggleRef}
+            className="icon-btn mobile-nav-toggle"
+            aria-label="Ouvrir le menu"
+            aria-expanded={navOpen}
+            aria-controls={SIDEBAR_ID}
+            onClick={openNav}
+          >
+            <MenuIcon />
+          </button>
+          <Link className="mobile-topbar-brand" to="/">
+            ETIC Members
+          </Link>
+        </header>
+      ) : null}
+
+      {isMobile ? (
+        // Toujours rendu sur mobile, pour que son fondu accompagne le tiroir dans les deux sens.
+        <div
+          className={`nav-backdrop${navOpen ? " open" : ""}`}
+          onClick={closeNav}
+          aria-hidden="true"
+        />
+      ) : null}
+
+      {/* Tiroir fermé : hors écran *et* `inert`, sinon ses liens resteraient atteignables au
+          clavier et par les lecteurs d'écran depuis une position invisible. Sur ordinateur,
+          `inert` est absent : la colonne est celle d'avant, exactement. */}
+      <aside id={SIDEBAR_ID} className={sidebarClass} inert={isMobile && !navOpen}>
+        {isMobile ? (
+          <button
+            type="button"
+            ref={closeRef}
+            className="icon-btn sidebar-close"
+            aria-label="Fermer le menu"
+            onClick={closeNav}
+          >
+            <CloseIcon />
+          </button>
+        ) : null}
         {/* Points at the landing route, which redirects to members or profile depending on
             permissions — the brand must not duplicate that decision. */}
         <Link className="sidebar-brand" to="/">
@@ -193,7 +286,7 @@ export function Layout() {
           </div>
         </div>
       </aside>
-      <div className="main-area">
+      <div className="main-area" inert={navOpen}>
         <Outlet />
       </div>
 
@@ -229,6 +322,44 @@ function ChevronIcon() {
       aria-hidden="true"
     >
       <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}
+
+/** Trois traits : le bouton qui ouvre le tiroir de navigation sur mobile. */
+function MenuIcon() {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  );
+}
+
+/** La croix du bouton « Fermer le menu », dans le tiroir. */
+function CloseIcon() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M6 6l12 12M18 6 6 18" />
     </svg>
   );
 }

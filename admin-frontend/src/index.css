@@ -2905,3 +2905,149 @@ td.num {
 .import-recap-after {
   font-weight: 600;
 }
+
+/* --- Affichage mobile ------------------------------------------------------------------
+   Piloté par `useIsMobile()` (hooks/useIsMobile.ts), qui fait poser `.is-mobile` sur
+   `.app-shell` sous 768px. Le seuil vit en JS, seule source de vérité ; le CSS ne fait que
+   suivre la classe. Ce bloc ne contient que des surcharges : aucune règle de base n'est
+   modifiée pour le mobile, et hors `.is-mobile` rien d'ici ne s'applique — l'affichage
+   ordinateur reste celui d'avant, à l'octet près. */
+
+/* La colonne latérale sort du flux (tiroir fixe) ; il reste la barre supérieure puis la page,
+   empilées. */
+.app-shell.is-mobile {
+  flex-direction: column;
+}
+
+/* Barre supérieure : le point d'entrée du menu, maintenant que la colonne n'est plus à l'écran.
+   Sous le voile (z 60) et le tiroir (z 70), au-dessus du contenu qui défile dessous. */
+.mobile-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Cible tactile de 44px : l'icône garde ses 22px, le padding fait le reste. */
+.mobile-nav-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--color-text);
+}
+
+.mobile-nav-toggle:hover,
+.mobile-nav-toggle:focus-visible {
+  background: var(--color-neutral-bg);
+}
+
+/* Même traitement que `.sidebar-brand` : de la marque, pas un lien de prose — pas de
+   soulignement au survol (le sélecteur `a.` bat la règle générale des ancres). */
+a.mobile-topbar-brand {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--color-text);
+  text-decoration: none;
+  user-select: none;
+}
+
+a.mobile-topbar-brand:hover,
+a.mobile-topbar-brand:focus-visible {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+/* Le voile derrière le tiroir. Toujours dans le DOM sur mobile, invisible et inerte aux clics
+   tant que le tiroir est fermé, pour que son fondu accompagne l'ouverture *et* la fermeture. */
+.nav-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(10, 12, 16, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-out;
+}
+
+.nav-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Le tiroir : la colonne latérale telle quelle (marque, sections, pied), mais fixée au bord
+   gauche et glissée hors écran au repos. `100dvh` et non `100vh` : la barre d'adresse des
+   navigateurs mobiles rogne le bas d'un `100vh`, et avec lui le bouton de déconnexion.
+   `visibility` bascule en fin de glissement à la fermeture (délai = durée du transform) et
+   tout de suite à l'ouverture, pour que le tiroir soit déjà « visible » quand il entre. */
+.app-shell.is-mobile .sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  height: 100dvh;
+  width: min(280px, 85vw);
+  z-index: 70;
+  box-shadow: var(--shadow-md);
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition:
+    transform 220ms ease-out,
+    visibility 0s linear 220ms;
+}
+
+.app-shell.is-mobile .sidebar.open {
+  transform: none;
+  visibility: visible;
+  transition:
+    transform 220ms ease-out,
+    visibility 0s;
+}
+
+/* « Fermer le menu », en haut à droite du tiroir, à hauteur de la marque. Même cible de 44px
+   que le bouton d'ouverture. */
+.sidebar-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+}
+
+.sidebar-close:hover,
+.sidebar-close:focus-visible {
+  background: var(--color-neutral-bg);
+  color: var(--color-text);
+}
+
+/* Au doigt, les entrées du menu ont besoin de plus de hauteur qu'à la souris. */
+.app-shell.is-mobile .sidebar-link {
+  padding: 11px 10px;
+  font-size: 14px;
+}
+
+.app-shell.is-mobile .sidebar-user {
+  padding: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell.is-mobile .sidebar,
+  .app-shell.is-mobile .sidebar.open,
+  .nav-backdrop {
+    transition: none;
+  }
+}
