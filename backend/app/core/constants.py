@@ -55,6 +55,13 @@ CORE_PERMISSION_CODES: frozenset[str] = frozenset(
         # `contact` ouvre en plus l'e-mail et le téléphone.
         "eticmembers.directory.read",
         "eticmembers.directory.contact",
+        # Lecture des droits d'un membre par une application (/api/ext/v1/authz) : scope
+        # d'application, attaché aux applications satellites via application_permissions —
+        # jamais à des groupes de membres. Permet à un satellite d'obtenir les permissions
+        # d'un membre qu'il identifie déjà, sans jeton utilisateur (requête relayée par un
+        # tiers : carte CRM, webhook…). Les codes rendus restent bornés au périmètre de
+        # l'application appelante (rbac.effective_permissions_for_app).
+        "eticmembers.authz.read",
     }
 )
 

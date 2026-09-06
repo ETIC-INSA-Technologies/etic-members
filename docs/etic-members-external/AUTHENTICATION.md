@@ -1,6 +1,10 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit le même contrat
+> **v1.1.0** — 2026-09-06 · toute `1.1.x` décrit le même contrat
+>
+> Depuis `1.1.0` : `GET /api/ext/v1/authz/permissions` (§4) — lire les droits d'un
+> membre avec les seuls identifiants d'application, sans jeton utilisateur. Ajout
+> purement additif : rien de `1.0.x` ne change.
 
 ETIC Members est la brique centrale d'authentification, d'identité et de droits du SI
 d'ETIC. Une application interne (« satellite ») n'implémente **ni login, ni mots de passe,
@@ -27,6 +31,13 @@ Ce document couvre **l'authentification** : comment une application prouve son i
      externe (SSO comme annuaire).
   2. **L'utilisateur** s'authentifie via le **SSO** (flux code → jeton → introspection).
      Nécessaire uniquement si votre application a des utilisateurs qui se connectent.
+- **Les permissions d'un membre ne nécessitent pas forcément un jeton utilisateur.** Si vous
+  connaissez déjà le `member_id` (mémorisé au liage SSO) mais que la requête en cours ne
+  transporte ni cookie ni Bearer — requête relayée par un tiers : carte CRM, webhook, tâche
+  de fond — utilisez **`GET /api/ext/v1/authz/permissions?member_id=…`** (§4), qui ne demande
+  que les deux en-têtes d'application. N'essayez pas de conserver le jeton obtenu au liage
+  pour l'introspecter plus tard : il expire en une heure et il n'existe **pas** de
+  rafraîchissement.
 - **Appels serveur-à-serveur uniquement.** Le secret d'application ne doit jamais atteindre
   un navigateur. Il n'y a **aucun CORS** sur `/api/ext/v1`, volontairement, et il ne faut
   **jamais** en ajouter.
@@ -329,7 +340,73 @@ def require(permission: str):
 
 ---
 
-## 4. Contrats (formes des messages)
+## 4. Lire les droits d'un membre sans jeton utilisateur
+
+Certaines requêtes légitimes n'ont **aucun jeton utilisateur à présenter** : une carte CRM
+rendue côté HubSpot, un webhook, une tâche de fond. La requête est signée par le tiers qui
+la relaie, mais elle ne transporte ni cookie ni `Authorization`. Le satellite connaît
+pourtant le membre — il a persisté le `member_id` au moment du liage SSO ; ce qui lui manque,
+ce sont ses **droits**.
+
+```bash
+curl -G https://auth.etic-insa.com/api/ext/v1/authz/permissions \
+  -H "X-Application-Code: mon-app" \
+  -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  --data-urlencode "member_id=8f1c…"
+```
+
+Réponse `200` :
+
+```json
+{
+  "member_id": "8f1c…",
+  "status": "active",
+  "permissions": ["mon-app.stock.read", "mon-app.stock.manage"],
+  "is_superadmin": false
+}
+```
+
+**Aucun `Authorization` n'est envoyé** : les deux en-têtes d'application suffisent. C'est
+toute la raison d'être de cette route.
+
+**Scope requis** : `eticmembers.authz.read`, rattaché à votre application par un
+administrateur ETIC Members (comme les scopes de l'annuaire). Sans ce scope : `403`.
+
+**Le périmètre est le même que partout ailleurs.** Les codes renvoyés sont exactement ceux
+que votre application a le droit de voir : ses propres codes préfixés, plus ceux d'un autre
+préfixe explicitement rattachés à l'application. Un superadministrateur remonte avec
+`is_superadmin: true` et ses permissions **développées** dans cette liste — le wildcard `*`
+n'apparaît jamais. Cette route ne vous dit donc rien des droits du membre ailleurs dans le SI.
+
+**`status` fait partie du contrat**, pour éviter un second appel : si vous avez retrouvé le
+membre via l'annuaire avec `status=all`, vous pouvez refuser un `disabled` ou un `alumni`
+ici même.
+
+| `status` | Réponse | Ce que le satellite doit faire |
+|---|---|---|
+| `active` | `200`, permissions calculées | cas nominal |
+| `alumni` | `200`, permissions calculées | à vous de décider si vous acceptez un ancien membre |
+| `disabled` | `200`, `permissions: []`, `is_superadmin: false` | afficher « compte désactivé » |
+
+Un membre désactivé est délibérément un `200` vide et non un `403` : votre interface doit
+pouvoir l'expliquer à l'utilisateur plutôt que de ressembler à une panne.
+
+**Erreurs** : `401` (en-têtes d'application absents ou faux), `403` (application sans le
+scope, ou révoquée), `404` (`member_id` inconnu), `422` (`member_id` absent ou pas un UUID).
+
+**Cache et débit.** La route est prévue pour être appelée souvent (un rendu de carte = un
+appel) et porte une limite de débit propre ; un cache court côté satellite (30–60 s, comme
+pour l'introspection) reste la bonne pratique. Chaque lecture est journalisée dans l'audit
+d'ETIC Members, dédoublonnée par (application, membre).
+
+**Ce que cette route ne fait pas** : elle **n'authentifie personne**. Elle répond « voici les
+droits de ce membre », pas « ce membre est bien celui qui vous parle ». L'identité de
+l'appelant reste à la charge du satellite (signature HubSpot, session applicative…) ; pour
+authentifier un utilisateur, c'est le SSO (§3).
+
+---
+
+## 5. Contrats (formes des messages)
 
 **`POST /api/ext/v1/sso/token`**
 
@@ -350,6 +427,16 @@ def require(permission: str):
 | Réponse `200` | `active` | bool | **seul champ garanti** |
 | | (si `active`) | | `member_id`, `email`, `display_name`, `first_name?`, `last_name?`, `status`, `permissions[]`, `is_superadmin`, `exp`, `app_code` |
 
+**`GET /api/ext/v1/authz/permissions`** (identifiants d'application seuls, cf. §4)
+
+| | Champ | Type | Note |
+|---|---|---|---|
+| Requête | `member_id` | uuid (query) | obligatoire ; non-UUID ou absent → `422` |
+| Réponse `200` | `member_id` | uuid | echo de la requête |
+| | `status` | string | `active` / `alumni` / `disabled` |
+| | `permissions` | string[] | bornées au périmètre de l'application ; vides si `disabled` |
+| | `is_superadmin` | bool | wildcard déjà développé dans `permissions`, jamais `*` |
+
 **`GET /api/ext/v1/me`** → `member_id`, `email`, `display_name`, `first_name?`, `last_name?`,
 `profile_picture_url?`, `status`, `groups[] {code,name}`, `current_mandate?`, `mandates[]`,
 `permissions[]`, `is_superadmin`. Un `mandate` = `{ mandate_year, position {code, name,
@@ -357,7 +444,7 @@ category, is_board}, pole {code, name} }`.
 
 ---
 
-## 5. Consignes de sécurité
+## 6. Consignes de sécurité
 
 - **Secret d'application** : uniquement côté serveur, jamais dans un bundle frontend, un
   dépôt git ou un log. Rotation via l'admin en cas de doute.
@@ -374,7 +461,7 @@ category, is_board}, pole {code, name} }`.
 
 ---
 
-## 6. Récapitulatif des erreurs
+## 7. Récapitulatif des erreurs
 
 | Situation | Réponse | Réaction du satellite |
 |---|---|---|
@@ -383,6 +470,9 @@ category, is_board}, pole {code, name} }`.
 | Code expiré / rejoué / d'une autre app / `redirect_uri` différente | `400 invalid_grant` | relancer `/authorize` |
 | Membre désactivé à l'échange | `403` | afficher « compte désactivé » |
 | Jeton invalide/expiré/révoqué à l'introspection | `200 {"active": false}` | purger la session, relancer `/authorize` |
+| Application sans le scope `eticmembers.authz.read` | `403` | contacter l'admin ETIC Members |
+| `member_id` inconnu sur `/authz/permissions` | `404` | la liaison locale est périmée : reliez le compte |
+| Membre désactivé sur `/authz/permissions` | `200`, `permissions: []` | afficher « compte désactivé » |
 
 Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`
 (sauf l'introspection, toujours `200`). Chaque émission de code, chaque jeton délivré et

@@ -512,5 +512,28 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   champs (`directory.read`, acteur = application), pas une ligne par requête ; rate
   limiting en mémoire sur les trois chemins fixes (main.py).
 
+**Droits d'un membre sans jeton utilisateur** — `GET /api/ext/v1/authz/permissions?member_id=`
+(`api/ext/authz.py`), scope `eticmembers.authz.read`, mêmes garde-fous que l'annuaire
+(`require_app_permission`, attaché aux applications, jamais à des groupes).
+
+- **Pourquoi** : une requête relayée par un tiers (carte CRM, webhook) est signée mais ne
+  transporte ni cookie ni Bearer, alors que le satellite connaît déjà le `member_id`
+  mémorisé au liage SSO. Conserver le jeton du liage pour l'introspecter plus tard est une
+  impasse : `APP_TOKEN_TTL_SECONDS` vaut une heure et il n'y a pas de rafraîchissement.
+- **Ce que ça rend** : `{member_id, status, permissions[], is_superadmin}`, calculé par le
+  chemin RBAC existant (`rbac.effective_permissions_for_app`) — donc borné au périmètre de
+  l'application appelante, wildcard superadmin développé, jamais `*`. C'est ce bornage, et
+  non la confiance dans l'appelant, qui rend acceptable la lecture des droits d'un tiers.
+- **Membre `disabled`** : `200` avec `permissions: []`, jamais `403` — le satellite doit
+  pouvoir afficher « compte désactivé » plutôt qu'une erreur qui ressemble à un bug. Le
+  `status` évite au satellite un second appel après un rapprochement en `status=all`.
+- **`member_id` en paramètre de requête, pas en segment de chemin** : le limiteur de débit
+  indexe ses règles par chemin exact ; un segment variable ne serait pas couvrable (lacune
+  assumée pour `/directory/members/{id}` et `/me`). Cette route étant appelée à chaque rendu
+  de carte, elle doit porter une règle — d'où la forme retenue.
+- **Traçabilité** : trace `authz.read` dédupliquée par (application, membre) ; le payload
+  garde le `member_id` — borné par le nombre de membres, et seule forme qui répond le jour
+  où l'on demande *de qui* un satellite a lu les droits.
+
 Durcissement recommandé (hors application) : `limit_req` nginx/Traefik sur
 `/api/v1/auth/sso/authorize` et `/api/ext/v1/sso/token`.

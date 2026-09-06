@@ -176,12 +176,18 @@ class RateLimitRule:
 #   brute-force du secret d'application. Plafonds par IP larges (un satellite légitime
 #   pagine depuis une seule IP). /directory/members/{id} n'est pas couvrable par ce lookup
 #   par chemin exact — même lacune acceptée que /api/ext/v1/me.
+# /api/ext/v1/authz/permissions : droits d'un membre, authentifié par le seul secret
+#   d'application — donc même surface de brute-force que ci-dessus, et appelé à chaque rendu
+#   d'une carte CRM côté satellite. Le member_id est un paramètre de requête précisément pour
+#   que ce chemin exact soit couvrable ici. Plafonds larges : tout le trafic d'un satellite
+#   sort d'une seule IP de VPS.
 _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/v1/auth/google/token": RateLimitRule(per_ip=10, per_endpoint=60),
     "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200),
     "/api/ext/v1/directory/members": RateLimitRule(per_ip=60, per_endpoint=300),
     "/api/ext/v1/directory/officers": RateLimitRule(per_ip=30, per_endpoint=120),
     "/api/ext/v1/directory/reference": RateLimitRule(per_ip=30, per_endpoint=120),
+    "/api/ext/v1/authz/permissions": RateLimitRule(per_ip=120, per_endpoint=600),
 }
 
 # Au-delà, on considère qu'on est attaqué par une source qui fait tourner sa clé (IP

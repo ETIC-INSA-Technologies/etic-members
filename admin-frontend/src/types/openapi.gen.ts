@@ -1308,6 +1308,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ext/v1/authz/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Authz Permissions
+         * @description Permissions of ``member_id``, restricted to the calling application's perimeter.
+         *
+         *     ``member_id`` is a query parameter rather than a path segment so the route can carry a
+         *     rate-limit rule: the limiter indexes its rules by exact path (main.py), and a variable
+         *     segment is not coverable — the gap already accepted for ``/directory/members/{id}``.
+         *     Called on every card render, this route cannot afford that gap.
+         *
+         *     A ``disabled`` member is a 200 with no permissions, not a 403 (see the schema).
+         */
+        get: operations["get_authz_permissions_api_ext_v1_authz_permissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1824,6 +1851,29 @@ export interface components {
             status: string;
             /** Account Type */
             account_type: string;
+        };
+        /**
+         * ExtAuthzPermissionsResponse
+         * @description Permissions of a member an application already identifies (no user token).
+         *
+         *     ``status`` is part of the contract on purpose: a satellite that matched the member
+         *     through the directory with ``status=all`` must be able to refuse a ``disabled`` or an
+         *     ``alumni`` without a second call. A disabled member answers 200 with an empty
+         *     ``permissions`` list, never a 403 — the satellite has to be able to say "compte
+         *     désactivé" rather than render what looks like a bug.
+         */
+        ExtAuthzPermissionsResponse: {
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Status */
+            status: string;
+            /** Permissions */
+            permissions: string[];
+            /** Is Superadmin */
+            is_superadmin: boolean;
         };
         /**
          * ExtDirectoryMember
@@ -13788,6 +13838,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExtDirectoryReferenceResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_authz_permissions_api_ext_v1_authz_permissions_get: {
+        parameters: {
+            query: {
+                /** @description Identifiant du membre visé. */
+                member_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtAuthzPermissionsResponse"];
                 };
             };
             /** @description Requête malformée. */

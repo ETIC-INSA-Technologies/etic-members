@@ -118,6 +118,25 @@ class ExtMePermissionsResponse(BaseModel):
     is_superadmin: bool
 
 
+class ExtAuthzPermissionsResponse(BaseModel):
+    """Permissions of a member an application already identifies (no user token).
+
+    ``status`` is part of the contract on purpose: a satellite that matched the member
+    through the directory with ``status=all`` must be able to refuse a ``disabled`` or an
+    ``alumni`` without a second call. A disabled member answers 200 with an empty
+    ``permissions`` list, never a 403 — the satellite has to be able to say "compte
+    désactivé" rather than render what looks like a bug.
+    """
+
+    member_id: uuid.UUID
+    #: One of ``MEMBER_STATUSES`` (active / alumni / disabled).
+    status: str
+    #: Effective permissions filtered to what the calling app may see (never ``*``); empty
+    #: for a disabled member.
+    permissions: list[str]
+    is_superadmin: bool
+
+
 class ExtDirectoryMember(BaseModel):
     """One directory entry, shaped by the ``fields`` query parameter.
 

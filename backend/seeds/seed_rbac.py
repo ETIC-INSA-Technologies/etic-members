@@ -158,6 +158,15 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
         "directory",
         True,
     ),
+    # Droits d'un membre (/api/ext/v1/authz) : scope d'application, même règle que
+    # l'annuaire — attaché aux applications, jamais à des groupes.
+    (
+        "eticmembers.authz.read",
+        "Droits : lecture pour une application",
+        "API satellites : permissions d'un membre, restreintes au périmètre de l'application.",
+        "authz",
+        True,
+    ),
 ]
 
 # Drift guards: every permission the application code references (core) must be seeded —
