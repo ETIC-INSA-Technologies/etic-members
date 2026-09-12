@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { completeGoogleLogin } from "../auth/googleAuth";
 import { useAuth } from "../auth/AuthContext";
-import { SSO_RESUME_KEY } from "./AuthorizePage";
+import { resumeSso } from "../auth/ssoResumeNavigation";
+import { isSsoResumeUrl } from "../utils/ssoResume";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Loading } from "../components/Loading";
 import { Button } from "../components/Button";
@@ -32,14 +33,13 @@ export function AuthCallbackPage() {
     }
 
     completeGoogleLogin(code, state)
-      .then(({ token, rememberMe }) => loginWithToken(token, rememberMe))
-      .then(() => {
-        // A login triggered by a satellite's SSO redirect resumes on /authorize;
+      .then(async ({ token, rememberMe, resume }) => {
+        await loginWithToken(token, rememberMe);
+        // A login triggered by a satellite's SSO redirect goes back to the API's
+        // authorization endpoint (re-validated: only that exact URL is ever navigated to);
         // otherwise "/" picks the landing page from the member's permissions (App.tsx).
-        const resume = sessionStorage.getItem(SSO_RESUME_KEY);
-        if (resume) {
-          sessionStorage.removeItem(SSO_RESUME_KEY);
-          navigate(resume, { replace: true });
+        if (isSsoResumeUrl(resume)) {
+          await resumeSso(resume);
         } else {
           navigate("/", { replace: true });
         }

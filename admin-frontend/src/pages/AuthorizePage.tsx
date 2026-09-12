@@ -1,37 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { ssoApi } from "../api/sso";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Loading } from "../components/Loading";
 import { Button } from "../components/Button";
-import { ProfileCompletionDialog } from "../components/ProfileCompletionDialog";
-import {
-  isProfilePromptDismissed,
-  shouldPromptProfileCompletion,
-} from "../utils/profileCompletion";
-import { clearAuthorizeAttempts, registerAuthorizeAttempt } from "../utils/ssoLoopGuard";
-
-/** sessionStorage key holding the /authorize URL to resume after a login round-trip. */
-export const SSO_RESUME_KEY = "etic_sso_resume";
+import { buildServerAuthorizeUrl } from "../utils/ssoResume";
 
 /**
- * SSO entry point for satellite applications: `/authorize?app=…&redirect_uri=…&state=…`.
+ * TRANSITION — legacy SSO entry point `/authorize?app=…&redirect_uri=…&state=…`.
  *
- * With a session, asks the backend for a one-time code and forwards the browser to the
- * satellite's whitelisted redirect_uri. Without one, stashes the full URL and sends the
- * user through the normal Google login; AuthCallbackPage resumes here afterwards.
+ * The authorization endpoint now lives on the API (`GET /api/v1/auth/sso/authorize`, which
+ * reads its own session cookie and needs neither this SPA nor JavaScript). Satellites should
+ * point there directly; this page only forwards the ones that still point here, with the
+ * same parameters, and will be removed once they have moved.
  *
- * Deliberately outside ProtectedRoute (it handles the anonymous case itself) and without
- * any consent screen: satellites are internal, trusted applications.
+ * When this browser already holds a session, the cookie is (re)established first so that a
+ * session opened before the cookie existed is not bounced through the login page.
  */
 export function AuthorizePage() {
-  const { me, isAuthenticated, isLoading, hasPermission } = useAuth();
+  const { isAuthenticated, isLoading } = useAuth();
   const navigate = useNavigate();
-  const [error, setError] = useState<unknown>(null);
-  const [appName, setAppName] = useState<string | null>(null);
-  const [profilePromptClosed, setProfilePromptClosed] = useState(isProfilePromptDismissed);
-  const ran = useRef(false);
 
   const params = new URLSearchParams(window.location.search);
   const appCode = params.get("app");
@@ -39,81 +28,35 @@ export function AuthorizePage() {
   const state = params.get("state");
   const paramsValid = !!appCode && !!redirectUri;
 
-  // A login towards a satellite is a login like any other: if required profile info is
-  // missing, hold the redirection and open the completion dialog first. Its logout button
-  // drops the session, which re-enters the anonymous branch below (stash + /login).
-  const needsProfile =
-    isAuthenticated && !profilePromptClosed && shouldPromptProfileCompletion(me, hasPermission);
-
   useEffect(() => {
-    if (isLoading || !paramsValid || ran.current) return;
-
-    if (!isAuthenticated) {
-      // Remember where to come back to, then run the normal login flow.
-      sessionStorage.setItem(SSO_RESUME_KEY, window.location.pathname + window.location.search);
-      navigate("/login", { replace: true });
-      return;
+    if (isLoading || !paramsValid) return;
+    const target = buildServerAuthorizeUrl({ app: appCode, redirect_uri: redirectUri, state });
+    const forward = () => window.location.replace(target);
+    if (isAuthenticated) {
+      // Best effort: the server endpoint handles a missing cookie itself.
+      ssoApi.establishSession().then(forward, forward);
+    } else {
+      forward();
     }
-
-    if (needsProfile) return; // resumes once the dialog is saved or ignored
-
-    ran.current = true;
-    sessionStorage.removeItem(SSO_RESUME_KEY);
-
-    // Le satellite nous a déjà renvoyés ici plusieurs fois de suite : il ne parvient pas à
-    // ouvrir sa session et le va-et-vient ne s'arrêtera pas tout seul (cf. ssoLoopGuard).
-    if (registerAuthorizeAttempt(appCode)) {
-      setError(
-        new Error(
-          `Redirections en boucle avec l'application « ${appCode} » : elle nous renvoie ici au ` +
-            `lieu d'ouvrir la session. Son URL de retour n'aboutit pas — l'anomalie est dans le ` +
-            `déploiement de l'application, pas dans vos droits.`,
-        ),
-      );
-      return;
-    }
-
-    ssoApi
-      .authorize({ app_code: appCode, redirect_uri: redirectUri, state: state ?? undefined })
-      .then(({ redirect_url, app_name }) => {
-        setAppName(app_name);
-        // Errors surface on THIS page; only a validated URL is ever navigated to.
-        window.location.replace(redirect_url);
-      })
-      .catch((err) => setError(err));
-  }, [isLoading, isAuthenticated, needsProfile, paramsValid, appCode, redirectUri, state, navigate]);
+  }, [isLoading, isAuthenticated, paramsValid, appCode, redirectUri, state]);
 
   return (
     <div className="login-screen">
       <div className="login-card">
         <h1>Connexion SSO</h1>
         {!paramsValid ? (
-          <ErrorBanner
-            error={new Error("Lien de connexion invalide : paramètres app ou redirect_uri manquants.")}
-          />
+          <>
+            <ErrorBanner
+              error={new Error("Lien de connexion invalide : paramètres app ou redirect_uri manquants.")}
+            />
+            <Button style={{ width: "100%" }} onClick={() => navigate("/", { replace: true })}>
+              Retour à ETIC Members
+            </Button>
+          </>
         ) : (
-          <ErrorBanner error={error} />
-        )}
-        {paramsValid && !error ? (
-          <Loading label={appName ? `Redirection vers ${appName}…` : "Vérification…"} />
-        ) : (
-          <Button
-            style={{ width: "100%" }}
-            onClick={() => {
-              // Repartir d'une série vide : réessayer le lien juste après ne doit pas être
-              // bloqué par les passages qui viennent d'échouer.
-              clearAuthorizeAttempts();
-              navigate("/", { replace: true });
-            }}
-          >
-            Retour à ETIC Members
-          </Button>
+          <Loading label="Redirection…" />
         )}
       </div>
-
-      {needsProfile ? (
-        <ProfileCompletionDialog onContinue={() => setProfilePromptClosed(true)} />
-      ) : null}
     </div>
   );
 }

@@ -3,31 +3,39 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { AuthorizePage } from "./AuthorizePage";
 import { ssoApi } from "../api/sso";
-import { registerAuthorizeAttempt } from "../utils/ssoLoopGuard";
 
-vi.mock("../api/sso", () => ({ ssoApi: { authorize: vi.fn() } }));
+vi.mock("../api/sso", () => ({ ssoApi: { establishSession: vi.fn() } }));
 
-vi.mock("../auth/AuthContext", () => ({
-  useAuth: () => ({
-    me: { id: 1, permissions: [], profile: null },
-    isAuthenticated: true,
-    isLoading: false,
-    hasPermission: () => false,
-  }),
-}));
+const auth = { isAuthenticated: false, isLoading: false };
+vi.mock("../auth/AuthContext", () => ({ useAuth: () => auth }));
 
 const LINK =
   "/authorize?app=eticdocs" +
   "&redirect_uri=https%3A%2F%2Fdocs.etic-insa.com%2Fapi%2Fv1%2Fauth%2Fcallback" +
   "&state=nNgh6s0Yj64qy0TNXUT8AWrvPMdi6lPzwZEUKaTROf8";
 
+const EXPECTED =
+  "http://localhost:8000/api/v1/auth/sso/authorize?app=eticdocs" +
+  "&redirect_uri=https%3A%2F%2Fdocs.etic-insa.com%2Fapi%2Fv1%2Fauth%2Fcallback" +
+  "&state=nNgh6s0Yj64qy0TNXUT8AWrvPMdi6lPzwZEUKaTROf8";
+
+const replace = vi.fn();
+const originalLocation = window.location;
+
 beforeEach(() => {
-  sessionStorage.clear();
-  vi.mocked(ssoApi.authorize).mockReset();
-  window.history.replaceState({}, "", LINK);
+  vi.mocked(ssoApi.establishSession).mockReset();
+  replace.mockReset();
+  auth.isAuthenticated = false;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: { ...originalLocation, search: LINK.slice(LINK.indexOf("?")), replace },
+  });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+});
 
 function renderPage() {
   return render(
@@ -38,34 +46,38 @@ function renderPage() {
 }
 
 /**
- * Ce que ces tests protègent : le satellite qui **renvoie le navigateur ici** au lieu d'ouvrir
- * sa session (son `/api` non routé vers le backend, par exemple). Le va-et-vient repartait à
- * chaque tour, sans fin et sans rien afficher d'autre que « Vérification… » — la panne était
- * chez le satellite, mais tout ce qu'on en voyait était une page d'ETIC Members qui ne
- * finissait pas.
+ * Transition page: it no longer mints anything, it forwards to the API's own authorization
+ * endpoint with the same parameters — the server decides between code, login and error.
  */
-describe("AuthorizePage — garde anti-boucle", () => {
-  it("mine un code au premier passage", async () => {
-    vi.mocked(ssoApi.authorize).mockReturnValue(new Promise(() => {})); // jamais résolu : pas de redirection en test
+describe("AuthorizePage — redirection vers l'endpoint serveur", () => {
+  it("transmet les paramètres tels quels, sans session", async () => {
     renderPage();
-
-    await waitFor(() => expect(ssoApi.authorize).toHaveBeenCalledTimes(1));
-    expect(ssoApi.authorize).toHaveBeenCalledWith({
-      app_code: "eticdocs",
-      redirect_uri: "https://docs.etic-insa.com/api/v1/auth/callback",
-      state: "nNgh6s0Yj64qy0TNXUT8AWrvPMdi6lPzwZEUKaTROf8",
-    });
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(EXPECTED));
+    expect(ssoApi.establishSession).not.toHaveBeenCalled();
   });
 
-  it("s'arrête et désigne l'application après des retours en rafale", async () => {
-    registerAuthorizeAttempt("eticdocs");
-    registerAuthorizeAttempt("eticdocs");
+  it("établit d'abord le cookie quand une session est ouverte ici", async () => {
+    auth.isAuthenticated = true;
+    vi.mocked(ssoApi.establishSession).mockResolvedValue(undefined);
     renderPage();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(EXPECTED));
+    expect(ssoApi.establishSession).toHaveBeenCalledTimes(1);
+  });
 
-    expect(await screen.findByText(/Redirections en boucle/)).toBeInTheDocument();
-    expect(screen.getByText(/eticdocs/)).toBeInTheDocument();
-    expect(ssoApi.authorize).not.toHaveBeenCalled();
-    expect(screen.queryByText("Vérification…")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Retour à ETIC Members/ })).toBeInTheDocument();
+  it("redirige quand même si le cookie ne peut pas être posé", async () => {
+    auth.isAuthenticated = true;
+    vi.mocked(ssoApi.establishSession).mockRejectedValue(new Error("boom"));
+    renderPage();
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(EXPECTED));
+  });
+
+  it("refuse un lien sans paramètres", () => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...originalLocation, search: "", replace },
+    });
+    renderPage();
+    expect(screen.getByText(/Lien de connexion invalide/)).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,11 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v1.2.0** — 2026-09-12 · toute `1.2.x` décrit le même contrat
+> **v1.3.0** — 2026-09-12 · toute `1.3.x` décrit le même contrat
 >
+> Depuis `1.3.0` : **l'URL d'autorisation est servie par l'API** —
+> `https://auth.etic-insa.com/api/v1/auth/sso/authorize` (§3.2). L'ancienne URL
+> `https://admin.etic-insa.com/authorize` fonctionne encore **une version** (elle redirige vers
+> la nouvelle) puis disparaîtra : mettez `ETIC_MEMBERS_AUTHORIZE_URL` à jour.
 > Depuis `1.2.0` : **jetons de rafraîchissement** (§3.8) — `POST /sso/token` rend aussi un
 > `refresh_token` et accepte `grant_type=refresh_token` ; nouveau `POST /sso/revoke` (§3.9).
 > Ajout purement additif : un satellite qui envoie toujours `{code, redirect_uri}` et ignore
@@ -113,7 +117,7 @@ client) :
 
 ```
 ETIC_MEMBERS_API=https://auth.etic-insa.com
-ETIC_MEMBERS_AUTHORIZE_URL=https://admin.etic-insa.com/authorize
+ETIC_MEMBERS_AUTHORIZE_URL=https://auth.etic-insa.com/api/v1/auth/sso/authorize
 ETIC_APP_CODE=mon-app
 ETIC_APP_SECRET=<secret affiché à la création>
 ```
@@ -140,8 +144,9 @@ Réponses d'authentification d'application, valables sur **tous** les endpoints 
 Navigateur                        ETIC Members                        Satellite (backend)
    │ 1. visite le satellite, pas de session
    │◄─ redirect ─────────────────────────────────────────────────────────┤
-   │ 2. GET https://admin.etic-insa.com/authorize?app=mon-app&redirect_uri=…&state=…
-   ├──────────────────────────────►│ (login Google si pas de session ETIC Members)
+   │ 2. GET https://auth.etic-insa.com/api/v1/auth/sso/authorize?app=mon-app&redirect_uri=…&state=…
+   ├──────────────────────────────►│ (cookie de session ETIC Members ; sinon détour par le
+   │                               │  login de l'admin, puis retour ici — transparent pour vous)
    │ 3. 302 → https://mon-app…/auth/callback?code=<usage unique, ~60 s>&state=…
    ├────────────────────────────────────────────────────────────────────►│
    │                               │◄─ 4. POST /api/ext/v1/sso/token ────┤
@@ -174,14 +179,21 @@ Quand l'utilisateur n'a pas de session satellite, générer un `state` aléatoir
 à stocker en session/cookie le temps de l'aller-retour) et rediriger le navigateur :
 
 ```
-https://admin.etic-insa.com/authorize
+https://auth.etic-insa.com/api/v1/auth/sso/authorize
     ?app=mon-app
     &redirect_uri=https://mon-app.etic-insa.com/auth/callback
     &state=<aléatoire>
 ```
 
-ETIC Members authentifie l'utilisateur (Google) si nécessaire, puis redirige vers
-`redirect_uri` avec `code` et `state`.
+C'est un endpoint de l'**API** (une navigation, réponses `302`) : il lit la session ETIC
+Members dans un cookie que le login de l'admin a posé, sans dépendre de l'interface
+d'administration. Si l'utilisateur n'a pas de session, ETIC Members l'envoie se connecter
+(Google) puis le ramène ici de lui-même ; dans tous les cas il finit redirigé vers
+`redirect_uri` avec `code` et `state`. Un `redirect_uri` non enregistré est refusé sur place
+(`400`), jamais redirigé.
+
+> **Transition.** L'ancienne URL `https://admin.etic-insa.com/authorize` (mêmes paramètres)
+> redirige vers la nouvelle et sera retirée à la version suivante.
 
 > Si des informations obligatoires du profil du membre manquent (nom, prénom, téléphone,
 > date de naissance — ou rôle pour un compte fonctionnel), ETIC Members affiche d'abord une

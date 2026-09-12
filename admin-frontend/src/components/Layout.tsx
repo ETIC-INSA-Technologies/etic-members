@@ -7,6 +7,8 @@ import { Button } from "./Button";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
+import { resumeSso } from "../auth/ssoResumeNavigation";
+import { readSsoResume } from "../utils/ssoResume";
 import { meDisplayName, meInitials } from "../utils/memberName";
 import { ownMemberPath } from "../utils/ownMemberPath";
 import {
@@ -130,6 +132,15 @@ export function Layout() {
   const [profilePromptClosed, setProfilePromptClosed] = useState(isProfilePromptDismissed);
   const showProfilePrompt =
     !profilePromptClosed && shouldPromptProfileCompletion(me, hasPermission);
+
+  // Satellite SSO held on an incomplete profile: the API sent the browser to
+  // `/profile?resume=<its authorize URL>`. Once the prompt is answered (saved or ignored) —
+  // or if there was nothing to prompt — go back to the API, which then issues the code.
+  const ssoResume = readSsoResume();
+  useEffect(() => {
+    if (!ssoResume || showProfilePrompt) return;
+    void resumeSso(ssoResume);
+  }, [ssoResume, showProfilePrompt]);
 
   // Keep only sections that still have at least one permitted item.
   const visibleSections = NAV_SECTIONS.map((section) => ({

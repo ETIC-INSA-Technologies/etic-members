@@ -130,7 +130,7 @@ def verify_google_id_token(token: str, settings: Settings) -> GoogleIdentity:
     return identity_from_claims(claims)
 
 
-def _decode_mock_payload(token: str) -> dict:
+def decode_mock_payload(token: str) -> dict:
     """Accept either raw JSON or base64(JSON)."""
     for decoder in (lambda t: t, _b64decode):
         try:
@@ -153,7 +153,7 @@ def verify_mock_token(token: str, settings: Settings) -> GoogleIdentity:
         # Defence in depth: never accept mock tokens in production.
         raise TokenVerificationError("Mode mock désactivé.")
 
-    claims = _decode_mock_payload(token)
+    claims = decode_mock_payload(token)
     if "sub" not in claims:
         raise TokenVerificationError("Token mock sans sub.")
 

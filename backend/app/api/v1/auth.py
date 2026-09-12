@@ -21,12 +21,16 @@ borne le temps qu'un worker peut passer à attendre Google.
 
 from __future__ import annotations
 
+import time
+from urllib.parse import urlencode
+
 import httpx
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.deps import get_current_member
+from app.auth.deps import _extract_bearer_token, get_current_member, resolve_member_from_token
 from app.auth.google import GoogleIdentity, TokenVerificationError, verify_google_id_token
 from app.auth.session import (
     DEFAULT_TOKEN_VERSION,
@@ -34,6 +38,8 @@ from app.auth.session import (
     bump_token_version,
     mint_session_token,
 )
+from app.auth.sso_cookie import COOKIE_NAME, clear_sso_cookie, set_sso_cookie
+from app.auth.tokens import token_expiry
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import AppError
@@ -45,6 +51,7 @@ from app.schemas.auth import (
     SsoAuthorizeRequest,
     SsoAuthorizeResponse,
 )
+from app.services import members as members_service
 from app.services import sso as sso_service
 
 logger = get_logger("app.api.auth")
@@ -77,9 +84,14 @@ def _current_token_version(db: Session, identity: GoogleIdentity) -> int:
 
 @router.post("/google/token", response_model=SessionTokenResponse)
 def exchange_google_code(
-    body: GoogleTokenRequest, db: Session = Depends(get_db)
+    body: GoogleTokenRequest, response: Response, db: Session = Depends(get_db)
 ) -> SessionTokenResponse:
-    """Exchange a Google authorization code (+ PKCE verifier) for an ETIC session token."""
+    """Exchange a Google authorization code (+ PKCE verifier) for an ETIC session token.
+
+    The same token is also set as the path-restricted SSO cookie (auth/sso_cookie.py), so
+    that a later browser navigation to ``GET /auth/sso/authorize`` can find the session
+    without the SPA. The SPA must send this call with ``credentials: "include"``.
+    """
     if settings.AUTH_MODE != "google":
         raise AppError("bad_request", "L'échange OAuth Google est désactivé (mode mock).", 400)
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
@@ -161,6 +173,7 @@ def exchange_google_code(
         ) from exc
 
     logger.info("Session minted for sub %s (remember_me=%s)", identity.sub, body.remember_me)
+    set_sso_cookie(response, access_token, expires_in)
     return SessionTokenResponse(access_token=access_token, expires_in=expires_in)
 
 
@@ -183,7 +196,117 @@ def logout(
     volontairement sans corps : le client vide son stockage local dans tous les cas.
     """
     bump_token_version(db, current)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    clear_sso_cookie(response)
+    return response
+
+
+@router.post("/sso/session", status_code=status.HTTP_204_NO_CONTENT)
+def sso_session(
+    request: Request,
+    current: Member = Depends(get_current_member),
+) -> Response:
+    """Set the SSO cookie from the Bearer session the SPA already holds.
+
+    The cookie is normally posted by the login exchange; this endpoint (re)establishes it
+    when the SPA has a session but the browser has no cookie: a session opened before the
+    cookie existed, a mock-mode session (``AUTH_MODE=mock`` has no login exchange — the
+    token is crafted client-side), or cookies cleared. Same token, same lifetime; the
+    verification chain already ran in ``get_current_member``.
+    """
+    token = _extract_bearer_token(request)
+    exp = token_expiry(token, settings)
+    now = int(time.time())
+    max_age = exp - now if exp is not None else settings.SESSION_TOKEN_TTL_SECONDS
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    set_sso_cookie(response, token, max_age)
+    return response
+
+
+# Query markers the endpoint appends to its own URL before handing it to the SPA as
+# ``resume``, so that it can tell a first visit from a return trip.
+_ATTEMPT_MARKER = "_sso_attempt"  # been to /login already: no cookie now = cookies blocked
+_PROFILE_MARKER = "_profile_prompted"  # profile prompt already shown: do not hold again
+
+
+def _public_base_url(request: Request) -> str:
+    configured = settings.API_PUBLIC_URL.strip().rstrip("/")
+    if configured:
+        return configured
+    return f"{request.url.scheme}://{request.url.netloc}"
+
+
+def _resume_url(request: Request, params: dict[str, str]) -> str:
+    return f"{_public_base_url(request)}{request.url.path}?{urlencode(params)}"
+
+
+@router.get("/sso/authorize", response_class=RedirectResponse, status_code=302)
+def sso_authorize_redirect(
+    request: Request,
+    app: str = Query(min_length=1, max_length=100),
+    redirect_uri: str = Query(min_length=1, max_length=2048),
+    state: str | None = Query(None, max_length=512),
+    _sso_attempt: str | None = Query(None, max_length=8),
+    _profile_prompted: str | None = Query(None, max_length=8),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Server-side SSO authorization endpoint — a browser NAVIGATION, answered by ``302``.
+
+    Satellites send the browser here (``docs/etic-members-external/AUTHENTICATION.md`` §3.2).
+    The session is read from the path-restricted SSO cookie (auth/sso_cookie.py), never from
+    a Bearer: there is none on a navigation. Steps, in this order:
+
+    1. ``app`` and ``redirect_uri`` are validated BEFORE any redirect: a non-whitelisted URI
+       is a ``400`` on this page, never a ``302`` towards it.
+    2. Valid cookie → one-time code → ``302`` to the whitelisted ``redirect_uri``.
+    3. No/invalid cookie → ``302`` to the SPA's ``/login?resume=<this URL>``; the SPA comes
+       back here after login (``window.location.assign``). The resume URL carries a marker:
+       being called again with it and still no cookie means the browser blocks cookies —
+       an explicit error then, not another redirect (no loop).
+    4. Incomplete profile (product rule kept from the SPA page) → ``302`` to the SPA's
+       ``/profile?resume=…`` first; the return trip carries a marker so the prompt is not
+       held a second time.
+
+    A disabled member is a ``403`` (a session they cannot use is not "anonymous").
+    """
+    sso_service.validate_authorization_request(db, app_code=app, redirect_uri=redirect_uri)
+
+    member: Member | None = None
+    cookie = request.cookies.get(COOKIE_NAME)
+    if cookie:
+        try:
+            member = resolve_member_from_token(db, cookie)
+        except AppError as exc:
+            if exc.http_status == 403:
+                raise
+            member = None  # expired, revoked, unknown account: anonymous
+
+    base_params = {"app": app, "redirect_uri": redirect_uri}
+    if state is not None:
+        base_params["state"] = state
+
+    if member is None:
+        if _sso_attempt:
+            raise AppError(
+                "sso_cookie_unavailable",
+                "Impossible d'établir la session SSO : le navigateur n'a pas renvoyé le cookie "
+                "de session d'ETIC Members. Vérifiez que les cookies ne sont pas bloqués pour "
+                "ce site, puis réessayez depuis l'application.",
+                400,
+            )
+        resume = _resume_url(request, {**base_params, _ATTEMPT_MARKER: "1"})
+        login_url = f"{settings.admin_frontend_url}/login?{urlencode({'resume': resume})}"
+        return RedirectResponse(login_url, status_code=302)
+
+    if not _profile_prompted and members_service.needs_profile_completion(db, member):
+        resume = _resume_url(request, {**base_params, _PROFILE_MARKER: "1"})
+        profile_url = f"{settings.admin_frontend_url}/profile?{urlencode({'resume': resume})}"
+        return RedirectResponse(profile_url, status_code=302)
+
+    _app, redirect_url = sso_service.issue_authorization_code(
+        db, member, app_code=app, redirect_uri=redirect_uri, state=state, request=request
+    )
+    return RedirectResponse(redirect_url, status_code=302)
 
 
 @router.post("/sso/authorize", response_model=SsoAuthorizeResponse)
@@ -195,10 +318,10 @@ def sso_authorize(
 ) -> SsoAuthorizeResponse:
     """Mint a one-time SSO code for the connected member towards a satellite application.
 
-    Called by the admin frontend's ``/authorize`` page (session required, no permission —
-    being an active member IS the requirement; the satellite decides what the member may
-    do from the permissions it gets at introspection). The satellite backend then redeems
-    the code at ``POST /api/ext/v1/sso/token``.
+    TRANSITION — kept one version for satellites still pointing at the SPA's ``/authorize``
+    page (which now merely forwards to ``GET /auth/sso/authorize``). Session required, no
+    permission — being an active member IS the requirement; the satellite decides what the
+    member may do from the permissions it gets at introspection.
     """
     app, redirect_url = sso_service.issue_authorization_code(
         db,

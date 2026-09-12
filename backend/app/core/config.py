@@ -110,8 +110,19 @@ class Settings(BaseSettings):
     # (check_startup_configuration).
     AUTO_ENROLL: bool = False
 
-    # Comma-separated list of allowed origins.
+    # Comma-separated list of allowed origins. Exact origins ONLY, never ``*``: the SPA sends
+    # its login/logout calls with credentials (the SSO cookie, auth/sso_cookie.py), and a
+    # wildcard with credentials is refused by browsers — and would be refused at startup here.
     ALLOWED_ORIGINS: str = ""
+    # Public URL of the admin SPA (no trailing slash). ``GET /api/v1/auth/sso/authorize``
+    # sends an anonymous browser there (``/login?resume=…``) and an incomplete profile to its
+    # ``/profile`` page. Defaults to the first allowed origin, which is the SPA in production.
+    ADMIN_FRONTEND_URL: str = ""
+    # Public base URL of THIS API as browsers reach it (scheme + host, no path, no trailing
+    # slash — e.g. https://auth.etic-insa.com). Used to build the absolute ``resume`` URL the
+    # SPA navigates back to after login. Behind a reverse proxy uvicorn sees the internal
+    # host, so leave this empty only when the API is reached directly (local dev).
+    API_PUBLIC_URL: str = ""
 
     # Interrupteur d'urgence uniquement : à False en production, rouvre le déni de service décrit
     # dans main.RateLimitMiddleware.
@@ -300,6 +311,15 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
 
     @property
+    def admin_frontend_url(self) -> str:
+        """Où renvoyer un navigateur vers le SPA d'administration (sans slash final)."""
+        explicit = self.ADMIN_FRONTEND_URL.strip().rstrip("/")
+        if explicit:
+            return explicit
+        origins = self.allowed_origins_list
+        return origins[0].rstrip("/") if origins else "http://localhost:5173"
+
+    @property
     def backup_databases_auto(self) -> bool:
         """Découverte des bases dans le catalogue (``BACKUP_DATABASES=auto``)."""
         return self.BACKUP_DATABASES.strip().lower() in ("", "auto")
@@ -449,6 +469,12 @@ def check_startup_configuration(settings: Settings) -> list[str]:
     storage_problem = settings.backup_storage_problem()
     if storage_problem:
         warnings.append(f"Stockage des sauvegardes inopérant : {storage_problem}")
+
+    if "*" in settings.allowed_origins_list:
+        errors.append(
+            "ALLOWED_ORIGINS contient « * » : les appels de connexion du SPA portent des "
+            "identifiants (cookie SSO), ce qu'un joker CORS interdit. Listez les origines exactes."
+        )
 
     if settings.is_production:
         if not settings.backup_storage_configured:

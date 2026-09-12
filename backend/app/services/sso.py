@@ -96,6 +96,24 @@ def _get_sso_application(db: Session, app_code: str) -> Application:
     return app
 
 
+def validate_authorization_request(db: Session, *, app_code: str, redirect_uri: str) -> Application:
+    """The checks every authorization entry point runs BEFORE any redirect.
+
+    ``redirect_uri`` must match one of the application's whitelisted URIs EXACTLY — no
+    prefix or subpath tolerance, an open redirect is one loose comparison away. Unknown app
+    → 404, revoked → 403, SSO disabled → 403, URI not whitelisted → 400: all reported to the
+    caller, never carried through a redirect to the unvalidated URI.
+    """
+    app = _get_sso_application(db, app_code)
+    if redirect_uri not in app.redirect_uri_list:
+        raise AppError(
+            "invalid_redirect_uri",
+            "Cette URL de retour n'est pas enregistrée pour cette application.",
+            400,
+        )
+    return app
+
+
 def issue_authorization_code(
     db: Session,
     member: Member,
@@ -107,17 +125,10 @@ def issue_authorization_code(
 ) -> tuple[Application, str]:
     """Mint a one-time code for ``member`` towards ``app_code``; return ``(app, redirect_url)``.
 
-    ``redirect_uri`` must match one of the application's whitelisted URIs EXACTLY — no
-    prefix or subpath tolerance, an open redirect is one loose comparison away. ``state``
-    is the satellite's opaque anti-CSRF value, echoed back untouched.
+    Runs :func:`validate_authorization_request` first. ``state`` is the satellite's opaque
+    anti-CSRF value, echoed back untouched.
     """
-    app = _get_sso_application(db, app_code)
-    if redirect_uri not in app.redirect_uri_list:
-        raise AppError(
-            "invalid_redirect_uri",
-            "Cette URL de retour n'est pas enregistrée pour cette application.",
-            400,
-        )
+    app = validate_authorization_request(db, app_code=app_code, redirect_uri=redirect_uri)
 
     code = secrets.token_urlsafe(32)
     db.add(

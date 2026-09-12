@@ -533,6 +533,41 @@ def update_member(
     return member
 
 
+def is_profile_complete(member: Member) -> bool:
+    """Server-side twin of ``admin-frontend/src/utils/profileCompletion.ts::isProfileComplete``.
+
+    A person needs civility, first and last name, phone and birth date (the photo is
+    optional); a functional account needs its role.
+    """
+    if member.is_functional:
+        return bool((member.role or "").strip())
+    return bool(
+        member.gender
+        and (member.first_name or "").strip()
+        and (member.last_name or "").strip()
+        and (member.phone or "").strip()
+        and member.birth_date
+    )
+
+
+def needs_profile_completion(db: Session, member: Member) -> bool:
+    """Should this member be shown the profile-completion prompt at login?
+
+    Same rule as the SPA (``shouldPromptProfileCompletion``): profile incomplete AND the
+    member may read it (``profile.read`` — otherwise the dialog would ask them to re-enter
+    data they cannot see) AND may save it (``profile.update`` or ``members.manage`` —
+    otherwise the invitation is a dead end). Used by the server-side SSO authorization
+    endpoint, which holds the redirect to the satellite until the prompt is answered.
+    """
+    if is_profile_complete(member):
+        return False
+    if not rbac.has_permission(db, member.id, "eticmembers.profile.read"):
+        return False
+    return rbac.has_permission(db, member.id, "eticmembers.profile.update") or rbac.has_permission(
+        db, member.id, "eticmembers.members.manage"
+    )
+
+
 def update_own_profile(db: Session, *, member: Member, data: MeUpdate, request=None) -> Member:
     """``PATCH /me`` — the member edits their own profile.
 

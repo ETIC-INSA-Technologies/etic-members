@@ -9,6 +9,9 @@ const STATE_KEY = "etic_admin_pkce_state";
 // The "Rester connecté" choice is made on /login but only used on /auth/callback,
 // with a full redirect to Google in between — so it has to outlive the page.
 const REMEMBER_KEY = "etic_admin_remember_me";
+// Same round trip for the SSO `resume` URL a satellite login arrived with: the API sent the
+// browser to `/login?resume=…`, Google sends it back to `/auth/callback` without our query.
+const RESUME_KEY = "etic_admin_login_resume";
 
 export function getRedirectUri(): string {
   return `${window.location.origin}/auth/callback`;
@@ -23,7 +26,10 @@ export function getRedirectUri(): string {
  * `rememberMe` is carried across the redirect and replayed to the backend, which
  * decides the resulting session's lifetime (1 hour, or 30 days when ticked).
  */
-export async function startGoogleLogin(rememberMe = false): Promise<void> {
+export async function startGoogleLogin(
+  rememberMe = false,
+  resume: string | null = null,
+): Promise<void> {
   if (!GOOGLE_CLIENT_ID) {
     throw new Error(
       "VITE_GOOGLE_CLIENT_ID n'est pas configuré. Utilisez la connexion de développement (mock) ou configurez un client OAuth Google.",
@@ -35,6 +41,8 @@ export async function startGoogleLogin(rememberMe = false): Promise<void> {
   sessionStorage.setItem(VERIFIER_KEY, verifier);
   sessionStorage.setItem(STATE_KEY, state);
   sessionStorage.setItem(REMEMBER_KEY, rememberMe ? "1" : "0");
+  if (resume) sessionStorage.setItem(RESUME_KEY, resume);
+  else sessionStorage.removeItem(RESUME_KEY);
 
   const params = new URLSearchParams({
     client_id: GOOGLE_CLIENT_ID,
@@ -55,6 +63,8 @@ export interface CompletedLogin {
   token: string;
   /** Whether the user asked to stay connected — decides where the token is stored. */
   rememberMe: boolean;
+  /** SSO authorization URL to navigate back to (already validated by the login page), if any. */
+  resume: string | null;
 }
 
 /**
@@ -68,9 +78,11 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
   const expectedState = sessionStorage.getItem(STATE_KEY);
   const verifier = sessionStorage.getItem(VERIFIER_KEY);
   const rememberMe = sessionStorage.getItem(REMEMBER_KEY) === "1";
+  const resume = sessionStorage.getItem(RESUME_KEY);
   sessionStorage.removeItem(STATE_KEY);
   sessionStorage.removeItem(VERIFIER_KEY);
   sessionStorage.removeItem(REMEMBER_KEY);
+  sessionStorage.removeItem(RESUME_KEY);
 
   if (!expectedState || state !== expectedState) {
     throw new Error("État OAuth invalide (protection CSRF). Réessayez la connexion.");
@@ -79,6 +91,8 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
     throw new Error("Vérificateur PKCE introuvable. Réessayez la connexion.");
   }
 
+  // `credentials: "include"`: the response also sets the SSO cookie (server-side
+  // `/auth/sso/authorize` reads it), which a cross-origin fetch only stores when asked to.
   const { access_token } = await api.post<{ access_token: string; expires_in: number }>(
     "/auth/google/token",
     {
@@ -87,6 +101,7 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
       redirect_uri: getRedirectUri(),
       remember_me: rememberMe,
     },
+    { credentials: "include" },
   );
-  return { token: access_token, rememberMe };
+  return { token: access_token, rememberMe, resume };
 }

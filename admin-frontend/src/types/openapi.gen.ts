@@ -36,6 +36,10 @@ export interface paths {
         /**
          * Exchange Google Code
          * @description Exchange a Google authorization code (+ PKCE verifier) for an ETIC session token.
+         *
+         *     The same token is also set as the path-restricted SSO cookie (auth/sso_cookie.py), so
+         *     that a later browser navigation to ``GET /auth/sso/authorize`` can find the session
+         *     without the SPA. The SPA must send this call with ``credentials: "include"``.
          */
         post: operations["exchange_google_code_api_v1_auth_google_token_post"];
         delete?: never;
@@ -75,7 +79,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/sso/authorize": {
+    "/api/v1/auth/sso/session": {
         parameters: {
             query?: never;
             header?: never;
@@ -85,13 +89,60 @@ export interface paths {
         get?: never;
         put?: never;
         /**
+         * Sso Session
+         * @description Set the SSO cookie from the Bearer session the SPA already holds.
+         *
+         *     The cookie is normally posted by the login exchange; this endpoint (re)establishes it
+         *     when the SPA has a session but the browser has no cookie: a session opened before the
+         *     cookie existed, a mock-mode session (``AUTH_MODE=mock`` has no login exchange — the
+         *     token is crafted client-side), or cookies cleared. Same token, same lifetime; the
+         *     verification chain already ran in ``get_current_member``.
+         */
+        post: operations["sso_session_api_v1_auth_sso_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sso/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sso Authorize Redirect
+         * @description Server-side SSO authorization endpoint — a browser NAVIGATION, answered by ``302``.
+         *
+         *     Satellites send the browser here (``docs/etic-members-external/AUTHENTICATION.md`` §3.2).
+         *     The session is read from the path-restricted SSO cookie (auth/sso_cookie.py), never from
+         *     a Bearer: there is none on a navigation. Steps, in this order:
+         *
+         *     1. ``app`` and ``redirect_uri`` are validated BEFORE any redirect: a non-whitelisted URI
+         *        is a ``400`` on this page, never a ``302`` towards it.
+         *     2. Valid cookie → one-time code → ``302`` to the whitelisted ``redirect_uri``.
+         *     3. No/invalid cookie → ``302`` to the SPA's ``/login?resume=<this URL>``; the SPA comes
+         *        back here after login (``window.location.assign``). The resume URL carries a marker:
+         *        being called again with it and still no cookie means the browser blocks cookies —
+         *        an explicit error then, not another redirect (no loop).
+         *     4. Incomplete profile (product rule kept from the SPA page) → ``302`` to the SPA's
+         *        ``/profile?resume=…`` first; the return trip carries a marker so the prompt is not
+         *        held a second time.
+         *
+         *     A disabled member is a ``403`` (a session they cannot use is not "anonymous").
+         */
+        get: operations["sso_authorize_redirect_api_v1_auth_sso_authorize_get"];
+        put?: never;
+        /**
          * Sso Authorize
          * @description Mint a one-time SSO code for the connected member towards a satellite application.
          *
-         *     Called by the admin frontend's ``/authorize`` page (session required, no permission —
-         *     being an active member IS the requirement; the satellite decides what the member may
-         *     do from the permissions it gets at introspection). The satellite backend then redeems
-         *     the code at ``POST /api/ext/v1/sso/token``.
+         *     TRANSITION — kept one version for satellites still pointing at the SPA's ``/authorize``
+         *     page (which now merely forwards to ``GET /auth/sso/authorize``). Session required, no
+         *     permission — being an active member IS the requirement; the satellite decides what the
+         *     member may do from the permissions it gets at introspection.
          */
         post: operations["sso_authorize_api_v1_auth_sso_authorize_post"];
         delete?: never;
@@ -4201,6 +4252,210 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sso_session_api_v1_auth_sso_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    sso_authorize_redirect_api_v1_auth_sso_authorize_get: {
+        parameters: {
+            query: {
+                app: string;
+                redirect_uri: string;
+                state?: string | null;
+                _sso_attempt?: string | null;
+                _profile_prompted?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            302: {
                 headers: {
                     [name: string]: unknown;
                 };

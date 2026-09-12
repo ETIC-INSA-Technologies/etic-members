@@ -31,6 +31,13 @@ interface RequestOptions {
   /** Pass a FormData body as-is (skips JSON.stringify + content-type header). */
   formData?: FormData;
   signal?: AbortSignal;
+  /**
+   * Cookie policy of the fetch. The API is Bearer-only and the default (`same-origin`) sends
+   * no cookie to it. `include` is reserved for the three calls that set or clear the SSO
+   * cookie (login, logout, `/auth/sso/session`): without it the browser would drop the
+   * `Set-Cookie` of a cross-origin response.
+   */
+  credentials?: RequestCredentials;
 }
 
 function buildUrl(path: string, query?: RequestOptions["query"]): string {
@@ -67,7 +74,7 @@ async function parseErrorEnvelope(response: Response): Promise<ErrorEnvelope["er
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, query, formData, signal } = options;
+  const { method = "GET", body, query, formData, signal, credentials } = options;
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -87,6 +94,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       headers,
       body: requestBody,
       signal,
+      credentials,
     });
   } catch {
     throw new ApiError(0, "network_error", "Impossible de contacter l'API. Vérifiez votre connexion.", null);
@@ -141,7 +149,8 @@ export const api = {
   get: <T>(path: string, query?: RequestOptions["query"], signal?: AbortSignal) =>
     apiRequest<T>(path, { method: "GET", query, signal }),
   getBlob: (path: string, signal?: AbortSignal) => apiFetchBlob(path, signal),
-  post: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "POST", body }),
+  post: <T>(path: string, body?: unknown, options?: Pick<RequestOptions, "credentials">) =>
+    apiRequest<T>(path, { method: "POST", body, ...options }),
   put: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "PUT", body }),
   patch: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: "PATCH", body }),
   // DELETE carries no body in this API; its options travel as query params

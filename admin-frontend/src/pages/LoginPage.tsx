@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { startGoogleLogin } from "../auth/googleAuth";
 import { useAuth } from "../auth/AuthContext";
 import { ErrorBanner } from "../components/ErrorBanner";
-import { SSO_RESUME_KEY } from "./AuthorizePage";
+import { resumeSso } from "../auth/ssoResumeNavigation";
+import { readSsoResume } from "../utils/ssoResume";
 
 export function LoginPage() {
   const { isAuthenticated } = useAuth();
@@ -12,24 +13,26 @@ export function LoginPage() {
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  // Already connected (e.g. sent here by /authorize in another tab's session): go
+  // A satellite SSO login lands here from the API (`/login?resume=<its authorize URL>`).
+  // Only that exact endpoint is ever navigated back to (see utils/ssoResume.ts).
+  const resume = readSsoResume();
+
+  // Already connected (e.g. sent here by the API while another tab holds the session): go
   // straight back to the pending SSO round-trip, or to the landing page.
   useEffect(() => {
     if (!isAuthenticated) return;
-    const resume = sessionStorage.getItem(SSO_RESUME_KEY);
     if (resume) {
-      sessionStorage.removeItem(SSO_RESUME_KEY);
-      navigate(resume, { replace: true });
+      void resumeSso(resume);
     } else {
       navigate("/", { replace: true });
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, resume, navigate]);
 
   async function handleGoogleLogin() {
     setError(null);
     setBusy(true);
     try {
-      await startGoogleLogin(rememberMe);
+      await startGoogleLogin(rememberMe, resume);
     } catch (err) {
       setError(err);
       setBusy(false);

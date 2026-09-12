@@ -66,6 +66,7 @@ etic_members/
         google.py            # Google OIDC ID-token verification (real + dev mock)
         session.py           # ETIC session tokens (admin frontend)
         app_tokens.py        # per-application user tokens (satellites, SSO)
+        sso_cookie.py        # path-restricted session cookie read by GET /auth/sso/authorize only
         tokens.py            # bearer-token dispatch by issuer
         deps.py              # get_current_member, require_permission, get_calling_application
         ext_deps.py          # require_application, get_ext_member (external API)
@@ -336,7 +337,9 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | Method & path | Permission |
 |---|---|
 | `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
-| `POST /auth/sso/authorize` | authenticated active member (no specific perm) — émission d'un code SSO pour une app satellite (voir §13) |
+| `GET /auth/sso/authorize` | navigation navigateur, session lue dans le cookie SSO (`auth/sso_cookie.py`) — émission d'un code SSO pour une app satellite, `302` (voir §13) |
+| `POST /auth/sso/session` | authenticated active member — pose le cookie SSO depuis le Bearer (session antérieure au cookie, mode mock) |
+| `POST /auth/sso/authorize` | authenticated active member (no specific perm) — **transition**, ancien point d'émission appelé par la page `/authorize` du SPA, retiré à la version suivante |
 | `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*` ; scopes `eticmembers.directory.*` pour `/directory/*`) — API externe des satellites, voir §13 |
 | `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) — mais le bloc `profile` de `GET /me` exige `eticmembers.profile.read`, voir §9 |
 | `POST /authz/check` | authenticated |
@@ -414,16 +417,27 @@ signature). Testé dans `tests/test_sso.py`.
 
 ### Flux SSO (authorization code, usage unique)
 
-1. Le satellite redirige le navigateur vers `https://admin…/authorize?app=<code>&redirect_uri=<uri>&state=<opaque>`.
-2. La page `/authorize` (admin-frontend, hors ProtectedRoute) réutilise le login Google
-   existant si besoin, puis appelle `POST /api/v1/auth/sso/authorize` (session requise,
-   aucune permission : être membre actif suffit — les droits sont décidés par le satellite
-   à l'introspection).
-3. Le backend valide l'app (`is_active`, `sso_enabled`) et la `redirect_uri` (**match
-   exact** contre la whitelist `applications.redirect_uris` ; jamais de redirection vers
-   une URI non validée), stocke un code **hashé SHA-256** (table
-   `sso_authorization_codes`, TTL `SSO_CODE_TTL_SECONDS` = 60 s), et renvoie l'URL de
-   redirection avec `code` + `state`.
+1. Le satellite redirige le navigateur vers
+   `https://auth…/api/v1/auth/sso/authorize?app=<code>&redirect_uri=<uri>&state=<opaque>`
+   (`api/v1/auth.py::sso_authorize_redirect`, une navigation : réponses `302`).
+2. L'endpoint valide **d'abord** l'app (`is_active`, `sso_enabled`) et la `redirect_uri`
+   (**match exact** contre la whitelist `applications.redirect_uris` ; un refus est une
+   erreur sur place, jamais une redirection vers l'URI non validée), puis lit la session
+   dans le **cookie SSO** (ci-dessous). Session valide → code **hashé SHA-256** (table
+   `sso_authorization_codes`, TTL `SSO_CODE_TTL_SECONDS` = 60 s) et `302` vers
+   `redirect_uri` avec `code` + `state` (aucune permission : être membre actif suffit — les
+   droits sont décidés par le satellite à l'introspection). Pas de session → `302` vers
+   `<ADMIN_FRONTEND_URL>/login?resume=<URL complète de l'endpoint>` : le SPA se connecte
+   (Google) puis navigue vers `resume` (accepté **uniquement** s'il pointe sur
+   `<VITE_API_BASE_URL>/auth/sso/authorize`, origine et chemin stricts). Le `resume` porte
+   `_sso_attempt=1` : rappelé avec ce marqueur et toujours sans cookie, l'endpoint rend une
+   erreur explicite (`sso_cookie_unavailable`) au lieu de rediriger encore — l'anti-boucle
+   est serveur. Profil incomplet (règle produit conservée, `members.needs_profile_completion`)
+   → `302` vers `<ADMIN_FRONTEND_URL>/profile?resume=…` d'abord, avec `_profile_prompted=1`
+   pour ne pas retenir deux fois.
+3. **Transition** : la page `/authorize` du SPA redirige vers l'endpoint avec les mêmes
+   paramètres, et `POST /api/v1/auth/sso/authorize` reste une version ; les deux
+   disparaissent au commit suivant, une fois les satellites basculés.
 4. Le backend du satellite échange le code : `POST /api/ext/v1/sso/token` (identifiants
    d'app requis, `grant_type=authorization_code` — optionnel, c'est le défaut). Usage
    unique garanti multi-workers par un `UPDATE … WHERE used_at IS NULL` atomique ; tout
@@ -436,6 +450,28 @@ signature). Testé dans `tests/test_sso.py`.
 6. Avant `exp`, le backend du satellite **rafraîchit** serveur-à-serveur : même endpoint,
    `grant_type=refresh_token`. À la déconnexion, il révoque la famille :
    `POST /api/ext/v1/sso/revoke` (RFC 7009, toujours 200).
+
+### Le cookie SSO — pourquoi il n'ouvre pas de CSRF
+
+La session admin ne voyage qu'en `Authorization: Bearer` (lu depuis le web storage par le
+SPA) ; une navigation de navigateur n'en porte aucun. L'endpoint d'autorisation reçoit donc
+un **cookie**, et un seul, volontairement étroit (`auth/sso_cookie.py`) :
+
+- **même jeton** que celui rendu dans le corps du login (aucun second format :
+  `verify_token` + `check_token_version` s'appliquent tels quels, via
+  `deps.resolve_member_from_token`, partagé avec `get_current_member`) ;
+- `HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth/sso`, cookie **hôte** (pas de
+  `Domain`) : le navigateur ne l'attache qu'aux routes `/api/v1/auth/sso/*`, et **aucune
+  autre route ne le lit** côté serveur (`tests/test_sso_authorize.py` l'asserte) — le reste
+  de l'API reste Bearer seul, donc sans surface CSRF nouvelle ;
+- posé par `POST /auth/google/token` et `POST /auth/sso/session` (Bearer → cookie, pour une
+  session antérieure au cookie ou en `AUTH_MODE=mock`, qui n'a pas d'échange de login),
+  effacé par `POST /auth/logout` ; `Max-Age` = durée restante du jeton. Le SPA envoie ces
+  trois appels avec `credentials: "include"` — d'où `allow_credentials` et le refus au
+  démarrage d'un `*` dans `ALLOWED_ORIGINS`.
+- Ce chantier ne rend **pas** le SSO embarquable dans une iframe : la CSP de l'API
+  (`frame-ancestors 'none'`) s'applique à l'endpoint et n'est pas assouplie. Le gain est la
+  robustesse (SSO sans SPA ni JS, plus d'état en `sessionStorage`), pas le framing.
 
 ### Jetons de rafraîchissement (la moitié « durée » d'OAuth2)
 
@@ -583,4 +619,4 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   où l'on demande *de qui* un satellite a lu les droits.
 
 Durcissement recommandé (hors application) : `limit_req` nginx/Traefik sur
-`/api/v1/auth/sso/authorize` et `/api/ext/v1/sso/token`.
+`/api/v1/auth/sso/authorize`, `/api/ext/v1/sso/token` et `/api/ext/v1/sso/revoke`.

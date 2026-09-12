@@ -111,14 +111,18 @@ def _try_bootstrap_relink(db: Session, identity: GoogleIdentity) -> Member | Non
     return member
 
 
-def get_current_member(request: Request, db: Session = Depends(get_db)) -> Member:
-    """Validate the ETIC session / Google / mock token and resolve the active member.
+def resolve_member_from_token(db: Session, token: str) -> Member:
+    """Validate an ETIC session / Google / mock token and resolve the active member.
 
-    401 if the token is missing/invalid/expired/wrong-audience/email-unverified.
+    The whole admin authentication chain, independent of HOW the token reached us: the
+    ``Authorization`` header (:func:`get_current_member`) or, for the one navigation
+    endpoint that needs it, the path-restricted SSO cookie (auth/sso_cookie.py,
+    ``GET /auth/sso/authorize``). Same checks, same order, in both cases.
+
+    401 if the token is invalid/expired/wrong-audience/email-unverified/revoked.
     404 if no member is linked to the Google ``sub``.
     403 if the member is disabled.
     """
-    token = _extract_bearer_token(request)
     try:
         identity = verify_token(token, settings)
     except TokenVerificationError as exc:
@@ -150,6 +154,15 @@ def get_current_member(request: Request, db: Session = Depends(get_db)) -> Membe
 
     _touch_last_login(db, member)
     return member
+
+
+def get_current_member(request: Request, db: Session = Depends(get_db)) -> Member:
+    """Resolve the member behind ``Authorization: Bearer`` (see :func:`resolve_member_from_token`).
+
+    401 if the header is missing or the token is invalid/expired/revoked, 404 if no member
+    is linked to the ``sub``, 403 if the member is disabled.
+    """
+    return resolve_member_from_token(db, _extract_bearer_token(request))
 
 
 def require_permission(code: str) -> Callable[..., Member]:
