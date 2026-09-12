@@ -1,7 +1,9 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v1.3.0** — 2026-09-12 · toute `1.3.x` décrit le même contrat
+> **v1.4.0** — 2026-09-12 · toute `1.4.x` décrit le même contrat
 >
+> Depuis `1.4.0` : **`PATCH /api/ext/v1/me`** (§3.10) — inscrire l'identifiant HubSpot du
+> membre connecté, au nom du membre, une fois. Scope `eticmembers.directory.link`. Additif.
 > Depuis `1.3.0` : **l'URL d'autorisation est servie par l'API** —
 > `https://auth.etic-insa.com/api/v1/auth/sso/authorize` (§3.2). L'ancienne URL
 > `https://admin.etic-insa.com/authorize` fonctionne encore **une version** (elle redirige vers
@@ -438,6 +440,47 @@ l'endpoint n'est pas un oracle. Un jeton d'une autre application est ignoré. Le
 d'accès en cours reste techniquement valide jusqu'à son `exp` (au plus une heure) : détruisez
 la session satellite dans le même geste.
 
+### 3.10 Après l'échange : inscrire l'identifiant HubSpot du membre
+
+Si votre application connaît l'**identifiant d'utilisateur HubSpot** de la personne qui vient
+de se connecter (le `userId` des requêtes signées d'une carte CRM), inscrivez-le dans
+l'annuaire au moment du liage : le rapprochement par `hubspot_id`
+(`DIRECTORY_API.md`, `?hubspot_id=`) devient alors réel pour tous les satellites, et vous
+pouvez abandonner le rapprochement par e-mail — donc le scope
+`eticmembers.directory.contact`.
+
+```bash
+curl -X PATCH https://auth.etic-insa.com/api/ext/v1/me \
+  -H "X-Application-Code: mon-app" \
+  -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  -H "Authorization: Bearer <access_token du membre>" \
+  -H "Content-Type: application/json" \
+  -d '{"hubspot_id": "83871199"}'
+```
+
+**Modèle d'autorité, en deux phrases.** `hubspot_id` est une clé de rapprochement
+d'identité : celui qui la contrôle décide à quel membre un utilisateur HubSpot est attribué,
+donc de ses droits dans tout satellite qui parle à HubSpot. L'écriture se fait donc **au nom
+du membre, sur sa propre fiche, avec son jeton utilisateur** — l'autorité vient de sa session
+SSO, jamais du seul secret d'application (aucune route n'écrit ce champ avec les seuls
+identifiants d'application) — et le scope **`eticmembers.directory.link`** atteste que votre
+application est autorisée à relayer une identité HubSpot. Les deux conditions, pas l'une ou
+l'autre. C'est le seul moment où vous disposez de ce jeton : juste après l'échange du code.
+
+| Réponse | Sens | Ce que le satellite fait |
+|---|---|---|
+| `200` (fiche à jour, forme de `GET /me`) | écrit — ou déjà égal (idempotent, aucun effet) | rien |
+| `409` `details.reason = hubspot_id_already_set` | ce membre porte déjà une **autre** valeur ; **jamais écrasée** | continuer sans lier ; un administrateur ETIC Members tranche |
+| `409` `details.reason = hubspot_id_taken` | un **autre** membre porte déjà cette valeur ; anomalie | continuer sans lier ; signaler |
+| `403` | application sans le scope, ou compte fonctionnel (champ réservé aux personnes), ou membre désactivé | — |
+| `422` | format invalide : l'identifiant d'utilisateur HubSpot est **numérique** ; jamais un identifiant de contact ni un e-mail | corriger l'appel |
+| `401` | jeton utilisateur absent, expiré, ou émis pour une autre application | relancer `/authorize` |
+
+Chaque écriture est journalisée dans l'audit d'ETIC Members avec **les deux acteurs** (le
+membre et votre application) ; les refus `409` aussi — un conflit d'identifiants est une
+anomalie qu'un administrateur doit voir. Le membre ne peut toujours pas saisir cette valeur
+lui-même dans l'admin : elle est *attestée* par HubSpot et *relayée* par vous, pas choisie.
+
 ---
 
 ## 4. Lire les droits d'un membre sans jeton utilisateur
@@ -561,6 +604,15 @@ authentifier une requête utilisateur (elle ne prouve rien sur l'appelant).
 `permissions[]`, `is_superadmin`. Un `mandate` = `{ mandate_year, position {code, name,
 category, is_board}, pole {code, name} }`.
 
+**`PATCH /api/ext/v1/me`** (identifiants d'application + Bearer + scope
+`eticmembers.directory.link`, cf. §3.10)
+
+| | Champ | Type | Note |
+|---|---|---|---|
+| Requête | `hubspot_id` | string | identifiant d'utilisateur HubSpot, chiffres uniquement |
+| Réponse `200` | — | — | la même forme que `GET /me` |
+| `409` | `details.reason` | `hubspot_id_already_set` \| `hubspot_id_taken` | jamais d'écrasement |
+
 ---
 
 ## 6. Consignes de sécurité
@@ -594,6 +646,8 @@ category, is_board}, pole {code, name} }`.
 | Rafraîchissement refusé (jeton inconnu / expiré / révoqué / d'une autre app / rejoué hors grâce, membre désactivé ou déconnecté) | `400 invalid_grant` | purger la session, relancer `/authorize` |
 | Corps de `/sso/token` incohérent avec le grant (`code` sans `redirect_uri`, `refresh_token` absent…) | `422` | corriger l'appel |
 | `/sso/revoke`, quel que soit le jeton | `200` | rien : détruire la session satellite |
+| `PATCH /me` : le membre porte déjà une autre valeur / la valeur est prise par un autre membre | `409` (`hubspot_id_already_set` / `hubspot_id_taken`) | continuer sans lier ; un admin tranche |
+| `PATCH /me` sans le scope `eticmembers.directory.link`, ou compte fonctionnel | `403` | contacter l'admin ETIC Members / ne pas lier un compte fonctionnel |
 | Application sans le scope `eticmembers.authz.read` | `403` | contacter l'admin ETIC Members |
 | `member_id` inconnu sur `/authz/permissions` | `404` | la liaison locale est périmée : reliez le compte |
 | Membre désactivé sur `/authz/permissions` | `200`, `permissions: []` | afficher « compte désactivé » |

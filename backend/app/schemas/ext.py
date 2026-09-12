@@ -11,7 +11,9 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.schemas.member import validate_hubspot_id
 
 SsoGrantType = Literal["authorization_code", "refresh_token"]
 
@@ -149,6 +151,25 @@ class ExtMeResponse(BaseModel):
     #: Effective permissions filtered to what the calling app may see (never ``*``).
     permissions: list[str]
     is_superadmin: bool
+
+
+class ExtMeLinkRequest(BaseModel):
+    """``PATCH /me`` — the connected member's HubSpot user id, relayed by the application.
+
+    Write-once: the value is *attested* by the HubSpot proxy and relayed by an application
+    holding ``eticmembers.directory.link``, not chosen by the user. Same format rule as the
+    admin form (numeric HubSpot USER id, never a contact id).
+    """
+
+    hubspot_id: str = Field(min_length=1, max_length=64)
+
+    @field_validator("hubspot_id")
+    @classmethod
+    def _check_hubspot_id(cls, v: str) -> str:
+        value = validate_hubspot_id(v)
+        if value is None:
+            raise ValueError("hubspot_id est requis.")
+        return value
 
 
 class ExtMePermissionsResponse(BaseModel):

@@ -7,21 +7,23 @@ Authenticated by application credentials + the user's per-app Bearer token
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.ext_deps import get_ext_member
+from app.auth.ext_deps import get_ext_member, require_app_permission
 from app.core.db import get_db
 from app.models import Application, Group, Member
 from app.schemas.ext import (
     ExtGroupBrief,
     ExtMandateBrief,
+    ExtMeLinkRequest,
     ExtMePermissionsResponse,
     ExtMeResponse,
     ExtPoleBrief,
     ExtPositionBrief,
 )
+from app.services import members as members_service
 from app.services import rbac
 from app.services.mandates import current_mandate_year
 
@@ -42,13 +44,7 @@ def _mandate_brief(mandate) -> ExtMandateBrief:
     )
 
 
-@router.get("", response_model=ExtMeResponse)
-def get_ext_me(
-    db: Session = Depends(get_db),
-    member_app: tuple[Member, Application] = Depends(get_ext_member),
-) -> ExtMeResponse:
-    member, app = member_app
-
+def _me_response(db: Session, member: Member, app: Application) -> ExtMeResponse:
     # Effective groups = direct + inherited from the current mandate's position, the same
     # set RBAC computes permissions from (not just member.groups, which is direct-only).
     group_ids = rbac.effective_group_ids(db, member.id)
@@ -79,6 +75,44 @@ def get_ext_me(
         permissions=sorted(permissions),
         is_superadmin=is_superadmin,
     )
+
+
+@router.get("", response_model=ExtMeResponse)
+def get_ext_me(
+    db: Session = Depends(get_db),
+    member_app: tuple[Member, Application] = Depends(get_ext_member),
+) -> ExtMeResponse:
+    member, app = member_app
+    return _me_response(db, member, app)
+
+
+@router.patch("", response_model=ExtMeResponse)
+def link_ext_me(
+    body: ExtMeLinkRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    member_app: tuple[Member, Application] = Depends(get_ext_member),
+    _scope: tuple[Application, set[str]] = Depends(
+        require_app_permission(members_service.HUBSPOT_LINK_PERMISSION)
+    ),
+) -> ExtMeResponse:
+    """Write the connected member's HubSpot user id — on their own record, once.
+
+    Two conditions, not one or the other: the member's Bearer token (audience pinned to the
+    calling application) proves WHO is written, the ``eticmembers.directory.link`` scope
+    proves the application may relay a HubSpot identity. No route writes this field with
+    application credentials alone — that would let a leaked secret reassign CRM identities
+    across the whole directory.
+
+    ``200`` written or already equal; ``409 hubspot_id_already_set`` (another value on this
+    member: an admin decides); ``409 hubspot_id_taken`` (another member holds it); ``403``
+    (no scope, or functional account); ``422`` (not a numeric HubSpot user id).
+    """
+    member, app = member_app
+    members_service.link_hubspot_id(
+        db, member=member, app=app, hubspot_id=body.hubspot_id, request=request
+    )
+    return _me_response(db, member, app)
 
 
 @router.get("/permissions", response_model=ExtMePermissionsResponse)

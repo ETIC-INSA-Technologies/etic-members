@@ -537,6 +537,7 @@ exposé tel quel.
 | `POST /api/ext/v1/sso/introspect` | identifiants d'application |
 | `GET /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app |
 | `GET /api/ext/v1/me/permissions` | identifiants d'application + Bearer jeton d'app |
+| `PATCH /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app **+** scope `eticmembers.directory.link` |
 | `GET /api/ext/v1/directory/officers` | identifiants d'application + scope `eticmembers.directory.read` |
 | `GET /api/ext/v1/directory/members`, `GET /api/ext/v1/directory/members/{id}` | identifiants d'application + scope `eticmembers.directory.read` (+ `…directory.contact` pour email/téléphone) |
 | `GET /api/ext/v1/directory/reference` | identifiants d'application + scope `eticmembers.directory.read` |
@@ -617,6 +618,30 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
 - **Traçabilité** : trace `authz.read` dédupliquée par (application, membre) ; le payload
   garde le `member_id` — borné par le nombre de membres, et seule forme qui répond le jour
   où l'on demande *de qui* un satellite a lu les droits.
+
+**Liage HubSpot au nom du membre** — `PATCH /api/ext/v1/me {hubspot_id}` (`api/ext/me.py`,
+`services/members.link_hubspot_id`), scope `eticmembers.directory.link` **et** jeton
+utilisateur, les deux.
+
+- **Pourquoi pas une route M2M** : `hubspot_id` est une clé de rapprochement d'identité
+  (DATABASE.md §2.1) — qui la contrôle contrôle à quel membre un utilisateur HubSpot est
+  attribué, donc ses droits dans tout satellite qui parle à HubSpot. Une écriture à
+  identifiants d'application seuls ferait d'un secret qui fuit un outil d'usurpation sur
+  tout l'annuaire. L'autorité vient de la session SSO du membre (il n'écrit que sur sa
+  fiche) ; le scope atteste que l'application peut relayer une identité HubSpot.
+- **Ce n'est pas un élargissement de `profile.update`** : `hubspot_id` reste hors de
+  `SELF_EDITABLE_FIELDS` — la valeur est *attestée* par le proxy HubSpot, pas *choisie* par
+  l'utilisateur —, d'où une fonction de service distincte d'`update_own_profile`.
+- **Write-once** : `NULL` → écrit ; identique → `200` sans écriture ni audit ; différent →
+  `409 hubspot_id_already_set`, jamais d'écrasement (l'admin corrige par le chemin
+  existant) ; porté par un autre membre → `409 hubspot_id_taken`, détecté par l'index unique
+  partiel à la `flush` (jamais un `SELECT` préalable comme seule garde : deux liages
+  concurrents passeraient) ; compte fonctionnel → `403` ; format → `422`.
+- **Audit à deux acteurs** : `member.hubspot_id_linked` et `member.hubspot_id_link_refused`
+  portent `actor_member_id` = le membre **et** `application_id` = l'application, comme
+  `sso.token_issued`.
+- Non plafonné en débit : un appel par liage, derrière un Bearer (même lacune assumée que
+  `GET /me`).
 
 Durcissement recommandé (hors application) : `limit_req` nginx/Traefik sur
 `/api/v1/auth/sso/authorize`, `/api/ext/v1/sso/token` et `/api/ext/v1/sso/revoke`.

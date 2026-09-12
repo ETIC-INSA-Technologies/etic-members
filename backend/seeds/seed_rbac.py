@@ -167,6 +167,15 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
         "authz",
         True,
     ),
+    # Liage d'identité HubSpot (PATCH /api/ext/v1/me) : scope d'application, même règle —
+    # attaché aux applications, jamais à des groupes. Exige en plus le jeton du membre.
+    (
+        "eticmembers.directory.link",
+        "Annuaire : liage HubSpot",
+        "API satellites : inscrire l'identifiant HubSpot d'un membre, au nom du membre connecté.",
+        "directory",
+        True,
+    ),
 ]
 
 # Drift guards: every permission the application code references (core) must be seeded —

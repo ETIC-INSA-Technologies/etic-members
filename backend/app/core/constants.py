@@ -62,6 +62,13 @@ CORE_PERMISSION_CODES: frozenset[str] = frozenset(
         # tiers : carte CRM, webhook…). Les codes rendus restent bornés au périmètre de
         # l'application appelante (rbac.effective_permissions_for_app).
         "eticmembers.authz.read",
+        # Inscription de l'identifiant HubSpot d'un membre PAR LUI-MÊME via une application
+        # (PATCH /api/ext/v1/me) : scope d'application, attaché aux applications satellites —
+        # jamais à des groupes. Le membre prouve qui il est (jeton utilisateur SSO), le scope
+        # prouve que l'application est autorisée à relayer une identité HubSpot. Aucune route
+        # n'écrit ce champ avec les seuls identifiants d'application : ce serait une escalade
+        # (celui qui contrôle la clé de rapprochement contrôle l'attribution des droits CRM).
+        "eticmembers.directory.link",
     }
 )
 

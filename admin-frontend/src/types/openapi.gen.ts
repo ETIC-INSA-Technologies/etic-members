@@ -1284,7 +1284,21 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Link Ext Me
+         * @description Write the connected member's HubSpot user id — on their own record, once.
+         *
+         *     Two conditions, not one or the other: the member's Bearer token (audience pinned to the
+         *     calling application) proves WHO is written, the ``eticmembers.directory.link`` scope
+         *     proves the application may relay a HubSpot identity. No route writes this field with
+         *     application credentials alone — that would let a leaked secret reassign CRM identities
+         *     across the whole directory.
+         *
+         *     ``200`` written or already equal; ``409 hubspot_id_already_set`` (another value on this
+         *     member: an admin decides); ``409 hubspot_id_taken`` (another member holds it); ``403``
+         *     (no scope, or functional account); ``422`` (not a numeric HubSpot user id).
+         */
+        patch: operations["link_ext_me_api_ext_v1_me_patch"];
         trace?: never;
     };
     "/api/ext/v1/me/permissions": {
@@ -2045,6 +2059,18 @@ export interface components {
             mandate_year: string;
             position: components["schemas"]["ExtPositionBrief"];
             pole: components["schemas"]["ExtPoleBrief"];
+        };
+        /**
+         * ExtMeLinkRequest
+         * @description ``PATCH /me`` — the connected member's HubSpot user id, relayed by the application.
+         *
+         *     Write-once: the value is *attested* by the HubSpot proxy and relayed by an application
+         *     holding ``eticmembers.directory.link``, not chosen by the user. Same format rule as the
+         *     admin form (numeric HubSpot USER id, never a contact id).
+         */
+        ExtMeLinkRequest: {
+            /** Hubspot Id */
+            hubspot_id: string;
         };
         /** ExtMePermissionsResponse */
         ExtMePermissionsResponse: {
@@ -13712,6 +13738,111 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtMeResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    link_ext_me_api_ext_v1_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtMeLinkRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

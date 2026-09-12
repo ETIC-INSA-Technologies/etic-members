@@ -629,6 +629,90 @@ def update_own_profile(db: Session, *, member: Member, data: MeUpdate, request=N
     return member
 
 
+HUBSPOT_LINK_PERMISSION = "eticmembers.directory.link"
+
+
+def _refuse_hubspot_link(
+    db: Session, *, member: Member, app, hubspot_id: str, reason: str, request
+) -> AppError:
+    """Audit a refused link and return the 409 to raise.
+
+    Commits first: the raise aborts the request transaction, and a conflict of identifiers
+    is exactly the anomaly an administrator must find in the journal.
+    """
+    audit.record(
+        db,
+        actor_member_id=member.id,
+        action="member.hubspot_id_link_refused",
+        resource_type="member",
+        resource_id=member.id,
+        application_id=app.id,
+        new_value={"hubspot_id": hubspot_id, "reason": reason},
+        request=request,
+    )
+    db.commit()
+    if reason == "already_set":
+        return conflict(
+            "Ce membre porte déjà un autre identifiant HubSpot ; un administrateur doit trancher.",
+            reason="hubspot_id_already_set",
+        )
+    return conflict(
+        "Cet identifiant HubSpot est déjà attribué à un autre membre.",
+        reason="hubspot_id_taken",
+    )
+
+
+def link_hubspot_id(db: Session, *, member: Member, app, hubspot_id: str, request=None) -> Member:
+    """``PATCH /api/ext/v1/me`` — a satellite writes the member's HubSpot user id, once.
+
+    NOT a case of :func:`update_own_profile`: ``hubspot_id`` is an identity-matching key that
+    the member never chooses (it stays out of ``SELF_EDITABLE_FIELDS``). Here the value is
+    attested by the HubSpot proxy and relayed by an application holding
+    :data:`HUBSPOT_LINK_PERMISSION`; the member's own SSO token is what authorises writing
+    on *this* record and no other. Write-once:
+
+    - ``NULL`` → written, audited with BOTH actors (member and application);
+    - same value → 200, no write, no audit (idempotent);
+    - different value → 409 ``hubspot_id_already_set``, never overwritten: only an admin
+      corrects, through the existing admin path;
+    - value held by another member → 409 ``hubspot_id_taken``, detected by the partial
+      unique index at flush time (migration 0031), not by a prior SELECT — two concurrent
+      links cannot both pass;
+    - functional account → 403 (``hubspot_id`` is a person-only field).
+    """
+    if member.is_functional:
+        raise forbidden("L'identifiant HubSpot est réservé aux personnes.")
+    if member.hubspot_id == hubspot_id:
+        return member
+    if member.hubspot_id is not None:
+        raise _refuse_hubspot_link(
+            db, member=member, app=app, hubspot_id=hubspot_id, reason="already_set", request=request
+        )
+
+    member.hubspot_id = hubspot_id
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if "hubspot_id" not in str(exc.orig):
+            raise
+        raise _refuse_hubspot_link(
+            db, member=member, app=app, hubspot_id=hubspot_id, reason="taken", request=request
+        ) from exc
+
+    audit.record(
+        db,
+        actor_member_id=member.id,
+        action="member.hubspot_id_linked",
+        resource_type="member",
+        resource_id=member.id,
+        application_id=app.id,
+        new_value={"hubspot_id": hubspot_id},
+        request=request,
+    )
+    return member
+
+
 def disable_member(db: Session, *, member: Member, actor: Member, request=None) -> Member:
     """``POST /members/{id}/disable`` (cahier §12.6).
 
