@@ -337,7 +337,7 @@ def create_member(
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        raise conflict("Conflit d'unicité (google_sub ou email déjà utilisé).") from exc
+        raise _integrity_conflict(exc) from exc
 
     audit.record(
         db,
@@ -354,6 +354,19 @@ def create_member(
         request=request,
     )
     return member
+
+
+def _integrity_conflict(exc: IntegrityError) -> AppError:
+    """Translate a unique-constraint violation raised at flush time into the 409 the admin
+    UI expects. ``hubspot_id`` has its own partial unique index (migration 0031): naming the
+    field lets the form highlight it instead of blaming the e-mail."""
+    if "hubspot_id" in str(exc.orig):
+        return conflict(
+            "Cet identifiant HubSpot est déjà attribué à un autre membre.",
+            field="hubspot_id",
+            reason="hubspot_id_taken",
+        )
+    return conflict("Conflit d'unicité (google_sub ou email déjà utilisé).")
 
 
 def _reanchor_identity(
@@ -519,7 +532,11 @@ def update_member(
     if not new_value:
         return member
 
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _integrity_conflict(exc) from exc
     audit.record(
         db,
         actor_member_id=actor.id,

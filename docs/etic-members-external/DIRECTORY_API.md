@@ -128,7 +128,7 @@ Filtres (query params) :
 | `position_code` | code de poste | — | voir `/directory/reference` |
 | `group` | code de groupe | — | appartenance **effective** (directe + héritée) |
 | `mandate_year` | `current` ou une année | `current` | année-contexte des filtres de poste et des champs `position`/`pole`/`mandate_year` |
-| `slack_id` / `hubspot_id` | identifiant exact | — | lookup inverse |
+| `slack_id` / `hubspot_id` | identifiant exact | — | lookup inverse. `hubspot_id` est l'**identifiant d'utilisateur HubSpot** (siège CRM, numérique — le `userId` des requêtes signées HubSpot), **jamais un identifiant de contact** ; unique par membre. Un satellite peut l'inscrire au nom du membre juste après le SSO : `AUTHENTICATION.md` §3.10 |
 | `search` | texte | — | ne couvre l'e-mail **qu'avec** le scope contact |
 | `sort_by` | `name`, `first_name`, `last_name`, `email`, `status` | `name` | |
 | `sort_dir` | `asc`, `desc` | `asc` | |

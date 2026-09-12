@@ -31,6 +31,27 @@ def validate_notes(value: str | None) -> str | None:
     return value
 
 
+# A HubSpot USER id (the CRM seat of a person, ``userId`` in HubSpot's signed requests and
+# ``id`` in its users API) is a positive integer. Never a contact id, never an e-mail.
+_HUBSPOT_USER_ID_RE = re.compile(r"^[0-9]{1,20}$")
+
+
+def validate_hubspot_id(value: str | None) -> str | None:
+    """Digits only (HubSpot user id); blank clears the field. Shared by every write path —
+    admin create/update, CSV import and the satellite link (``PATCH /api/ext/v1/me``)."""
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if not _HUBSPOT_USER_ID_RE.match(value):
+        raise ValueError(
+            "L'identifiant HubSpot est l'identifiant numérique d'utilisateur HubSpot "
+            "(chiffres uniquement) — pas un identifiant de contact ni une adresse e-mail."
+        )
+    return value
+
+
 def validate_email(value: str) -> str:
     if not _EMAIL_RE.match(value):
         raise ValueError("Adresse e-mail invalide.")
@@ -210,6 +231,11 @@ class MemberCreate(BaseModel):
     def _check_notes(cls, v: str | None) -> str | None:
         return validate_notes(v)
 
+    @field_validator("hubspot_id")
+    @classmethod
+    def _check_hubspot_id(cls, v: str | None) -> str | None:
+        return validate_hubspot_id(v)
+
     @field_validator("phone")
     @classmethod
     def _check_phone(cls, v: str | None) -> str | None:
@@ -272,6 +298,11 @@ class MemberUpdate(BaseModel):
     @classmethod
     def _check_notes(cls, v: str | None) -> str | None:
         return validate_notes(v)
+
+    @field_validator("hubspot_id")
+    @classmethod
+    def _check_hubspot_id(cls, v: str | None) -> str | None:
+        return validate_hubspot_id(v)
 
     @field_validator("phone")
     @classmethod

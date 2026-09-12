@@ -5,7 +5,17 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, uuid_pk
@@ -40,6 +50,16 @@ MEMBER_GENDERS = ("male", "female")
 class Member(Base, TimestampMixin):
     __tablename__ = "members"
     __table_args__ = (
+        # ``hubspot_id`` is an identity-matching key (the HubSpot USER id a satellite resolves
+        # a CRM user to a member with), not a profile field: two members carrying the same
+        # value would make the match ambiguous. Partial: NULL is the common case.
+        Index(
+            "uq_members_hubspot_id",
+            "hubspot_id",
+            unique=True,
+            postgresql_where=text("hubspot_id IS NOT NULL"),
+            sqlite_where=text("hubspot_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "status IN ('active', 'alumni', 'disabled')",
             name="ck_members_status",
@@ -73,7 +93,10 @@ class Member(Base, TimestampMixin):
     # TEXT, not a bounded VARCHAR: the length cap is a business rule carried by the Pydantic
     # schemas (settings.NOTES_MAX_LENGTH), so tuning it never needs a migration.
     notes: Mapped[str | None] = mapped_column(Text)
-    # External service identifiers (technical), independent of the account type.
+    # External service identifiers (technical). ``hubspot_id`` is the HubSpot USER id (the
+    # CRM seat of the person — numeric, never a contact id): satellites match the connected
+    # HubSpot user to a member with it (directory ``?hubspot_id=``), and a satellite may
+    # write it once on the member's behalf (``PATCH /api/ext/v1/me``). Unique when set.
     hubspot_id: Mapped[str | None] = mapped_column(String(64))
     slack_id: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), default="active", nullable=False, index=True)

@@ -283,10 +283,15 @@ export function MemberFormModal({
 
           <FormSection title="Intégrations">
             <div className="field-row">
-              <Field label="Identifiant HubSpot" htmlFor="hubspot_id">
+              <Field
+                label="Identifiant HubSpot"
+                htmlFor="hubspot_id"
+                help="Identifiant d'utilisateur HubSpot (numérique), pas un identifiant de contact. Unique par membre."
+              >
                 <input
                   id="hubspot_id"
                   type="search"
+                  inputMode="numeric"
                   value={hubspotId}
                   onChange={(e) => setHubspotId(e.target.value)}
                   placeholder="ex. 83871199"

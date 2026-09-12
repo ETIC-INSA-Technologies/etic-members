@@ -50,6 +50,7 @@ from app.schemas.member import (
     MemberUpdate,
     validate_email,
     validate_gender,
+    validate_hubspot_id,
     validate_phone,
     validate_status,
 )
@@ -175,7 +176,10 @@ FIELD_SPECS: list[MemberImportFieldSpec] = [
         required=False,
         kind="text",
         max_length=64,
-        help="Colonne propre à ETIC Members.",
+        help=(
+            "Colonne propre à ETIC Members. Identifiant d'UTILISATEUR HubSpot (numérique), "
+            "unique par membre — jamais un identifiant de contact."
+        ),
         csv_headers=["ID HubSpot", "HubSpot ID", "Hubspot Id"],
     ),
     MemberImportFieldSpec(
@@ -458,6 +462,9 @@ def _validate_values(values: dict[str, str | None]) -> tuple[dict[str, str | Non
                 clean[key] = _parse_date(value)
             elif spec.kind == "enum":
                 clean[key] = _ENUM_VALIDATORS[key](value)
+            elif key == "hubspot_id":
+                # Identity-matching key: same format rule as the form and the satellite link.
+                clean[key] = validate_hubspot_id(value)
         except ValueError as exc:
             errors[key] = str(exc)
 

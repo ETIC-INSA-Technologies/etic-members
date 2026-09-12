@@ -1394,3 +1394,73 @@ def test_last_login_recorded_on_authenticated_request(client, make_member, grant
         f"/api/v1/members/{target.id}", headers=auth_headers(admin.google_sub, admin.email)
     ).json()
     assert detail["last_login_at"] is not None
+
+
+# --- hubspot_id: identity-matching key (unique, numeric) ---------------------------------------
+
+
+def _create_payload(email: str, hubspot_id: str | None) -> dict:
+    return {
+        "email": email,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "hubspot_id": hubspot_id,
+    }
+
+
+def test_hubspot_id_must_be_unique_on_create_and_update(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+
+    first = client.post(
+        "/api/v1/members", json=_create_payload("a@etic-insa.com", "83871199"), headers=h
+    )
+    assert first.status_code == 201, first.text
+
+    dup = client.post(
+        "/api/v1/members", json=_create_payload("b@etic-insa.com", "83871199"), headers=h
+    )
+    assert dup.status_code == 409
+    assert dup.json()["error"]["details"] == {"field": "hubspot_id", "reason": "hubspot_id_taken"}
+
+    other = make_member()
+    resp = client.patch(f"/api/v1/members/{other.id}", json={"hubspot_id": "83871199"}, headers=h)
+    assert resp.status_code == 409
+    assert resp.json()["error"]["details"]["field"] == "hubspot_id"
+    # The refused write left the member intact.
+    assert client.get(f"/api/v1/members/{other.id}", headers=h).json()["hubspot_id"] is None
+
+    # Several NULLs are fine (partial index); re-saving one's own value is a no-op.
+    assert (
+        client.patch(
+            f"/api/v1/members/{other.id}", json={"hubspot_id": None}, headers=h
+        ).status_code
+        == 200
+    )
+    own = first.json()["id"]
+    assert (
+        client.patch(
+            f"/api/v1/members/{own}", json={"hubspot_id": "83871199"}, headers=h
+        ).status_code
+        == 200
+    )
+
+
+def test_hubspot_id_is_a_numeric_user_id(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    target = make_member()
+
+    for bad in ("abc", "1234-5678", "ada@etic-insa.com", "1" * 21):
+        resp = client.patch(f"/api/v1/members/{target.id}", json={"hubspot_id": bad}, headers=h)
+        assert resp.status_code == 422, bad
+        resp = client.post(
+            "/api/v1/members", json=_create_payload("c@etic-insa.com", bad), headers=h
+        )
+        assert resp.status_code == 422, bad
+
+    # Surrounding whitespace is tolerated, a blank clears the field.
+    resp = client.patch(f"/api/v1/members/{target.id}", json={"hubspot_id": " 42 "}, headers=h)
+    assert resp.status_code == 200 and resp.json()["hubspot_id"] == "42"
+    resp = client.patch(f"/api/v1/members/{target.id}", json={"hubspot_id": "  "}, headers=h)
+    assert resp.status_code == 200 and resp.json()["hubspot_id"] is None

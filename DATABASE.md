@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0030_sso_refresh_tokens`**.
+> Révision Alembic décrite ici : **`0031_member_hubspot_id_unique`**.
 
 SGBD : PostgreSQL 18 — l'instance mutualisée **ETIC Data** (`etic-data-cb7s2d`), base
 `eticmembers`, externe au compose depuis le 2026-08-30. Trois rôles : `eticmembers_owner`
@@ -77,7 +77,7 @@ erDiagram
         varchar role "255, compte fonctionnel uniquement"
         text profile_picture_url
         text membership_form_url
-        varchar hubspot_id "64, personne uniquement"
+        varchar hubspot_id "64, personne uniquement, identifiant UTILISATEUR HubSpot numérique, unique si non NULL"
         varchar slack_id "64, personne uniquement"
         text notes "les deux types de compte, plafond .env NOTES_MAX_LENGTH"
         varchar status "20, CHECK active|alumni|disabled"
@@ -312,6 +312,22 @@ Deux types de comptes, discriminés par `account_type` (`CHECK person|functional
 - **`functional`** : un compte de fonction (ex. `responsable.dsi@…`). Porte `role` (le
   libellé affiché) ; les champs « personne » ci-dessus restent `NULL`. Un compte
   fonctionnel n'a ni mandat ni bulletin d'adhésion.
+
+**`hubspot_id` est une clé de rapprochement d'identité, pas une donnée de profil.** Sa
+sémantique est fixée : l'**identifiant d'utilisateur HubSpot** (le siège CRM de la personne —
+le `userId` des requêtes signées HubSpot, l'`id` de son API utilisateurs), **numérique**,
+**jamais un identifiant de contact** ni une adresse e-mail. Les satellites s'en servent pour
+relier l'utilisateur HubSpot connecté au membre (annuaire `?hubspot_id=`, cf.
+`docs/etic-members-external/DIRECTORY_API.md`) et peuvent l'inscrire une fois, au nom du
+membre, juste après le SSO (`PATCH /api/ext/v1/me`, `AUTHENTICATION.md` §3.10). D'où :
+index unique partiel `uq_members_hubspot_id` (`WHERE hubspot_id IS NOT NULL`, migration
+`0031`) — violation traduite en `409 conflict` (`field: hubspot_id`, `reason:
+hubspot_id_taken`) sur le chemin admin et l'import CSV — et format validé à l'entrée
+(chiffres seulement, `schemas/member.validate_hubspot_id`) sur tous les chemins d'écriture.
+Une fiche portant autre chose qu'un identifiant numérique (saisie antérieure à cette règle)
+ne peut correspondre à aucun utilisateur HubSpot : la migration `0031` les compte dans son
+journal, à nettoyer depuis l'admin ; elle **refuse** de s'appliquer tant que deux fiches
+portent la même valeur.
 
 `notes` (texte libre) est **commun aux deux types** : il n'appartient à aucun des deux
 ensembles ci-dessus, donc une conversion de type ne le vide jamais. Il est modifiable par un
