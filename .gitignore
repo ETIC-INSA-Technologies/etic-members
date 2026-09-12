@@ -95,3 +95,8 @@ Thumbs.db
 .vscode/
 *.swp
 *~
+
+# ---------------------------------------------------------------------------
+# Claude Code — configuration locale (chemins propres au poste)
+# ---------------------------------------------------------------------------
+.claude/settings.local.json

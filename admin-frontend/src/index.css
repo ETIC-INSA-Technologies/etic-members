@@ -1192,6 +1192,9 @@ tbody tr:hover {
 
 .modal {
   background: var(--color-surface);
+  /* The panel takes the focus when the dialog opens (see `Modal.tsx`), which is not a
+     keyboard move: no focus ring around the whole dialog. */
+  outline: none;
   border-radius: 10px;
   border: 1px solid var(--color-border);
   width: 100%;
