@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0029_logs_append_only`**.
+> Révision Alembic décrite ici : **`0030_sso_refresh_tokens`**.
 
 SGBD : PostgreSQL 18 — l'instance mutualisée **ETIC Data** (`etic-data-cb7s2d`), base
 `eticmembers`, externe au compose depuis le 2026-08-30. Trois rôles : `eticmembers_owner`
@@ -51,6 +51,8 @@ erDiagram
 
     applications ||--o{ sso_authorization_codes : "cible de"
     members      ||--o{ sso_authorization_codes : "émis pour"
+    applications ||--o{ sso_refresh_tokens : "cible de"
+    members      ||--o{ sso_refresh_tokens : "session de"
 
     members      ||--o{ logs : "acteur de"
     applications ||--o{ logs : "origine de"
@@ -187,6 +189,20 @@ erDiagram
         timestamptz used_at "NULL tant que non consommé"
         timestamptz created_at
         timestamptz updated_at
+    }
+
+    sso_refresh_tokens {
+        uuid id PK
+        varchar token_hash UK "64, SHA-256 hex, indexé"
+        uuid application_id FK "-> applications.id, CASCADE"
+        uuid member_id FK "-> members.id, CASCADE"
+        uuid family_id "indexé, partagé par la chaîne de rotation"
+        integer token_version "instantané de members.token_version"
+        timestamptz issued_at
+        timestamptz expires_at "expiration ABSOLUE de la famille"
+        timestamptz used_at "NULL tant que non consommé par un rafraîchissement"
+        uuid replaced_by_id FK "-> sso_refresh_tokens.id, SET NULL"
+        timestamptz revoked_at
     }
 
     application_permissions {
@@ -458,6 +474,31 @@ Pont entre la redirection navigateur du flux SSO et l'échange serveur-à-serveu
 
 Les lignes périmées sont purgées opportunément au prochain échange — pas de cron. Un code
 ayant échoué à l'échange reste brûlé : le rejouer après un échec ne fonctionne pas non plus.
+
+### 2.11 ter `sso_refresh_tokens` — jetons de rafraîchissement SSO
+
+La moitié « durée » du SSO satellite (`app/models/sso_refresh_token.py`,
+`app/services/sso.py`). Le jeton d'accès reste un JWT apatride d'une heure, révoqué par
+l'introspection ; ce jeton-ci, opaque et **stateful**, sert uniquement à en obtenir un
+nouveau serveur-à-serveur (`POST /api/ext/v1/sso/token`, `grant_type=refresh_token`), sans
+repasser par le navigateur.
+
+| Colonne | Rôle |
+|---|---|
+| `token_hash` | SHA-256 hexadécimal du jeton remis au satellite — le clair n'est **jamais** stocké |
+| `application_id` / `member_id` | pour quelle app et quel membre (FK `ON DELETE CASCADE`) |
+| `family_id` | partagé par toute la chaîne née d'un échange de code : révoquer la famille tue la chaîne entière |
+| `token_version` | instantané de `members.token_version` à l'émission ; un logout ou une désactivation (qui l'incrémentent) fait échouer tout rafraîchissement de la famille |
+| `issued_at` / `expires_at` | `expires_at` est l'expiration **absolue** de la famille (`SSO_REFRESH_TOKEN_TTL_SECONDS`, 30 j), héritée à chaque rotation, jamais prolongée |
+| `used_at` / `replaced_by_id` | rotation : le jeton consommé est **conservé** (pas supprimé) avec son successeur, pour reconnaître un rejeu tardif — qui révoque la famille (détection de vol) |
+| `revoked_at` | révocation (`/sso/revoke`, rejeu, logout, désactivation) |
+
+Le successeur d'un jeton est **dérivé** de son prédécesseur (HMAC clé `INTERNAL_JWT_SECRET`),
+ce qui permet, dans la fenêtre de grâce `SSO_REFRESH_REUSE_GRACE_SECONDS` (30 s), de rendre
+la même réponse à deux requêtes parallèles porteuses du même ancien jeton sans stocker de
+clair. Purge opportuniste (à chaque échange ou rafraîchissement) des familles expirées et des
+lignes révoquées depuis plus longtemps que la grâce ; les lignes consommées vivent jusqu'à
+l'expiration de la famille.
 
 ### 2.12 `logs` — journal d'audit des actions utilisateur
 

@@ -130,6 +130,17 @@ class Settings(BaseSettings):
     # this does not bound revocation — only how long a satellite session can go without
     # a new SSO round-trip.
     APP_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
+    # ABSOLUTE lifetime of a satellite session, carried by the refresh-token family minted at
+    # the code exchange (models/sso_refresh_token.py). Aligned on SESSION_REMEMBER_ME_TTL_SECONDS:
+    # a satellite never holds a session longer than the admin itself. Rotation does not
+    # extend it. Global setting; a per-application value only if a satellite proves the need.
+    SSO_REFRESH_TOKEN_TTL_SECONDS: int = 30 * 24 * 3600  # 30 days
+    # Rotation grace window: re-presenting an already-consumed refresh token within this many
+    # seconds returns the SAME response as the first time (idempotent), instead of counting as
+    # a replay. Two parallel requests of one browser tab carry the same old token; without the
+    # grace, the second one would trip the theft detection and log the legitimate user out.
+    # Beyond it, reuse revokes the whole family.
+    SSO_REFRESH_REUSE_GRACE_SECONDS: int = 30
 
     # Signs the ETIC session tokens (HS256, auth/session.py). Anyone holding it can forge
     # any member's session; rotating it invalidates every session in flight.

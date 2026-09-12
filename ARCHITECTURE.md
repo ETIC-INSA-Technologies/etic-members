@@ -56,6 +56,7 @@ etic_members/
         associations.py      # member_groups, group_permissions, application_permissions, position_groups
         pole.py position.py app_setting.py server_event.py backup_run.py
         sso_code.py          # one-time SSO authorization codes (hashed)
+        sso_refresh_token.py # SSO refresh-token families (hashed, rotated)
       schemas/               # Pydantic request/response models (one file per feature)
         common.py            # Paginated[T], ErrorEnvelope, etc.
         me.py member.py group.py permission.py application.py mandate.py logs.py
@@ -72,7 +73,7 @@ etic_members/
       services/
         rbac.py              # effective-permissions computation (+ app-scoped filtering)
         audit.py             # append-only audit writer: audit.record(...)
-        sso.py               # SSO codes issuance/exchange + token introspection
+        sso.py               # SSO codes issuance/exchange, refresh/revoke + token introspection
         members.py files.py groups.py permissions.py applications.py mandates.py
         poles.py positions.py app_settings.py server_events.py system.py
         directory.py           # annuaire externe (champs/scopes, requêtes filtrées M2M)
@@ -424,19 +425,61 @@ signature). Testé dans `tests/test_sso.py`.
    `sso_authorization_codes`, TTL `SSO_CODE_TTL_SECONDS` = 60 s), et renvoie l'URL de
    redirection avec `code` + `state`.
 4. Le backend du satellite échange le code : `POST /api/ext/v1/sso/token` (identifiants
-   d'app requis). Usage unique garanti multi-workers par un `UPDATE … WHERE used_at IS
-   NULL` atomique ; tout échec répond le même `invalid_grant` (la raison précise va dans
-   l'audit). Réponse : jeton d'app (TTL `APP_TOKEN_TTL_SECONDS` = 1 h) + profil minimal.
+   d'app requis, `grant_type=authorization_code` — optionnel, c'est le défaut). Usage
+   unique garanti multi-workers par un `UPDATE … WHERE used_at IS NULL` atomique ; tout
+   échec répond le même `invalid_grant` (la raison précise va dans l'audit). Réponse :
+   jeton d'app (TTL `APP_TOKEN_TTL_SECONDS` = 1 h) + **jeton de rafraîchissement** + profil
+   minimal.
 5. À chaque requête, le backend du satellite valide le jeton : `POST
    /api/ext/v1/sso/introspect` (style RFC 7662 : toujours 200, `{"active": false}` sans
    cause en cas d'échec). Cache conseillé : 30–60 s max.
+6. Avant `exp`, le backend du satellite **rafraîchit** serveur-à-serveur : même endpoint,
+   `grant_type=refresh_token`. À la déconnexion, il révoque la famille :
+   `POST /api/ext/v1/sso/revoke` (RFC 7009, toujours 200).
+
+### Jetons de rafraîchissement (la moitié « durée » d'OAuth2)
+
+Le jeton d'accès reste **apatride** — c'est ce qui fait de l'introspection le point de
+révocation — mais un satellite qui n'a que lui voit sa session mourir toutes les heures et
+renvoie l'utilisateur en navigation pleine page. D'où un second jeton, **opaque et
+stateful** (table `sso_refresh_tokens`, `models/sso_refresh_token.py`), dont la seule
+fonction est d'obtenir un nouveau jeton d'accès sans repasser par le navigateur :
+
+- **Famille** : chaque échange de code ouvre une famille (`family_id`) à expiration
+  **absolue** `SSO_REFRESH_TOKEN_TTL_SECONDS` (30 j, aligné sur
+  `SESSION_REMEMBER_ME_TTL_SECONDS` : un satellite ne tient pas une session plus longtemps
+  que l'admin). La rotation ne prolonge rien.
+- **Rotation à chaque usage** (OAuth 2.1 §4.3.1) : le jeton présenté est consommé
+  (`used_at`, claim atomique `UPDATE … WHERE used_at IS NULL`), un successeur est émis dans
+  la même famille. **Réutiliser un jeton consommé hors fenêtre de grâce révoque toute la
+  famille** (`sso.refresh_reuse_detected`) : c'est la détection de vol. Les lignes
+  consommées sont donc conservées jusqu'à l'expiration de la famille.
+- **Fenêtre de grâce** `SSO_REFRESH_REUSE_GRACE_SECONDS` (30 s) : deux requêtes parallèles
+  d'un même onglet portent le même ancien jeton ; la seconde doit recevoir **la même
+  réponse** que la première, pas une déconnexion. Pour ne stocker aucun clair, le
+  successeur est **dérivé** du prédécesseur (HMAC-SHA256 clé `INTERNAL_JWT_SECRET`) et le
+  jeton d'accès est réémis avec les mêmes `iat`/`jti` (ceux de la ligne successeur) : la
+  réponse est identique octet pour octet.
+- **Coupures** : chaque rafraîchissement compare `token_version` (instantané à l'émission)
+  à `members.token_version` — `POST /api/v1/auth/logout` et la désactivation coupent donc
+  aussi les sessions satellites, sans mécanisme nouveau. S'y ajoutent : famille expirée
+  ou révoquée, jeton d'une autre application, SSO désactivé sur l'app, membre `disabled`.
+  Tout échec est le même `invalid_grant` (raison dans `sso.refresh_failed`).
+- **Audit** : `sso.token_refreshed` (dédupliqué par famille), `sso.refresh_reuse_detected`,
+  `sso.token_revoked`, `sso.refresh_failed`. Débit : `/sso/token` et `/sso/revoke`
+  plafonnés (main.py).
+- **Compatibilité** : un satellite qui envoie toujours `{code, redirect_uri}` sans
+  `grant_type` et ignore `refresh_token` fonctionne à l'identique.
 
 ### Révocation
 
 Comme les sessions admin, les jetons d'app sont **stateless** : la révocation passe par
 l'introspection, qui relit membre et permissions en base à chaque appel. Désactiver un
 membre (ou révoquer/désactiver l'app) coupe l'accès au prochain introspect ; faire tourner
-`INTERNAL_JWT_SECRET` invalide tous les jetons satellites en vol.
+`INTERNAL_JWT_SECRET` invalide tous les jetons satellites en vol — et tous les jetons de
+rafraîchissement, dont les successeurs en dérivent. Les familles de rafraîchissement, elles,
+sont coupées au prochain rafraîchissement par le logout, la désactivation, `/sso/revoke` ou
+un rejeu détecté.
 
 ### Permissions vues par un satellite (data minimization)
 
@@ -453,7 +496,8 @@ exposé tel quel.
 | Method & path | Auth |
 |---|---|
 | `POST /api/v1/auth/sso/authorize` | session (membre actif, aucune permission) |
-| `POST /api/ext/v1/sso/token` | identifiants d'application |
+| `POST /api/ext/v1/sso/token` (`authorization_code` / `refresh_token`) | identifiants d'application |
+| `POST /api/ext/v1/sso/revoke` | identifiants d'application |
 | `POST /api/ext/v1/sso/introspect` | identifiants d'application |
 | `GET /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app |
 | `GET /api/ext/v1/me/permissions` | identifiants d'application + Bearer jeton d'app |
@@ -518,8 +562,11 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
 
 - **Pourquoi** : une requête relayée par un tiers (carte CRM, webhook) est signée mais ne
   transporte ni cookie ni Bearer, alors que le satellite connaît déjà le `member_id`
-  mémorisé au liage SSO. Conserver le jeton du liage pour l'introspecter plus tard est une
-  impasse : `APP_TOKEN_TTL_SECONDS` vaut une heure et il n'y a pas de rafraîchissement.
+  mémorisé au liage SSO. Ce n'est **pas** un doublon du rafraîchissement : le
+  rafraîchissement *continue la session d'un utilisateur qui s'est authentifié* (il faut
+  détenir son jeton de rafraîchissement) ; cette route *lit les droits d'un membre sans
+  utilisateur présent*. Garder un jeton de rafraîchissement pour ce besoin serait une
+  impasse : il est lié à une session, rotaté à chaque usage et coupé au logout.
 - **Ce que ça rend** : `{member_id, status, permissions[], is_superadmin}`, calculé par le
   chemin RBAC existant (`rbac.effective_permissions_for_app`) — donc borné au périmètre de
   l'application appelante, wildcard superadmin développé, jamais `*`. C'est ce bornage, et

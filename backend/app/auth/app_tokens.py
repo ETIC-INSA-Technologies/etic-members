@@ -15,9 +15,12 @@ through introspection. Mirrors auth/session.py, with two deliberate differences:
 another (introspection always pins the audience to the *calling* app). ``sub`` is the
 member's internal id — stable, unlike ``google_sub`` which changes on a bootstrap relink.
 
-Same statelessness as sessions: no token table, no per-device revocation. Disabling the
-member (or the application) cuts access at the next introspection — that IS the
+Same statelessness as sessions: no access-token table, no per-device revocation. Disabling
+the member (or the application) cuts access at the next introspection — that IS the
 revocation mechanism, which is why satellites must introspect rather than trust ``exp``.
+The *duration* of a satellite session is carried separately, by an opaque, stateful
+refresh token (models/sso_refresh_token.py, services/sso.py): it renews this JWT
+server-to-server, and is what a logout or a disablement cuts.
 """
 
 from __future__ import annotations
@@ -62,10 +65,29 @@ def _signing_key(settings: Settings) -> str:
     return secret
 
 
-def mint_app_token(member: Member, app: Application, settings: Settings) -> tuple[str, int]:
-    """Issue a user token scoped to ``app``. Returns ``(token, ttl)``."""
+def internal_signing_key(settings: Settings) -> str:
+    """Public accessor for the validated ``INTERNAL_JWT_SECRET`` (never empty, never the
+    placeholder). Used by services/sso.py to derive rotated refresh tokens."""
+    return _signing_key(settings)
+
+
+def mint_app_token(
+    member: Member,
+    app: Application,
+    settings: Settings,
+    *,
+    issued_at: int | None = None,
+    jti: str | None = None,
+) -> tuple[str, int]:
+    """Issue a user token scoped to ``app``. Returns ``(token, ttl)``.
+
+    ``issued_at`` / ``jti`` are normally generated here. The refresh flow pins both to the
+    refresh-token row it rotates to, so that re-presenting a just-consumed refresh token
+    inside the grace window (services/sso.py) yields a byte-identical access token — the
+    two parallel requests of one browser tab end up with the same session, not two.
+    """
     ttl = settings.APP_TOKEN_TTL_SECONDS
-    now = int(time.time())
+    now = int(time.time()) if issued_at is None else issued_at
     claims = {
         "iss": ISSUER,
         "aud": app.code,
@@ -82,7 +104,7 @@ def mint_app_token(member: Member, app: Application, settings: Settings) -> tupl
         "given_name": member.first_name,
         "family_name": member.last_name,
         # Correlation id for audit trails; the token itself is never logged.
-        "jti": str(uuid.uuid4()),
+        "jti": jti or str(uuid.uuid4()),
     }
     return jwt.encode(claims, _signing_key(settings), algorithm=ALGORITHM), ttl
 

@@ -168,9 +168,10 @@ class RateLimitRule:
 #   Google (api/v1/auth.py). 60 req/min x 5 s de timeout = au pire ~5 des 40 workers du
 #   threadpool occupés. Épuise aussi le quota OAuth Google de l'association si on le laisse
 #   marteler.
-# /api/ext/v1/sso/token : échange SSO. Authentifié par un secret d'application, mais chaque
-#   tentative déclenche un hachage et des requêtes SQL. Plafond par IP plus large — un
-#   satellite légitime appelle depuis une seule IP, pour tous ses utilisateurs.
+# /api/ext/v1/sso/token : échange SSO et rafraîchissement. Authentifié par un secret
+#   d'application, mais chaque tentative déclenche un hachage et des requêtes SQL. Plafond
+#   par IP plus large — un satellite légitime appelle depuis une seule IP, pour tous ses
+#   utilisateurs. /sso/revoke : mêmes valeurs, même surface (un jeton deviné par requête).
 # /api/ext/v1/directory/* : annuaire externe. Même motif que /sso/token : chaque requête,
 #   même mal authentifiée, coûte un hachage + du SQL, et ces chemins sont une surface de
 #   brute-force du secret d'application. Plafonds par IP larges (un satellite légitime
@@ -184,6 +185,7 @@ class RateLimitRule:
 _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/v1/auth/google/token": RateLimitRule(per_ip=10, per_endpoint=60),
     "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200),
+    "/api/ext/v1/sso/revoke": RateLimitRule(per_ip=30, per_endpoint=200),
     "/api/ext/v1/directory/members": RateLimitRule(per_ip=60, per_endpoint=300),
     "/api/ext/v1/directory/officers": RateLimitRule(per_ip=30, per_endpoint=120),
     "/api/ext/v1/directory/reference": RateLimitRule(per_ip=30, per_endpoint=120),

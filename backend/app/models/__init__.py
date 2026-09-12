@@ -22,6 +22,7 @@ from app.models.pole import Pole
 from app.models.position import Position
 from app.models.server_event import ServerEvent
 from app.models.sso_code import SsoAuthorizationCode
+from app.models.sso_refresh_token import SsoRefreshToken
 
 __all__ = [
     "Base",
@@ -44,4 +45,5 @@ __all__ = [
     "Position",
     "ServerEvent",
     "SsoAuthorizationCode",
+    "SsoRefreshToken",
 ]

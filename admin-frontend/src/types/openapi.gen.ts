@@ -1152,13 +1152,42 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem Code
-         * @description Exchange a one-time authorization code for a per-application user token.
+         * Token
+         * @description Token endpoint, two grants (RFC 6749 §4.1.3 and §6).
          *
-         *     Every code failure answers the same ``invalid_grant`` 400 (the audit log holds the
-         *     real reason); a disabled member is a 403.
+         *     ``authorization_code`` (the default when ``grant_type`` is absent — the original
+         *     contract): exchange a one-time code for an access token plus a refresh token. Every
+         *     code failure answers the same ``invalid_grant`` 400 (the audit log holds the real
+         *     reason); a disabled member is a 403.
+         *
+         *     ``refresh_token``: rotate the presented refresh token and mint a new access token, for
+         *     as long as the family lives (``refresh_expires_in``). Every failure — unknown, expired,
+         *     revoked, foreign, replayed, member disabled or logged out — is the same
+         *     ``invalid_grant`` 400.
          */
-        post: operations["redeem_code_api_ext_v1_sso_token_post"];
+        post: operations["token_api_ext_v1_sso_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ext/v1/sso/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke
+         * @description Revoke a refresh token and its whole family (RFC 7009) — what a satellite calls at
+         *     logout. Always ``200`` whatever the token's state (unknown, foreign, already revoked):
+         *     the endpoint is not a validity oracle.
+         */
+        post: operations["revoke_api_ext_v1_sso_revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3849,14 +3878,31 @@ export interface components {
             app_code?: string | null;
         };
         /**
+         * SsoRevokeRequest
+         * @description ``POST /sso/revoke`` (RFC 7009): the refresh token to revoke, with its whole family.
+         */
+        SsoRevokeRequest: {
+            /** Token */
+            token: string;
+        };
+        /**
          * SsoTokenRequest
-         * @description Code redemption sent by a satellite backend after its /callback received the code.
+         * @description ``POST /sso/token`` — two grants on one endpoint (RFC 6749 §4.1.3 and §6).
+         *
+         *     ``grant_type`` is optional for backward compatibility: a satellite that still sends the
+         *     original ``{code, redirect_uri}`` body is an ``authorization_code`` grant. A body that
+         *     carries ``refresh_token`` and no ``code`` is a ``refresh_token`` grant. Either way the
+         *     validator normalises ``grant_type`` so the route can dispatch on it.
          */
         SsoTokenRequest: {
+            /** Grant Type */
+            grant_type?: ("authorization_code" | "refresh_token") | null;
             /** Code */
-            code: string;
+            code?: string | null;
             /** Redirect Uri */
-            redirect_uri: string;
+            redirect_uri?: string | null;
+            /** Refresh Token */
+            refresh_token?: string | null;
         };
         /** SsoTokenResponse */
         SsoTokenResponse: {
@@ -3869,6 +3915,10 @@ export interface components {
             token_type: string;
             /** Expires In */
             expires_in: number;
+            /** Refresh Token */
+            refresh_token: string;
+            /** Refresh Expires In */
+            refresh_expires_in: number;
             member: components["schemas"]["ExtMemberBrief"];
         };
         /**
@@ -13084,7 +13134,7 @@ export interface operations {
             };
         };
     };
-    redeem_code_api_ext_v1_sso_token_post: {
+    token_api_ext_v1_sso_token_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -13104,6 +13154,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SsoTokenResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revoke_api_ext_v1_sso_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SsoRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Requête malformée. */

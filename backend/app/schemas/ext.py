@@ -9,16 +9,49 @@ lean (data minimization, cahier §16.1.1).
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+SsoGrantType = Literal["authorization_code", "refresh_token"]
 
 
 class SsoTokenRequest(BaseModel):
-    """Code redemption sent by a satellite backend after its /callback received the code."""
+    """``POST /sso/token`` — two grants on one endpoint (RFC 6749 §4.1.3 and §6).
 
-    code: str = Field(min_length=1)
-    #: Must be byte-identical to the redirect_uri the code was issued for.
-    redirect_uri: str = Field(min_length=1, max_length=2048)
+    ``grant_type`` is optional for backward compatibility: a satellite that still sends the
+    original ``{code, redirect_uri}`` body is an ``authorization_code`` grant. A body that
+    carries ``refresh_token`` and no ``code`` is a ``refresh_token`` grant. Either way the
+    validator normalises ``grant_type`` so the route can dispatch on it.
+    """
+
+    grant_type: SsoGrantType | None = None
+    #: authorization_code: the one-time code received at the callback.
+    code: str | None = Field(None, min_length=1)
+    #: authorization_code: must be byte-identical to the redirect_uri the code was issued for.
+    redirect_uri: str | None = Field(None, min_length=1, max_length=2048)
+    #: refresh_token: the opaque token received at the previous exchange or refresh.
+    refresh_token: str | None = Field(None, min_length=1, max_length=512)
+
+    @model_validator(mode="after")
+    def _check_grant(self) -> SsoTokenRequest:
+        grant = self.grant_type
+        if grant is None:
+            refreshing = bool(self.refresh_token) and not self.code
+            grant = "refresh_token" if refreshing else "authorization_code"
+        if grant == "authorization_code":
+            if not self.code or not self.redirect_uri:
+                raise ValueError("code et redirect_uri sont requis pour authorization_code.")
+        elif not self.refresh_token:
+            raise ValueError("refresh_token est requis pour refresh_token.")
+        self.grant_type = grant
+        return self
+
+
+class SsoRevokeRequest(BaseModel):
+    """``POST /sso/revoke`` (RFC 7009): the refresh token to revoke, with its whole family."""
+
+    token: str = Field(min_length=1, max_length=512)
 
 
 class ExtMemberBrief(BaseModel):
@@ -41,6 +74,12 @@ class SsoTokenResponse(BaseModel):
     token_type: str = "Bearer"
     #: Seconds until ``access_token`` expires.
     expires_in: int
+    #: Opaque refresh token — ALWAYS a new one (rotation): the previous one is consumed.
+    #: Present on both grants; a satellite that ignores it keeps working as before.
+    refresh_token: str
+    #: Seconds before the refresh-token family expires for good (absolute, not extended by
+    #: rotation): the satellite session cannot be continued past that point.
+    refresh_expires_in: int
     member: ExtMemberBrief
 
 
