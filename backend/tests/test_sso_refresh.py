@@ -263,6 +263,21 @@ def test_admin_logout_cuts_satellite_sessions(client, make_member, make_app):
     assert all(r.revoked_at is not None for r in rows())
 
 
+def test_admin_logout_cuts_refreshed_access_token_at_introspection(client, make_member, make_app):
+    """A token minted by a refresh carries the successor row's ``tv``: the logout makes it
+    inactive at once, not only at the next refresh."""
+    from tests.conftest import auth_headers
+
+    app, secret = make_app()
+    member, first = login(client, make_member, app, secret)
+    refreshed = refresh(client, app, secret, first["refresh_token"]).json()
+    assert introspect(client, app, secret, refreshed["access_token"]).json()["active"] is True
+
+    resp = client.post("/api/v1/auth/logout", headers=auth_headers(member.google_sub, member.email))
+    assert resp.status_code == 204
+    assert introspect(client, app, secret, refreshed["access_token"]).json() == {"active": False}
+
+
 def test_refresh_refuses_when_sso_is_disabled_on_the_app(client, make_member, make_app):
     app, secret = make_app()
     _member, first = login(client, make_member, app, secret)

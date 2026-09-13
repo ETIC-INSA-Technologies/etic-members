@@ -273,7 +273,7 @@ Réponse — **toujours `200`** :
 ```
 
 ou `{"active": false}` — sans autre détail, quelle que soit la cause (jeton expiré/forgé,
-jeton d'une autre app, membre désactivé…). L'endpoint n'est volontairement **pas un oracle**
+jeton d'une autre app, membre désactivé, membre déconnecté d'ETIC Members…). L'endpoint n'est volontairement **pas un oracle**
 de validité. Dans ce cas : détruire la session satellite et repasser par `/authorize`
 (silencieux si la session ETIC Members/Google est encore ouverte).
 
@@ -415,8 +415,11 @@ détail — la raison est dans l'audit d'ETIC Members) quand le jeton est inconn
 révoqué, émis pour une autre application, rejoué hors grâce ; quand le membre est désactivé ;
 et quand il s'est **déconnecté d'ETIC Members** (« Se déconnecter » dans l'admin invalide
 toutes ses sessions, satellites comprises). Réaction : détruire la session satellite et
-repasser par `/authorize`. L'introspection (§3.4) ne change pas : elle reste le point de
-révocation à chaque requête, et le rafraîchissement ne la remplace pas.
+repasser par `/authorize`. L'introspection (§3.4) reste le point de révocation à chaque
+requête, et le rafraîchissement ne la remplace pas : la déconnexion d'ETIC Members y rend le
+jeton d'accès en cours `{"active": false}` immédiatement, au délai de cache près, sans
+attendre `exp` ni le prochain rafraîchissement. Le satellite n'a rien à changer pour en
+bénéficier.
 
 **Durée.** Une session satellite dure au plus 30 jours après la connexion initiale
 (`refresh_expires_in`), quel que soit le nombre de rafraîchissements — aligné sur « rester
@@ -436,9 +439,10 @@ curl -X POST https://auth.etic-insa.com/api/ext/v1/sso/revoke \
 ```
 
 Réponse : **toujours `200`**, que le jeton soit valide, inconnu, expiré ou déjà révoqué —
-l'endpoint n'est pas un oracle. Un jeton d'une autre application est ignoré. Le jeton
-d'accès en cours reste techniquement valide jusqu'à son `exp` (au plus une heure) : détruisez
-la session satellite dans le même geste.
+l'endpoint n'est pas un oracle. Un jeton d'une autre application est ignoré. `/sso/revoke`
+ne coupe que la chaîne de rafraîchissement : le jeton d'accès en cours reste actif à
+l'introspection jusqu'à son `exp` (au plus une heure), sauf désactivation du membre ou
+déconnexion d'ETIC Members (§3.8). Détruisez la session satellite dans le même geste.
 
 ### 3.10 Après l'échange : inscrire l'identifiant HubSpot du membre
 

@@ -512,7 +512,10 @@ fonction est d'obtenir un nouveau jeton d'accès sans repasser par le navigateur
 
 Comme les sessions admin, les jetons d'app sont **stateless** : la révocation passe par
 l'introspection, qui relit membre et permissions en base à chaque appel. Désactiver un
-membre (ou révoquer/désactiver l'app) coupe l'accès au prochain introspect ; faire tourner
+membre (ou révoquer/désactiver l'app) coupe l'accès au prochain introspect. Se déconnecter
+de l'admin aussi : le jeton d'app porte `tv`, l'instantané de `token_version` à l'émission,
+et l'introspection le refuse dès que le logout a incrémenté la colonne (même règle que
+`check_token_version` pour les sessions, jeton sans `tv` = `DEFAULT_TOKEN_VERSION`). Faire tourner
 `INTERNAL_JWT_SECRET` invalide tous les jetons satellites en vol — et tous les jetons de
 rafraîchissement, dont les successeurs en dérivent. Les familles de rafraîchissement, elles,
 sont coupées au prochain rafraîchissement par le logout, la désactivation, `/sso/revoke` ou

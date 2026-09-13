@@ -22,6 +22,7 @@ from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.models import (
     Application,
+    Log,
     Member,
     SsoAuthorizationCode,
 )
@@ -470,6 +471,83 @@ def test_introspect_disabled_member_inactive(client, make_member, make_app):
     finally:
         session.close()
     # Revocation: the still-unexpired token dies at the next introspection.
+    assert introspect(client, app, secret, token).json() == {"active": False}
+
+
+def _logout(client, member) -> None:
+    resp = client.post("/api/v1/auth/logout", headers=auth_headers(member.google_sub, member.email))
+    assert resp.status_code == 204
+
+
+def _set_token_version(member_id, value: int) -> None:
+    session = SessionLocal()
+    try:
+        session.get(Member, member_id).token_version = value
+        session.commit()
+    finally:
+        session.close()
+
+
+def _forge_app_token(app, member, **extra_claims) -> str:
+    now = int(time.time())
+    claims = {
+        "iss": "etic-members-sso",
+        "aud": app.code,
+        "sub": str(member.id),
+        "iat": now,
+        "exp": now + 600,
+        **extra_claims,
+    }
+    return jwt.encode(claims, INTERNAL_SECRET, algorithm="HS256")
+
+
+def test_introspect_inactive_after_admin_logout(client, make_member, make_app):
+    """« Se déconnecter » dans l'admin coupe le jeton satellite dès l'introspection, sans
+    attendre ``exp`` ni un rafraîchissement : le jeton porte ``tv``, le logout l'a dépassé."""
+    app, secret = make_app()
+    member, token = _get_token(client, make_member, app, secret)
+    assert introspect(client, app, secret, token).json()["active"] is True
+
+    _logout(client, member)
+    assert introspect(client, app, secret, token).json() == {"active": False}
+
+    session = SessionLocal()
+    try:
+        reasons = [
+            log.new_value["reason"]
+            for log in session.query(Log).filter_by(action="sso.introspection_failed").all()
+        ]
+    finally:
+        session.close()
+    assert reasons == ["token_version_mismatch"]
+
+
+def test_introspect_unaffected_by_another_members_logout(client, make_member, make_app):
+    app, secret = make_app()
+    _member, token = _get_token(client, make_member, app, secret)
+    other = make_member()
+    _logout(client, other)
+    assert introspect(client, app, secret, token).json()["active"] is True
+
+
+def test_introspect_token_without_tv_counts_as_default_generation(client, make_member, make_app):
+    """Jetons émis avant la claim ``tv`` : valides tant que le membre ne s'est jamais
+    déconnecté, refusés sinon — même règle que pour les sessions admin."""
+    app, secret = make_app()
+    member = make_member()
+    legacy = _forge_app_token(app, member)
+
+    _set_token_version(member.id, 1)
+    assert introspect(client, app, secret, legacy).json()["active"] is True
+
+    _set_token_version(member.id, 2)
+    assert introspect(client, app, secret, legacy).json() == {"active": False}
+
+
+def test_introspect_refuses_non_integer_tv(client, make_member, make_app):
+    app, secret = make_app()
+    member = make_member()
+    token = _forge_app_token(app, member, tv="1")
     assert introspect(client, app, secret, token).json() == {"active": False}
 
 

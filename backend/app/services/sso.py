@@ -51,6 +51,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.auth import app_tokens, satellite
+from app.auth.session import DEFAULT_TOKEN_VERSION
 from app.core.config import settings
 from app.core.errors import AppError, forbidden, not_found
 from app.models import Application, Member, SsoAuthorizationCode, SsoRefreshToken
@@ -248,7 +249,12 @@ def exchange_code(
 
     refresh_plain, refresh_row = _issue_refresh_token(db, app, member)
     token, ttl = app_tokens.mint_app_token(
-        member, app, settings, issued_at=_epoch(refresh_row.issued_at), jti=str(refresh_row.id)
+        member,
+        app,
+        settings,
+        token_version=refresh_row.token_version,
+        issued_at=_epoch(refresh_row.issued_at),
+        jti=str(refresh_row.id),
     )
     audit.record(
         db,
@@ -318,7 +324,7 @@ def _issue_refresh_token(
         application_id=app.id,
         member_id=member.id,
         family_id=family_id or uuid.uuid4(),
-        token_version=member.token_version or 1,
+        token_version=member.token_version or DEFAULT_TOKEN_VERSION,
         issued_at=now,
         expires_at=expires_at
         if expires_at is not None
@@ -425,7 +431,7 @@ def refresh_tokens(
         raise _refresh_failure(db, app, "member_missing", request, row=row, revoke=True)
     if member.status == "disabled":
         raise _refresh_failure(db, app, "member_disabled", request, row=row, revoke=True)
-    if (member.token_version or 1) != row.token_version:
+    if (member.token_version or DEFAULT_TOKEN_VERSION) != row.token_version:
         raise _refresh_failure(db, app, "token_version_mismatch", request, row=row, revoke=True)
 
     successor_plain = _derive_successor(refresh_token)
@@ -473,8 +479,15 @@ def refresh_tokens(
             raise _reuse_detected(db, app, row, request)
         # Inside the grace window: the same response as the first caller got.
 
+    # Everything is taken from the successor row, never from ``member``: a replay inside the
+    # grace window must rebuild the byte-identical access token the first caller received.
     access_token, ttl = app_tokens.mint_app_token(
-        member, app, settings, issued_at=_epoch(successor.issued_at), jti=str(successor.id)
+        member,
+        app,
+        settings,
+        token_version=successor.token_version,
+        issued_at=_epoch(successor.issued_at),
+        jti=str(successor.id),
     )
     return IssuedTokens(
         member=member,
@@ -542,8 +555,9 @@ def introspect(
 
     The flat inactive answer (no cause) keeps the endpoint from acting as a validity
     oracle; the caller's fix is the same regardless — send the user back through
-    ``/authorize``. Re-reading the member here is what makes deactivation bite within
-    one introspection interval.
+    ``/authorize``. Re-reading the member here is what makes deactivation — and logout,
+    through the ``tv`` claim compared to ``token_version`` — bite within one introspection
+    interval.
     """
 
     def _inactive(reason: str) -> dict[str, Any]:
@@ -576,6 +590,12 @@ def introspect(
         return _inactive("member_missing")
     if member.status == "disabled":
         return _inactive("member_disabled")
+    # Same rule as check_token_version for admin sessions: a token without ``tv`` predates
+    # the claim and counts as the default generation.
+    presented = claims.get("tv", DEFAULT_TOKEN_VERSION)
+    expected = member.token_version or DEFAULT_TOKEN_VERSION
+    if not isinstance(presented, int) or presented != expected:
+        return _inactive("token_version_mismatch")
 
     permissions, is_superadmin = rbac.effective_permissions_for_app(db, member.id, app)
     return {

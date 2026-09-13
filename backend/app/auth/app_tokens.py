@@ -18,6 +18,9 @@ member's internal id — stable, unlike ``google_sub`` which changes on a bootst
 Same statelessness as sessions: no access-token table, no per-device revocation. Disabling
 the member (or the application) cuts access at the next introspection — that IS the
 revocation mechanism, which is why satellites must introspect rather than trust ``exp``.
+Logging out of ETIC Members does too: like a session token, an app token carries ``tv``,
+the member's ``token_version`` at mint time, and introspection refuses it once a logout
+has bumped the column (auth/session.py, ``bump_token_version``).
 The *duration* of a satellite session is carried separately, by an opaque, stateful
 refresh token (models/sso_refresh_token.py, services/sso.py): it renews this JWT
 server-to-server, and is what a logout or a disablement cuts.
@@ -76,10 +79,15 @@ def mint_app_token(
     app: Application,
     settings: Settings,
     *,
+    token_version: int,
     issued_at: int | None = None,
     jti: str | None = None,
 ) -> tuple[str, int]:
     """Issue a user token scoped to ``app``. Returns ``(token, ttl)``.
+
+    ``token_version`` becomes the ``tv`` claim checked at introspection. It is passed
+    explicitly rather than read from ``member``: callers take it from the refresh-token row
+    they just wrote, the same row that pins ``issued_at`` / ``jti``.
 
     ``issued_at`` / ``jti`` are normally generated here. The refresh flow pins both to the
     refresh-token row it rotates to, so that re-presenting a just-consumed refresh token
@@ -94,6 +102,9 @@ def mint_app_token(
         "iat": now,
         "exp": now + ttl,
         "sub": str(member.id),
+        # Session generation: a logout bumps ``members.token_version`` and introspection
+        # then answers ``active: false`` (services/sso.py).
+        "tv": token_version,
         # Display-convenience claims; the introspection response is the authoritative,
         # up-to-date source (these freeze the values at mint time).
         "email": member.email,

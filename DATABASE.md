@@ -350,6 +350,9 @@ les jetons du membre, sur tous ses appareils. C'est ce qui donne un sens à la d
 (`POST /auth/logout`) et à la désactivation d'un compte — les jetons sont *stateless*, donc sans
 ce compteur un jeton volé restait valable jusqu'à son expiration, soit **30 jours** avec « rester
 connecté », et le seul remède était de changer `SESSION_SECRET`, ce qui déconnecte tout le monde.
+Les jetons d'app des satellites SSO portent le même instantané (`tv`) : l'incrément les rend
+inactifs dès l'introspection suivante, et fait échouer le rafraîchissement de leurs familles
+(`sso_refresh_tokens.token_version`).
 
 ### 2.2 `groups` — groupes métier (RBAC)
 
