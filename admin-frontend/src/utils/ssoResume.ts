@@ -24,26 +24,34 @@ export function buildServerAuthorizeUrl(params: {
 }
 
 /**
- * Accept a `resume` URL **only** if it points at the API's own authorization endpoint:
- * strict comparison of origin and path against `VITE_API_BASE_URL`. Anything else — another
- * host, another path, a relative URL, a `javascript:` scheme — is ignored, so the parameter
- * can never become an open redirect.
+ * Turn a `resume` candidate into the URL to navigate to, or null if it is not a resume URL.
+ *
+ * The **path** must be exactly the authorization endpoint's; the **origin** of the
+ * candidate is deliberately ignored and replaced by the one of `VITE_API_BASE_URL`. The API
+ * builds `resume` from how it sees itself, which behind a reverse proxy is not its public
+ * URL (production answered `http://auth…` when browsers reach `https://auth…`): a strict
+ * origin check silently dropped the resume, and a satellite login ended on ETIC Members.
+ * Only the query string is taken from the candidate, so the navigation target is always
+ * this API's own endpoint — which re-validates `app` and `redirect_uri` itself — and the
+ * parameter can never become an open redirect (another host, another path, a
+ * `javascript:` scheme all yield null).
  */
-export function isSsoResumeUrl(candidate: string | null | undefined): candidate is string {
-  if (!candidate) return false;
+export function normalizeSsoResume(candidate: string | null | undefined): string | null {
+  if (!candidate) return null;
   let expected: URL;
   let url: URL;
   try {
     expected = new URL(SERVER_AUTHORIZE_URL, window.location.origin);
-    url = new URL(candidate);
+    url = new URL(candidate, expected);
   } catch {
-    return false;
+    return null;
   }
-  return url.origin === expected.origin && url.pathname === expected.pathname;
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.pathname !== expected.pathname) return null;
+  return `${expected.origin}${expected.pathname}${url.search}`;
 }
 
-/** The validated `resume` URL of the current page, or null. */
+/** The normalized `resume` URL of the current page, or null. */
 export function readSsoResume(search: string = window.location.search): string | null {
-  const value = new URLSearchParams(search).get(RESUME_PARAM);
-  return isSsoResumeUrl(value) ? value : null;
+  return normalizeSsoResume(new URLSearchParams(search).get(RESUME_PARAM));
 }

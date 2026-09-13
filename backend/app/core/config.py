@@ -121,7 +121,9 @@ class Settings(BaseSettings):
     # Public base URL of THIS API as browsers reach it (scheme + host, no path, no trailing
     # slash — e.g. https://auth.etic-insa.com). Used to build the absolute ``resume`` URL the
     # SPA navigates back to after login. Behind a reverse proxy uvicorn sees the internal
-    # host, so leave this empty only when the API is reached directly (local dev).
+    # host (and ``http``): the SPA tolerates it — it keeps only the path and query of
+    # ``resume`` and rebuilds the origin from ``VITE_API_BASE_URL`` — but set it anyway so
+    # the URL handed out is the real one.
     API_PUBLIC_URL: str = ""
 
     # Interrupteur d'urgence uniquement : à False en production, rouvre le déni de service décrit
@@ -130,7 +132,9 @@ class Settings(BaseSettings):
 
     # Lifetime of the ETIC session token minted at login (auth/session.py). The Google ID token it
     # replaces always expires after one hour, which is why "rester connecté" needs a token of ours.
-    SESSION_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
+    # Le texte sous la case « Rester connecté » (admin-frontend LoginPage.tsx) annonce ces deux
+    # durées en dur : le mettre à jour si on les change.
+    SESSION_TOKEN_TTL_SECONDS: int = 2 * 3600  # 2 hours
     SESSION_REMEMBER_ME_TTL_SECONDS: int = 30 * 24 * 3600  # 30 days
 
     # Lifetime of the one-time authorization codes minted by /auth/sso/authorize. They

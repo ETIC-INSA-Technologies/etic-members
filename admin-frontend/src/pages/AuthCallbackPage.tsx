@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { completeGoogleLogin } from "../auth/googleAuth";
 import { useAuth } from "../auth/AuthContext";
 import { resumeSso } from "../auth/ssoResumeNavigation";
-import { isSsoResumeUrl } from "../utils/ssoResume";
+import { normalizeSsoResume } from "../utils/ssoResume";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Loading } from "../components/Loading";
 import { Button } from "../components/Button";
@@ -38,8 +38,9 @@ export function AuthCallbackPage() {
         // A login triggered by a satellite's SSO redirect goes back to the API's
         // authorization endpoint (re-validated: only that exact URL is ever navigated to);
         // otherwise "/" picks the landing page from the member's permissions (App.tsx).
-        if (isSsoResumeUrl(resume)) {
-          await resumeSso(resume);
+        const ssoResume = normalizeSsoResume(resume);
+        if (ssoResume) {
+          await resumeSso(ssoResume);
         } else {
           navigate("/", { replace: true });
         }

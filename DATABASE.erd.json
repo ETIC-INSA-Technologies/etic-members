@@ -6,7 +6,9 @@
     "height": 3000,
     "scrollTop": -699.7754,
     "scrollLeft": -258.6538,
-    "zoomLevel": 0.79,
+    "originX": -507.9178,
+    "originY": -224.2623,
+    "zoomLevel": 0.76,
     "show": 431,
     "database": 4,
     "databaseName": "ETIC Members DB",
@@ -4016,8 +4018,8 @@
         "options": 0,
         "ui": {
           "keys": 0,
-          "widthName": 90,
-          "widthComment": 220,
+          "widthName": 84,
+          "widthComment": 517,
           "widthDataType": 60,
           "widthDefault": 60
         },
@@ -4036,8 +4038,8 @@
         "options": 0,
         "ui": {
           "keys": 0,
-          "widthName": 90,
-          "widthComment": 220,
+          "widthName": 60,
+          "widthComment": 225,
           "widthDataType": 60,
           "widthDefault": 60
         },
@@ -4058,7 +4060,7 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 934.7360999999999,
+          "x": 934.7361000000001,
           "y": 901.758,
           "direction": 4
         },
@@ -4068,7 +4070,7 @@
             "ozjKKg4m5wsZf02fKcz_j"
           ],
           "x": 1134.0044,
-          "y": 566.2541,
+          "y": 550.2541,
           "direction": 1
         },
         "meta": {
@@ -4114,7 +4116,7 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1142.4027666666666,
+          "x": 1054.7361,
           "y": 901.758,
           "direction": 4
         },
@@ -4124,7 +4126,7 @@
             "VwWCyHPqi-55GkfMFfsM1"
           ],
           "x": 1134.0044,
-          "y": 654.2541,
+          "y": 670.2541,
           "direction": 1
         },
         "meta": {
@@ -4143,7 +4145,7 @@
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
           "x": 1246.2361,
-          "y": 1069.758,
+          "y": 1061.758,
           "direction": 2
         },
         "end": {
@@ -4199,7 +4201,7 @@
             "luTNM2t-WzGKn9G0TKFaJ"
           ],
           "x": 2104.8743,
-          "y": 999.9859,
+          "y": 999.9859000000001,
           "direction": 1
         },
         "end": {
@@ -4264,7 +4266,7 @@
             "SJvKbQ6knlheI3RdmrMT8"
           ],
           "x": 1614.3223,
-          "y": 645.3477,
+          "y": 629.3477,
           "direction": 1
         },
         "meta": {
@@ -4283,7 +4285,7 @@
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
           "x": 1246.2361,
-          "y": 957.758,
+          "y": 941.758,
           "direction": 2
         },
         "end": {
@@ -4292,7 +4294,7 @@
             "nXnYh52HXjXLrFK_ZsW_i"
           ],
           "x": 1614.3223,
-          "y": 733.3477,
+          "y": 749.3477,
           "direction": 1
         },
         "meta": {
@@ -4366,7 +4368,7 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 727.0694333333332,
+          "x": 814.7361000000001,
           "y": 901.758,
           "direction": 4
         },
@@ -4394,7 +4396,7 @@
           "columnIds": [
             "VhaJtgK8nvQGxRORMQQ6u"
           ],
-          "x": 270.8983,
+          "x": 270.89829999999995,
           "y": 897.7026,
           "direction": 4
         },
@@ -4403,7 +4405,7 @@
           "columnIds": [
             "wmGcAFCnUSL1QNKA69K4-"
           ],
-          "x": 359.3009,
+          "x": 359.30089999999996,
           "y": 691.9405,
           "direction": 8
         },
@@ -4431,7 +4433,7 @@
           "columnIds": [
             "iAJn1mw7L0ET0Bv4ea9MW"
           ],
-          "x": 359.3009,
+          "x": 359.30089999999996,
           "y": 539.9405,
           "direction": 4
         },
@@ -4450,7 +4452,7 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 701.1111,
+          "x": 754.7361000000001,
           "y": 1461.758,
           "direction": 8
         },
@@ -4478,7 +4480,7 @@
           "columnIds": [
             "VhaJtgK8nvQGxRORMQQ6u"
           ],
-          "x": 392.6483,
+          "x": 330.89829999999995,
           "y": 1217.7026,
           "direction": 8
         },
@@ -4506,7 +4508,7 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 856.8611,
+          "x": 874.7361000000001,
           "y": 1461.758,
           "direction": 8
         },
@@ -4534,7 +4536,7 @@
           "columnIds": [
             "VhaJtgK8nvQGxRORMQQ6u"
           ],
-          "x": 149.1483,
+          "x": 210.89829999999995,
           "y": 1217.7026,
           "direction": 8
         },
@@ -4543,7 +4545,7 @@
           "columnIds": [
             "V2HLU19Tp5p8gFDz7R0sB"
           ],
-          "x": 274.9372,
+          "x": 274.93719999999996,
           "y": 1318.0112,
           "direction": 4
         },
@@ -4591,7 +4593,7 @@
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
           "x": 1246.2361,
-          "y": 1181.758,
+          "y": 1301.758,
           "direction": 2
         },
         "end": {
@@ -4600,7 +4602,7 @@
             "3KMvGCNxISHvvWkmRngHj"
           ],
           "x": 1544.5946,
-          "y": 1481.2125,
+          "y": 1597.2125,
           "direction": 1
         },
         "meta": {
@@ -4619,7 +4621,7 @@
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
           "x": 1246.2361,
-          "y": 1293.758,
+          "y": 1181.758,
           "direction": 2
         },
         "end": {
@@ -4628,7 +4630,7 @@
             "5qjWPoS6JyLRa1P_w1cT8"
           ],
           "x": 1544.5946,
-          "y": 1593.2125,
+          "y": 1477.2125,
           "direction": 1
         },
         "meta": {
@@ -4647,7 +4649,7 @@
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
           "x": 1246.2361,
-          "y": 1405.758,
+          "y": 1421.758,
           "direction": 2
         },
         "end": {
@@ -4674,7 +4676,7 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1168.3611,
+          "x": 1114.7361,
           "y": 1461.758,
           "direction": 8
         },
@@ -4702,7 +4704,7 @@
           "columnIds": [
             "CJtjMcP1n9vfIDj_9NU7S"
           ],
-          "x": 1012.6111,
+          "x": 994.7361000000001,
           "y": 1461.758,
           "direction": 8
         },
@@ -4711,9 +4713,9 @@
           "columnIds": [
             "9VGO2hXfVWrdMmCXR4jLg"
           ],
-          "x": 1252.7721000000001,
-          "y": 2053.5884,
-          "direction": 4
+          "x": 993.2721,
+          "y": 2213.5884,
+          "direction": 1
         },
         "meta": {
           "updateAt": 1783976783866,

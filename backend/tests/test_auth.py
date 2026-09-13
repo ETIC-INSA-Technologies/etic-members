@@ -304,7 +304,7 @@ def test_session_token_round_trip(session_secret):
 def test_remember_me_extends_the_session(session_secret):
     _, short = mint_session_token(_identity(), settings, remember_me=False)
     _, long = mint_session_token(_identity(), settings, remember_me=True)
-    assert short == 3600
+    assert short == 2 * 3600
     assert long == 30 * 24 * 3600
 
 
@@ -487,7 +487,7 @@ def test_login_returns_a_session_token_not_googles(client, google_login):
     body = resp.json()
 
     assert body["token_type"] == "Bearer"
-    assert body["expires_in"] == 3600
+    assert body["expires_in"] == 2 * 3600
     assert "id_token" not in body
     assert body["access_token"] != "google-id-token-we-never-hand-back"
     assert is_session_token(body["access_token"])
@@ -518,7 +518,7 @@ def test_login_defaults_to_the_short_session(client, google_login):
         },
     )
     assert resp.status_code == 200
-    assert resp.json()["expires_in"] == 3600
+    assert resp.json()["expires_in"] == 2 * 3600
 
 
 def test_login_refuses_an_id_token_google_should_not_have_issued(client, google_login, monkeypatch):

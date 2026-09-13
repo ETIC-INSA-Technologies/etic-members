@@ -24,7 +24,7 @@ export function getRedirectUri(): string {
  * client_secret at its token endpoint even with PKCE.
  *
  * `rememberMe` is carried across the redirect and replayed to the backend, which
- * decides the resulting session's lifetime (1 hour, or 30 days when ticked).
+ * decides the resulting session's lifetime (2 hours, or 30 days when ticked).
  */
 export async function startGoogleLogin(
   rememberMe = false,

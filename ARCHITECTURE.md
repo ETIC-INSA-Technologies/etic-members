@@ -428,8 +428,9 @@ signature). Testé dans `tests/test_sso.py`.
    `redirect_uri` avec `code` + `state` (aucune permission : être membre actif suffit — les
    droits sont décidés par le satellite à l'introspection). Pas de session → `302` vers
    `<ADMIN_FRONTEND_URL>/login?resume=<URL complète de l'endpoint>` : le SPA se connecte
-   (Google) puis navigue vers `resume` (accepté **uniquement** s'il pointe sur
-   `<VITE_API_BASE_URL>/auth/sso/authorize`, origine et chemin stricts). Le `resume` porte
+   (Google) puis navigue vers `resume` (accepté **uniquement** si son chemin est exactement
+   celui de l'endpoint ; seule sa query est reprise, l'origine est **reconstruite** depuis
+   `VITE_API_BASE_URL` — derrière le proxy l'API se voit en `http://`). Le `resume` porte
    `_sso_attempt=1` : rappelé avec ce marqueur et toujours sans cookie, l'endpoint rend une
    erreur explicite (`sso_cookie_unavailable`) au lieu de rediriger encore — l'anti-boucle
    est serveur. Profil incomplet (règle produit conservée, `members.needs_profile_completion`)
