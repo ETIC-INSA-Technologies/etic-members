@@ -17,21 +17,29 @@ from app.schemas.member import validate_hubspot_id
 
 SsoGrantType = Literal["authorization_code", "refresh_token"]
 
+#: PKCE ``code_verifier`` / ``code_challenge`` alphabet and length (RFC 7636 §4.1, §4.2):
+#: 43-128 unreserved characters. Shared with the ``GET /auth/sso/authorize`` query parameters.
+PKCE_PATTERN = r"^[A-Za-z0-9._~-]{43,128}$"
+
 
 class SsoTokenRequest(BaseModel):
     """``POST /sso/token`` — two grants on one endpoint (RFC 6749 §4.1.3 and §6).
 
     ``grant_type`` is optional for backward compatibility: a satellite that still sends the
     original ``{code, redirect_uri}`` body is an ``authorization_code`` grant. A body that
-    carries ``refresh_token`` and no ``code`` is a ``refresh_token`` grant. Either way the
+    carries ``refresh_token`` and no ``code`` is a ``refresh_token`` grant. A body carrying
+    BOTH without saying which grant it means is refused rather than guessed. Either way the
     validator normalises ``grant_type`` so the route can dispatch on it.
     """
 
     grant_type: SsoGrantType | None = None
     #: authorization_code: the one-time code received at the callback.
-    code: str | None = Field(None, min_length=1)
+    code: str | None = Field(None, min_length=1, max_length=256)
     #: authorization_code: must be byte-identical to the redirect_uri the code was issued for.
     redirect_uri: str | None = Field(None, min_length=1, max_length=2048)
+    #: authorization_code: the PKCE verifier (RFC 7636 §4.1) when the authorization request
+    #: carried a ``code_challenge``; ignored for a code issued without one.
+    code_verifier: str | None = Field(None, pattern=PKCE_PATTERN)
     #: refresh_token: the opaque token received at the previous exchange or refresh.
     refresh_token: str | None = Field(None, min_length=1, max_length=512)
 
@@ -39,8 +47,9 @@ class SsoTokenRequest(BaseModel):
     def _check_grant(self) -> SsoTokenRequest:
         grant = self.grant_type
         if grant is None:
-            refreshing = bool(self.refresh_token) and not self.code
-            grant = "refresh_token" if refreshing else "authorization_code"
+            if self.code and self.refresh_token:
+                raise ValueError("grant_type est requis quand code et refresh_token sont fournis.")
+            grant = "refresh_token" if self.refresh_token else "authorization_code"
         if grant == "authorization_code":
             if not self.code or not self.redirect_uri:
                 raise ValueError("code et redirect_uri sont requis pour authorization_code.")

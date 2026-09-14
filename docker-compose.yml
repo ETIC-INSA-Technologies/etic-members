@@ -79,6 +79,16 @@ services:
       # civil date (`date.today()`): without a zone the container runs in UTC and the
       # changeover would land two hours into the previous day, French time.
       TZ: ${TZ:-Europe/Paris}
+      # Proxy de confiance pour X-Forwarded-For (uvicorn --forwarded-allow-ips, voir
+      # docker-entrypoint.sh) : l'IP ou le CIDR de Traefik sur dokploy-network. Sans
+      # elle, l'API ne voit que l'IP de Traefik — limiteur par IP et audit aveugles.
+      # Défaut aligné sur l'entrypoint et Settings.FORWARDED_ALLOW_IPS ; en production,
+      # « * » fait refuser le démarrage et 127.0.0.1 est averti (core/config.py).
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    # OBLIGATOIRE en production depuis le durcissement SSO, via le .env (env_file) :
+    #   API_PUBLIC_URL=https://auth.etic-insa.com
+    # Sans elle, l'entrypoint refuse de démarrer AVANT les migrations (README, « Mise à
+    # niveau vers le SSO durci »). ADMIN_FRONTEND_URL est aussi à renseigner.
     # La base est externe : AUCUNE dépendance inconditionnelle. `required: false` fait
     # ignorer cette entrée quand le profil "dev" est inactif (prod) ; en dev elle attend
     # le postgres local. Dans les deux cas, l'entrypoint boucle de toute façon jusqu'à ce

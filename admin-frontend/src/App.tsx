@@ -6,7 +6,6 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
-import { AuthorizePage } from "./pages/AuthorizePage";
 import { MembersListPage } from "./pages/members/MembersListPage";
 import { FunctionalAccountsPage } from "./pages/members/FunctionalAccountsPage";
 import { MemberDetailPage } from "./pages/members/MemberDetailPage";
@@ -77,8 +76,6 @@ const router = createBrowserRouter([
     children: [
       { path: "/login", element: <LoginPage /> },
       { path: "/auth/callback", element: <AuthCallbackPage /> },
-      // SSO entry for satellite apps — handles the anonymous case itself.
-      { path: "/authorize", element: <AuthorizePage /> },
       {
         element: <ProtectedRoute />,
         children: [

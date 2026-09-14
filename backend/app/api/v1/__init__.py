@@ -1,8 +1,4 @@
-"""Aggregate every feature router into a single ``/api/v1`` router.
-
-Agent A owns this file. Feature agents ONLY add path operations to their own stub module;
-they must not edit this aggregator or ``main.py``.
-"""
+"""Aggregate every feature router into a single ``/api/v1`` router."""
 
 from fastapi import APIRouter
 
@@ -23,21 +19,17 @@ from app.api.v1.system import router as system_router
 
 api_v1 = APIRouter(prefix="/api/v1")
 
-# Agent A endpoints
 api_v1.include_router(auth_router)
 api_v1.include_router(me_router)
 api_v1.include_router(authz_router)
 
-# Agent B
 api_v1.include_router(members_router)
 api_v1.include_router(files_router)
 
-# Agent C
 api_v1.include_router(groups_router)
 api_v1.include_router(permissions_router)
 api_v1.include_router(applications_router)
 
-# Agent D
 api_v1.include_router(mandate_router)
 api_v1.include_router(poles_router)
 api_v1.include_router(positions_router)

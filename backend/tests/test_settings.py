@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import time
+
 from app.core.db import SessionLocal
-from app.models import Log
+from app.models import AppSetting, Log
+from app.services import app_settings
 from tests.conftest import auth_headers
 
 
@@ -243,3 +246,94 @@ def test_mandate_start_year_bounds(client, make_member, grant_permission):
         resp = client.patch("/api/v1/settings", json={"mandate_start_year": accepted}, headers=h)
         assert resp.status_code == 200, accepted
         assert resp.json()["mandate_start_year"] == accepted
+
+
+# --- process cache (services/app_settings) -------------------------------------------------
+
+# The changeover day in effect (the .env default) and a different one to switch to.
+_OLD = app_settings.get_defaults()["mandate_changeover"]
+_NEW = "09-01" if _OLD != "09-01" else "10-01"
+
+
+def _store(key: str, value: str) -> None:
+    session = SessionLocal()
+    try:
+        row = session.get(AppSetting, key)
+        if row is None:
+            session.add(AppSetting(key=key, value=value))
+        else:
+            row.value = value
+        session.commit()
+    finally:
+        session.close()
+
+
+def test_defaults_served_after_a_db_error_are_not_cached(monkeypatch):
+    """A transient failure of ``get_all_cached`` degrades to the .env defaults for ITS
+    caller only: the RBAC reader right after must read the real row through its session,
+    not a wrong changeover day for a whole TTL."""
+    _store("mandate_changeover", _NEW)
+    app_settings.invalidate_cache()
+
+    real_get_all = app_settings.get_all
+
+    def boom(db):
+        raise RuntimeError("base injoignable")
+
+    monkeypatch.setattr(app_settings, "get_all", boom)
+    degraded = app_settings.get_all_cached()
+    assert degraded["mandate_changeover"] == app_settings.get_defaults()["mandate_changeover"]
+    assert degraded["mandate_changeover"] != _NEW
+
+    monkeypatch.setattr(app_settings, "get_all", real_get_all)
+    session = SessionLocal()
+    try:
+        assert app_settings.get_value_cached(session, "mandate_changeover") == _NEW
+    finally:
+        session.close()
+    assert app_settings.get_all_cached()["mandate_changeover"] == _NEW
+
+
+def test_update_is_visible_through_the_cache_after_commit(make_member):
+    actor = make_member()
+    session = SessionLocal()
+    try:
+        assert app_settings.get_value_cached(session, "mandate_changeover") == _OLD
+        app_settings.update(session, changes={"mandate_changeover": _NEW}, actor_member_id=actor.id)
+        session.commit()
+        assert app_settings.get_value_cached(session, "mandate_changeover") == _NEW
+    finally:
+        session.close()
+
+
+def test_a_reader_before_commit_does_not_freeze_the_old_value_past_the_commit(make_member):
+    """The window the flush-time invalidation left open: a concurrent reader refills the
+    cache between the writer's flush and its commit (it cannot see the uncommitted row) —
+    the old value must not outlive the commit."""
+    actor = make_member()
+    writer = SessionLocal()
+    try:
+        app_settings.update(writer, changes={"mandate_changeover": _NEW}, actor_member_id=actor.id)
+        # The concurrent reader, between flush and commit. The test database is one shared
+        # SQLite connection (no isolation between sessions), so its refill — the committed
+        # state, i.e. the old value — is written directly.
+        app_settings._cached_values = {**app_settings.get_defaults(), "mandate_changeover": _OLD}
+        app_settings._cached_at = time.monotonic()
+        assert app_settings.get_value_cached(writer, "mandate_changeover") == _OLD
+        writer.commit()
+        assert app_settings.get_value_cached(writer, "mandate_changeover") == _NEW
+    finally:
+        writer.close()
+
+
+def test_a_rolled_back_update_leaves_the_cache_alone(make_member):
+    actor = make_member()
+    session = SessionLocal()
+    try:
+        assert app_settings.get_value_cached(session, "mandate_changeover") == _OLD
+        app_settings.update(session, changes={"mandate_changeover": _NEW}, actor_member_id=actor.id)
+        session.rollback()
+        assert app_settings._cached_values is not None
+        assert app_settings.get_value_cached(session, "mandate_changeover") == _OLD
+    finally:
+        session.close()

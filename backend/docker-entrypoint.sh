@@ -23,6 +23,25 @@ if [ "$(id -u)" = 0 ]; then
   exec setpriv --reuid=10001 --regid=10001 --init-groups /bin/bash "$0" "$@"
 fi
 
+# Garde de configuration AVANT la base et les migrations : `check_startup_configuration`
+# est aussi appelée par le lifespan d'uvicorn, mais c'est trop tard — `alembic upgrade head`
+# serait déjà passé, et une configuration refusée (API_PUBLIC_URL absente depuis le
+# durcissement SSO, secret placeholder…) laisserait une base migrée derrière une API qui ne
+# démarre pas. Ici, rien n'est touché tant que la configuration est invalide. Les
+# avertissements ne sont pas affichés ici : le lifespan les journalise au démarrage.
+echo "[entrypoint] Checking startup configuration…"
+python - <<'PY'
+import sys
+
+from app.core.config import StartupConfigurationError, check_startup_configuration, settings
+
+try:
+    check_startup_configuration(settings)
+except StartupConfigurationError as exc:
+    print(f"[entrypoint] FATAL: {exc}", file=sys.stderr)
+    sys.exit(1)
+PY
+
 # La base est EXTERNE au compose (instance mutualisée ETIC Data) : plus aucun
 # `depends_on` ne garantit qu'elle réponde quand ce conteneur démarre — et un
 # redémarrage de l'instance ne doit pas laisser l'api en crash-loop côté migrations.
@@ -69,4 +88,13 @@ echo "[entrypoint] Seeding RBAC (idempotent)…"
 python -m seeds.seed_rbac
 
 echo "[entrypoint] Starting API server…"
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+# --proxy-headers : uvicorn réécrit l'IP cliente (et le schéma) depuis X-Forwarded-For /
+# X-Forwarded-Proto, mais SEULEMENT quand la connexion vient d'un proxy listé dans
+# --forwarded-allow-ips (IP ou CIDR, séparés par des virgules). C'est cette IP que lisent le
+# limiteur de débit et le journal d'audit. Défaut 127.0.0.1 : derrière Traefik, tant que
+# FORWARDED_ALLOW_IPS n'est pas renseigné, toutes les requêtes semblent venir de Traefik —
+# les plafonds par IP se confondent alors avec le plafond global (voir .env.example).
+# Même variable et même défaut que Settings.FORWARDED_ALLOW_IPS (core/config.py), qui la
+# contrôle au démarrage : « * » refusé en production, 127.0.0.1 averti.
+exec uvicorn app.main:app --host 0.0.0.0 --port 8000 \
+  --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"

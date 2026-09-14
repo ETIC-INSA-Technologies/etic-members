@@ -103,8 +103,11 @@ etic_members/
       seed_rbac.py           # minimal seed: core permissions + superadministrateur group
   admin-frontend/            # React admin UI
   docs/
-    EXTERNAL_AUTHENTICATION.md  # authentification des applications satellites + SSO utilisateurs
-    EXTERNAL_DIRECTORY_API.md   # lecture des données membres (annuaire machine-à-machine)
+    etic-members-external/     # guides d'intégration remis aux satellites (versionnés en tête de fichier)
+      AUTHENTICATION.md        # identifiants d'application + SSO utilisateurs (v2.0.0)
+      DIRECTORY_API.md         # lecture des données membres (annuaire machine-à-machine)
+      ARCHITECTURE_REFERENCE.md  # conventions à reprendre par une application sœur
+    etic-data/README.md        # exploitation de l'instance PostgreSQL mutualisée
 ```
 
 ## 3. Maintenance
@@ -310,7 +313,7 @@ Use UUID PKs (`uuid4`), `TIMESTAMP WITH TIME ZONE` for timestamps, `created_at`/
 - **`poles`**: admin-manageable controlled list (created through the UI, not seeded). Referenced by positions (`ON DELETE RESTRICT`), never by mandates directly.
 - **`logs`**: append-only audit trail of user actions (table renamed from `audit_logs`; the network path stays `/audit-logs`, see §4).
 - **`server_events`**: technical incidents (unhandled exceptions, failed backups, task failures), written on their own transaction so they survive a rolled-back request. Distinct from `logs`.
-- **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default".
+- **`app_settings`**: key/value overrides of `.env` defaults, editable from the "Paramètres" page. An absent key means "use the `.env` default". A 30 s per-process cache serves them (`get_all_cached`, and `get_value_cached` for the current mandate year that every permission check needs). Two rules keep it honest: a write invalidates it **at commit** (`after_commit` listener — invalidating at flush let a concurrent reader refill it from the old row), and values that fell back to the `.env` defaults because the database errored are **never cached** (they would otherwise feed the RBAC the default changeover date for 30 s).
 - **`scheduled_status_changes`** / **`handover_drafts`**: annual mandate handover (« passation », page Mandat). Statuses decided during the handover are deferred: one pending row per member, applied on the changeover day by an hourly background task started in the API lifespan (`services/handover.apply_due_status_changes`). The draft is the single shared in-progress preparation (JSONB payload, replaced on save; `completed_at` marks a committed run so it can be resumed or restarted).
 - **`member_import_drafts`**: CSV member import (« Importer un CSV », page Membres — several dozen members added at once after a recruitment, from a file in the Google Workspace bulk-upload format). Same shape as the handover draft: a single shared row holding the edited table (JSONB), resumable from any browser, `completed_at` marking a committed run. Nothing reaches `members` before the explicit commit, which re-validates the whole plan server-side and goes through `services/members.create_member`/`update_member` so an imported member is identical to a hand-created one (`services/member_import.py`). A row matching an existing e-mail is a conflict: it blocks the import until the admin explicitly chooses to update or skip that line — an existing member is never silently overwritten.
 
@@ -328,7 +331,7 @@ Every error response:
 ```json
 { "error": { "code": "forbidden", "message": "Permission insuffisante.", "details": { "required_permission": "eticmembers.members.manage" } } }
 ```
-HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permission, 404 not found, 409 uniqueness/consistency conflict, 422 validation, 500 server error. Never leak stack traces, secrets, tokens, DB internals. `core/errors.py` installs global exception handlers producing this shape; feature code raises a shared `AppError(code, message, http_status, details)` (defined in `core/errors.py`).
+HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permission, 404 not found, 409 uniqueness/consistency conflict, 413 body too large, 422 validation, 429 rate limited (`code: rate_limited`, `details.retry_after_seconds`, en-tête `Retry-After`), 500 server error (dont `server_misconfigured` : clé de signature absente). Never leak stack traces, secrets, tokens, DB internals. Every response also carries `Cache-Control: no-store` (RFC 6749 §5.1 — posé sur toute l'API plutôt que sur les seules routes à jetons), except file downloads (member photo, membership form: `private, no-cache` with `ETag`/`Last-Modified` and a `304` answered after the access check, so the members list does not re-download every avatar). `core/errors.py` installs global exception handlers producing this shape; feature code raises a shared `AppError(code, message, http_status, details)` (defined in `core/errors.py`).
 
 ## 9. Permission → endpoint map (cahier §12–15, §18.2)
 
@@ -337,9 +340,8 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | Method & path | Permission |
 |---|---|
 | `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
-| `GET /auth/sso/authorize` | navigation navigateur, session lue dans le cookie SSO (`auth/sso_cookie.py`) — émission d'un code SSO pour une app satellite, `302` (voir §13) |
-| `POST /auth/sso/session` | authenticated active member — pose le cookie SSO depuis le Bearer (session antérieure au cookie, mode mock) |
-| `POST /auth/sso/authorize` | authenticated active member (no specific perm) — **transition**, ancien point d'émission appelé par la page `/authorize` du SPA, retiré à la version suivante |
+| `GET /auth/sso/authorize` | navigation navigateur, session lue dans le cookie SSO (`auth/sso_cookie.py`) — émission d'un code SSO pour une app satellite, `302` (voir §13). `state` obligatoire (16–512), PKCE S256 optionnel. Débit : 30/min par IP, 300 global |
+| `POST /auth/sso/session` | authenticated active member — pose le cookie SSO depuis le Bearer (session antérieure au cookie, mode mock). Débit : 30/min par IP, 300 global |
 | `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*` ; scopes `eticmembers.directory.*` pour `/directory/*`) — API externe des satellites, voir §13 |
 | `GET /me`, `/me/groups`, `/me/permissions` | authenticated active member (no specific perm) — mais le bloc `profile` de `GET /me` exige `eticmembers.profile.read`, voir §9 |
 | `POST /authz/check` | authenticated |
@@ -397,9 +399,11 @@ Ordinary groups, poles, positions and satellite-app permissions are administered
 
 ETIC Members est la brique centrale d'authentification et de droits du SI : les
 applications internes (« satellites ») n'implémentent ni login ni RBAC — elles délèguent
-tout à ETIC Members. Guides d'intégration pas à pas : **`docs/EXTERNAL_AUTHENTICATION.md`**
-(identifiants d'application + SSO utilisateurs) et **`docs/EXTERNAL_DIRECTORY_API.md`**
-(lecture des données membres).
+tout à ETIC Members. Guides d'intégration pas à pas :
+**`docs/etic-members-external/AUTHENTICATION.md`** (identifiants d'application + SSO
+utilisateurs, contrat **v2.0.0**) et **`docs/etic-members-external/DIRECTORY_API.md`**
+(lecture des données membres). Tout changement de contrat se reflète dans leur en-tête
+versionné — et se vérifie d'abord dans le dépôt frère ETIC Docs, qui les consomme.
 
 ### Deux APIs, deux authentifications, aucun recouvrement
 
@@ -419,7 +423,15 @@ signature). Testé dans `tests/test_sso.py`.
 
 1. Le satellite redirige le navigateur vers
    `https://auth…/api/v1/auth/sso/authorize?app=<code>&redirect_uri=<uri>&state=<opaque>`
-   (`api/v1/auth.py::sso_authorize_redirect`, une navigation : réponses `302`).
+   (`api/v1/auth.py::sso_authorize_redirect`, une navigation : réponses `302`). `state` est
+   **obligatoire, 16 à 512 caractères** (`422` sinon : c'est la liaison anti-CSRF du callback
+   du satellite, un `state` optionnel ou trivial ne protège rien). **PKCE S256** (RFC 7636)
+   est optionnel : `code_challenge` (43–128 caractères de `[A-Za-z0-9._~-]`, `PKCE_PATTERN`
+   de `schemas/ext.py`) + `code_challenge_method=S256` ; `plain`, une méthode absente avec
+   un challenge ou l'inverse → `400 invalid_request` (un challenge `plain` lierait le code à
+   une valeur visible dans la redirection). C'est la **seule** URL d'autorisation : la page
+   `/authorize` du SPA et `POST /api/v1/auth/sso/authorize` ont été supprimés (le POST
+   répond `405`).
 2. L'endpoint valide **d'abord** l'app (`is_active`, `sso_enabled`) et la `redirect_uri`
    (**match exact** contre la whitelist `applications.redirect_uris` ; un refus est une
    erreur sur place, jamais une redirection vers l'URI non validée), puis lit la session
@@ -432,25 +444,50 @@ signature). Testé dans `tests/test_sso.py`.
    celui de l'endpoint ; seule sa query est reprise, l'origine est **reconstruite** depuis
    `VITE_API_BASE_URL` — derrière le proxy l'API se voit en `http://`). Le `resume` porte
    `_sso_attempt=1` : rappelé avec ce marqueur et toujours sans cookie, l'endpoint rend une
-   erreur explicite (`sso_cookie_unavailable`) au lieu de rediriger encore — l'anti-boucle
-   est serveur. Profil incomplet (règle produit conservée, `members.needs_profile_completion`)
-   → `302` vers `<ADMIN_FRONTEND_URL>/profile?resume=…` d'abord, avec `_profile_prompted=1`
-   pour ne pas retenir deux fois.
-3. **Transition** : la page `/authorize` du SPA redirige vers l'endpoint avec les mêmes
-   paramètres, et `POST /api/v1/auth/sso/authorize` reste une version ; les deux
-   disparaissent au commit suivant, une fois les satellites basculés.
+   `302` vers `<ADMIN_FRONTEND_URL>/login?error=sso_cookie_unavailable` (le SPA affiche le
+   message ; ni nouvelle redirection ni page JSON) — l'anti-boucle est serveur. Les
+   paramètres PKCE survivent à l'aller-retour (ils font partie du `resume`). Profil incomplet
+   (règle produit conservée, `members.needs_profile_completion`) → `302` vers
+   `<ADMIN_FRONTEND_URL>/profile?resume=…` d'abord, avec `_profile_prompted=1` pour ne pas
+   retenir deux fois. Un membre `disabled` porteur d'une session est un `403`, pas un anonyme.
+3. La ligne de `sso_authorization_codes` fige deux choses vérifiées à l'échange : le
+   `token_version` du membre (un logout entre la redirection et l'échange rend le code
+   inutilisable — même règle que les jetons de rafraîchissement) et, le cas échéant, le
+   `code_challenge`.
 4. Le backend du satellite échange le code : `POST /api/ext/v1/sso/token` (identifiants
-   d'app requis, `grant_type=authorization_code` — optionnel, c'est le défaut). Usage
-   unique garanti multi-workers par un `UPDATE … WHERE used_at IS NULL` atomique ; tout
-   échec répond le même `invalid_grant` (la raison précise va dans l'audit). Réponse :
-   jeton d'app (TTL `APP_TOKEN_TTL_SECONDS` = 1 h) + **jeton de rafraîchissement** + profil
-   minimal.
+   d'app requis, `grant_type=authorization_code` — optionnel, c'est le défaut ; `code` ≤ 256
+   caractères ; un corps portant `code` **et** `refresh_token` sans `grant_type` est un
+   `422`, jamais deviné). Usage unique garanti multi-workers par un `UPDATE … WHERE used_at
+   IS NULL` atomique ; tout échec répond le même `invalid_grant` (la raison précise va dans
+   l'audit `sso.token_exchange_failed` : `code_unknown_or_reused`, `code_expired`,
+   `code_for_other_application`, `redirect_uri_mismatch`, `sso_disabled`, `pkce_mismatch`,
+   `member_missing`, `token_version_mismatch` ; seul `member_disabled` est un `403`, code
+   `member_disabled`). Le
+   `code_verifier` est **exigé** si un challenge a été enregistré (comparaison à temps
+   constant de `BASE64URL(SHA-256(verifier))`), ignoré sinon. Réponse : jeton d'app (TTL
+   `APP_TOKEN_TTL_SECONDS` = 1 h) + **jeton de rafraîchissement** + profil minimal.
 5. À chaque requête, le backend du satellite valide le jeton : `POST
    /api/ext/v1/sso/introspect` (style RFC 7662 : toujours 200, `{"active": false}` sans
-   cause en cas d'échec). Cache conseillé : 30–60 s max.
+   cause en cas d'échec — y compris SSO désactivé sur l'application). Cache conseillé :
+   30–60 s max. Le jeton voyage dans le corps uniquement : la dépendance
+   `deps.reject_token_in_query`, posée **sur le routeur `/sso` entier**, refuse `token`,
+   `access_token`, `id_token`, `refresh_token`, `code` et `code_verifier` en query string
+   (`400 invalid_request`) sur `/token`, `/revoke` et `/introspect` — un secret en URL finit
+   dans les journaux du proxy, et une route ajoutée plus tard hérite de la garde. La
+   validation du jeton d'accès est **un seul résolveur**, `services/sso.resolve_app_token`
+   (signature, audience, SSO activé, membre présent et actif, `tv`), partagé par
+   l'introspection et par `ext_deps.get_ext_member` (`GET`/`PATCH /api/ext/v1/me`) : une
+   déconnexion ou la désactivation du SSO coupent les deux chemins à la fois, là où `/me`
+   acceptait auparavant le jeton jusqu'à son `exp`. Trois requêtes SQL par introspection
+   (`rbac.effective_permissions_for_app` calcule « détenues ∩ visibles » en une seule).
+   Débit : 600/min par IP, 3000 global — c'est l'appel le plus fréquent d'un satellite, et
+   sans règle c'était le seul chemin à secret d'application laissé sans plafond.
 6. Avant `exp`, le backend du satellite **rafraîchit** serveur-à-serveur : même endpoint,
    `grant_type=refresh_token`. À la déconnexion, il révoque la famille :
-   `POST /api/ext/v1/sso/revoke` (RFC 7009, toujours 200).
+   `POST /api/ext/v1/sso/revoke` (RFC 7009, toujours 200). Rotation et révocation d'une même
+   famille sont sérialisées par un `SELECT … FOR UPDATE` sur **une seule ligne** : la racine
+   de la famille, dont l'`id` sert de `family_id` depuis la migration `0032` (verrouiller toute
+   la famille coûtait une ligne par rafraîchissement passé, jusqu'à ~720 sur 30 jours).
 
 ### Le cookie SSO — pourquoi il n'ouvre pas de CSRF
 
@@ -491,9 +528,11 @@ fonction est d'obtenir un nouveau jeton d'accès sans repasser par le navigateur
   la même famille. **Réutiliser un jeton consommé hors fenêtre de grâce révoque toute la
   famille** (`sso.refresh_reuse_detected`) : c'est la détection de vol. Les lignes
   consommées sont donc conservées jusqu'à l'expiration de la famille.
-- **Fenêtre de grâce** `SSO_REFRESH_REUSE_GRACE_SECONDS` (30 s) : deux requêtes parallèles
-  d'un même onglet portent le même ancien jeton ; la seconde doit recevoir **la même
-  réponse** que la première, pas une déconnexion. Pour ne stocker aucun clair, le
+- **Fenêtre de grâce** `SSO_REFRESH_REUSE_GRACE_SECONDS` (**10 s**, était 30 s) : deux
+  requêtes parallèles d'un même onglet portent le même ancien jeton ; la seconde doit
+  recevoir **la même réponse** que la première, pas une déconnexion. Dix secondes couvrent
+  des requêtes parties ensemble ; chaque seconde de plus est une seconde pendant laquelle
+  un jeton volé puis rejoué n'est pas détecté. Pour ne stocker aucun clair, le
   successeur est **dérivé** du prédécesseur (HMAC-SHA256 clé `INTERNAL_JWT_SECRET`) et le
   jeton d'accès est réémis avec les mêmes `iat`/`jti` (ceux de la ligne successeur) : la
   réponse est identique octet pour octet.
@@ -502,9 +541,18 @@ fonction est d'obtenir un nouveau jeton d'accès sans repasser par le navigateur
   aussi les sessions satellites, sans mécanisme nouveau. S'y ajoutent : famille expirée
   ou révoquée, jeton d'une autre application, SSO désactivé sur l'app, membre `disabled`.
   Tout échec est le même `invalid_grant` (raison dans `sso.refresh_failed`).
-- **Audit** : `sso.token_refreshed` (dédupliqué par famille), `sso.refresh_reuse_detected`,
-  `sso.token_revoked`, `sso.refresh_failed`. Débit : `/sso/token` et `/sso/revoke`
-  plafonnés (main.py).
+- **Audit** : `sso.token_refreshed` (dédupliqué par famille, 30 min),
+  `sso.refresh_reuse_detected` (toujours écrit : c'est un incident), `sso.token_revoked`,
+  `sso.refresh_failed` et `sso.token_exchange_failed` (dédupliqués 2 min par application,
+  raison et famille : un satellite qui rejoue un jeton mort en boucle laisse une trace datée,
+  pas une ligne par tentative), `sso.all_tokens_revoked` (commande opérateur, sans acteur).
+  Débit : `/sso/token` et `/sso/revoke` plafonnés à 30/min par IP, 200 global (main.py).
+- **Ménage** : `sso.purge_stale` (codes expirés depuis plus d'une heure, familles expirées,
+  lignes révoquées depuis plus longtemps que la grâce) tourne dans le **balayage horaire**
+  de `main.py`, plus à chaque requête d'échange — un `DELETE` payé par l'utilisateur qui se
+  connecte pour un ménage sans urgence. Les lignes périmées ne sont jamais acceptées,
+  purgées ou non. `scripts/revoke_sso_sessions.py --yes` révoque **toutes** les familles
+  (coupe-circuit en cas de fuite de la table ou de `INTERNAL_JWT_SECRET`).
 - **Compatibilité** : un satellite qui envoie toujours `{code, redirect_uri}` sans
   `grant_type` et ignore `refresh_token` fonctionne à l'identique.
 
@@ -516,10 +564,16 @@ membre (ou révoquer/désactiver l'app) coupe l'accès au prochain introspect. S
 de l'admin aussi : le jeton d'app porte `tv`, l'instantané de `token_version` à l'émission,
 et l'introspection le refuse dès que le logout a incrémenté la colonne (même règle que
 `check_token_version` pour les sessions, jeton sans `tv` = `DEFAULT_TOKEN_VERSION`). Faire tourner
-`INTERNAL_JWT_SECRET` invalide tous les jetons satellites en vol — et tous les jetons de
-rafraîchissement, dont les successeurs en dérivent. Les familles de rafraîchissement, elles,
-sont coupées au prochain rafraîchissement par le logout, la désactivation, `/sso/revoke` ou
-un rejeu détecté.
+`INTERNAL_JWT_SECRET` n'invalide **que** les jetons d'accès en vol (≤ 1 h) : les jetons de
+rafraîchissement sont des valeurs aléatoires hachées en base, pas signées — la dérivation
+HMAC ne sert qu'à recalculer le successeur d'un rejeu dans la fenêtre de grâce —, donc un
+satellite se rafraîchit et continue. Pour couper **toutes** les sessions satellites d'un
+coup : `python scripts/revoke_sso_sessions.py --yes` (depuis `backend/`, dans le conteneur
+api ; audit `sso.all_tokens_revoked`). Les familles de rafraîchissement sont sinon coupées au
+prochain rafraîchissement par le logout, la désactivation, la désactivation du SSO sur
+l'application, `/sso/revoke` ou un rejeu détecté. La clé de signature absente ou restée au
+placeholder est un `500 server_misconfigured` sur `/sso/token` et `/sso/introspect` (jamais
+un `active: false` silencieux qui ressemblerait à une révocation).
 
 ### Permissions vues par un satellite (data minimization)
 
@@ -535,7 +589,8 @@ exposé tel quel.
 
 | Method & path | Auth |
 |---|---|
-| `POST /api/v1/auth/sso/authorize` | session (membre actif, aucune permission) |
+| `GET /api/v1/auth/sso/authorize` | navigation navigateur : cookie SSO (membre actif, aucune permission) — `302` |
+| `POST /api/v1/auth/sso/session` | Bearer session admin — pose le cookie SSO |
 | `POST /api/ext/v1/sso/token` (`authorization_code` / `refresh_token`) | identifiants d'application |
 | `POST /api/ext/v1/sso/revoke` | identifiants d'application |
 | `POST /api/ext/v1/sso/introspect` | identifiants d'application |
@@ -647,5 +702,47 @@ utilisateur, les deux.
 - Non plafonné en débit : un appel par liage, derrière un Bearer (même lacune assumée que
   `GET /me`).
 
-Durcissement recommandé (hors application) : `limit_req` nginx/Traefik sur
-`/api/v1/auth/sso/authorize`, `/api/ext/v1/sso/token` et `/api/ext/v1/sso/revoke`.
+### Authentification d'application, rotation du secret, débit
+
+- **401 uniforme** (`auth/satellite.py`) : un `code` inconnu et un secret faux répondent le
+  même « Identifiants d'application invalides. » — l'endpoint ne dit pas quels codes existent.
+  « Application révoquée. » (`403`, code `application_revoked`) n'est dit qu'à un appelant qui
+  détient un secret valide. Les deux `403` de l'API externe ont chacun leur code
+  (`core/errors.application_revoked` / `member_disabled`) : un satellite distingue une panne
+  de configuration d'un compte désactivé sans lire le message.
+- **Rotation avec recouvrement** (`services/applications.rotate_secret`, migration `0033`) :
+  l'ancien `secret_hash` passe dans `applications.previous_secret_hash`, accepté jusqu'à
+  `previous_secret_expires_at` (`APPLICATION_SECRET_OVERLAP_SECONDS`, 24 h) pour redéployer
+  le satellite sans coupure. Un seul ancien secret à la fois (une seconde rotation dans la
+  fenêtre invalide le précédent) ; la révocation efface les deux. En cas de fuite,
+  `POST /applications/{id}/revoke-previous-secret` (même permission que la rotation,
+  idempotent, audité `application.previous_secret_revoked`) coupe l'ancien secret sur-le-champ
+  — bouton « Invalider l'ancien secret » dans la fenêtre du nouveau secret et sur la ligne de
+  l'application. `previous_secret_expires_at` est exposé dans la réponse application et
+  affiché par l'admin ; chaque usage de l'ancien secret est audité
+  (`application.previous_secret_used`, une trace par heure et par worker, étranglée **en
+  mémoire** : pas de lecture du journal sur ce chemin appelé à chaque requête satellite) et
+  `application.secret_rotated` porte l'échéance quand un ancien secret est conservé.
+- **Limites de débit** (main.py `_RATE_LIMIT_RULES`, fenêtre glissante d'une minute, plafond
+  par IP + plafond global) : `GET /auth/sso/authorize` et `POST /auth/sso/session` 30/300,
+  `/sso/token` et `/sso/revoke` 30/200, `/sso/introspect` 600/3000, `/authz/permissions`
+  120/600, `/directory/members` 60/300, `/directory/officers` et `/reference` 30/120. Un
+  `limit_req` nginx/Traefik en amont reste possible mais n'est plus nécessaire.
+- **IP cliente** : le limiteur et l'audit lisent `request.client.host`, réécrit par uvicorn
+  (`--proxy-headers --forwarded-allow-ips $FORWARDED_ALLOW_IPS`, `docker-entrypoint.sh`)
+  depuis `X-Forwarded-For` **seulement** si la connexion vient d'un proxy de confiance —
+  personne ne parse l'en-tête à la main. Défaut `127.0.0.1` : tant que le sous-réseau de
+  Traefik n'est pas renseigné, toutes les requêtes semblent venir du proxy (plafond par IP
+  confondu avec le global — dix connexions Google par minute pour toute l'association —, audit
+  aveugle). `FORWARDED_ALLOW_IPS` est un réglage de `Settings` : en production,
+  `check_startup_configuration` **refuse** `*` (tout client forgerait son IP) et **avertit**
+  sur une valeur vide, `127.0.0.1` ou `localhost`. Voir `.env.example`.
+- **Invariants de déploiement** : `API_PUBLIC_URL` obligatoire en production (démarrage
+  refusé — l'URL de reprise remise au SPA serait sinon construite sur l'hôte interne) ; SPA et
+  API **same-site** (même domaine enregistrable, `admin.` et `auth.` sous `etic-insa.com`),
+  sinon le cookie SSO est un cookie tiers et le SSO boucle sur `/login` — avertissement au
+  démarrage. Le cookie est `Secure` en production, ou hors production tant que
+  `SSO_COOKIE_SECURE_IN_DEV` (défaut `true`) n'est pas mis à `false` pour Safari en
+  `http://localhost`. `docker-entrypoint.sh` exécute la garde de configuration **avant**
+  l'attente de la base et `alembic upgrade head` : une configuration refusée ne laisse pas
+  une base migrée derrière une API qui ne démarre pas.

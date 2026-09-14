@@ -2,13 +2,15 @@
 
 Secrets: a plaintext secret is generated on creation/rotation, returned to the caller
 exactly once, and only its SHA-256 ``secret_hash`` (via ``auth.satellite.hash_secret``)
-is persisted — matching the foundation's satellite-auth mechanism.
+is persisted. A rotation keeps the replaced hash as ``previous_secret_hash`` for an overlap
+window (APPLICATION_SECRET_OVERLAP_SECONDS), see ``auth/satellite.py``.
 """
 
 from __future__ import annotations
 
 import secrets
 import uuid
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from fastapi import Request
@@ -16,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import satellite
+from app.core import clock
 from app.core.config import settings
 from app.core.constants import ETIC_MEMBERS_APP_CODE
 from app.core.errors import AppError, conflict, not_found
@@ -178,9 +181,12 @@ def revoke_application(
     db: Session, actor: Member, request: Request | None, app: Application
 ) -> Application:
     """``DELETE /applications/{id}``: revoke rather than hard-delete (cahier §16.1.1) — a
-    revoked application can no longer authenticate against ``auth/satellite.py``."""
+    revoked application can no longer authenticate against ``auth/satellite.py``, with
+    EITHER of its secrets: the overlap window does not survive a revocation."""
     if app.is_active:
         app.is_active = False
+        app.previous_secret_hash = None
+        app.previous_secret_expires_at = None
         db.flush()
         audit.record(
             db,
@@ -194,7 +200,19 @@ def revoke_application(
 
 
 def rotate_secret(db: Session, actor: Member, request: Request | None, app: Application) -> str:
+    """Issue a new secret; the replaced one stays valid for the overlap window.
+
+    Only ONE previous secret is kept: rotating twice inside the window drops the older one
+    outright. To kill the old secret at once (leaked secret), :func:`revoke_previous_secret`.
+    """
     plaintext_secret = _generate_secret()
+    expires_at = (
+        clock.now() + timedelta(seconds=settings.APPLICATION_SECRET_OVERLAP_SECONDS)
+        if app.secret_hash
+        else None
+    )
+    app.previous_secret_hash = app.secret_hash
+    app.previous_secret_expires_at = expires_at
     app.secret_hash = satellite.hash_secret(plaintext_secret)
     db.flush()
     audit.record(
@@ -203,9 +221,38 @@ def rotate_secret(db: Session, actor: Member, request: Request | None, app: Appl
         action="application.secret_rotated",
         resource_type="application",
         resource_id=app.id,
+        # No deadline to announce when there was no secret to keep: the audit must not
+        # claim an overlap window that does not exist.
+        new_value={"previous_secret_expires_at": expires_at.isoformat()} if expires_at else None,
         request=request,
     )
     return plaintext_secret
+
+
+def revoke_previous_secret(
+    db: Session, actor: Member, request: Request | None, app: Application
+) -> Application:
+    """End the overlap window NOW: the secret replaced by the last rotation stops
+    authenticating immediately (a rotation made because the secret leaked must not leave it
+    usable for 24 h). Idempotent: without a previous secret, nothing to do and no audit."""
+    if app.previous_secret_hash is None and app.previous_secret_expires_at is None:
+        return app
+    old_expires_at = app.previous_secret_expires_at
+    app.previous_secret_hash = None
+    app.previous_secret_expires_at = None
+    db.flush()
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="application.previous_secret_revoked",
+        resource_type="application",
+        resource_id=app.id,
+        old_value=(
+            {"previous_secret_expires_at": old_expires_at.isoformat()} if old_expires_at else None
+        ),
+        request=request,
+    )
+    return app
 
 
 def list_application_permissions(db: Session, app: Application) -> list[str]:

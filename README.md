@@ -143,6 +143,36 @@ expose their app port.
    the Google Cloud console, not via env — see the `GOOGLE_CLIENT_ID` note in `.env.example`.
 4. **Deploy** — Dokploy builds and starts the stack, then wires the domains into Traefik.
 
+### Mise à niveau vers le SSO durci
+
+Un déploiement existant **ne redémarre pas** tant que l'environnement n'a pas été complété :
+à faire dans Dokploy → Environment **avant** de déployer la nouvelle version.
+
+| Variable | Valeur (production) | Si absente |
+|---|---|---|
+| `API_PUBLIC_URL` | `https://auth.etic-insa.com` (schéma + hôte, sans chemin ni `/` final) | **démarrage refusé** |
+| `ADMIN_FRONTEND_URL` | `https://admin.etic-insa.com` | repli sur la première origine de `ALLOWED_ORIGINS` |
+| `FORWARDED_ALLOW_IPS` | sous-réseau de Traefik sur `dokploy-network` (`docker network inspect dokploy-network` → `Subnet`) | avertissement : le quota par IP devient un quota global, l'audit ne voit que le proxy ; `*` est **refusé** |
+
+`API_PUBLIC_URL` et `ADMIN_FRONTEND_URL` doivent partager le même domaine enregistrable
+(`etic-insa.com`), sinon le cookie SSO devient un cookie tiers (avertissement au démarrage).
+
+Ordre au démarrage du conteneur `api` (`backend/docker-entrypoint.sh`) :
+
+1. **garde de configuration** (`check_startup_configuration`) — un refus arrête le conteneur
+   ici (`[entrypoint] FATAL: Configuration invalide…` dans les journaux), **avant** toute
+   connexion à la base : aucune migration n'est jouée sur une configuration refusée ;
+2. attente de la base, puis `alembic upgrade head`, qui applique les migrations de cette
+   version :
+   - `0032_sso_hardening` — `token_version` et `code_challenge` (PKCE) sur les codes SSO,
+     index de purge sur les jetons de rafraîchissement ;
+   - `0033_application_secret_overlap` — `previous_secret_hash` /
+     `previous_secret_expires_at` sur `applications` (chevauchement de 24 h après une
+     rotation de secret, coupable à tout moment depuis la fiche de l'application,
+     `POST /api/v1/applications/{id}/revoke-previous-secret`) ;
+3. seed RBAC, puis uvicorn (la même garde est rejouée dans le lifespan, qui journalise aussi
+   les avertissements).
+
 **La base ne fait plus partie de ce compose.** Depuis le 2026-08-30, ETIC Members tourne sur
 l'instance PostgreSQL 18 mutualisée **ETIC Data** (`etic-data-cb7s2d:5432`, projet Dokploy
 `etic-data`, base `eticmembers`), joignable uniquement depuis `dokploy-network` — aucun port
@@ -296,8 +326,28 @@ bucket) dès qu'un PostgreSQL est joignable (`PGHOST`).
   Re-enable only behind authentication + an admin permission and/or an IP allowlist
   (cahier §17.2). See the TODO in `app/main.py`.
 - Secrets come only from the environment; never commit `.env`. Rotate on leak/departure.
+  Rotating `INTERNAL_JWT_SECRET` only kills the satellite access tokens in flight (≤ 1 h);
+  to cut **every** satellite SSO session: `python scripts/revoke_sso_sessions.py --yes`
+  (from `backend/`, inside the api container). A satellite's application secret is rotated
+  from the admin with a 24 h overlap (`APPLICATION_SECRET_OVERLAP_SECONDS`).
 - TLS, HSTS and HTTP→HTTPS redirect are handled by Dokploy's Traefik; the app also sets
-  `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`.
+  `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, a CSP and
+  `Cache-Control: no-store` on every response — except photo and membership-form downloads,
+  served `private, no-cache` (browser copy revalidated by ETag, `304` when unchanged).
+- **`API_PUBLIC_URL` is mandatory in production** (startup refused otherwise, before the
+  migrations — see « Mise à niveau vers le SSO durci ») and must share
+  its registrable domain with the admin SPA (`admin.` / `auth.` under `etic-insa.com`):
+  the SSO cookie is a host cookie, a cross-site SPA would make it a third-party cookie and
+  break the SSO (warned at startup).
+- **`FORWARDED_ALLOW_IPS`**: uvicorn only trusts `X-Forwarded-For` / `X-Forwarded-Proto`
+  from the proxies listed there (`--proxy-headers --forwarded-allow-ips`,
+  `backend/docker-entrypoint.sh`). Set it to Traefik's subnet on `dokploy-network`;
+  with the `127.0.0.1` default every request looks like it comes from the proxy, so the
+  per-IP rate limits collapse into the global ones and the audit log only sees the proxy
+  (warned at startup in production; `*` is refused).
+- Built-in rate limiting (per IP + global per endpoint, `429` + `Retry-After`) covers
+  the login exchange, `GET /auth/sso/authorize`, `POST /auth/sso/session` and every
+  application-secret endpoint of `/api/ext/v1` — see `_RATE_LIMIT_RULES` in `app/main.py`.
 - **Rejouez une restauration pour de vrai, périodiquement**
   (`python -m app.maintenance.restore --dry-run` au minimum). C'est la seule preuve qu'une
   sauvegarde en est une.
@@ -315,6 +365,8 @@ Two disjoint families, mounted side by side and never sharing auth:
 | Endpoint | Auth |
 |---|---|
 | `GET /health` | none |
+| `POST /api/v1/auth/google/token`, `POST /auth/logout`, `POST /auth/sso/session` | login exchange (public) / Bearer session; the SSO cookie is set here |
+| `GET /api/v1/auth/sso/authorize` | browser navigation, SSO cookie — issues a one-time code for a satellite (`302`) |
 | `GET`/`PATCH /api/v1/me`, `GET /me/groups`, `/me/permissions` | authenticated active member |
 | `POST /api/v1/authz/check` | authenticated |
 | `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/positions`, `/audit-logs`, `/settings`, `/system` | per-route `require_permission(...)` |
@@ -323,9 +375,13 @@ Two disjoint families, mounted side by side and never sharing auth:
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /sso/token`, `/sso/introspect` | per-app user tokens (introspect always 200 — no validity oracle) |
-| `GET /me`, `/me/permissions` | the calling app's view of the signed-in user, permissions filtered per app |
-| `GET /directory`, `/directory/reference` | member directory + current board, gated by the `directory.read` / `directory.contact` scopes |
+| `POST /sso/token` (`authorization_code` / `refresh_token`), `/sso/revoke`, `/sso/introspect` | per-app user tokens: code exchange (optional PKCE), refresh with rotation, revocation (always 200), introspection (always 200 — no validity oracle) |
+| `GET /me`, `/me/permissions`, `PATCH /me` | the calling app's view of the signed-in user, permissions filtered per app; `PATCH` links the member's HubSpot id (scope `eticmembers.directory.link`) |
+| `GET /authz/permissions?member_id=` | a member's app-scoped permissions with application credentials only (scope `eticmembers.authz.read`) |
+| `GET /directory/members`, `/directory/members/{id}`, `/directory/officers`, `/directory/reference` | member directory + current board + reference lists, gated by the `directory.read` / `directory.contact` scopes |
+
+Contracts handed to satellites: `docs/etic-members-external/AUTHENTICATION.md` (v2.0.0),
+`DIRECTORY_API.md`, `ARCHITECTURE_REFERENCE.md`.
 
 ## Cross-cutting contract for feature code
 

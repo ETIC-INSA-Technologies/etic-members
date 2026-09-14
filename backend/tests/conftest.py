@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 import uuid
 
 # --- Configure environment BEFORE importing anything from app ----------------
@@ -22,6 +23,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.auth import satellite  # noqa: E402
+from app.core.config import settings  # noqa: E402
 from app.core.db import SessionLocal, engine  # noqa: E402
 from app.main import RateLimitMiddleware, create_app  # noqa: E402
 from app.models import (  # noqa: E402
@@ -30,6 +32,7 @@ from app.models import (  # noqa: E402
     Base,
     Group,
     GroupPermission,
+    Log,  # noqa: E402
     Member,
     MemberGroup,
     Permission,
@@ -39,6 +42,7 @@ from app.models import (  # noqa: E402
 )
 from app.models.position import compute_is_board  # noqa: E402
 from app.services import app_settings  # noqa: E402
+from app.services import sso as sso_service  # noqa: E402
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -91,6 +95,29 @@ def app():
 @pytest.fixture()
 def client(app):
     return TestClient(app)
+
+
+@pytest.fixture()
+def https(app):
+    """A client talking ``https://``: the SSO cookie is ``Secure``, httpx's jar would
+    neither store nor send it over plain http."""
+    return https_client(app)
+
+
+def https_client(app) -> TestClient:
+    return TestClient(app, base_url="https://testserver")
+
+
+def establish_cookie(https: TestClient, member, **claims):
+    """Mock-mode login: the SPA holds a Bearer and asks the API to set the SSO cookie."""
+    from app.auth.sso_cookie import COOKIE_NAME
+
+    resp = https.post(
+        "/api/v1/auth/sso/session", headers=auth_headers(member.google_sub, member.email, **claims)
+    )
+    assert resp.status_code == 204, resp.text
+    assert https.cookies.get(COOKIE_NAME)
+    return resp
 
 
 # --- Helpers -----------------------------------------------------------------
@@ -263,6 +290,37 @@ def make_app():
             session.close()
 
     return _make
+
+
+SSO_INTERNAL_SECRET = "unit-test-internal-secret"
+SSO_SESSION_SECRET = "unit-test-session-secret"
+
+
+@pytest.fixture()
+def sso_secrets(monkeypatch):
+    """Both signing keys of the SSO, set to the same values in every test file.
+
+    Opt-in (``pytestmark = pytest.mark.usefixtures("sso_secrets")``) rather than autouse:
+    most of the suite never mints a token, and the startup-configuration tests need the
+    keys left alone.
+    """
+    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", SSO_INTERNAL_SECRET)
+    monkeypatch.setattr(settings, "SESSION_SECRET", SSO_SESSION_SECRET)
+
+
+def pkce_pair() -> tuple[str, str]:
+    """A fresh ``(code_verifier, code_challenge)``, the challenge derived by the service."""
+    verifier = secrets.token_urlsafe(48)
+    return verifier, sso_service._pkce_challenge(verifier)
+
+
+def audit_actions() -> list[str]:
+    """The journal's actions, oldest first."""
+    session = SessionLocal()
+    try:
+        return [log.action for log in session.query(Log).order_by(Log.created_at).all()]
+    finally:
+        session.close()
 
 
 def app_headers(app: Application, secret: str) -> dict[str, str]:

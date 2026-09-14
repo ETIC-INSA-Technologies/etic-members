@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -121,10 +122,22 @@ class Settings(BaseSettings):
     # Public base URL of THIS API as browsers reach it (scheme + host, no path, no trailing
     # slash — e.g. https://auth.etic-insa.com). Used to build the absolute ``resume`` URL the
     # SPA navigates back to after login. Behind a reverse proxy uvicorn sees the internal
-    # host (and ``http``): the SPA tolerates it — it keeps only the path and query of
-    # ``resume`` and rebuilds the origin from ``VITE_API_BASE_URL`` — but set it anyway so
-    # the URL handed out is the real one.
+    # host (and ``http``), so in production it is REQUIRED (check_startup_configuration):
+    # a resume URL built from what uvicorn sees would point the browser at the container.
+    # Its registrable domain must also match ADMIN_FRONTEND_URL's, or the SSO cookie
+    # (auth/sso_cookie.py) becomes a third-party cookie — warned at startup, not refused.
     API_PUBLIC_URL: str = ""
+
+    # Proxys de confiance pour ``X-Forwarded-For`` / ``X-Forwarded-Proto`` : IP ou CIDR séparés
+    # par des virgules. N'est PAS lue par l'application elle-même mais par uvicorn
+    # (``--forwarded-allow-ips``, backend/docker-entrypoint.sh, même variable et même défaut) :
+    # seules les connexions venant de ces adresses voient leur IP cliente réécrite depuis XFF.
+    # Déclarée ici pour que check_startup_configuration puisse la contrôler. En production
+    # derrière Traefik, renseigner le sous-réseau du proxy sur dokploy-network : avec le défaut
+    # 127.0.0.1, toutes les requêtes semblent venir du proxy — le quota par IP du limiteur
+    # (main.RateLimitMiddleware) devient un quota global et l'audit ne voit que le proxy.
+    # ``*`` est refusé en production : tout client pourrait alors forger son IP.
+    FORWARDED_ALLOW_IPS: str = "127.0.0.1"
 
     # Interrupteur d'urgence uniquement : à False en production, rouvre le déni de service décrit
     # dans main.RateLimitMiddleware.
@@ -154,16 +167,32 @@ class Settings(BaseSettings):
     # seconds returns the SAME response as the first time (idempotent), instead of counting as
     # a replay. Two parallel requests of one browser tab carry the same old token; without the
     # grace, the second one would trip the theft detection and log the legitimate user out.
-    # Beyond it, reuse revokes the whole family.
-    SSO_REFRESH_REUSE_GRACE_SECONDS: int = 30
+    # Beyond it, reuse revokes the whole family. 10 s is plenty for the parallel requests of a
+    # single tab (they are fired together, not seconds apart); every extra second is time
+    # during which a stolen-then-replayed token is NOT detected.
+    SSO_REFRESH_REUSE_GRACE_SECONDS: int = 10
+
+    # Secret rotation with overlap (services/applications.rotate_secret): the previous
+    # application secret keeps authenticating for this long after a rotation, so a satellite
+    # can be redeployed with the new secret without a window where every call fails. One
+    # previous secret at a time; revocation clears it immediately.
+    APPLICATION_SECRET_OVERLAP_SECONDS: int = 24 * 3600  # 24 hours
 
     # Signs the ETIC session tokens (HS256, auth/session.py). Anyone holding it can forge
     # any member's session; rotating it invalidates every session in flight.
     SESSION_SECRET: str = ""
     # Signs the per-application user tokens handed to satellites (auth/app_tokens.py).
     # Kept distinct from SESSION_SECRET so neither token kind can ever verify as the
-    # other; rotating it invalidates every satellite session in flight.
+    # other. Rotating it only invalidates the access tokens in flight (<= APP_TOKEN_TTL,
+    # 1 hour): the refresh-token families are random values hashed in the database, not
+    # signed, so a satellite simply refreshes and carries on. To cut EVERY satellite
+    # session at once: python scripts/revoke_sso_sessions.py --yes.
     INTERNAL_JWT_SECRET: str = ""
+
+    # ``Secure`` attribute of the SSO cookie (auth/sso_cookie.py) outside production —
+    # always set in production. Safari refuses a Secure cookie on http://localhost (Chrome
+    # and Firefox allow it): set it to false ONLY to test the SSO flow locally under Safari.
+    SSO_COOKIE_SECURE_IN_DEV: bool = True
 
     ADMIN_BOOTSTRAP_EMAIL: str | None = None
     # Nombre de dumps conservés PAR BASE dans le bucket (défaut du réglage
@@ -405,6 +434,23 @@ def _secret_problem(name: str, value: str) -> str | None:
     return None
 
 
+def _registrable_domain(url: str) -> str | None:
+    """Domaine enregistrable approximé (eTLD+1) : les deux derniers labels de l'hôte.
+
+    Approximation suffisante pour comparer ``admin.etic-insa.com`` et ``auth.etic-insa.com``
+    (« etic-insa.com » des deux côtés) sans embarquer la liste publique des suffixes. Un
+    hôte sans point (localhost) ou une adresse IP est rendu tel quel. ``None`` si l'URL n'a
+    pas d'hôte : rien à comparer.
+    """
+    host = urlsplit(url.strip()).hostname
+    if not host:
+        return None
+    labels = host.lower().split(".")
+    if len(labels) < 2 or labels[-1].isdigit():
+        return host.lower()
+    return ".".join(labels[-2:])
+
+
 def check_startup_configuration(settings: Settings) -> list[str]:
     """Valide la configuration au démarrage. Lève sur une erreur fatale.
 
@@ -502,6 +548,52 @@ def check_startup_configuration(settings: Settings) -> list[str]:
                 "RATE_LIMIT_ENABLED=false en production : les endpoints de connexion ne sont "
                 "plus protégés contre la saturation du threadpool."
             )
+        # Derrière Traefik, uvicorn voit http://api:8000 : sans URL publique, l'URL de
+        # reprise remise au SPA par GET /auth/sso/authorize pointerait vers le conteneur.
+        # Le SPA reconstruit l'origine, mais l'API ne doit pas distribuer une URL fausse.
+        # Nouvelle garde bloquante du durcissement SSO : voir README « Mise à niveau vers le
+        # SSO durci » — la variable doit exister AVANT le déploiement.
+        if not settings.API_PUBLIC_URL.strip():
+            errors.append(
+                "API_PUBLIC_URL est vide : derrière le reverse proxy, l'URL de reprise du SSO "
+                "serait construite sur l'hôte interne. Ajoutez à l'environnement (Dokploy → "
+                "Environment) l'URL publique de l'API, sans chemin ni slash final : "
+                "API_PUBLIC_URL=https://auth.etic-insa.com"
+            )
+        # Proxys de confiance d'uvicorn (lus par l'entrypoint, pas par l'application) : c'est
+        # d'eux que dépend l'IP cliente vue par le limiteur de débit et le journal d'audit.
+        forwarded = [ip.strip() for ip in settings.FORWARDED_ALLOW_IPS.split(",") if ip.strip()]
+        if "*" in forwarded:
+            errors.append(
+                "FORWARDED_ALLOW_IPS contient « * » : uvicorn croirait X-Forwarded-For de "
+                "n'importe quel client, qui pourrait forger son IP (limiteur par IP contourné, "
+                "journal d'audit falsifié). Renseignez le sous-réseau du reverse proxy "
+                "(docker network inspect dokploy-network → Subnet)."
+            )
+        elif not forwarded or all(ip in ("127.0.0.1", "localhost") for ip in forwarded):
+            warnings.append(
+                "FORWARDED_ALLOW_IPS vaut "
+                f"« {settings.FORWARDED_ALLOW_IPS.strip() or '(vide)'} » : derrière Traefik, "
+                "toutes les requêtes sembleront venir du proxy — le quota par IP devient un "
+                "quota global et l'audit n'enregistre que l'IP du proxy. Renseignez le "
+                "sous-réseau du proxy (docker network inspect dokploy-network → Subnet)."
+            )
+
+    # Le cookie SSO est posé par l'API et lu à la navigation depuis le SPA : si les deux ne
+    # partagent pas le même domaine enregistrable, c'est un cookie tiers — bloqué par défaut
+    # par Safari et, de plus en plus, par les autres navigateurs. Le flux ne casse pas
+    # bruyamment : l'utilisateur se retrouve simplement renvoyé sur /login en boucle.
+    # (Comparé seulement si le SPA est configuré : le repli sur localhost:5173 ne dit rien
+    # du déploiement, et l'absence d'ALLOWED_ORIGINS a déjà son avertissement.)
+    api_domain = _registrable_domain(settings.API_PUBLIC_URL)
+    admin_domain = _registrable_domain(settings.admin_frontend_url)
+    spa_configured = bool(settings.ADMIN_FRONTEND_URL.strip() or settings.allowed_origins_list)
+    if spa_configured and api_domain and admin_domain and api_domain != admin_domain:
+        warnings.append(
+            f"API_PUBLIC_URL ({api_domain}) et le SPA d'administration ({admin_domain}) ne "
+            "partagent pas le même domaine enregistrable : le cookie SSO serait un cookie "
+            "tiers, que les navigateurs bloquent. Servez l'API et le SPA sous le même domaine."
+        )
 
     if errors:
         raise StartupConfigurationError(

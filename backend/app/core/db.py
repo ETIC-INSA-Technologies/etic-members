@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -15,12 +15,25 @@ def _make_engine(url: str):
     """Create an engine, adapting connect args for SQLite (used in tests)."""
     if url.startswith("sqlite"):
         # Shared in-memory / single-connection semantics for tests.
-        return create_engine(
+        sqlite_engine = create_engine(
             url,
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
             future=True,
         )
+
+        # SQLite ignores foreign keys unless asked, per connection: without this the
+        # ``ondelete=CASCADE`` / ``SET NULL`` rules the models declare (and PostgreSQL
+        # enforces at every statement) would be dead letters in tests — a member hard
+        # delete would leave its SSO codes and refresh tokens behind, and a row pointing
+        # at a not-yet-inserted id would pass, both unnoticed.
+        @event.listens_for(sqlite_engine, "connect")
+        def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        return sqlite_engine
     # Le pool est dimensionné sur le threadpool de Starlette (40 fils par défaut), où
     # s'exécutent tous les endpoints synchrones — chacun tenant une connexion pendant toute
     # sa durée. Aux valeurs par défaut de SQLAlchemy (5 + 10), un fil sur trois pouvait donc

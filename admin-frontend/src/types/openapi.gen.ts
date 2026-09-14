@@ -121,12 +121,17 @@ export interface paths {
          *     a Bearer: there is none on a navigation. Steps, in this order:
          *
          *     1. ``app`` and ``redirect_uri`` are validated BEFORE any redirect: a non-whitelisted URI
-         *        is a ``400`` on this page, never a ``302`` towards it.
+         *        is a ``400`` on this page, never a ``302`` towards it. ``state`` is mandatory (at
+         *        least 16 characters: it is the satellite's CSRF binding of the callback, an optional
+         *        or trivial one protects nothing). PKCE is optional but, when used, S256 only —
+         *        ``plain`` (RFC 7636's default when the method is omitted) is refused as
+         *        ``invalid_request``: it would bind the code to a value visible in the redirect.
          *     2. Valid cookie → one-time code → ``302`` to the whitelisted ``redirect_uri``.
          *     3. No/invalid cookie → ``302`` to the SPA's ``/login?resume=<this URL>``; the SPA comes
          *        back here after login (``window.location.assign``). The resume URL carries a marker:
          *        being called again with it and still no cookie means the browser blocks cookies —
-         *        an explicit error then, not another redirect (no loop).
+         *        a ``302`` to the SPA's ``/login?error=sso_cookie_unavailable`` then, where the
+         *        message can be shown, not another bounce (no loop) and not a bare JSON page.
          *     4. Incomplete profile (product rule kept from the SPA page) → ``302`` to the SPA's
          *        ``/profile?resume=…`` first; the return trip carries a marker so the prompt is not
          *        held a second time.
@@ -135,16 +140,7 @@ export interface paths {
          */
         get: operations["sso_authorize_redirect_api_v1_auth_sso_authorize_get"];
         put?: never;
-        /**
-         * Sso Authorize
-         * @description Mint a one-time SSO code for the connected member towards a satellite application.
-         *
-         *     TRANSITION — kept one version for satellites still pointing at the SPA's ``/authorize``
-         *     page (which now merely forwards to ``GET /auth/sso/authorize``). Session required, no
-         *     permission — being an active member IS the requirement; the satellite decides what the
-         *     member may do from the permissions it gets at introspection.
-         */
-        post: operations["sso_authorize_api_v1_auth_sso_authorize_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -650,9 +646,33 @@ export interface paths {
         put?: never;
         /**
          * Rotate Secret
-         * @description Issue a new secret for the application, invalidating the previous one.
+         * @description Issue a new secret for the application. The previous one keeps working until
+         *     ``previous_secret_expires_at`` (overlap window), so the satellite can be redeployed
+         *     without downtime; a second rotation within the window drops it at once.
          */
         post: operations["rotate_secret_api_v1_applications__application_id__rotate_secret_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/applications/{application_id}/revoke-previous-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Previous Secret
+         * @description Cut the secret replaced by the last rotation immediately instead of waiting for the
+         *     end of the overlap window (leaked secret). Idempotent: 200 even without a previous
+         *     secret; ``previous_secret_expires_at`` is null afterwards.
+         */
+        post: operations["revoke_previous_secret_api_v1_applications__application_id__revoke_previous_secret_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1207,9 +1227,10 @@ export interface paths {
          * @description Token endpoint, two grants (RFC 6749 §4.1.3 and §6).
          *
          *     ``authorization_code`` (the default when ``grant_type`` is absent — the original
-         *     contract): exchange a one-time code for an access token plus a refresh token. Every
-         *     code failure answers the same ``invalid_grant`` 400 (the audit log holds the real
-         *     reason); a disabled member is a 403.
+         *     contract): exchange a one-time code for an access token plus a refresh token, with the
+         *     PKCE ``code_verifier`` when the authorization request carried a challenge. Every code
+         *     failure answers the same ``invalid_grant`` 400 (the audit log holds the real reason); a
+         *     disabled member is a 403.
          *
          *     ``refresh_token``: rotate the presented refresh token and mint a new access token, for
          *     as long as the family lives (``refresh_expires_in``). Every failure — unknown, expired,
@@ -1259,9 +1280,14 @@ export interface paths {
          * @description Validate a user token and return fresh identity + app-scoped permissions.
          *
          *     Always 200: ``{"active": false}`` covers every failure cause alike (expired, forged,
-         *     other app's token, member disabled…) so the endpoint is not a validity oracle. This
-         *     call is the revocation point — satellites should introspect on each request, caching
-         *     at most 30-60 s.
+         *     other app's token, member disabled, SSO disabled on the app…) so the endpoint is not a
+         *     validity oracle. This call is the revocation point — satellites should introspect on
+         *     each request, caching at most 30-60 s. A missing SSO signing key is the one exception:
+         *     a ``500 server_misconfigured``, so the operator sees it and the satellite does not
+         *     mistake it for a revoked session.
+         *
+         *     The token travels in the body only (a token in the query string: ``400
+         *     invalid_request``, like every route of this router).
          */
         post: operations["introspect_token_api_ext_v1_sso_introspect_post"];
         delete?: never;
@@ -1485,6 +1511,8 @@ export interface components {
             sso_enabled: boolean;
             /** Redirect Uris */
             redirect_uris?: string[];
+            /** Previous Secret Expires At */
+            previous_secret_expires_at?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1563,6 +1591,8 @@ export interface components {
             sso_enabled: boolean;
             /** Redirect Uris */
             redirect_uris?: string[];
+            /** Previous Secret Expires At */
+            previous_secret_expires_at?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -3902,25 +3932,6 @@ export interface components {
              */
             reason: "excluded_by_admin" | "already_up_to_date";
         };
-        /**
-         * SsoAuthorizeRequest
-         * @description Sent by the admin frontend's /authorize page on behalf of a satellite redirect.
-         */
-        SsoAuthorizeRequest: {
-            /** App Code */
-            app_code: string;
-            /** Redirect Uri */
-            redirect_uri: string;
-            /** State */
-            state?: string | null;
-        };
-        /** SsoAuthorizeResponse */
-        SsoAuthorizeResponse: {
-            /** Redirect Url */
-            redirect_url: string;
-            /** App Name */
-            app_name: string;
-        };
         /** SsoIntrospectRequest */
         SsoIntrospectRequest: {
             /** Token */
@@ -3968,7 +3979,8 @@ export interface components {
          *
          *     ``grant_type`` is optional for backward compatibility: a satellite that still sends the
          *     original ``{code, redirect_uri}`` body is an ``authorization_code`` grant. A body that
-         *     carries ``refresh_token`` and no ``code`` is a ``refresh_token`` grant. Either way the
+         *     carries ``refresh_token`` and no ``code`` is a ``refresh_token`` grant. A body carrying
+         *     BOTH without saying which grant it means is refused rather than guessed. Either way the
          *     validator normalises ``grant_type`` so the route can dispatch on it.
          */
         SsoTokenRequest: {
@@ -3978,6 +3990,8 @@ export interface components {
             code?: string | null;
             /** Redirect Uri */
             redirect_uri?: string | null;
+            /** Code Verifier */
+            code_verifier?: string | null;
             /** Refresh Token */
             refresh_token?: string | null;
         };
@@ -4470,7 +4484,9 @@ export interface operations {
             query: {
                 app: string;
                 redirect_uri: string;
-                state?: string | null;
+                state: string;
+                code_challenge?: string | null;
+                code_challenge_method?: string | null;
                 _sso_attempt?: string | null;
                 _profile_prompted?: string | null;
             };
@@ -4486,111 +4502,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Requête malformée. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Authentification requise ou session révoquée. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Permission insuffisante, ou compte désactivé. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Ressource introuvable. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Corps de requête trop volumineux. */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Validation échouée. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Trop de requêtes. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-            /** @description Erreur interne. */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    sso_authorize_api_v1_auth_sso_authorize_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SsoAuthorizeRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SsoAuthorizeResponse"];
-                };
             };
             /** @description Requête malformée. */
             400: {
@@ -9277,6 +9188,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationCreatedResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revoke_previous_secret_api_v1_applications__application_id__revoke_previous_secret_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationResponse"];
                 };
             };
             /** @description Requête malformée. */

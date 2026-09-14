@@ -15,46 +15,35 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.api.v1 import auth as auth_api
 from app.auth.google import GoogleIdentity
 from app.auth.sso_cookie import COOKIE_NAME
-from app.core.config import settings
+from app.core.config import (
+    PLACEHOLDER_SECRETS,
+    Settings,
+    StartupConfigurationError,
+    check_startup_configuration,
+    settings,
+)
 from app.core.db import SessionLocal
 from app.models import Member
-from tests.conftest import REDIRECT, app_headers, auth_headers
+from tests.conftest import REDIRECT, app_headers, auth_headers, establish_cookie, pkce_pair
 
 ADMIN_URL = "https://admin.test"
 API_URL = "https://auth.test"
 AUTHORIZE = "/api/v1/auth/sso/authorize"
+STATE = "state-0123456789abcdef"  # the 16-character minimum, and then some
 
 
 @pytest.fixture(autouse=True)
-def _settings(monkeypatch):
-    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "unit-test-internal-secret")
-    monkeypatch.setattr(settings, "SESSION_SECRET", "unit-test-session-secret")
+def _settings(monkeypatch, sso_secrets):
     monkeypatch.setattr(settings, "ADMIN_FRONTEND_URL", ADMIN_URL)
     monkeypatch.setattr(settings, "API_PUBLIC_URL", API_URL)
 
 
-@pytest.fixture()
-def https(app):
-    return TestClient(app, base_url="https://testserver")
-
-
-def establish_cookie(https, member, **claims):
-    """Mock-mode login: the SPA holds a Bearer and asks the API to set the SSO cookie."""
-    resp = https.post(
-        "/api/v1/auth/sso/session", headers=auth_headers(member.google_sub, member.email, **claims)
-    )
-    assert resp.status_code == 204, resp.text
-    assert https.cookies.get(COOKIE_NAME)
-    return resp
-
-
 def authorize(https, **params):
-    query = {"app": "cave", "redirect_uri": REDIRECT, "state": "xyz", **params}
+    query = {"app": "cave", "redirect_uri": REDIRECT, "state": STATE, **params}
     return https.get(AUTHORIZE, params=query, follow_redirects=False)
 
 
@@ -71,7 +60,7 @@ def test_cookie_alone_gets_a_code_that_exchanges_normally(https, make_member, ma
     location = resp.headers["location"]
     assert location.startswith(REDIRECT + "?")
     query = parse_qs(urlsplit(location).query)
-    assert query["state"] == ["xyz"]
+    assert query["state"] == [STATE]
     code = query["code"][0]
 
     # No Authorization header was ever sent; the code is a normal one.
@@ -84,14 +73,84 @@ def test_cookie_alone_gets_a_code_that_exchanges_normally(https, make_member, ma
     assert exchanged.json()["member"]["id"] == str(member.id)
 
 
-def test_state_is_optional(https, make_member, make_app):
+def test_state_is_mandatory_and_not_trivial(https, make_member, make_app):
+    """``state`` is the satellite's CSRF binding of its callback: an absent or short one is a
+    422 on this page, never a code."""
     make_app()
     establish_cookie(https, make_member())
     resp = https.get(
         AUTHORIZE, params={"app": "cave", "redirect_uri": REDIRECT}, follow_redirects=False
     )
+    assert resp.status_code == 422 and "location" not in resp.headers
+    resp = authorize(https, state="xyz")
+    assert resp.status_code == 422 and "location" not in resp.headers
+    resp = authorize(https, state="x" * 16)
+    assert resp.status_code == 302 and resp.headers["location"].startswith(REDIRECT + "?")
+
+
+# --- PKCE (optional, S256 only) -----------------------------------------------------------
+
+
+def test_pkce_challenge_is_bound_to_the_code(https, make_member, make_app):
+    app, secret = make_app()
+    establish_cookie(https, make_member())
+    verifier, challenge = pkce_pair()
+    resp = authorize(https, code_challenge=challenge, code_challenge_method="S256")
+    assert resp.status_code == 302, resp.text
+    code = parse_qs(urlsplit(resp.headers["location"]).query)["code"][0]
+
+    resp = https.post(
+        "/api/ext/v1/sso/token",
+        json={"code": code, "redirect_uri": REDIRECT, "code_verifier": verifier},
+        headers=app_headers(app, secret),
+    )
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        pytest.param({"code_challenge_method": "plain"}, id="plain-refused"),
+        pytest.param({"code_challenge_method": "s256"}, id="case-sensitive"),
+        pytest.param({}, id="method-omitted-means-plain"),
+    ],
+)
+def test_pkce_accepts_s256_only(https, make_member, make_app, params):
+    make_app()
+    establish_cookie(https, make_member())
+    _verifier, challenge = pkce_pair()
+    resp = authorize(https, code_challenge=challenge, **params)
+    assert resp.status_code == 400 and "location" not in resp.headers
+    assert resp.json()["error"]["code"] == "invalid_request"
+
+
+def test_pkce_method_without_challenge_is_refused(https, make_member, make_app):
+    make_app()
+    establish_cookie(https, make_member())
+    resp = authorize(https, code_challenge_method="S256")
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("challenge", ["x" * 42, "x" * 129, "a" * 43 + "!"])
+def test_pkce_challenge_shape_is_validated(https, make_member, make_app, challenge):
+    make_app()
+    establish_cookie(https, make_member())
+    resp = authorize(https, code_challenge=challenge, code_challenge_method="S256")
+    assert resp.status_code == 422
+
+
+def test_pkce_parameters_survive_the_login_round_trip(https, make_app):
+    """The anonymous bounce must carry the challenge in the resume URL, or the code issued
+    on the way back would not be bound to it."""
+    make_app()
+    _verifier, challenge = pkce_pair()
+    resp = authorize(https, code_challenge=challenge, code_challenge_method="S256")
     assert resp.status_code == 302
-    assert "state=" not in resp.headers["location"]
+    (resume,) = parse_qs(urlsplit(resp.headers["location"]).query)["resume"]
+    query = parse_qs(urlsplit(resume).query)
+    assert query["code_challenge"] == [challenge]
+    assert query["code_challenge_method"] == ["S256"]
 
 
 # --- Anonymous: bounce to the SPA login, once ---------------------------------------------
@@ -110,17 +169,20 @@ def test_anonymous_is_sent_to_login_with_an_exact_resume_url(https, make_app):
     assert parse_qs(parts.query) == {
         "app": ["cave"],
         "redirect_uri": [REDIRECT],
-        "state": ["xyz"],
+        "state": [STATE],
         "_sso_attempt": ["1"],
     }
 
 
-def test_second_pass_without_cookie_is_an_error_not_a_loop(https, make_app):
+def test_second_pass_without_cookie_lands_on_the_spa_error_not_a_loop(https, make_app):
+    """Cookies blocked: the browser is sent to the SPA login with an error code it can
+    explain — a page, not a raw JSON body — and without a ``resume`` (no third pass)."""
     make_app()
     resp = authorize(https, _sso_attempt="1")
-    assert resp.status_code == 400
-    assert "location" not in resp.headers
-    assert resp.json()["error"]["code"] == "sso_cookie_unavailable"
+    assert resp.status_code == 302
+    location = urlsplit(resp.headers["location"])
+    assert f"{location.scheme}://{location.netloc}{location.path}" == f"{ADMIN_URL}/login"
+    assert parse_qs(location.query) == {"error": ["sso_cookie_unavailable"]}
 
 
 def test_marker_does_not_matter_once_the_cookie_is_there(https, make_member, make_app):
@@ -228,11 +290,9 @@ def test_cookie_is_not_accepted_by_any_other_route(https, make_member):
     assert resp.status_code == 401
     resp = https.post("/api/v1/auth/logout", cookies={COOKIE_NAME: token})
     assert resp.status_code == 401
-    # The legacy POST /sso/authorize is Bearer-only too, cookie or not.
-    resp = https.post(
-        "/api/v1/auth/sso/authorize", json={"app_code": "cave", "redirect_uri": REDIRECT}
-    )
-    assert resp.status_code == 401
+    # The legacy POST /sso/authorize is gone: the path only answers navigations.
+    resp = https.post(AUTHORIZE, json={"app_code": "cave", "redirect_uri": REDIRECT})
+    assert resp.status_code == 405
 
 
 def test_cookie_attributes_are_locked_down(https, make_member):
@@ -365,8 +425,6 @@ def test_complete_profile_is_not_held(https, make_member, make_app, grant_permis
 def test_wildcard_cors_origin_is_refused_at_startup():
     """The SPA sends its login/logout with credentials: a ``*`` origin would break them in
     browsers, and would be a silent misconfiguration — so it is a loud one."""
-    from app.core.config import Settings, StartupConfigurationError, check_startup_configuration
-
     cfg = Settings(
         APP_ENV="test",
         SESSION_SECRET="x" * 40,
@@ -375,3 +433,85 @@ def test_wildcard_cors_origin_is_refused_at_startup():
     )
     with pytest.raises(StartupConfigurationError, match="ALLOWED_ORIGINS"):
         check_startup_configuration(cfg)
+
+
+@pytest.mark.parametrize("value", sorted(PLACEHOLDER_SECRETS) + ["", " Change-Me "])
+def test_placeholder_or_missing_internal_secret_is_refused_at_startup(value):
+    """Same rule as SESSION_SECRET (tests/test_auth.py): the placeholder published in
+    ``.env.example`` is a public value, refused whatever APP_ENV — an API that started with
+    it would sign forgeable satellite tokens."""
+    cfg = Settings(APP_ENV="development", SESSION_SECRET="x" * 40, INTERNAL_JWT_SECRET=value)
+    with pytest.raises(StartupConfigurationError, match="INTERNAL_JWT_SECRET"):
+        check_startup_configuration(cfg)
+    cfg = Settings(APP_ENV="development", SESSION_SECRET="x" * 40, INTERNAL_JWT_SECRET="y" * 40)
+    assert check_startup_configuration(cfg) == []
+
+
+# --- Cookie lifetime, markers, resume URL, state bound -------------------------------------
+
+
+def _max_age(resp) -> int:
+    header = resp.headers["set-cookie"].lower()
+    return int(header.split("max-age=")[1].split(";")[0])
+
+
+def test_cookie_lifetime_falls_back_to_the_session_ttl_without_an_exp_claim(https, make_member):
+    """A mock-mode token carries no ``exp``: the cookie then lives as long as a fresh
+    session would, not one second (the ``max(1, …)`` floor) nor forever."""
+    resp = establish_cookie(https, make_member())
+    assert _max_age(resp) == settings.SESSION_TOKEN_TTL_SECONDS
+
+
+def test_both_return_trip_markers_on_one_request(https, make_member, make_app, grant_permission):
+    """The two markers are independent. Anonymous with both: the attempt marker decides
+    (cookies blocked → the SPA error page, no third pass), the profile marker changes
+    nothing. Logged in with an incomplete profile and both: the profile hold is skipped and
+    the attempt marker is irrelevant — the code is issued, and neither marker leaks into
+    the satellite's callback."""
+    make_app()
+    resp = authorize(https, _sso_attempt="1", _profile_prompted="1")
+    assert resp.status_code == 302
+    location = urlsplit(resp.headers["location"])
+    assert f"{location.scheme}://{location.netloc}{location.path}" == f"{ADMIN_URL}/login"
+    assert parse_qs(location.query) == {"error": ["sso_cookie_unavailable"]}
+
+    grant_permission("membres", "eticmembers.profile.read")
+    grant_permission("membres", "eticmembers.profile.update")
+    establish_cookie(https, make_member(groups=["membres"]))  # incomplete profile
+    resp = authorize(https, _sso_attempt="1", _profile_prompted="1")
+    assert resp.status_code == 302
+    location = urlsplit(resp.headers["location"])
+    assert f"{location.scheme}://{location.netloc}{location.path}" == REDIRECT
+    assert set(parse_qs(location.query)) == {"code", "state"}
+
+
+def test_resume_url_falls_back_to_the_request_host_without_api_public_url(
+    https, make_app, monkeypatch
+):
+    """Outside production API_PUBLIC_URL may be empty (the startup guard only requires it
+    in production): the resume URL is then built from what the request itself says. A
+    configured value wins, trailing slash or not."""
+    make_app()
+    monkeypatch.setattr(settings, "API_PUBLIC_URL", "")
+    resp = authorize(https)
+    (resume,) = parse_qs(urlsplit(resp.headers["location"]).query)["resume"]
+    parts = urlsplit(resume)
+    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == f"https://testserver{AUTHORIZE}"
+    assert parse_qs(parts.query)["_sso_attempt"] == ["1"]
+
+    monkeypatch.setattr(settings, "API_PUBLIC_URL", f"{API_URL}/")
+    resp = authorize(https)
+    (resume,) = parse_qs(urlsplit(resp.headers["location"]).query)["resume"]
+    assert resume.startswith(f"{API_URL}{AUTHORIZE}?")
+
+
+def test_state_is_bounded_to_512_characters(https, make_member, make_app):
+    """The satellite's ``state`` is echoed into a redirect URL: unbounded, it would let a
+    caller pad the callback URL past what browsers and proxies accept."""
+    make_app()
+    establish_cookie(https, make_member())
+    resp = authorize(https, state="s" * 513)
+    assert resp.status_code == 422 and "location" not in resp.headers
+    resp = authorize(https, state="s" * 512)
+    assert resp.status_code == 302 and resp.headers["location"].startswith(REDIRECT + "?")
+    assert parse_qs(urlsplit(resp.headers["location"]).query)["state"] == ["s" * 512]

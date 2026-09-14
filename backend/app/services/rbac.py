@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, Select, or_, select, union
 from sqlalchemy.orm import Session
 
 from app.core.constants import WILDCARD_PERMISSION
@@ -50,37 +50,68 @@ PROTECTED_MEMBER_PERMISSIONS: frozenset[str] = frozenset(
 )
 
 
-def _inherited_group_ids_subquery(db: Session, member_ids: Iterable[uuid.UUID] | None):
-    """SELECT of group ids inherited from positions held on the *current* mandate.
+def _current_mandate_year(db: Session) -> str:
+    """The current mandate year, read through the settings process cache.
 
-    Scoped to ``member_ids`` when given (batch case); otherwise unscoped so the caller can
-    add its own ``member_id`` filter. ``current_mandate_year`` is imported lazily to avoid a
-    circular import (``mandates`` depends on ``app_settings``/``audit``, not on ``rbac``)."""
-    from app.services.mandates import current_mandate_year
+    Every permission check needs it; read from ``app_settings`` on each call, it was the
+    single most repeated query of the external SSO routes. ``mandates`` is imported lazily
+    to avoid a circular import (it depends on ``rbac`` for its escalation guards)."""
+    from app.services.mandates import current_mandate_year_cached
 
-    current = current_mandate_year(db)
-    stmt = (
-        select(PositionGroup.group_id, Mandate.member_id)
+    return current_mandate_year_cached(db)
+
+
+def _inherited_groups_select(db: Session, *columns: ColumnElement) -> Select:
+    """The ONE definition of "groups inherited from a position held on the current mandate":
+    ``position_groups ⋈ mandates`` restricted to the current mandate year.
+
+    Callers pick the columns (``PositionGroup.group_id``, plus ``Mandate.member_id`` for the
+    batch reader) and add their own member scope — so the inheritance rule (which year, which
+    join) cannot drift between the single-member and the batch readers."""
+    return (
+        select(*columns)
+        .select_from(PositionGroup)
         .join(Mandate, Mandate.position_id == PositionGroup.position_id)
-        .where(Mandate.mandate_year == current)
+        .where(Mandate.mandate_year == _current_mandate_year(db))
     )
-    if member_ids is not None:
-        stmt = stmt.where(Mandate.member_id.in_(list(member_ids)))
-    return stmt
+
+
+def _effective_group_ids_select(db: Session, member_id: uuid.UUID):
+    """One SELECT of the member's effective group ids: directly assigned ∪ inherited from
+    the position(s) held on the current mandate. Materialised by :func:`effective_group_ids`,
+    embedded as an ``IN (...)`` subquery by the permission readers — so a permission check
+    is a single round trip instead of "groups, then permissions"."""
+    explicit = select(MemberGroup.group_id).where(MemberGroup.member_id == member_id)
+    inherited = _inherited_groups_select(db, PositionGroup.group_id).where(
+        Mandate.member_id == member_id
+    )
+    return union(explicit, inherited)
 
 
 def effective_group_ids(db: Session, member_id: uuid.UUID) -> set[uuid.UUID]:
     """Group ids the member effectively belongs to: directly assigned + inherited from the
     position(s) held on the current mandate."""
-    explicit = (
-        db.execute(select(MemberGroup.group_id).where(MemberGroup.member_id == member_id))
-        .scalars()
-        .all()
+    return set(db.execute(_effective_group_ids_select(db, member_id)).scalars().all())
+
+
+def _held_permissions_select(
+    db: Session, member_id: uuid.UUID, *, group_ids: Iterable[uuid.UUID] | None = None
+) -> Select:
+    """``SELECT DISTINCT permissions.code`` over the member's effective groups.
+
+    ``group_ids`` lets a caller that already materialised the effective groups (``/ext/me``
+    lists them too) pass them as a literal list instead of re-running the group subquery."""
+    if group_ids is not None:
+        in_groups: ColumnElement[bool] = GroupPermission.group_id.in_(list(group_ids))
+    else:
+        groups = _effective_group_ids_select(db, member_id).subquery()
+        in_groups = GroupPermission.group_id.in_(select(groups.c.group_id))
+    return (
+        select(Permission.code)
+        .distinct()
+        .join(GroupPermission, GroupPermission.permission_id == Permission.id)
+        .where(in_groups)
     )
-    inherited = db.execute(
-        _inherited_group_ids_subquery(db, None).where(Mandate.member_id == member_id)
-    ).all()
-    return set(explicit) | {group_id for group_id, _member_id in inherited}
 
 
 def effective_permissions(db: Session, member_id: uuid.UUID) -> set[str]:
@@ -89,15 +120,16 @@ def effective_permissions(db: Session, member_id: uuid.UUID) -> set[str]:
     A *superadministrateur* holds the wildcard code ``*``; it is kept as-is in the set so
     callers can detect the role, while :func:`has_permission` treats it as "holds everything".
     """
-    group_ids = effective_group_ids(db, member_id)
-    if not group_ids:
-        return set()
-    stmt = (
-        select(Permission.code)
-        .join(GroupPermission, GroupPermission.permission_id == Permission.id)
-        .where(GroupPermission.group_id.in_(group_ids))
+    return {code for (code,) in db.execute(_held_permissions_select(db, member_id)).all()}
+
+
+def _app_visible_criterion(app: Application) -> ColumnElement[bool]:
+    """Filter "``Permission`` is one application ``app`` may see" (see
+    :func:`app_visible_permission_codes` for the two sources)."""
+    attached = select(ApplicationPermission.permission_id).where(
+        ApplicationPermission.application_id == app.id
     )
-    return {code for (code,) in db.execute(stmt).all()}
+    return or_(Permission.code.like(f"{app.code}.%"), Permission.id.in_(attached))
 
 
 def app_visible_permission_codes(db: Session, app: Application) -> set[str]:
@@ -109,47 +141,48 @@ def app_visible_permission_codes(db: Session, app: Application) -> set[str]:
     from the admin. Codes of other applications never appear unless attached this way,
     and the wildcard ``*`` is excluded outright: it must never leak to a satellite.
     """
-    prefixed = select(Permission.code).where(Permission.code.like(f"{app.code}.%"))
-    attached = (
-        select(Permission.code)
-        .join(ApplicationPermission, ApplicationPermission.permission_id == Permission.id)
-        .where(ApplicationPermission.application_id == app.id)
-    )
-    codes = {code for (code,) in db.execute(prefixed).all()}
-    codes |= {code for (code,) in db.execute(attached).all()}
+    stmt = select(Permission.code).where(_app_visible_criterion(app))
+    codes = {code for (code,) in db.execute(stmt).all()}
     codes.discard(WILDCARD_PERMISSION)
     return codes
 
 
 def effective_permissions_for_app(
-    db: Session, member_id: uuid.UUID, app: Application
+    db: Session,
+    member_id: uuid.UUID,
+    app: Application,
+    *,
+    group_ids: Iterable[uuid.UUID] | None = None,
 ) -> tuple[set[str], bool]:
     """The member's effective permissions restricted to what ``app`` may see.
 
     Returns ``(codes, is_superadmin)``. A superadministrateur's wildcard is *expanded*
     into the app-visible codes rather than exposed as ``*`` — the satellite receives the
     concrete list it can act on, nothing about the member's rights elsewhere.
+
+    One query: "held ∩ visible", the wildcard fetched alongside so the superadmin case is
+    detected without a second pass (it then costs one more query, the visible set).
+    ``group_ids`` — see :func:`_held_permissions_select`.
     """
-    visible = app_visible_permission_codes(db, app)
-    held = effective_permissions(db, member_id)
+    if group_ids is not None:
+        group_ids = list(group_ids)
+        if not group_ids:
+            return set(), False
+    stmt = _held_permissions_select(db, member_id, group_ids=group_ids).where(
+        or_(_app_visible_criterion(app), Permission.code == WILDCARD_PERMISSION)
+    )
+    held = {code for (code,) in db.execute(stmt).all()}
     if WILDCARD_PERMISSION in held:
-        return visible, True
-    return held & visible, False
+        return app_visible_permission_codes(db, app), True
+    return held, False
 
 
 def has_permission(db: Session, member_id: uuid.UUID, code: str) -> bool:
     """Cheap single-permission check. A superadministrateur (wildcard ``*``) holds every
     permission, so any check succeeds for them."""
-    group_ids = effective_group_ids(db, member_id)
-    if not group_ids:
-        return False
     stmt = (
-        select(Permission.id)
-        .join(GroupPermission, GroupPermission.permission_id == Permission.id)
-        .where(
-            GroupPermission.group_id.in_(group_ids),
-            Permission.code.in_((code, WILDCARD_PERMISSION)),
-        )
+        _held_permissions_select(db, member_id)
+        .where(Permission.code.in_((code, WILDCARD_PERMISSION)))
         .limit(1)
     )
     return db.execute(stmt).first() is not None
@@ -360,16 +393,9 @@ def remains_superadmin_without_group(
 
 def is_superadmin(db: Session, member_id: uuid.UUID) -> bool:
     """True when the member holds the wildcard permission (``superadministrateur``)."""
-    group_ids = effective_group_ids(db, member_id)
-    if not group_ids:
-        return False
     stmt = (
-        select(Permission.id)
-        .join(GroupPermission, GroupPermission.permission_id == Permission.id)
-        .where(
-            GroupPermission.group_id.in_(group_ids),
-            Permission.code == WILDCARD_PERMISSION,
-        )
+        _held_permissions_select(db, member_id)
+        .where(Permission.code == WILDCARD_PERMISSION)
         .limit(1)
     )
     return db.execute(stmt).first() is not None
@@ -393,7 +419,11 @@ def superadmin_member_ids(db: Session, member_ids: Iterable[uuid.UUID]) -> set[u
             Permission.code == WILDCARD_PERMISSION,
         )
     )
-    inherited_groups = _inherited_group_ids_subquery(db, ids).subquery()
+    inherited_groups = (
+        _inherited_groups_select(db, PositionGroup.group_id, Mandate.member_id)
+        .where(Mandate.member_id.in_(ids))
+        .subquery()
+    )
     inherited = (
         select(inherited_groups.c.member_id)
         .join(

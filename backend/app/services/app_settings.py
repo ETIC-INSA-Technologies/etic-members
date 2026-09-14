@@ -22,7 +22,7 @@ from datetime import date
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.core import cron
@@ -311,7 +311,14 @@ def get_value(db: Session, key: str) -> Any:
 # The ASGI body-size middleware runs on *every* request and has no DB session, so it
 # cannot call ``get_value``. Cache the effective values for a short while instead: an
 # admin change takes effect within the TTL (immediately in the process that wrote it,
-# which invalidates the cache).
+# which invalidates the cache once the change is committed — see :func:`update`).
+#
+# Only values actually READ from the database are ever cached. When the database is
+# unreachable, :func:`get_all_cached` degrades to the ``.env`` defaults for its own caller
+# but does not store them: otherwise the RBAC hot path (:func:`get_value_cached`, via the
+# current mandate year) would be served those defaults for a whole TTL after a single
+# transient error — a wrong changeover day, hence a wrong mandate year, hence wrong
+# inherited groups — even though its caller's own session could read the real row.
 _CACHE_TTL_SECONDS = 30.0
 _cached_values: dict[str, Any] | None = None
 _cached_at: float = 0.0
@@ -322,11 +329,22 @@ def invalidate_cache() -> None:
     _cached_values = None
 
 
+def _invalidate_cache_after_commit(db: Session) -> None:
+    """Drop the cache when ``db``'s transaction COMMITS, not when the change is flushed.
+
+    Invalidating at flush time leaves a window until the commit where a concurrent reader
+    (another session, not seeing the uncommitted row) refills the cache with the OLD value —
+    which then survives the commit for a whole TTL. A rollback changes nothing in the
+    database, so nothing to invalidate then."""
+    event.listen(db, "after_commit", lambda _session: invalidate_cache(), once=True)
+
+
 def get_all_cached() -> dict[str, Any]:
     """Effective values, memoised for ``_CACHE_TTL_SECONDS``.
 
     Opens its own session. Degrades to the ``.env`` defaults if the database is
-    unreachable — a transient DB outage must not turn every request into a 500.
+    unreachable — a transient DB outage must not turn every request into a 500 — without
+    caching them (see the note above ``_CACHE_TTL_SECONDS``).
     """
     global _cached_values, _cached_at
     now = time.monotonic()
@@ -339,10 +357,33 @@ def get_all_cached() -> dict[str, Any]:
         with SessionLocal() as db:
             values = get_all(db)
     except Exception:  # noqa: BLE001 — never fail a request on a settings read
-        values = get_defaults()
+        return get_defaults()
     _cached_values = values
     _cached_at = now
     return values
+
+
+def get_value_cached(db: Session, key: str) -> Any:
+    """Effective value of a single setting, served from the same process-wide cache as
+    :func:`get_all_cached` (same TTL, same :func:`invalidate_cache`).
+
+    Made for the RBAC hot path: every permission check needs the current mandate year, i.e.
+    ``mandate_changeover`` — read from the table on *each* call, it was the single most
+    repeated query of the external SSO routes (introspection, ``/ext/me``, authz). Unlike
+    :func:`get_all_cached`, a cache miss is filled through the caller's ``db`` rather than a
+    second session: no extra connection, and no interference with the request's transaction.
+
+    Coherence: the writing process invalidates on commit; another process sees the
+    change within ``_CACHE_TTL_SECONDS`` — for a changeover *day*, a 30 s lag is nothing.
+    """
+    global _cached_values, _cached_at
+    if key not in _BY_KEY:
+        raise KeyError(key)
+    now = time.monotonic()
+    if _cached_values is None or now - _cached_at >= _CACHE_TTL_SECONDS:
+        _cached_values = get_all(db)
+        _cached_at = now
+    return _cached_values[key]
 
 
 def ensure_defaults(db: Session) -> None:
@@ -410,7 +451,7 @@ def update(
             new_value=new_value,
             request=request,
         )
-        invalidate_cache()
+        _invalidate_cache_after_commit(db)
 
     if "mandate_changeover" in new_value:
         # The changeover day *is* the day the next mandate year begins, so the statuses a

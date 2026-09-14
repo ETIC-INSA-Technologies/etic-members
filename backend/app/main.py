@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -44,6 +45,14 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-XSS-Protection": "0",
     "Content-Security-Policy": _API_CSP,
+    # RFC 6749 §5.1 : les réponses qui portent des jetons (échange SSO, rafraîchissement,
+    # connexion) ne doivent jamais être mises en cache. Posé sur TOUT plutôt que sur ces
+    # seules routes : aucune réponse de cette API n'est cachable (données nominatives servies
+    # sous jeton, permissions recalculées à chaque appel), et une route de jetons ajoutée
+    # demain ne pourra pas l'oublier. ``setdefault`` : une route qui sait mieux garde sa propre
+    # valeur — seuls les téléchargements de photo et de bulletin (api/v1/files.py) dérogent,
+    # en ``private, no-cache`` revalidé par ETag.
+    "Cache-Control": "no-store",
 }
 
 # Seules pages HTML servies par l'API : Swagger/ReDoc chargent leurs scripts et styles
@@ -152,8 +161,9 @@ class RateLimitRule:
 
     ``per_ip`` protège les utilisateurs les uns des autres ; ``per_endpoint`` est le
     garde-fou global qui protège le SERVEUR — il tient même quand la clé par IP est
-    contournée (X-Forwarded-For falsifié, botnet). C'est lui qui borne réellement le nombre
-    de workers du threadpool qu'un attaquant peut immobiliser.
+    contournée (botnet, ou proxy de confiance mal renseigné : voir ``_client_ip``). C'est
+    lui qui borne réellement le nombre de workers du threadpool qu'un attaquant peut
+    immobiliser.
     """
 
     per_ip: int
@@ -182,10 +192,22 @@ class RateLimitRule:
 #   d'une carte CRM côté satellite. Le member_id est un paramètre de requête précisément pour
 #   que ce chemin exact soit couvrable ici. Plafonds larges : tout le trafic d'un satellite
 #   sort d'une seule IP de VPS.
+# /api/ext/v1/sso/introspect : même surface de brute-force du secret (un hachage + du SQL par
+#   tentative), mais c'est l'appel le plus fréquent d'un satellite — une introspection par
+#   requête utilisateur, cache de 30-60 s au mieux. Les plafonds sont donc bien plus hauts :
+#   ils bornent une rafale, pas l'usage normal. Sans règle, c'était le seul chemin à secret
+#   d'application laissé sans limite, donc LE chemin d'un brute-force.
+# /api/v1/auth/sso/authorize (GET) et /api/v1/auth/sso/session : joignables sans jeton (le
+#   premier est une navigation, le second échoue en 401 sans Bearer) et chacun vérifie une
+#   signature puis interroge la base. Un navigateur légitime n'y passe qu'une poignée de fois
+#   par session ; 30/min par IP est déjà large.
 _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/v1/auth/google/token": RateLimitRule(per_ip=10, per_endpoint=60),
+    "/api/v1/auth/sso/authorize": RateLimitRule(per_ip=30, per_endpoint=300),
+    "/api/v1/auth/sso/session": RateLimitRule(per_ip=30, per_endpoint=300),
     "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200),
     "/api/ext/v1/sso/revoke": RateLimitRule(per_ip=30, per_endpoint=200),
+    "/api/ext/v1/sso/introspect": RateLimitRule(per_ip=600, per_endpoint=3000),
     "/api/ext/v1/directory/members": RateLimitRule(per_ip=60, per_endpoint=300),
     "/api/ext/v1/directory/officers": RateLimitRule(per_ip=30, per_endpoint=120),
     "/api/ext/v1/directory/reference": RateLimitRule(per_ip=30, per_endpoint=120),
@@ -223,18 +245,17 @@ class RateLimitMiddleware:
 
     @staticmethod
     def _client_ip(scope: Scope) -> str:
-        """IP de l'appelant. Derrière le reverse proxy (Traefik/Dokploy), c'est XFF.
+        """IP de l'appelant, telle que le serveur ASGI la voit.
 
-        ``X-Forwarded-For`` est falsifiable par un client direct : c'est exactement pourquoi
-        chaque règle porte AUSSI un plafond global (``per_endpoint``), qui ne dépend d'aucune
-        clé et qu'aucune rotation d'en-tête ne contourne.
+        On ne lit PAS ``X-Forwarded-For`` ici : c'est le ``ProxyHeadersMiddleware`` d'uvicorn
+        (``--proxy-headers --forwarded-allow-ips``, docker-entrypoint.sh) qui réécrit
+        ``scope["client"]`` depuis cet en-tête — et seulement quand la connexion vient d'un
+        proxy déclaré de confiance (``FORWARDED_ALLOW_IPS``). Un client direct qui forge XFF
+        n'obtient donc plus une clé de son choix ; et cette IP est la même que celle
+        qu'``audit.py`` journalise (``request.client.host``), au lieu de deux lectures
+        divergentes. Le plafond global (``per_endpoint``) reste le filet : il ne dépend
+        d'aucune clé.
         """
-        forwarded = next(
-            (v for k, v in scope.get("headers", []) if k == b"x-forwarded-for"),
-            None,
-        )
-        if forwarded:
-            return forwarded.decode("latin-1").split(",")[0].strip()[:64]
         client = scope.get("client")
         return client[0] if client else "unknown"
 
@@ -296,7 +317,8 @@ class RateLimitMiddleware:
 
 # Scheduled member-status changes (mandate handover) are applied on their due day by
 # this in-process sweep: once at startup, then hourly, so a change lands within the
-# hour of the changeover day without any external scheduler.
+# hour of the changeover day without any external scheduler. The same loop carries the
+# other periodic housekeeping (backup health, SSO purge): one timer, one place to look.
 _STATUS_SWEEP_SECONDS = 3600.0
 
 
@@ -317,36 +339,67 @@ def _apply_due_status_changes_once() -> None:
         logger.info("Applied %d scheduled member status change(s)", applied)
 
 
-def _record_sweep_failure(detail: str) -> None:
+def _purge_sso_once() -> None:
+    """Purge des codes SSO expirés et des jetons de rafraîchissement morts.
+
+    Ici et pas à chaque requête d'échange : un ``DELETE`` sur la table des jetons à chaque
+    appel de ``/sso/token`` était du travail (et un verrou) payé par l'utilisateur qui se
+    connecte, pour un ménage qui n'a rien d'urgent. Une fois par heure suffit largement — les
+    lignes périmées ne sont jamais acceptées, purgées ou non (services/sso.py).
+    """
+    from app.core.db import SessionLocal
+    from app.services import sso as sso_service
+
+    with SessionLocal() as db:
+        purged = sso_service.purge_stale(db)
+        db.commit()
+    if purged:
+        logger.info("Purged %d stale SSO row(s)", purged)
+
+
+def _record_sweep_failure(source: str, message: str, detail: str) -> None:
     from app.services import server_events
 
-    server_events.record(
-        source="handover",
-        message="Échec de l'application des changements de statut programmés",
-        detail=detail,
-    )
+    server_events.record(source=source, message=message, detail=detail)
+
+
+async def _run_sweep_step(step: Callable[[], None], *, source: str, failure_message: str) -> None:
+    """Exécute une étape du balayage sans jamais laisser une exception tuer la boucle.
+
+    ``asyncio.to_thread`` n'est pas cosmétique : chaque étape (et ``server_events.record``
+    en cas d'erreur) fait du SQLAlchemy synchrone, qui bloquerait la boucle d'événements —
+    donc toutes les requêtes en cours — le temps de l'I/O base de données.
+    """
+    try:
+        await asyncio.to_thread(step)
+    except Exception as exc:  # noqa: BLE001 — the sweep must survive to retry
+        logger.exception("%s", failure_message)
+        try:
+            # Reporting the failure must not become the failure: this write hits the
+            # very database whose unavailability is the likeliest cause of the sweep
+            # error, and an exception escaping here would kill the loop for good —
+            # the deferred statuses would then never be applied until a restart.
+            await asyncio.to_thread(_record_sweep_failure, source, failure_message, str(exc))
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not record the sweep failure (%s)", source)
 
 
 async def _status_change_sweeper() -> None:
-    """Boucle du balayage horaire.
+    """Boucle du balayage horaire : statuts différés, santé des sauvegardes, purge SSO.
 
-    ``asyncio.to_thread`` n'est pas cosmétique : ``_apply_due_status_changes_once`` (et
-    ``server_events.record`` en cas d'erreur) font du SQLAlchemy synchrone, qui bloquerait la
-    boucle d'événements — donc toutes les requêtes en cours — le temps de l'I/O base de données.
+    Chaque étape est isolée : l'échec de l'une n'empêche pas les autres, ni le tour suivant.
     """
     while True:
-        try:
-            await asyncio.to_thread(_apply_due_status_changes_once)
-        except Exception as exc:  # noqa: BLE001 — the sweep must survive to retry
-            logger.exception("Scheduled status sweep failed")
-            try:
-                # Reporting the failure must not become the failure: this write hits the
-                # very database whose unavailability is the likeliest cause of the sweep
-                # error, and an exception escaping here would kill the loop for good —
-                # the deferred statuses would then never be applied until a restart.
-                await asyncio.to_thread(_record_sweep_failure, str(exc))
-            except Exception:  # noqa: BLE001
-                logger.exception("Could not record the scheduled status sweep failure")
+        await _run_sweep_step(
+            _apply_due_status_changes_once,
+            source="handover",
+            failure_message="Échec de l'application des changements de statut programmés",
+        )
+        await _run_sweep_step(
+            _purge_sso_once,
+            source="sso",
+            failure_message="Échec de la purge des codes et jetons SSO périmés",
+        )
         await asyncio.sleep(_STATUS_SWEEP_SECONDS)
 
 

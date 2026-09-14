@@ -3,25 +3,16 @@ import { API_BASE_URL } from "../config";
 /**
  * Server-side SSO authorization endpoint (`GET /api/v1/auth/sso/authorize`).
  *
- * Satellites send the browser there; the API reads the session from its own path-restricted
- * cookie and answers with a redirect. When the browser has no session, the API sends it to
- * `/login?resume=<that URL>`; after login the SPA navigates back (`window.location.assign`).
+ * Satellites send the browser there — it is the only SSO entry point, the SPA has no page of
+ * its own for it. The API reads the session from its own path-restricted cookie and answers
+ * with a redirect. When the browser has no session, the API sends it to
+ * `/login?resume=<that URL>`; after login the SPA navigates back
+ * (`auth/ssoResumeNavigation.ts`, a `window.location.replace`).
  */
 export const SERVER_AUTHORIZE_URL = `${API_BASE_URL}/auth/sso/authorize`;
 
 /** Query parameter carrying the URL to navigate back to once the SPA holds a session. */
 export const RESUME_PARAM = "resume";
-
-/** The legacy `/authorize` SPA page forwards to the server endpoint with the same parameters. */
-export function buildServerAuthorizeUrl(params: {
-  app: string;
-  redirect_uri: string;
-  state?: string | null;
-}): string {
-  const query = new URLSearchParams({ app: params.app, redirect_uri: params.redirect_uri });
-  if (params.state) query.set("state", params.state);
-  return `${SERVER_AUTHORIZE_URL}?${query.toString()}`;
-}
 
 /**
  * Turn a `resume` candidate into the URL to navigate to, or null if it is not a resume URL.
@@ -49,6 +40,28 @@ export function normalizeSsoResume(candidate: string | null | undefined): string
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   if (url.pathname !== expected.pathname) return null;
   return `${expected.origin}${expected.pathname}${url.search}`;
+}
+
+/**
+ * Marker the API adds to the resume URL once it has actually shown the profile-completion
+ * prompt (`/profile?resume=…`), so that it does not hold the SSO a second time. Only the API
+ * may set it: a resume carried anywhere else by the SPA must drop it.
+ */
+export const PROFILE_PROMPTED_PARAM = "_profile_prompted";
+
+/**
+ * The `/login` location for a protected page reached without a session: only its `resume`
+ * travels, normalized and stripped of `_profile_prompted`. The login that follows starts a new
+ * round-trip, and the API must be free to hold it on the profile prompt again. Any other
+ * parameter of the protected page is dropped; an invalid `resume` yields a bare `/login`.
+ */
+export function loginSearchForProtectedPage(search: string): string {
+  const resume = readSsoResume(search);
+  if (!resume) return "";
+  const url = new URL(resume);
+  // Guarded: `delete` re-serializes the whole query even when the marker is absent.
+  if (url.searchParams.has(PROFILE_PROMPTED_PARAM)) url.searchParams.delete(PROFILE_PROMPTED_PARAM);
+  return `?${new URLSearchParams({ [RESUME_PARAM]: url.toString() })}`;
 }
 
 /** The normalized `resume` URL of the current page, or null. */

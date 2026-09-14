@@ -1,8 +1,11 @@
-"""External SSO endpoints: code redemption, refresh, revocation and token introspection.
+"""External SSO endpoints: code redemption + refresh (``/token``), revocation (``/revoke``)
+and token introspection (``/introspect``) — docs/etic-members-external/AUTHENTICATION.md.
 
-Both are backend-to-backend calls authenticated by application credentials; the browser
-never talks to these (no CORS entry needed — and none should ever be added: a satellite
-calling this API from its frontend would be shipping its application secret to browsers).
+All three are backend-to-backend calls authenticated by application credentials; the
+browser never talks to these (no CORS entry needed — and none should ever be added: a
+satellite calling this API from its frontend would be shipping its application secret to
+browsers). The browser-facing half of the flow is ``GET /api/v1/auth/sso/authorize``
+(api/v1/auth.py).
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.orm import Session
 
+from app.auth.deps import reject_token_in_query
 from app.auth.ext_deps import require_application
 from app.core.db import get_db
 from app.models import Application
@@ -23,7 +27,9 @@ from app.schemas.ext import (
 )
 from app.services import sso as sso_service
 
-router = APIRouter(prefix="/sso", tags=["ext-sso"])
+# Every route here takes its secrets (code, verifier, tokens) in the JSON body only: the same
+# names in the query string are a 400 before anything else runs (auth/deps.py).
+router = APIRouter(prefix="/sso", tags=["ext-sso"], dependencies=[Depends(reject_token_in_query)])
 
 
 def _token_response(issued: sso_service.IssuedTokens) -> SsoTokenResponse:
@@ -53,9 +59,10 @@ def token(
     """Token endpoint, two grants (RFC 6749 §4.1.3 and §6).
 
     ``authorization_code`` (the default when ``grant_type`` is absent — the original
-    contract): exchange a one-time code for an access token plus a refresh token. Every
-    code failure answers the same ``invalid_grant`` 400 (the audit log holds the real
-    reason); a disabled member is a 403.
+    contract): exchange a one-time code for an access token plus a refresh token, with the
+    PKCE ``code_verifier`` when the authorization request carried a challenge. Every code
+    failure answers the same ``invalid_grant`` 400 (the audit log holds the real reason); a
+    disabled member is a 403.
 
     ``refresh_token``: rotate the presented refresh token and mint a new access token, for
     as long as the family lives (``refresh_expires_in``). Every failure — unknown, expired,
@@ -68,7 +75,12 @@ def token(
         )
     else:
         issued = sso_service.exchange_code(
-            db, app, code=body.code or "", redirect_uri=body.redirect_uri or "", request=request
+            db,
+            app,
+            code=body.code or "",
+            redirect_uri=body.redirect_uri or "",
+            code_verifier=body.code_verifier,
+            request=request,
         )
     return _token_response(issued)
 
@@ -98,8 +110,13 @@ def introspect_token(
     """Validate a user token and return fresh identity + app-scoped permissions.
 
     Always 200: ``{"active": false}`` covers every failure cause alike (expired, forged,
-    other app's token, member disabled…) so the endpoint is not a validity oracle. This
-    call is the revocation point — satellites should introspect on each request, caching
-    at most 30-60 s.
+    other app's token, member disabled, SSO disabled on the app…) so the endpoint is not a
+    validity oracle. This call is the revocation point — satellites should introspect on
+    each request, caching at most 30-60 s. A missing SSO signing key is the one exception:
+    a ``500 server_misconfigured``, so the operator sees it and the satellite does not
+    mistake it for a revoked session.
+
+    The token travels in the body only (a token in the query string: ``400
+    invalid_request``, like every route of this router).
     """
-    return SsoIntrospectResponse(**sso_service.introspect(db, app, body.token, request=request))
+    return sso_service.introspect(db, app, body.token, request=request)

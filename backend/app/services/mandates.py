@@ -110,6 +110,17 @@ def _guard_position_holding(
         require_no_self_escalation(db, actor_member_id, member_id, position.groups, via="position")
 
 
+def mandate_year_at(changeover: str, today: date | None = None) -> str:
+    """The mandate year containing ``today`` for a given changeover day (validated ``MM-DD``).
+
+    Pure: the one place the "which year are we in" rule lives, shared by the live and the
+    cached readers below."""
+    month, day = (int(part) for part in changeover.split("-"))
+    today = today or date.today()
+    start_year = today.year if (today.month, today.day) >= (month, day) else today.year - 1
+    return f"{start_year}-{start_year + 1}"
+
+
 def current_mandate_year(db: Session, today: date | None = None) -> str:
     """The mandate year we are currently in, delimited by the changeover date.
 
@@ -118,11 +129,17 @@ def current_mandate_year(db: Session, today: date | None = None) -> str:
     of the changeover day of year ``YYYY+1``. With the default 1st April, mandate
     2026-2027 starts on 2026-04-01 (preceded by mandate 2025-2026).
     """
-    changeover = app_settings.get_value(db, "mandate_changeover")  # validated "MM-DD"
-    month, day = (int(part) for part in changeover.split("-"))
-    today = today or date.today()
-    start_year = today.year if (today.month, today.day) >= (month, day) else today.year - 1
-    return f"{start_year}-{start_year + 1}"
+    return mandate_year_at(app_settings.get_value(db, "mandate_changeover"), today)
+
+
+def current_mandate_year_cached(db: Session, today: date | None = None) -> str:
+    """Same as :func:`current_mandate_year`, reading the changeover through the settings
+    process cache (``app_settings.get_value_cached``): no ``app_settings`` round trip.
+
+    For the RBAC hot path (``services/rbac.py``), where the current year is needed by every
+    permission check; a business mutation that must see an admin change *immediately* from
+    another process keeps using :func:`current_mandate_year`."""
+    return mandate_year_at(app_settings.get_value_cached(db, "mandate_changeover"), today)
 
 
 def changeover_date(db: Session, start_year: int) -> date:

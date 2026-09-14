@@ -2,12 +2,63 @@
 
 from __future__ import annotations
 
-import pytest
+import uuid
+from datetime import UTC, datetime, timedelta
 
+import pytest
+from sqlalchemy import event
+
+from app.auth import satellite
 from app.auth.satellite import verify_app_secret
-from app.core.db import SessionLocal
+from app.core import clock
+from app.core.config import settings
+from app.core.db import SessionLocal, engine
 from app.core.errors import AppError
-from tests.conftest import auth_headers
+from app.models import Application, Log
+from tests.conftest import audit_actions, auth_headers
+
+INVALID_CREDENTIALS = "Identifiants d'application invalides."
+
+
+@pytest.fixture(autouse=True)
+def _reset_previous_secret_throttle():
+    """The previous-secret audit throttle is process memory keyed by application id: clear
+    it so a test never inherits another's « already audited this hour »."""
+    satellite._previous_secret_audited_at.clear()
+    yield
+    satellite._previous_secret_audited_at.clear()
+
+
+def _verify(code: str, secret: str) -> str:
+    """``verify_app_secret`` in its own committed session, as a request would run it;
+    returns the authenticated application's code."""
+    session = SessionLocal()
+    try:
+        authenticated = verify_app_secret(session, code, secret).code
+        session.commit()
+        return authenticated
+    finally:
+        session.close()
+
+
+def _refused(code: str, secret: str) -> AppError:
+    with pytest.raises(AppError) as exc:
+        _verify(code, secret)
+    return exc.value
+
+
+def _rotate(client, admin, app_id):
+    resp = client.post(
+        f"/api/v1/applications/{app_id}/rotate-secret",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _as_utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 def _apps_admin(make_member, grant_permission, group_code="apps_admin"):
@@ -109,49 +160,273 @@ def test_issued_secret_authenticates_then_revocation_refuses(client, make_member
         session.close()
 
 
-def test_unknown_application_refused(make_member):
-    session = SessionLocal()
-    try:
-        with pytest.raises(AppError) as exc:
-            verify_app_secret(session, "nope", "whatever")
-        assert exc.value.http_status == 401
-    finally:
-        session.close()
-
-
-def test_bad_secret_refused(client, make_member, grant_permission):
+def test_unknown_application_and_bad_secret_are_the_same_401(client, make_member, grant_permission):
+    """No oracle: an outsider cannot learn which application codes exist."""
     admin = _apps_admin(make_member, grant_permission)
     _create_app(client, admin)
-    session = SessionLocal()
-    try:
-        with pytest.raises(AppError) as exc:
-            verify_app_secret(session, "eticdocs", "wrong-secret")
-        assert exc.value.http_status == 401
-    finally:
-        session.close()
+    unknown = _refused("nope", "whatever")
+    wrong = _refused("eticdocs", "wrong-secret")
+    assert (unknown.http_status, unknown.code, unknown.message) == (
+        401,
+        "unauthenticated",
+        INVALID_CREDENTIALS,
+    )
+    assert (wrong.http_status, wrong.code, wrong.message) == (
+        401,
+        "unauthenticated",
+        INVALID_CREDENTIALS,
+    )
 
 
-def test_rotate_secret_invalidates_old(client, make_member, grant_permission):
+def test_revoked_application_is_only_told_so_to_a_valid_secret(
+    client, make_member, grant_permission
+):
+    """« Application révoquée » would otherwise confirm both the code and its state to
+    anyone: the secret is checked first, and a wrong one gets the uniform 401."""
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    client.delete(
+        f"/api/v1/applications/{created['id']}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert _refused("eticdocs", "wrong-secret").http_status == 401
+    revoked = _refused("eticdocs", created["secret"])
+    assert (revoked.http_status, revoked.message) == (403, "Application révoquée.")
+
+
+# --- secret rotation with overlap --------------------------------------------
+
+
+def test_rotate_secret_keeps_the_old_one_during_the_overlap(client, make_member, grant_permission):
     admin = _apps_admin(make_member, grant_permission)
     created = _create_app(client, admin).json()
     old_secret = created["secret"]
+    assert created["previous_secret_expires_at"] is None
 
-    rotated = client.post(
-        f"/api/v1/applications/{created['id']}/rotate-secret",
-        headers=auth_headers(admin.google_sub, admin.email),
-    )
-    assert rotated.status_code == 200
-    new_secret = rotated.json()["secret"]
+    before = datetime.now(UTC)
+    rotated = _rotate(client, admin, created["id"])
+    new_secret = rotated["secret"]
     assert new_secret != old_secret
+    expires_at = datetime.fromisoformat(rotated["previous_secret_expires_at"])
+    overlap = timedelta(seconds=settings.APPLICATION_SECRET_OVERLAP_SECONDS)
+    assert before + overlap <= expires_at <= datetime.now(UTC) + overlap
+
+    # Both secrets authenticate; the admin sees the window on the plain read.
+    assert _verify("eticdocs", new_secret) == "eticdocs"
+    assert _verify("eticdocs", old_secret) == "eticdocs"
+    got = client.get(
+        f"/api/v1/applications/{created['id']}", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    # SQLite hands the stored value back naive (PostgreSQL keeps the zone): same instant.
+    assert _as_utc(got["previous_secret_expires_at"]) == expires_at
+
+
+def test_old_secret_is_refused_once_the_overlap_has_expired(
+    client, make_member, grant_permission, monkeypatch
+):
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    rotated = _rotate(client, admin, created["id"])
+
+    later = datetime.now(UTC) + timedelta(seconds=settings.APPLICATION_SECRET_OVERLAP_SECONDS + 60)
+    monkeypatch.setattr(clock, "now", lambda: later)
+    assert _refused("eticdocs", created["secret"]).http_status == 401
+    assert _verify("eticdocs", rotated["secret"]) == "eticdocs"
+
+
+def test_old_secret_is_refused_after_revocation(client, make_member, grant_permission):
+    """The overlap window does not survive a revocation — and the old secret no longer even
+    identifies the application (401, not 403)."""
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    rotated = _rotate(client, admin, created["id"])
+    revoke = client.delete(
+        f"/api/v1/applications/{created['id']}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert revoke.status_code == 200
+    assert _refused("eticdocs", created["secret"]).http_status == 401
+    assert _refused("eticdocs", rotated["secret"]).http_status == 403
+    got = client.get(
+        f"/api/v1/applications/{created['id']}", headers=auth_headers(admin.google_sub, admin.email)
+    ).json()
+    assert got["previous_secret_expires_at"] is None
+
+
+def test_a_second_rotation_replaces_the_previous_secret(client, make_member, grant_permission):
+    """One previous secret at a time: rotating twice drops the oldest outright."""
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    first = _rotate(client, admin, created["id"])["secret"]
+    second = _rotate(client, admin, created["id"])["secret"]
+    assert _refused("eticdocs", created["secret"]).http_status == 401
+    assert _verify("eticdocs", first) == "eticdocs"
+    assert _verify("eticdocs", second) == "eticdocs"
+
+
+def test_using_the_previous_secret_is_audited_once_per_window(
+    client, make_member, grant_permission
+):
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    rotated = _rotate(client, admin, created["id"])
+
+    _verify("eticdocs", rotated["secret"])
+    assert "application.previous_secret_used" not in audit_actions()
+    _verify("eticdocs", created["secret"])
+    _verify("eticdocs", created["secret"])
+    assert audit_actions().count("application.previous_secret_used") == 1
 
     session = SessionLocal()
     try:
-        # New secret works, old one does not.
-        assert verify_app_secret(session, "eticdocs", new_secret).code == "eticdocs"
-        with pytest.raises(AppError):
-            verify_app_secret(session, "eticdocs", old_secret)
+        entry = session.query(Log).filter_by(action="application.previous_secret_used").one()
+        assert str(entry.application_id) == created["id"]
+        assert str(entry.resource_id) == created["id"]
     finally:
         session.close()
+
+
+def test_previous_secret_audit_is_throttled_in_memory_without_reading_logs(
+    client, make_member, grant_permission
+):
+    """Five calls with the old secret: one audit row, and not a single read of ``logs`` on
+    the way (``record_deduped`` used to SELECT the journal on every call for 24 h)."""
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    _rotate(client, admin, created["id"])
+
+    statements: list[str] = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        for _ in range(5):
+            assert _verify("eticdocs", created["secret"]) == "eticdocs"
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert audit_actions().count("application.previous_secret_used") == 1
+    log_reads = [
+        s for s in statements if s.lstrip().upper().startswith("SELECT") and "logs" in s.lower()
+    ]
+    assert log_reads == []
+
+
+def test_previous_secret_audit_is_not_throttled_by_a_rolled_back_request(
+    client, make_member, grant_permission
+):
+    """The throttle is stamped at commit: a request that fails after authenticating rolls
+    its row back, and must not silence the next one for an hour."""
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    _rotate(client, admin, created["id"])
+
+    session = SessionLocal()
+    try:
+        verify_app_secret(session, "eticdocs", created["secret"])
+        session.rollback()
+    finally:
+        session.close()
+    assert "application.previous_secret_used" not in audit_actions()
+
+    _verify("eticdocs", created["secret"])
+    assert audit_actions().count("application.previous_secret_used") == 1
+
+
+def _audit_entries(action: str) -> list[Log]:
+    session = SessionLocal()
+    try:
+        return session.query(Log).filter_by(action=action).all()
+    finally:
+        session.close()
+
+
+def test_rotation_audit_announces_a_deadline_only_when_a_secret_is_kept(
+    client, make_member, grant_permission
+):
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    session = SessionLocal()
+    try:
+        # An application with no secret yet (legacy row): nothing to keep on rotation.
+        session.get(Application, uuid.UUID(created["id"])).secret_hash = None
+        session.commit()
+    finally:
+        session.close()
+
+    rotated = _rotate(client, admin, created["id"])
+    assert rotated["previous_secret_expires_at"] is None
+    (entry,) = _audit_entries("application.secret_rotated")
+    assert entry.new_value is None
+
+    _rotate(client, admin, created["id"])
+    entries = _audit_entries("application.secret_rotated")
+    assert sorted(e.new_value is None for e in entries) == [False, True]
+    kept = next(e for e in entries if e.new_value is not None)
+    assert "previous_secret_expires_at" in kept.new_value
+
+
+# --- revoke-previous-secret ----------------------------------------------------
+
+
+def _revoke_previous(client, member, app_id):
+    return client.post(
+        f"/api/v1/applications/{app_id}/revoke-previous-secret",
+        headers=auth_headers(member.google_sub, member.email),
+    )
+
+
+def test_revoke_previous_secret_cuts_the_old_secret_at_once(client, make_member, grant_permission):
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    rotated = _rotate(client, admin, created["id"])
+    assert _verify("eticdocs", created["secret"]) == "eticdocs"
+
+    resp = _revoke_previous(client, admin, created["id"])
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["id"] == created["id"]
+    assert body["previous_secret_expires_at"] is None
+    assert "secret" not in body
+
+    assert _refused("eticdocs", created["secret"]).http_status == 401
+    assert _verify("eticdocs", rotated["secret"]) == "eticdocs"
+
+    (entry,) = _audit_entries("application.previous_secret_revoked")
+    assert str(entry.actor_member_id) == str(admin.id)
+    assert str(entry.resource_id) == created["id"]
+
+
+def test_revoke_previous_secret_is_idempotent_without_audit(client, make_member, grant_permission):
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+
+    resp = _revoke_previous(client, admin, created["id"])
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["previous_secret_expires_at"] is None
+
+    _rotate(client, admin, created["id"])
+    assert _revoke_previous(client, admin, created["id"]).status_code == 200
+    assert _revoke_previous(client, admin, created["id"]).status_code == 200
+    assert audit_actions().count("application.previous_secret_revoked") == 1
+
+
+def test_revoke_previous_secret_requires_access_manage(client, make_member, grant_permission):
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    _rotate(client, admin, created["id"])
+    grant_permission("reader", "eticmembers.members.read")
+    reader = make_member(groups=["reader"])
+
+    assert _revoke_previous(client, reader, created["id"]).status_code == 403
+    assert _verify("eticdocs", created["secret"]) == "eticdocs"
+    assert "application.previous_secret_revoked" not in audit_actions()
+
+
+def test_revoke_previous_secret_unknown_application_404(client, make_member, grant_permission):
+    admin = _apps_admin(make_member, grant_permission)
+    resp = _revoke_previous(client, admin, "00000000-0000-0000-0000-000000000000")
+    assert resp.status_code == 404
 
 
 # --- application_permissions (§8.9) ------------------------------------------

@@ -1,15 +1,17 @@
 """``applications`` table (cahier §8.8).
 
-Deviation from cahier §8: a ``secret_hash`` column is added to support backend-to-backend
-satellite authentication (cahier §16.1.1 requires an application auth mechanism, but §8.8
-does not list a secret field). Agent C extends the verification logic in ``auth/satellite.py``.
+Deviation from cahier §8: ``secret_hash`` (and the ``previous_secret_*`` pair) are added to
+support backend-to-backend satellite authentication (cahier §16.1.1 requires an application
+auth mechanism, but §8.8 does not list a secret field). Verification lives in
+``auth/satellite.py``.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Boolean, String, Text
+from sqlalchemy import Boolean, DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, uuid_pk
@@ -24,8 +26,13 @@ class Application(Base, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text)
     base_url: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    # SHA-256 hex digest of the app's shared secret (foundation mechanism, Agent C extends).
+    # SHA-256 hex digest of the app's shared secret.
     secret_hash: Mapped[str | None] = mapped_column(String(64))
+    # Rotation with overlap: the secret replaced by the last rotation, still accepted until
+    # ``previous_secret_expires_at`` (services/applications.rotate_secret). One at a time —
+    # a new rotation overwrites it; revocation clears it.
+    previous_secret_hash: Mapped[str | None] = mapped_column(String(64))
+    previous_secret_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # SSO: whether this application may send users through the /authorize flow. A pure
     # API-consumer app keeps it off; it is not implied by having a secret.
     sso_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

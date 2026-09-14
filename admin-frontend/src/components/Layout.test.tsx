@@ -1,9 +1,10 @@
-import { act } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { StrictMode, act } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { Layout } from "./Layout";
+import { resumeSso } from "../auth/ssoResumeNavigation";
 import { setMobileViewport } from "../test/matchMedia";
 
 vi.mock("../auth/AuthContext", () => ({
@@ -26,30 +27,124 @@ vi.mock("../hooks/useMembers", () => ({
   useMember: () => ({ data: undefined }),
 }));
 
+// L'invite de complétion de profil : fermée par défaut, un test l'ouvre en basculant `needed`.
+const profilePrompt = vi.hoisted(() => ({ needed: false }));
 vi.mock("../utils/profileCompletion", () => ({
-  isProfilePromptDismissed: () => true,
-  shouldPromptProfileCompletion: () => false,
+  isProfilePromptDismissed: () => false,
+  shouldPromptProfileCompletion: () => profilePrompt.needed,
+}));
+// Réduite à ses deux issues : le Layout ne s'intéresse qu'au moment où elle se referme.
+vi.mock("./ProfileCompletionDialog", () => ({
+  ProfileCompletionDialog: ({ onContinue }: { onContinue: () => void }) => (
+    <div role="dialog" aria-label="Compléter mon profil">
+      <button type="button" onClick={onContinue}>
+        Enregistrer
+      </button>
+      <button type="button" onClick={onContinue}>
+        Ignorer
+      </button>
+    </div>
+  ),
 }));
 
-function renderLayout(initialPath = "/members") {
-  return render(
+vi.mock("../auth/ssoResumeNavigation", () => ({ resumeSso: vi.fn() }));
+
+function renderLayout(initialPath = "/members", { strict = false } = {}) {
+  const tree = (
     <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
         <Route element={<Layout />}>
           <Route path="/members" element={<div>Page membres</div>} />
           <Route path="/groups" element={<div>Page groupes</div>} />
+          <Route path="/profile" element={<div>Page profil</div>} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
 const sidebar = () => document.getElementById("app-sidebar") as HTMLElement;
 const toggle = () => screen.getByRole("button", { name: "Ouvrir le menu" });
 
+beforeEach(() => {
+  profilePrompt.needed = false;
+  vi.mocked(resumeSso).mockReset().mockResolvedValue(undefined);
+});
+
 afterEach(() => {
   cleanup();
   document.body.style.overflow = "";
+});
+
+const RESUME = "http://localhost:8000/api/v1/auth/sso/authorize?app=eticdocs";
+const PROFILE_WITH_RESUME = `/profile?resume=${encodeURIComponent(RESUME)}`;
+
+/**
+ * Ce que ces tests protègent : le retour vers le satellite quand l'API a tenu le SSO sur
+ * `/profile?resume=…` le temps que le profil soit complété. Repartir trop tôt court-circuite
+ * l'invite ; ne pas repartir laisse le satellite sans code.
+ */
+describe("Layout — reprise SSO après l'invite de profil", () => {
+  it("attend que l'invite soit répondue avant de repartir vers l'API", async () => {
+    profilePrompt.needed = true;
+    renderLayout(PROFILE_WITH_RESUME);
+
+    expect(screen.getByRole("dialog", { name: "Compléter mon profil" })).toBeInTheDocument();
+    expect(resumeSso).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ignorer" }));
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledWith(RESUME));
+  });
+
+  it("repart aussi après « Enregistrer »", async () => {
+    profilePrompt.needed = true;
+    renderLayout(PROFILE_WITH_RESUME);
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledWith(RESUME));
+  });
+
+  it("repart tout de suite quand il n'y a rien à compléter", async () => {
+    renderLayout(PROFILE_WITH_RESUME);
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledWith(RESUME));
+  });
+
+  it("ne repart qu'une fois malgré la double exécution des effets (StrictMode)", async () => {
+    renderLayout(PROFILE_WITH_RESUME, { strict: true });
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(resumeSso).toHaveBeenCalledTimes(1);
+  });
+
+  it("repart de nouveau quand la page est restaurée depuis le bfcache", async () => {
+    renderLayout(PROFILE_WITH_RESUME);
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledTimes(1));
+
+    const pageshow = new Event("pageshow");
+    Object.defineProperty(pageshow, "persisted", { value: true });
+    act(() => {
+      window.dispatchEvent(pageshow);
+    });
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledTimes(2));
+    expect(resumeSso).toHaveBeenLastCalledWith(RESUME);
+  });
+
+  it("ne repart pas sans resume", () => {
+    renderLayout("/profile");
+    expect(resumeSso).not.toHaveBeenCalled();
+  });
+
+  it("ne repart pas sur un resume qui n'est pas l'endpoint d'autorisation", () => {
+    renderLayout("/profile?resume=https%3A%2F%2Fevil.example.com%2F");
+    expect(resumeSso).not.toHaveBeenCalled();
+  });
+
+  it("affiche l'échec réseau de la reprise, la page restant en place", async () => {
+    vi.mocked(resumeSso).mockRejectedValue(new Error("Impossible de contacter l'API."));
+    renderLayout(PROFILE_WITH_RESUME);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Impossible de contacter l'API.");
+    expect(screen.getByText("Page profil")).toBeInTheDocument();
+  });
 });
 
 describe("Layout — affichage ordinateur", () => {

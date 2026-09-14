@@ -303,6 +303,10 @@ export type GroupPermissionAssignResponse = Res<Schemas["GroupPermissionAssignRe
 export type GroupPermissionRemoveResponse = Res<Schemas["GroupPermissionRemoveResponse"]>;
 export type GroupPermissionsResponse = Res<Schemas["GroupPermissionsResponse"]>;
 
+// Session (échange du code Google contre un jeton de session ETIC)
+
+export type SessionTokenResponse = Res<Schemas["SessionTokenResponse"]>;
+
 // Applications satellites
 
 export type Application = Res<Schemas["ApplicationResponse"]>;
@@ -312,11 +316,6 @@ export type ApplicationUpdateRequest = Schemas["ApplicationUpdate"];
 /** Création et rotation rendent le secret en clair — une seule fois. */
 export type ApplicationCreatedResponse = Res<Schemas["ApplicationCreatedResponse"]>;
 export type ApplicationDeleteResponse = Res<Schemas["ApplicationDeleteResponse"]>;
-
-// SSO (connexion d'une application satellite via ETIC Members)
-
-export type SsoAuthorizeRequest = Schemas["SsoAuthorizeRequest"];
-export type SsoAuthorizeResponse = Res<Schemas["SsoAuthorizeResponse"]>;
 
 // Mandat
 

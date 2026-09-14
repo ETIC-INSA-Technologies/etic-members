@@ -738,6 +738,9 @@ def _valid_settings(**overrides) -> Settings:
         "GOOGLE_CLIENT_ID": "id",
         "GOOGLE_CLIENT_SECRET": "secret",
         "ALLOWED_ORIGINS": "https://admin.etic-insa.com",
+        "API_PUBLIC_URL": "https://auth.etic-insa.com",
+        # Sous-réseau de Traefik : avec le défaut 127.0.0.1, la production avertit.
+        "FORWARDED_ALLOW_IPS": "10.0.1.0/24",
         "AUTH_MODE": "google",
         # Stockage des sauvegardes configuré : en production, son absence est un avertissement.
         "BACKUP_S3_ENDPOINT_URL": "https://s3.example.test/",
@@ -829,6 +832,94 @@ def test_startup_warns_on_a_short_secret():
     assert any("SESSION_SECRET" in w for w in warnings)
 
 
+def test_startup_refused_without_api_public_url_in_production():
+    """Derrière Traefik, uvicorn ne voit que l'hôte interne : sans URL publique, l'URL de
+    reprise du SSO pointerait vers le conteneur. En dev, l'URL vue par uvicorn est la bonne."""
+    with pytest.raises(StartupConfigurationError, match="API_PUBLIC_URL"):
+        check_startup_configuration(_valid_settings(API_PUBLIC_URL=""))
+    assert (
+        check_startup_configuration(
+            _valid_settings(APP_ENV="development", API_PUBLIC_URL="", BACKUP_S3_BUCKET="")
+        )
+        == []
+    )
+
+
+def test_startup_error_says_what_to_put_in_api_public_url():
+    """Nouvelle garde bloquante : le message doit donner la ligne à ajouter, pas seulement
+    dire que ça ne va pas."""
+    with pytest.raises(StartupConfigurationError) as exc:
+        check_startup_configuration(_valid_settings(API_PUBLIC_URL=""))
+    assert "API_PUBLIC_URL=https://auth.etic-insa.com" in str(exc.value)
+
+
+def test_forwarded_allow_ips_defaults_to_loopback():
+    """Même défaut que l'entrypoint (``${FORWARDED_ALLOW_IPS:-127.0.0.1}``)."""
+    assert Settings(_env_file=None).FORWARDED_ALLOW_IPS == "127.0.0.1"
+
+
+@pytest.mark.parametrize("value", ["*", "10.0.1.0/24, *"])
+def test_startup_refused_on_wildcard_forwarded_allow_ips_in_production(value):
+    """Faire confiance à tout le monde : n'importe quel client forge son IP (limiteur par IP,
+    journal d'audit)."""
+    with pytest.raises(StartupConfigurationError, match="FORWARDED_ALLOW_IPS"):
+        check_startup_configuration(_valid_settings(FORWARDED_ALLOW_IPS=value))
+    # Hors production (pas de Traefik), rien à dire.
+    assert (
+        check_startup_configuration(
+            _valid_settings(APP_ENV="development", BACKUP_S3_BUCKET="", FORWARDED_ALLOW_IPS=value)
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize("value", ["", "127.0.0.1", "localhost", " 127.0.0.1 "])
+def test_startup_warns_on_loopback_forwarded_allow_ips_in_production(value):
+    """Derrière Traefik, le défaut fait du quota par IP un quota global : averti, pas refusé
+    (un déploiement sans proxy reste légitime)."""
+    warnings = check_startup_configuration(_valid_settings(FORWARDED_ALLOW_IPS=value))
+    assert any(
+        "FORWARDED_ALLOW_IPS" in w and "quota global" in w and "sous-réseau du proxy" in w
+        for w in warnings
+    )
+    assert (
+        check_startup_configuration(
+            _valid_settings(APP_ENV="development", BACKUP_S3_BUCKET="", FORWARDED_ALLOW_IPS=value)
+        )
+        == []
+    )
+
+
+def test_startup_accepts_a_proxy_subnet_in_forwarded_allow_ips():
+    assert (
+        check_startup_configuration(_valid_settings(FORWARDED_ALLOW_IPS="10.0.1.0/24,127.0.0.1"))
+        == []
+    )
+
+
+def test_startup_warns_when_api_and_spa_domains_differ():
+    """Le cookie SSO est posé par l'API et rejoué depuis le SPA : sur deux domaines
+    enregistrables distincts, c'est un cookie tiers, que les navigateurs bloquent."""
+    warnings = check_startup_configuration(
+        _valid_settings(API_PUBLIC_URL="https://auth.example.org")
+    )
+    assert any("cookie" in w and "example.org" in w for w in warnings)
+    # Sous-domaines d'un même domaine enregistrable : rien à dire.
+    assert check_startup_configuration(_valid_settings()) == []
+    # Ports différents d'un même hôte (dev local) : même domaine.
+    assert (
+        check_startup_configuration(
+            _valid_settings(
+                APP_ENV="development",
+                BACKUP_S3_BUCKET="",
+                ALLOWED_ORIGINS="http://localhost:5173",
+                API_PUBLIC_URL="http://localhost:8000",
+            )
+        )
+        == []
+    )
+
+
 def test_app_env_default_is_production(monkeypatch):
     """Variable absente => l'environnement le plus strict. L'oubli doit FERMER les gardes."""
     monkeypatch.delenv("APP_ENV", raising=False)
@@ -883,9 +974,11 @@ def test_login_burst_is_rate_limited(client, google_login):
     assert int(resp.headers["Retry-After"]) >= 1
 
 
-def test_rate_limiter_is_per_ip(client, google_login):
-    """Un attaquant qui sature son quota ne doit pas déconnecter les autres… jusqu'au
-    plafond global, qui lui protège le serveur même quand l'IP présentée est falsifiée."""
+def test_forged_xff_does_not_open_a_fresh_quota(client, google_login):
+    """La clé par IP est celle que le serveur ASGI voit (``scope["client"]``), jamais un
+    X-Forwarded-For lu par nous : un client direct qui forge l'en-tête reste dans son
+    quota. L'en-tête ne compte que s'il vient d'un proxy de confiance (FORWARDED_ALLOW_IPS),
+    et c'est uvicorn qui réécrit l'IP dans ce cas — voir tests/test_main.py."""
     for _ in range(12):
         _login(client, remember_me=False)
 
@@ -894,7 +987,7 @@ def test_rate_limiter_is_per_ip(client, google_login):
         json={"code": "c", "code_verifier": "v", "redirect_uri": "https://x/cb"},
         headers={"X-Forwarded-For": "203.0.113.7"},
     )
-    assert other.status_code == 200
+    assert other.status_code == 429
 
 
 def test_rate_limiter_ignores_unlimited_paths(client, make_member):

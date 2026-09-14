@@ -1,5 +1,6 @@
 import { api } from "../api/client";
 import { GOOGLE_CLIENT_ID } from "../config";
+import type { SessionTokenResponse } from "../types/api";
 import { generateCodeChallenge, generateCodeVerifier, generateState } from "./pkce";
 
 const GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -11,6 +12,8 @@ const STATE_KEY = "etic_admin_pkce_state";
 const REMEMBER_KEY = "etic_admin_remember_me";
 // Same round trip for the SSO `resume` URL a satellite login arrived with: the API sent the
 // browser to `/login?resume=…`, Google sends it back to `/auth/callback` without our query.
+// Unlike the PKCE material it survives a failed exchange (see `clearLoginResume`): the callback
+// page needs it to send the user back to `/login?resume=…` rather than to a plain login.
 const RESUME_KEY = "etic_admin_login_resume";
 
 export function getRedirectUri(): string {
@@ -67,6 +70,16 @@ export interface CompletedLogin {
   resume: string | null;
 }
 
+/** The SSO `resume` URL the current login started with, if any — raw, to be re-validated. */
+export function peekLoginResume(): string | null {
+  return sessionStorage.getItem(RESUME_KEY);
+}
+
+/** Forget the `resume` once the login has succeeded (or the user has given up on it). */
+export function clearLoginResume(): void {
+  sessionStorage.removeItem(RESUME_KEY);
+}
+
 /**
  * Completes the flow on the /auth/callback route: validates `state`, then asks
  * the backend to exchange the authorization `code` (+ PKCE verifier) for a session.
@@ -78,11 +91,10 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
   const expectedState = sessionStorage.getItem(STATE_KEY);
   const verifier = sessionStorage.getItem(VERIFIER_KEY);
   const rememberMe = sessionStorage.getItem(REMEMBER_KEY) === "1";
-  const resume = sessionStorage.getItem(RESUME_KEY);
+  const resume = peekLoginResume();
   sessionStorage.removeItem(STATE_KEY);
   sessionStorage.removeItem(VERIFIER_KEY);
   sessionStorage.removeItem(REMEMBER_KEY);
-  sessionStorage.removeItem(RESUME_KEY);
 
   if (!expectedState || state !== expectedState) {
     throw new Error("État OAuth invalide (protection CSRF). Réessayez la connexion.");
@@ -93,7 +105,7 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
 
   // `credentials: "include"`: the response also sets the SSO cookie (server-side
   // `/auth/sso/authorize` reads it), which a cross-origin fetch only stores when asked to.
-  const { access_token } = await api.post<{ access_token: string; expires_in: number }>(
+  const { access_token } = await api.post<SessionTokenResponse>(
     "/auth/google/token",
     {
       code,

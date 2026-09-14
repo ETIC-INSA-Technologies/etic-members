@@ -1,8 +1,9 @@
 """Per-application user tokens — what a satellite session carries after the SSO exchange.
 
-Minted once by ``POST /api/ext/v1/sso/token`` when a satellite backend redeems an
-authorization code, then presented back on every external-API call and re-validated
-through introspection. Mirrors auth/session.py, with two deliberate differences:
+Minted by ``POST /api/ext/v1/sso/token`` when a satellite backend redeems an authorization
+code (and again at every refresh), then presented back on every external-API call and
+re-validated through ``POST /api/ext/v1/sso/introspect`` (docs/etic-members-external/
+AUTHENTICATION.md). Mirrors auth/session.py, with two deliberate differences:
 
 - **Issuer** ``etic-members-sso`` (not ``etic-members``): tokens.verify_token routes on
   the unverified ``iss``, so an app token presented to the admin API never reaches the
@@ -105,15 +106,14 @@ def mint_app_token(
         # Session generation: a logout bumps ``members.token_version`` and introspection
         # then answers ``active: false`` (services/sso.py).
         "tv": token_version,
-        # Display-convenience claims; the introspection response is the authoritative,
-        # up-to-date source (these freeze the values at mint time).
-        "email": member.email,
-        # OIDC ``name``: the ready-to-display label (person: "Prénom Nom"; functional
-        # account: its role; else the e-mail). A satellite that decodes the token to fill
-        # its own session gets a correct label without knowing the rule — or an extra call.
+        # The ONE display-convenience claim, OIDC ``name``: the ready-to-display label
+        # (person: "Prénom Nom"; functional account: its role; else the e-mail). A satellite
+        # that decodes the token to fill its own session gets a correct label without knowing
+        # the rule. No e-mail, first or last name here: a JWT is only base64, and this one
+        # transits through the satellite's own session store and logs — identities come from
+        # the ``/sso/token`` response and from introspection, which is also always current
+        # (a claim freezes the value at mint time).
         "name": member.display_label,
-        "given_name": member.first_name,
-        "family_name": member.last_name,
         # Correlation id for audit trails; the token itself is never logged.
         "jti": jti or str(uuid.uuid4()),
     }

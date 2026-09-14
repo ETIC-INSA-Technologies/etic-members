@@ -1,32 +1,43 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { startGoogleLogin } from "../auth/googleAuth";
 import { useAuth } from "../auth/AuthContext";
+import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
-import { resumeSso } from "../auth/ssoResumeNavigation";
+import { Loading } from "../components/Loading";
+import { continueAfterLogin } from "../auth/ssoResumeNavigation";
+import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
 import { readSsoResume } from "../utils/ssoResume";
+import { describeLoginError } from "./loginError";
 
 export function LoginPage() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [busy, setBusy] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
   // A satellite SSO login lands here from the API (`/login?resume=<its authorize URL>`).
   // Only that exact endpoint is ever navigated back to (see utils/ssoResume.ts).
-  const resume = readSsoResume();
+  const resume = readSsoResume(location.search);
+  // …or the API gave up on the SSO round-trip and says why (`/login?error=<code>`).
+  const urlError = describeLoginError(new URLSearchParams(location.search).get("error"));
 
   // Already connected (e.g. sent here by the API while another tab holds the session): go
-  // straight back to the pending SSO round-trip, or to the landing page.
+  // straight back to the pending SSO round-trip, or to the landing page. A network failure
+  // while establishing the SSO cookie stays here, displayed, rather than becoming a browser
+  // error page on the API's origin.
+  // Not when the API reported an error, though: a session held by the SPA while the browser
+  // blocks the SSO cookie is exactly the `sso_cookie_unavailable` case, and leaving at once
+  // would hide the message. The user reads it and continues by hand — no automatic SSO retry,
+  // which would only loop back here.
+  const claimNavigation = useOncePerPageShow();
   useEffect(() => {
-    if (!isAuthenticated) return;
-    if (resume) {
-      void resumeSso(resume);
-    } else {
-      navigate("/", { replace: true });
-    }
-  }, [isAuthenticated, resume, navigate]);
+    if (!isAuthenticated || urlError) return;
+    if (!claimNavigation()) return;
+    continueAfterLogin(resume, navigate).catch((err) => setError(err));
+  }, [isAuthenticated, urlError, resume, navigate, claimNavigation]);
 
   async function handleGoogleLogin() {
     setError(null);
@@ -45,28 +56,45 @@ export function LoginPage() {
         <h1>ETIC Members</h1>
         <p className="subtitle">Interface d'administration</p>
 
-        <ErrorBanner error={error} />
+        <ErrorBanner error={error ?? urlError} />
 
-        <button type="button" className="google-btn" onClick={handleGoogleLogin} disabled={busy}>
-          <GoogleIcon />
-          Se connecter avec Google
-        </button>
+        {isLoading ? (
+          // Handshake cross-onglets en cours (AuthContext) : un autre onglet tient peut-être la
+          // session. Pas de bouton tant qu'on ne sait pas — il ferait repartir vers Google un
+          // utilisateur déjà connecté.
+          <Loading label="Vérification de la session…" />
+        ) : isAuthenticated && urlError ? (
+          <Button
+            variant="primary"
+            style={{ width: "100%" }}
+            onClick={() => navigate("/", { replace: true })}
+          >
+            Continuer vers ETIC Members
+          </Button>
+        ) : (
+          <>
+            <button type="button" className="google-btn" onClick={handleGoogleLogin} disabled={busy}>
+              <GoogleIcon />
+              Se connecter avec Google
+            </button>
 
-        <label className="login-remember" htmlFor="remember-me">
-          <input
-            id="remember-me"
-            type="checkbox"
-            checked={rememberMe}
-            onChange={(event) => setRememberMe(event.target.checked)}
-            disabled={busy}
-            aria-describedby="remember-me-hint"
-          />
-          Rester connecté
-        </label>
-        <p className="login-remember-hint" id="remember-me-hint">
-          Garde la session ouverte 30 jours sur cet appareil, au lieu de deux heures. À éviter sur un
-          ordinateur partagé.
-        </p>
+            <label className="login-remember" htmlFor="remember-me">
+              <input
+                id="remember-me"
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(event) => setRememberMe(event.target.checked)}
+                disabled={busy}
+                aria-describedby="remember-me-hint"
+              />
+              Rester connecté
+            </label>
+            <p className="login-remember-hint" id="remember-me-hint">
+              Garde la session ouverte 30 jours sur cet appareil, au lieu de deux heures. À éviter
+              sur un ordinateur partagé.
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

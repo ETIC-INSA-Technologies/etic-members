@@ -24,7 +24,6 @@ from app.schemas.me import MeUpdate
 from app.schemas.member import MemberCreate, MemberUpdate
 from app.services import audit, rbac
 from app.services.groups import get_group_by_code_or_404
-from app.services.mandates import current_mandate_year
 
 # Sort keys the listing accepts, mapped to the ORM column(s) to order by. A key mapping to
 # several columns sorts by them in sequence. "name" mirrors the displayed "Prénom Nom", so
@@ -199,11 +198,12 @@ def _direct_members_of_group(group_code: str):
 def _position_members_of_group(db: Session, group_code: str):
     """SELECT of the ids of members holding, on the current mandate year, a position that
     imposes the group."""
+    # Same inheritance rule as the permission checks (``rbac._inherited_groups_select``):
+    # one definition of "which year, which join", only the columns and the scope differ.
     return (
-        select(Mandate.member_id)
-        .join(PositionGroup, PositionGroup.position_id == Mandate.position_id)
+        rbac._inherited_groups_select(db, Mandate.member_id)
         .join(Group, Group.id == PositionGroup.group_id)
-        .where(Group.code == group_code, Mandate.mandate_year == current_mandate_year(db))
+        .where(Group.code == group_code)
     )
 
 

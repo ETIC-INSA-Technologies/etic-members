@@ -43,6 +43,11 @@ class ApplicationResponse(BaseModel):
     is_active: bool
     sso_enabled: bool
     redirect_uris: list[str] = Field(default_factory=list)
+    # End of the overlap window during which the secret replaced by the last rotation is
+    # still accepted (in the past once expired; null before any rotation, after a
+    # revocation of the application, and after POST /revoke-previous-secret). The secret
+    # itself (or its hash) is never exposed — only the deadline.
+    previous_secret_expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

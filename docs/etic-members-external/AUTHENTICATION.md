@@ -1,19 +1,45 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v1.4.0** — 2026-09-12 · toute `1.4.x` décrit le même contrat
+> **v2.0.0** — 2026-09-14 · toute `2.0.x` décrit le même contrat
 >
-> Depuis `1.4.0` : **`PATCH /api/ext/v1/me`** (§3.10) — inscrire l'identifiant HubSpot du
-> membre connecté, au nom du membre, une fois. Scope `eticmembers.directory.link`. Additif.
-> Depuis `1.3.0` : **l'URL d'autorisation est servie par l'API** —
-> `https://auth.etic-insa.com/api/v1/auth/sso/authorize` (§3.2). L'ancienne URL
-> `https://admin.etic-insa.com/authorize` fonctionne encore **une version** (elle redirige vers
-> la nouvelle) puis disparaîtra : mettez `ETIC_MEMBERS_AUTHORIZE_URL` à jour.
-> Depuis `1.2.0` : **jetons de rafraîchissement** (§3.8) — `POST /sso/token` rend aussi un
-> `refresh_token` et accepte `grant_type=refresh_token` ; nouveau `POST /sso/revoke` (§3.9).
-> Ajout purement additif : un satellite qui envoie toujours `{code, redirect_uri}` et ignore
-> `refresh_token` fonctionne à l'identique.
-> Depuis `1.1.0` : `GET /api/ext/v1/authz/permissions` (§4) — lire les droits d'un
-> membre avec les seuls identifiants d'application, sans jeton utilisateur.
+> **Ruptures (d'où le changement de version majeure)** :
+> - **L'ancienne URL d'autorisation `https://admin.etic-insa.com/authorize` n'existe plus**, et
+>   `POST /api/v1/auth/sso/authorize` a été retiré (il répond `405`). La seule URL est
+>   `https://auth.etic-insa.com/api/v1/auth/sso/authorize` (§3.2) : mettez
+>   `ETIC_MEMBERS_AUTHORIZE_URL` à jour, sans quoi la connexion est cassée.
+> - **`state` est obligatoire et fait 16 à 512 caractères** (`422` sinon, §3.2). Un `state`
+>   absent ou trivial n'est plus accepté.
+> - **Le jeton d'accès ne porte plus `email`, `given_name` ni `family_name`** (§3.5) : ses
+>   claims sont `iss, aud, iat, exp, sub, tv, name, jti`. Les identités viennent de la réponse
+>   de `/sso/token` et de l'introspection.
+> - **Fenêtre de grâce du rafraîchissement ramenée de 30 s à 10 s** (§3.8).
+> - **`GET /authorize` : cookies bloqués → `302` vers `…/login?error=sso_cookie_unavailable`**
+>   au lieu d'un `400` JSON (§3.2) — transparent pour le satellite, mais le comportement change.
+>
+> **Ajouts (compatibles)** :
+> - **PKCE S256 optionnel** (§3.2, §3.3) : `code_challenge` + `code_challenge_method=S256` sur
+>   `/authorize`, `code_verifier` dans le corps de `/sso/token`. Recommandé.
+> - **Rotation du secret d'application avec recouvrement** (§2.1) : l'ancien secret reste
+>   accepté 24 h après une rotation ; l'administrateur peut le couper immédiatement.
+> - **Limites de débit intégrées à l'API** (`429` + `Retry-After`, §2.3), y compris sur
+>   `/sso/introspect` ; `Cache-Control: no-store` sur toute réponse.
+> - **Nouvelles causes de refus** à l'échange et au rafraîchissement : SSO désactivé sur
+>   l'application (`invalid_grant`) ; déconnexion d'ETIC Members entre l'émission du code et
+>   son échange (`invalid_grant`). `500 server_misconfigured` si la clé de signature manque
+>   côté ETIC Members (§7).
+> - **Les routes `/sso/*` refusent un jeton ou un code passé en query string** (`400
+>   invalid_request`) : `token`, `access_token`, `id_token`, `refresh_token`, `code`,
+>   `code_verifier`.
+> - **Codes d'erreur distincts pour les deux `403`** : `application_revoked` (application
+>   révoquée) et `member_disabled` (membre désactivé), au lieu d'un `forbidden` commun. Le
+>   statut et le message ne changent pas.
+> - **`GET`/`PATCH /api/ext/v1/me` appliquent les mêmes contrôles que l'introspection** : un
+>   jeton d'accès est refusé (`401`) après une déconnexion d'ETIC Members ou la désactivation du
+>   SSO de l'application, alors qu'il était accepté jusqu'à son `exp` (§3.6).
+>
+> Historique : `1.4.0` `PATCH /api/ext/v1/me` (§3.10) · `1.3.0` URL d'autorisation servie par
+> l'API · `1.2.0` jetons de rafraîchissement (§3.8) et `POST /sso/revoke` (§3.9) · `1.1.0`
+> `GET /api/ext/v1/authz/permissions` (§4).
 
 ETIC Members est la brique centrale d'authentification, d'identité et de droits du SI
 d'ETIC. Une application interne (« satellite ») n'implémente **ni login, ni mots de passe,
@@ -23,7 +49,8 @@ son identité, ses mandats et ses permissions.
 Ce document couvre **l'authentification** : comment une application prouve son identité
 (identifiants d'application) et comment elle authentifie un utilisateur humain (SSO). Pour
 **lire des données membres sans utilisateur connecté** (annuaire machine-à-machine), voir
-`docs/EXTERNAL_DIRECTORY_API.md`. Vue d'ensemble côté ETIC Members : `ARCHITECTURE.md` §13.
+`docs/etic-members-external/DIRECTORY_API.md`. Vue d'ensemble côté ETIC Members :
+`ARCHITECTURE.md` §13.
 
 ---
 
@@ -55,7 +82,13 @@ Ce document couvre **l'authentification** : comment une application prouve son i
   un navigateur. Il n'y a **aucun CORS** sur `/api/ext/v1`, volontairement, et il ne faut
   **jamais** en ajouter.
 - **La révocation passe par l'introspection**, pas par l'expiration du jeton : introspectez
-  à chaque requête (cache court de 30–60 s toléré).
+  à chaque requête (cache court de 30–60 s toléré). Le jeton d'accès est un JWT, mais **ne
+  vous fiez pas à ses claims pour identifier l'utilisateur** : il ne porte ni e-mail ni nom
+  (§3.5), seulement un libellé d'affichage figé à l'émission.
+- **Prévoyez `429`.** L'API plafonne elle-même le débit de ses endpoints sensibles (§2.3) ;
+  un `429` porte `Retry-After`, à respecter.
+- **PKCE est disponible et recommandé** (§3.2) : un code d'autorisation intercepté ne vaut
+  alors rien sans le `code_verifier` que seul votre backend détient.
 - **Pour afficher un utilisateur, utilisez `display_name`**, jamais `first_name + last_name` :
   un compte fonctionnel (boîte de poste, ex. `dsi@etic-insa.com`) n'a ni prénom ni nom et
   s'afficherait vide. Voir §3.5.
@@ -97,8 +130,18 @@ Dans l'admin ETIC Members (page **Applications**, permission `eticmembers.access
    permissions de l'app, ex. `mon-app`), nom, description.
 2. Noter le **secret** affiché à la création : il n'est montré **qu'une seule fois** (seul
    son hash SHA-256 est stocké). La fenêtre propose aussi le bloc `.env` complet, prêt à
-   coller côté satellite. En cas de perte : bouton **« Régénérer le secret »** sur la ligne
-   de l'application — l'ancien secret cesse alors immédiatement de fonctionner.
+   coller côté satellite. En cas de perte ou de doute : bouton **« Régénérer le secret »**
+   sur la ligne de l'application. **L'ancien secret reste accepté pendant 24 h** après la
+   rotation (`APPLICATION_SECRET_OVERLAP_SECONDS`, l'échéance exacte est affichée dans la
+   fenêtre et dans le champ `previous_secret_expires_at` de l'application) : le temps de
+   redéployer le satellite sans coupure. Un seul ancien secret est conservé — une seconde
+   rotation dans la fenêtre invalide le précédent immédiatement, et une révocation de
+   l'application efface les deux. **En cas de fuite**, le bouton **« Invalider l'ancien
+   secret »** (dans la fenêtre du nouveau secret, ou sur la ligne de l'application tant que
+   l'échéance court) le coupe sur-le-champ : le satellite non mis à jour reçoit alors des
+   `401`. Chaque appel encore signé avec l'ancien secret est
+   journalisé (`application.previous_secret_used`, une trace par heure) : l'administrateur
+   voit si le satellite a réellement basculé.
 3. Pour le SSO (§3) : cocher **SSO activé** et renseigner les **URLs de retour** (une par
    ligne). La comparaison est **exacte** — `https://mon-app.etic-insa.com/auth/callback`
    n'autorise ni `…/auth/callback/` ni `…/auth/callback?x=1`. HTTPS obligatoire (hors
@@ -128,9 +171,35 @@ Réponses d'authentification d'application, valables sur **tous** les endpoints 
 
 | Situation | Réponse |
 |---|---|
-| En-têtes absents ou `code` inconnu | `401` |
-| Secret invalide | `401` |
-| Application révoquée (`is_active = false`) | `403` |
+| En-têtes absents, `code` inconnu **ou** secret invalide | `401` — message uniforme « Identifiants d'application invalides. » : l'API ne dit pas si c'est le code ou le secret qui est faux |
+| Application révoquée (`is_active = false`), **avec** un secret valide | `403 application_revoked` « Application révoquée. » — jamais dit à un appelant qui ne détient pas le secret |
+| Jeton ou code passé en query string sur `/sso/*` (`token`, `access_token`, `id_token`, `refresh_token`, `code`, `code_verifier`) | `400 invalid_request` — tout voyage dans le corps JSON, jamais dans une URL |
+| Trop de requêtes | `429` + `Retry-After` (§2.3) |
+
+### 2.3 Limites de débit et en-têtes de réponse
+
+L'API applique elle-même une limite de débit (fenêtre glissante d'une minute) sur les
+endpoints joignables sans compte ou protégés par le seul secret d'application. Deux plafonds
+par chemin : **par IP** et **global** (tous appelants confondus) :
+
+| Chemin | Par IP / min | Global / min |
+|---|---|---|
+| `GET /api/v1/auth/sso/authorize` | 30 | 300 |
+| `POST /api/ext/v1/sso/token` | 30 | 200 |
+| `POST /api/ext/v1/sso/revoke` | 30 | 200 |
+| `POST /api/ext/v1/sso/introspect` | 600 | 3000 |
+| `GET /api/ext/v1/authz/permissions` | 120 | 600 |
+| `GET /api/ext/v1/directory/members` | 60 | 300 |
+| `GET /api/ext/v1/directory/officers`, `/reference` | 30 | 120 |
+
+Au-delà : `429` dans l'enveloppe standard, `error.code = "rate_limited"`,
+`details.retry_after_seconds`, et l'en-tête HTTP `Retry-After` (secondes). Un satellite
+appelle depuis une seule IP pour tous ses utilisateurs : les plafonds sont dimensionnés pour
+borner une rafale, pas l'usage normal — l'introspection à chaque requête avec un cache de
+30–60 s tient largement. Retentez après `Retry-After`, jamais en boucle serrée.
+
+Toute réponse de l'API porte `Cache-Control: no-store` : ne mettez en cache ni jetons ni
+réponses d'introspection au-delà de ce que ce document autorise (§3.4).
 
 ---
 
@@ -138,7 +207,7 @@ Réponses d'authentification d'application, valables sur **tous** les endpoints 
 
 > Nécessaire **uniquement** si des utilisateurs humains se connectent à votre application.
 > Une application qui ne fait que lire des données (automatisation, génération de documents)
-> n'a pas besoin de cette section : voir `docs/EXTERNAL_DIRECTORY_API.md`.
+> n'a pas besoin de cette section : voir `docs/etic-members-external/DIRECTORY_API.md`.
 
 ### 3.1 Vue d'ensemble du flux
 
@@ -147,12 +216,14 @@ Navigateur                        ETIC Members                        Satellite 
    │ 1. visite le satellite, pas de session
    │◄─ redirect ─────────────────────────────────────────────────────────┤
    │ 2. GET https://auth.etic-insa.com/api/v1/auth/sso/authorize?app=mon-app&redirect_uri=…&state=…
+   │    (+ code_challenge & code_challenge_method=S256 si PKCE)
    ├──────────────────────────────►│ (cookie de session ETIC Members ; sinon détour par le
    │                               │  login de l'admin, puis retour ici — transparent pour vous)
    │ 3. 302 → https://mon-app…/auth/callback?code=<usage unique, ~60 s>&state=…
    ├────────────────────────────────────────────────────────────────────►│
    │                               │◄─ 4. POST /api/ext/v1/sso/token ────┤
-   │                               │   (code + identifiants d'app)       │
+   │                               │   (code + identifiants d'app        │
+   │                               │    + code_verifier si PKCE)         │
    │                               ├─── jeton d'app + profil ───────────►│
    │ 5. le satellite ouvre SA session (cookie/JWT à lui) et y garde les DEUX jetons
    │                               │◄─ 6. POST /api/ext/v1/sso/introspect┤ (à chaque requête,
@@ -184,23 +255,57 @@ Quand l'utilisateur n'a pas de session satellite, générer un `state` aléatoir
 https://auth.etic-insa.com/api/v1/auth/sso/authorize
     ?app=mon-app
     &redirect_uri=https://mon-app.etic-insa.com/auth/callback
-    &state=<aléatoire>
+    &state=<aléatoire, 16 à 512 caractères>
+    &code_challenge=<BASE64URL(SHA-256(code_verifier)), 43 à 128 caractères>   (optionnel — PKCE)
+    &code_challenge_method=S256                                                 (avec code_challenge)
 ```
+
+| Paramètre | Règle |
+|---|---|
+| `app` | le `code` de l'application |
+| `redirect_uri` | **exactement** une des URLs de retour enregistrées (§2.1) |
+| `state` | **obligatoire**, aléatoire, **16 à 512 caractères** — absent ou plus court : `422`, sans redirection. C'est l'anti-CSRF du callback : un `state` trivial ne protège rien |
+| `code_challenge` | optionnel — PKCE (RFC 7636) : `BASE64URL(SHA-256(code_verifier))` sans `=`, 43 à 128 caractères de `[A-Za-z0-9._~-]` (`422` sinon). Le `code_verifier` (43 à 128 caractères du même alphabet, aléatoire) reste côté backend et sera envoyé à l'échange (§3.3) |
+| `code_challenge_method` | `S256`, **obligatoire dès que `code_challenge` est présent** et interdit sans lui. `plain` — ou une méthode absente avec un challenge — répond `400 invalid_request` : il lierait le code à une valeur visible dans la redirection |
 
 C'est un endpoint de l'**API** (une navigation, réponses `302`) : il lit la session ETIC
 Members dans un cookie que le login de l'admin a posé, sans dépendre de l'interface
 d'administration. Si l'utilisateur n'a pas de session, ETIC Members l'envoie se connecter
 (Google) puis le ramène ici de lui-même ; dans tous les cas il finit redirigé vers
-`redirect_uri` avec `code` et `state`. Un `redirect_uri` non enregistré est refusé sur place
-(`400`), jamais redirigé.
+`redirect_uri` avec `code` et `state` (le `state` est renvoyé tel quel). **Il n'y a pas
+d'autre URL d'autorisation** : l'ancienne page `https://admin.etic-insa.com/authorize` a été
+supprimée.
 
-> **Transition.** L'ancienne URL `https://admin.etic-insa.com/authorize` (mêmes paramètres)
-> redirige vers la nouvelle et sera retirée à la version suivante.
+**PKCE, pourquoi l'adopter.** Sans PKCE, un code intercepté entre la redirection et le
+callback (journal de proxy, historique, extension) suffit à quiconque détient aussi les
+identifiants d'application. Avec PKCE, le code n'est échangeable qu'avec le `code_verifier`
+que seul votre backend a généré. Générez un `code_verifier` par tentative (à côté du `state`,
+en session), dérivez le `code_challenge`, et présentez le `code_verifier` à l'échange. Un
+code émis avec un challenge **exige** le verifier ; un code émis sans challenge ignore un
+verifier envoyé par erreur.
 
-> Si des informations obligatoires du profil du membre manquent (nom, prénom, téléphone,
-> date de naissance — ou rôle pour un compte fonctionnel), ETIC Members affiche d'abord une
-> fenêtre de complétion de profil : la redirection n'a lieu qu'après « Sauvegarder » ou
-> « Ignorer ». Rien à faire côté satellite — le flux reste identique, seulement différé.
+Réponses de `/authorize` **sans** redirection vers `redirect_uri` (elles s'affichent dans le
+navigateur de l'utilisateur, en JSON — l'API ne redirige jamais vers une URI non validée) :
+
+| Situation | Réponse |
+|---|---|
+| `app` inconnue | `404` |
+| application révoquée, ou SSO non activé sur l'application | `403` |
+| `redirect_uri` non enregistrée | `400 invalid_redirect_uri` |
+| `state` absent ou hors de 16–512 caractères ; `code_challenge` mal formé | `422` |
+| `code_challenge_method` ≠ `S256`, ou l'un des deux paramètres PKCE sans l'autre | `400 invalid_request` |
+| membre **désactivé** avec une session ETIC Members | `403` |
+| navigateur qui bloque les cookies (session impossible à lire, même après login) | `302` vers `https://admin.etic-insa.com/login?error=sso_cookie_unavailable`, où l'admin affiche l'explication — pas de boucle, pas de JSON |
+| trop de requêtes | `429` (§2.3) |
+
+Une session ETIC Members expirée ou fermée n'est pas une erreur : l'utilisateur est simplement
+envoyé se reconnecter, puis ramené ici.
+
+> Si des informations obligatoires du profil du membre manquent (civilité, nom, prénom,
+> téléphone, date de naissance — ou rôle pour un compte fonctionnel), ETIC Members affiche
+> d'abord une fenêtre de complétion de profil : la redirection n'a lieu qu'après
+> « Sauvegarder » ou « Ignorer ». Rien à faire côté satellite — le flux reste identique,
+> seulement différé.
 
 ### 3.3 Échanger le code (backend satellite)
 
@@ -212,7 +317,8 @@ curl -X POST https://auth.etic-insa.com/api/ext/v1/sso/token \
   -H "X-Application-Code: mon-app" \
   -H "X-Application-Secret: $ETIC_APP_SECRET" \
   -H "Content-Type: application/json" \
-  -d '{"code": "<code reçu>", "redirect_uri": "https://mon-app.etic-insa.com/auth/callback"}'
+  -d '{"code": "<code reçu>", "redirect_uri": "https://mon-app.etic-insa.com/auth/callback",
+       "code_verifier": "<si PKCE : le verifier généré en §3.2>"}'
 ```
 
 Réponse `200` :
@@ -238,7 +344,16 @@ Le code est à **usage unique** : le rejouer (même après un échec) répond `4
 invalid_grant`. Ouvrir ensuite la session **du satellite** (cookie de session, etc.) en y
 associant le `access_token` **et** le `refresh_token` — les deux, côté serveur uniquement.
 `grant_type` (`"authorization_code"`) est optionnel : le corps historique `{code,
-redirect_uri}` reste accepté tel quel.
+redirect_uri}` reste accepté tel quel. Un corps qui porte à la fois `code` et `refresh_token`
+sans `grant_type` est refusé (`422`) plutôt que deviné ; `code` fait au plus 256 caractères.
+
+Le même `400 invalid_grant` couvre, sans distinction dans la réponse (la raison est dans
+l'audit d'ETIC Members) : code inconnu ou déjà utilisé, expiré, émis pour une autre
+application, `redirect_uri` différente, **SSO désactivé sur l'application entre-temps**,
+**`code_verifier` absent ou faux** pour un code émis avec un challenge, et **déconnexion
+d'ETIC Members entre l'émission du code et son échange** (le code fige la génération de
+session du membre ; « Se déconnecter » dans l'admin l'invalide). Réaction unique : relancer
+`/authorize`. Un membre désactivé est le seul cas distinct : `403`.
 
 `refresh_token` sert à prolonger la session sans repasser par le navigateur (§3.8) ;
 `refresh_expires_in` est le nombre de secondes avant l'**expiration absolue** de la session
@@ -273,12 +388,22 @@ Réponse — **toujours `200`** :
 ```
 
 ou `{"active": false}` — sans autre détail, quelle que soit la cause (jeton expiré/forgé,
-jeton d'une autre app, membre désactivé, membre déconnecté d'ETIC Members…). L'endpoint n'est volontairement **pas un oracle**
-de validité. Dans ce cas : détruire la session satellite et repasser par `/authorize`
-(silencieux si la session ETIC Members/Google est encore ouverte).
+jeton d'une autre app, membre désactivé, membre déconnecté d'ETIC Members, **SSO désactivé sur
+votre application**…). L'endpoint n'est volontairement **pas un oracle** de validité. Dans ce
+cas : rafraîchir (§3.8) si un `refresh_token` valide est en session, sinon détruire la session
+satellite et repasser par `/authorize` (silencieux si la session ETIC Members/Google est encore
+ouverte).
+
+Les seules réponses non-`200` : `401`/`403` d'identifiants d'application (§2.2), `400
+invalid_request` si le jeton est passé en **query string** (§2.2 — le jeton voyage dans le
+corps, jamais dans une URL), `429` (§2.3), et `500
+server_misconfigured` si la clé de signature SSO manque côté ETIC Members (une panne
+opérateur, pas une session révoquée — ne purgez pas la session, réessayez plus tard).
 
 **Cache** : 30 à 60 secondes maximum, jamais au-delà de `exp`. Ce cache borne le délai de
-révocation.
+révocation. Coalescez les introspections concurrentes d'un même jeton (une seule requête en
+vol, les autres attendent son résultat) : c'est ce qui vous garde loin du plafond de 600
+introspections/min (§2.3) sur une page qui déclenche plusieurs appels API.
 
 **Autorisations** : décidées à partir de `permissions` (codes plats — ex. la liste contient
 `mon-app.stock.manage`). `is_superadmin` signale un superadministrateur ETIC Members : ses
@@ -314,11 +439,15 @@ repli à réimplémenter côté satellite.
 > façon de le nommer. `first_name` / `last_name` restent là pour les usages qui ont besoin
 > des parties séparées (tri, initiales, civilité) — prévoyez alors le cas `null`.
 
-Le jeton d'application porte le même libellé dans son claim OIDC **`name`** (à côté de
-`given_name` / `family_name`) : un satellite qui décode le jeton pour ouvrir sa session a le
-bon libellé sans appel supplémentaire. Ces claims sont toutefois **figés à l'émission** du
-jeton ; l'introspection relit le membre en base — c'est elle qui reflète un changement de nom
-ou de rôle.
+Le jeton d'accès porte le même libellé dans son claim OIDC **`name`** — et c'est **le seul
+claim d'identité** qu'il transporte : ses claims sont `iss` (`etic-members-sso`), `aud` (votre
+`code`), `iat`, `exp`, `sub` (le `member_id`), `tv` (génération de session, usage interne),
+`name` et `jti`. **Ni `email`, ni `given_name`, ni `family_name`** : un JWT n'est que du
+base64 et celui-ci transite par votre store de session et vos journaux. L'e-mail et les noms
+viennent de la réponse de `/sso/token` (§3.3) et de l'introspection (§3.4). `name` est
+**figé à l'émission** ; l'introspection relit le membre en base — c'est elle qui reflète un
+changement de nom ou de rôle. Ne vérifiez pas la signature vous-même : la clé n'est pas
+publiée, l'introspection est la seule validation.
 
 ### 3.6 Profil enrichi (mandats, pôles, groupes)
 
@@ -332,6 +461,14 @@ catégorie, pôle) ou `null`, l'historique `mandates` (plus ancien d'abord), et 
 permissions filtrées — la même liste que l'introspection. `GET /me/permissions` est la
 variante légère (juste `member_id`, `permissions`, `is_superadmin`) pour re-vérifier
 fréquemment un droit.
+
+Le jeton est validé exactement comme à l'introspection : signature, audience, expiration,
+SSO activé sur l'application, membre présent, et génération de session (`tv`). Une
+déconnexion d'ETIC Members ou la désactivation du SSO de l'application rendent donc le jeton
+inutilisable ici aussi, sans attendre `exp`. Réponses : `401 unauthenticated` « Jeton
+applicatif invalide. » (le détail n'est pas donné, comme à l'introspection), `403
+member_disabled` si le membre est désactivé, `500 server_misconfigured` si la clé de signature
+manque côté ETIC Members.
 
 ### 3.7 Exemple de middleware (FastAPI)
 
@@ -398,11 +535,14 @@ seul le nouveau est valable ensuite. Représenter un jeton consommé est traité
 **vol** : toute la chaîne (l'ancien, le nouveau, et les suivants) est révoquée et
 l'utilisateur doit se reconnecter. Deux exceptions, voulues :
 
-- **Fenêtre de grâce de 30 s.** Deux requêtes parallèles d'un même onglet arrivent souvent
-  avec le *même* ancien jeton (elles lisent le même cookie). Pendant 30 s après sa
+- **Fenêtre de grâce de 10 s.** Deux requêtes parallèles d'un même onglet arrivent souvent
+  avec le *même* ancien jeton (elles lisent le même cookie). Pendant 10 s après sa
   consommation, représenter ce jeton rend **exactement la même réponse** que la première
   fois (même jeton d'accès, même nouveau `refresh_token`) : aucune des deux ne déconnecte
-  l'utilisateur. Au-delà de 30 s, c'est un rejeu, et la chaîne est révoquée.
+  l'utilisateur. Au-delà de 10 s, c'est un rejeu, et la chaîne est révoquée. (Était 30 s en
+  `1.x` : des requêtes parallèles partent ensemble, pas à des secondes d'écart, et chaque
+  seconde de grâce est une seconde pendant laquelle un jeton volé puis rejoué n'est pas
+  détecté.)
 - **La grâce n'est pas une stratégie.** Elle rattrape une course, elle ne remplace pas un
   verrou. Consigne : **rafraîchir de façon proactive avant `exp`** (par exemple à `exp - 5
   min`, ou dès qu'une introspection rend `active: false` alors que le rafraîchissement est
@@ -412,10 +552,11 @@ l'utilisateur doit se reconnecter. Deux exceptions, voulues :
 
 **Ce qui coupe une session.** Le rafraîchissement échoue (`400 invalid_grant`, sans autre
 détail — la raison est dans l'audit d'ETIC Members) quand le jeton est inconnu, expiré,
-révoqué, émis pour une autre application, rejoué hors grâce ; quand le membre est désactivé ;
-et quand il s'est **déconnecté d'ETIC Members** (« Se déconnecter » dans l'admin invalide
-toutes ses sessions, satellites comprises). Réaction : détruire la session satellite et
-repasser par `/authorize`. L'introspection (§3.4) reste le point de révocation à chaque
+révoqué, émis pour une autre application, rejoué hors grâce ; quand le **SSO a été désactivé
+sur votre application** ; quand le membre est désactivé ; et quand il s'est **déconnecté
+d'ETIC Members** (« Se déconnecter » dans l'admin invalide toutes ses sessions, satellites
+comprises). Dans les trois derniers cas la chaîne entière est révoquée dans le même geste.
+Réaction : détruire la session satellite et repasser par `/authorize`. L'introspection (§3.4) reste le point de révocation à chaque
 requête, et le rafraîchissement ne la remplace pas : la déconnexion d'ETIC Members y rend le
 jeton d'accès en cours `{"active": false}` immédiatement, au délai de cache près, sans
 attendre `exp` ni le prochain rafraîchissement. Le satellite n'a rien à changer pour en
@@ -476,9 +617,9 @@ l'autre. C'est le seul moment où vous disposez de ce jeton : juste après l'éc
 | `200` (fiche à jour, forme de `GET /me`) | écrit — ou déjà égal (idempotent, aucun effet) | rien |
 | `409` `details.reason = hubspot_id_already_set` | ce membre porte déjà une **autre** valeur ; **jamais écrasée** | continuer sans lier ; un administrateur ETIC Members tranche |
 | `409` `details.reason = hubspot_id_taken` | un **autre** membre porte déjà cette valeur ; anomalie | continuer sans lier ; signaler |
-| `403` | application sans le scope, ou compte fonctionnel (champ réservé aux personnes), ou membre désactivé | — |
+| `403` | application sans le scope, ou compte fonctionnel (champ réservé aux personnes), ou membre désactivé (`member_disabled`) | — |
 | `422` | format invalide : l'identifiant d'utilisateur HubSpot est **numérique** ; jamais un identifiant de contact ni un e-mail | corriger l'appel |
-| `401` | jeton utilisateur absent, expiré, ou émis pour une autre application | relancer `/authorize` |
+| `401` | jeton utilisateur absent, expiré, émis pour une autre application, ou révoqué (membre déconnecté d'ETIC Members, SSO désactivé sur l'application) | ne pas lier ; relancer `/authorize` si l'utilisateur est encore là |
 
 Chaque écriture est journalisée dans l'audit d'ETIC Members avec **les deux acteurs** (le
 membre et votre application) ; les refus `409` aussi — un conflit d'identifiants est une
@@ -567,10 +708,11 @@ authentifier une requête utilisateur (elle ne prouve rien sur l'appelant).
 
 | | Champ | Type | Note |
 |---|---|---|---|
-| Requête | `grant_type` | `"authorization_code"` \| `"refresh_token"` | optionnel ; absent = `authorization_code` (corps historique), ou `refresh_token` si seul `refresh_token` est fourni |
-| | `code` | string | `authorization_code` : le code reçu au callback |
+| Requête | `grant_type` | `"authorization_code"` \| `"refresh_token"` | optionnel ; absent = `authorization_code` (corps historique), ou `refresh_token` si seul `refresh_token` est fourni ; `code` **et** `refresh_token` sans `grant_type` → `422` |
+| | `code` | string (≤ 256) | `authorization_code` : le code reçu au callback |
 | | `redirect_uri` | string | `authorization_code` : **identique octet pour octet** à celui de `/authorize` |
-| | `refresh_token` | string | `refresh_token` : le jeton reçu à l'échange ou au dernier rafraîchissement |
+| | `code_verifier` | string, 43–128 car. de `[A-Za-z0-9._~-]` | `authorization_code` : **requis** si `/authorize` a reçu un `code_challenge` (`invalid_grant` sinon) ; ignoré pour un code émis sans challenge |
+| | `refresh_token` | string (≤ 512) | `refresh_token` : le jeton reçu à l'échange ou au dernier rafraîchissement |
 | Réponse `200` | `access_token` | string (JWT) | `aud` = code de l'app |
 | | `token_type` | string | `"Bearer"` |
 | | `expires_in` | int | secondes avant expiration (~3600) |
@@ -589,9 +731,20 @@ authentifier une requête utilisateur (elle ne prouve rien sur l'appelant).
 
 | | Champ | Type | Note |
 |---|---|---|---|
-| Requête | `token` | string | le `access_token` |
+| Requête | `token` | string | le `access_token` — dans le corps JSON uniquement (`?token=` en query → `400 invalid_request`) |
 | Réponse `200` | `active` | bool | **seul champ garanti** |
 | | (si `active`) | | `member_id`, `email`, `display_name`, `first_name?`, `last_name?`, `status`, `permissions[]`, `is_superadmin`, `exp`, `app_code` |
+
+**`GET /api/v1/auth/sso/authorize`** (navigation navigateur, cf. §3.2)
+
+| | Champ | Type | Note |
+|---|---|---|---|
+| Query | `app` | string | le `code` de l'application |
+| | `redirect_uri` | string | URL de retour enregistrée, comparaison exacte |
+| | `state` | string, 16–512 car. | **obligatoire**, renvoyé tel quel au callback |
+| | `code_challenge` | string, 43–128 car. de `[A-Za-z0-9._~-]` | optionnel (PKCE S256) |
+| | `code_challenge_method` | `"S256"` | obligatoire avec `code_challenge`, interdit sans |
+| Réponse | `302` | | vers `redirect_uri?code=…&state=…` (ou vers le login / le profil de l'admin d'abord) |
 
 **`GET /api/ext/v1/authz/permissions`** (identifiants d'application seuls, cf. §4)
 
@@ -624,17 +777,25 @@ category, is_board}, pole {code, name} }`.
 - **Secret d'application** : uniquement côté serveur, jamais dans un bundle frontend, un
   dépôt git ou un log. Rotation via l'admin en cas de doute.
 - **Jetons** : ne jamais les journaliser ; ne jamais les passer en query string (l'API les
-  refuse). Transport TLS uniquement. Le `refresh_token` vaut une session de 30 jours :
-  côté serveur uniquement, jamais dans un cookie lisible par du script, révoqué à la
-  déconnexion (§3.9).
-- **`state`** : obligatoire, aléatoire, vérifié au callback — c'est l'anti-CSRF du flux.
+  refuse, `400 invalid_request` sur toutes les routes `/sso/*`). Transport TLS uniquement. Le
+  `refresh_token` vaut une session de 30 jours : côté serveur uniquement, jamais dans un
+  cookie lisible par du script, révoqué à la déconnexion (§3.9). Le `access_token` non plus
+  n'a rien à faire dans un cookie signé mais non chiffré : une session **opaque côté serveur**
+  (identifiant de session → jetons en base ou en mémoire) est la forme attendue.
+- **`state`** : obligatoire, aléatoire, 16 à 512 caractères, vérifié au callback en
+  comparaison à temps constant et consommé (usage unique, avec une durée de vie courte) —
+  c'est l'anti-CSRF du flux.
+- **PKCE** (§3.2) : recommandé. Un `code_verifier` par tentative, jamais réutilisé.
 - **`redirect_uri`** : la valeur envoyée à `/authorize` et celle envoyée à `/sso/token`
   doivent être identiques octet pour octet.
 - **Ne jamais appeler `/api/ext/v1` depuis un navigateur** : aucun CORS n'est prévu, et une
   telle tentative est le symptôme d'un secret exposé. N'ajoutez jamais d'entrée CORS pour
   cette API.
-- Côté infra, un rate limit (nginx/Traefik `limit_req`) sur `/api/v1/auth/sso/authorize`,
-  `/api/ext/v1/sso/token` et `/api/ext/v1/sso/revoke` est recommandé.
+- **Rotation du secret** : l'admin ETIC Members permet une rotation sans coupure (24 h de
+  recouvrement, §2.1). En cas de fuite avérée : rotation puis **« Invalider l'ancien
+  secret »**, qui coupe l'ancien sur-le-champ.
+- Les limites de débit sont appliquées par l'API elle-même (§2.3) ; un `limit_req`
+  nginx/Traefik en amont reste possible mais n'est plus nécessaire.
 
 ---
 
@@ -642,13 +803,24 @@ category, is_board}, pole {code, name} }`.
 
 | Situation | Réponse | Réaction du satellite |
 |---|---|---|
-| Identifiants d'app absents/faux | `401` | vérifier la config, alerter |
-| App révoquée (`is_active=false`) | `403` | contacter l'admin ETIC Members |
-| Code expiré / rejoué / d'une autre app / `redirect_uri` différente | `400 invalid_grant` | relancer `/authorize` |
-| Membre désactivé à l'échange | `403` | afficher « compte désactivé » |
-| Jeton invalide/expiré/révoqué à l'introspection | `200 {"active": false}` | rafraîchir (§3.8) si un `refresh_token` valide est en session, sinon purger la session et relancer `/authorize` |
-| Rafraîchissement refusé (jeton inconnu / expiré / révoqué / d'une autre app / rejoué hors grâce, membre désactivé ou déconnecté) | `400 invalid_grant` | purger la session, relancer `/authorize` |
-| Corps de `/sso/token` incohérent avec le grant (`code` sans `redirect_uri`, `refresh_token` absent…) | `422` | corriger l'appel |
+| Identifiants d'app absents, `code` inconnu ou secret faux (indistinguables) | `401` « Identifiants d'application invalides. » | vérifier la config, alerter |
+| App révoquée (`is_active=false`), secret valide | `403 application_revoked` « Application révoquée. » | contacter l'admin ETIC Members |
+| Trop de requêtes | `429 rate_limited` + `Retry-After` | attendre `Retry-After`, ne pas boucler |
+| `GET /authorize` : `app` inconnue | `404` (page JSON, pas de redirection) | corriger `ETIC_APP_CODE` |
+| `GET /authorize` : app révoquée ou SSO non activé | `403` (page JSON) | contacter l'admin ETIC Members |
+| `GET /authorize` : `redirect_uri` non enregistrée | `400 invalid_redirect_uri` (page JSON) | enregistrer l'URL exacte (§2.1) |
+| `GET /authorize` : `state` absent / hors 16–512, `code_challenge` mal formé | `422` (page JSON) | corriger l'appel |
+| `GET /authorize` : PKCE `plain`, ou `code_challenge` sans `code_challenge_method` (et inversement) | `400 invalid_request` (page JSON) | n'envoyer que S256, les deux paramètres ensemble |
+| `GET /authorize` : membre désactivé avec une session | `403` (page JSON) | — (l'utilisateur voit le refus) |
+| `GET /authorize` : cookies bloqués par le navigateur | `302` vers `…/login?error=sso_cookie_unavailable` | — (l'admin affiche l'explication) |
+| Code expiré / rejoué / d'une autre app / `redirect_uri` différente / SSO désactivé / `code_verifier` absent ou faux / membre déconnecté d'ETIC Members depuis l'émission | `400 invalid_grant` | relancer `/authorize` |
+| Membre désactivé à l'échange, ou sur `/me` | `403 member_disabled` | afficher « compte désactivé » |
+| `/me` : jeton expiré, forgé, d'une autre app, ou révoqué (déconnexion d'ETIC Members, SSO désactivé) | `401` « Jeton applicatif invalide. » | rafraîchir (§3.8) ou relancer `/authorize` |
+| Jeton invalide/expiré/révoqué à l'introspection, ou SSO désactivé sur l'app | `200 {"active": false}` | rafraîchir (§3.8) si un `refresh_token` valide est en session, sinon purger la session et relancer `/authorize` |
+| Jeton ou code passé en query string sur `/sso/*` | `400 invalid_request` | tout envoyer dans le corps JSON |
+| Rafraîchissement refusé (jeton inconnu / expiré / révoqué / d'une autre app / rejoué hors grâce, SSO désactivé, membre désactivé ou déconnecté) | `400 invalid_grant` | purger la session, relancer `/authorize` |
+| Corps de `/sso/token` incohérent avec le grant (`code` sans `redirect_uri`, `refresh_token` absent, `code` + `refresh_token` sans `grant_type`…) | `422` | corriger l'appel |
+| Clé de signature SSO absente côté ETIC Members (`/sso/token`, `/sso/introspect`) | `500 server_misconfigured` | ne pas purger la session ; réessayer plus tard, alerter l'admin ETIC Members |
 | `/sso/revoke`, quel que soit le jeton | `200` | rien : détruire la session satellite |
 | `PATCH /me` : le membre porte déjà une autre valeur / la valeur est prise par un autre membre | `409` (`hubspot_id_already_set` / `hubspot_id_taken`) | continuer sans lier ; un admin tranche |
 | `PATCH /me` sans le scope `eticmembers.directory.link`, ou compte fonctionnel | `403` | contacter l'admin ETIC Members / ne pas lier un compte fonctionnel |
@@ -658,6 +830,9 @@ category, is_board}, pole {code, name} }`.
 
 Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`
 (sauf l'introspection et la révocation, toujours `200`). Chaque émission de code, chaque
-jeton délivré, chaque rafraîchissement, chaque révocation et chaque échec sont journalisés
-dans l'audit d'ETIC Members avec l'application concernée.
+jeton délivré, chaque révocation et chaque rejeu détecté sont journalisés dans l'audit
+d'ETIC Members avec l'application concernée. Les rafraîchissements réussis sont dédupliqués
+par famille (une trace par 30 min), et les échecs d'échange et de rafraîchissement par
+(application, raison) sur 2 min : un satellite qui rejoue un jeton mort en boucle laisse une
+trace datée, pas une ligne par tentative.
 

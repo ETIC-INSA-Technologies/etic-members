@@ -97,12 +97,29 @@ def rotate_secret(
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.access.manage")),
 ) -> ApplicationCreatedResponse:
-    """Issue a new secret for the application, invalidating the previous one."""
+    """Issue a new secret for the application. The previous one keeps working until
+    ``previous_secret_expires_at`` (overlap window), so the satellite can be redeployed
+    without downtime; a second rotation within the window drops it at once."""
     app = applications_service.get_application(db, application_id)
     secret = applications_service.rotate_secret(db, current, request, app)
     return ApplicationCreatedResponse(
         **ApplicationResponse.model_validate(app).model_dump(), secret=secret
     )
+
+
+@router.post("/{application_id}/revoke-previous-secret", response_model=ApplicationResponse)
+def revoke_previous_secret(
+    application_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: Member = Depends(require_permission("eticmembers.access.manage")),
+) -> ApplicationResponse:
+    """Cut the secret replaced by the last rotation immediately instead of waiting for the
+    end of the overlap window (leaked secret). Idempotent: 200 even without a previous
+    secret; ``previous_secret_expires_at`` is null afterwards."""
+    app = applications_service.get_application(db, application_id)
+    app = applications_service.revoke_previous_secret(db, current, request, app)
+    return ApplicationResponse.model_validate(app)
 
 
 @router.get(

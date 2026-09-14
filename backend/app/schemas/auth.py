@@ -33,18 +33,3 @@ class SessionTokenResponse(BaseModel):
     #: Seconds until ``access_token`` expires.
     expires_in: int
 
-
-class SsoAuthorizeRequest(BaseModel):
-    """Sent by the admin frontend's /authorize page on behalf of a satellite redirect."""
-
-    app_code: str = Field(min_length=1, max_length=100)
-    redirect_uri: str = Field(min_length=1, max_length=2048)
-    # Satellite's opaque anti-CSRF value, echoed back untouched in the redirect URL.
-    state: str | None = Field(None, max_length=512)
-
-
-class SsoAuthorizeResponse(BaseModel):
-    #: Whitelisted redirect_uri with ``code`` (+ ``state``) appended — the browser's next stop.
-    redirect_url: str
-    #: Human name of the target application, for the "Redirection vers …" message.
-    app_name: str

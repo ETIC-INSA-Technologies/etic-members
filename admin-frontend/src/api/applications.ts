@@ -19,6 +19,12 @@ export const applicationsApi = {
   /** Régénère le secret et le rend en clair, une seule fois (comme à la création). */
   rotateSecret: (id: string) =>
     api.post<ApplicationCreatedResponse>(`/applications/${id}/rotate-secret`),
+  /**
+   * Coupe tout de suite l'ancien secret encore accepté après une rotation (fuite) au lieu
+   * d'attendre `previous_secret_expires_at`, qui revient alors à null. Idempotent.
+   */
+  revokePreviousSecret: (id: string) =>
+    api.post<Application>(`/applications/${id}/revoke-previous-secret`),
   // DELETE ne détruit pas la ligne : il révoque l'application (is_active = false).
   remove: (id: string) => api.delete<ApplicationDeleteResponse>(`/applications/${id}`),
   /** Convenience: revoke = PATCH is_active:false; matches "active/revoked state" from the brief. */

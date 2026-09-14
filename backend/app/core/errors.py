@@ -96,6 +96,17 @@ def forbidden(message: str = "Permission insuffisante.", **details: Any) -> AppE
     return AppError("forbidden", message, 403, details or None)
 
 
+# The external API (``/api/ext/v1``) gives its two 403 causes distinct codes: a satellite must
+# tell "our application was revoked" (configuration, alert an admin) from "this member is
+# disabled" (show it to the user) without parsing a French message.
+def application_revoked() -> AppError:
+    return AppError("application_revoked", "Application révoquée.", 403)
+
+
+def member_disabled() -> AppError:
+    return AppError("member_disabled", "Compte désactivé.", 403)
+
+
 def not_found(message: str = "Ressource introuvable.", **details: Any) -> AppError:
     return AppError("not_found", message, 404, details or None)
 

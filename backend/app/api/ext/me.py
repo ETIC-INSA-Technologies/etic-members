@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.auth.ext_deps import get_ext_member, require_app_permission
 from app.core.db import get_db
-from app.models import Application, Group, Member
+from app.models import Application, Group, Mandate, Member, Position
 from app.schemas.ext import (
     ExtGroupBrief,
     ExtMandateBrief,
@@ -25,7 +25,7 @@ from app.schemas.ext import (
 )
 from app.services import members as members_service
 from app.services import rbac
-from app.services.mandates import current_mandate_year
+from app.services.mandates import current_mandate_year_cached
 
 router = APIRouter(prefix="/me", tags=["ext-me"])
 
@@ -47,6 +47,8 @@ def _mandate_brief(mandate) -> ExtMandateBrief:
 def _me_response(db: Session, member: Member, app: Application) -> ExtMeResponse:
     # Effective groups = direct + inherited from the current mandate's position, the same
     # set RBAC computes permissions from (not just member.groups, which is direct-only).
+    # Computed once and handed to the permission reader: this route lists the groups AND
+    # the permissions, no reason to resolve the same set twice.
     group_ids = rbac.effective_group_ids(db, member.id)
     groups = (
         db.execute(select(Group).where(Group.id.in_(group_ids)).order_by(Group.code))
@@ -56,11 +58,25 @@ def _me_response(db: Session, member: Member, app: Application) -> ExtMeResponse
         else []
     )
 
-    mandates = [_mandate_brief(m) for m in sorted(member.mandates, key=lambda m: m.mandate_year)]
-    current_year = current_mandate_year(db)
+    # Mandates with their position and pole in one query — walking ``member.mandates``
+    # lazily costs one query per mandate, plus one per position and per pole.
+    mandate_rows = (
+        db.execute(
+            select(Mandate)
+            .options(joinedload(Mandate.position).joinedload(Position.pole))
+            .where(Mandate.member_id == member.id)
+            .order_by(Mandate.mandate_year)
+        )
+        .scalars()
+        .all()
+    )
+    mandates = [_mandate_brief(m) for m in mandate_rows]
+    current_year = current_mandate_year_cached(db)
     current = next((m for m in mandates if m.mandate_year == current_year), None)
 
-    permissions, is_superadmin = rbac.effective_permissions_for_app(db, member.id, app)
+    permissions, is_superadmin = rbac.effective_permissions_for_app(
+        db, member.id, app, group_ids=group_ids
+    )
     return ExtMeResponse(
         member_id=member.id,
         email=member.email,

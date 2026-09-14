@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.config import settings
 from app.core.db import SessionLocal
 from app.models import Log, Member
 from tests.conftest import app_headers, attach_app_permission, auth_headers
@@ -18,10 +17,7 @@ from tests.test_sso import obtain_code, redeem
 LINK = "eticmembers.directory.link"
 
 
-@pytest.fixture(autouse=True)
-def _secrets(monkeypatch):
-    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "unit-test-internal-secret")
-    monkeypatch.setattr(settings, "SESSION_SECRET", "unit-test-session-secret")
+pytestmark = pytest.mark.usefixtures("sso_secrets")
 
 
 def login(client, make_member, app, secret, **member_kwargs):

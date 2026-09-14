@@ -1884,7 +1884,7 @@ Règles :
 > permissions rattachées via `application_permissions`, qui font office de scopes).
 > L’API externe consommée par les satellites est isolée sous `/api/ext/v1`, disjointe de
 > l’API d’administration `/api/v1`. Détails : `ARCHITECTURE.md` §13,
-> `docs/EXTERNAL_AUTHENTICATION.md` et `docs/EXTERNAL_DIRECTORY_API.md`.
+> `docs/etic-members-external/AUTHENTICATION.md` et `docs/etic-members-external/DIRECTORY_API.md`.
 
 ---
 
@@ -1893,7 +1893,8 @@ Règles :
 ```text
 1. L’utilisateur ouvre l’application satellite ; pas de session locale.
 2. Le satellite redirige le navigateur vers ETIC Members :
-   https://admin…/authorize?app=<code>&redirect_uri=<callback>&state=<anti-CSRF>
+   https://auth…/api/v1/auth/sso/authorize?app=<code>&redirect_uri=<callback>&state=<anti-CSRF>
+   (endpoint de l’API, servi sans le SPA ; PKCE S256 optionnel)
 3. ETIC Members authentifie l’utilisateur avec Google (ou réutilise sa session).
 4. ETIC Members redirige vers le satellite avec un code à usage unique (TTL 60 s).
 5. Le backend satellite échange le code : POST /api/ext/v1/sso/token

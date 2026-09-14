@@ -45,8 +45,8 @@ afterEach(() => {
  * Ce que ce test protège : l'onglet qui démarre **sans jeton** et reçoit la session d'un autre
  * onglet (handshake de tokenStorage). Le chargement se terminait alors nulle part — l'effet de
  * montage ne conclut « non connecté » que si aucun jeton n'est apparu — et `isLoading` restait
- * vrai pour toujours. /authorize, qui attend la fin du chargement avant de demander son code SSO,
- * restait bloquée sur « Vérification… » indéfiniment.
+ * vrai pour toujours. Toute page qui attend la fin du chargement (ProtectedRoute, /login avec un
+ * `resume` SSO) restait bloquée sur « Vérification… » indéfiniment.
  */
 describe("AuthProvider — session adoptée d'un autre onglet", () => {
   it("termine le chargement quand un pair fournit le jeton au démarrage", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildServerAuthorizeUrl,
+  loginSearchForProtectedPage,
   normalizeSsoResume,
   readSsoResume,
   SERVER_AUTHORIZE_URL,
@@ -12,18 +12,6 @@ const AUTHORIZE = "http://localhost:8000/api/v1/auth/sso/authorize";
 describe("ssoResume", () => {
   it("targets the API's authorization endpoint", () => {
     expect(SERVER_AUTHORIZE_URL).toBe(AUTHORIZE);
-    expect(
-      buildServerAuthorizeUrl({
-        app: "eticdocs",
-        redirect_uri: "https://docs.etic-insa.com/api/v1/auth/callback",
-        state: "abc",
-      }),
-    ).toBe(
-      `${AUTHORIZE}?app=eticdocs&redirect_uri=https%3A%2F%2Fdocs.etic-insa.com%2Fapi%2Fv1%2Fauth%2Fcallback&state=abc`,
-    );
-    expect(buildServerAuthorizeUrl({ app: "a", redirect_uri: "https://x/cb" })).not.toContain(
-      "state",
-    );
   });
 
   it("accepts a resume URL only on the exact path", () => {
@@ -37,6 +25,22 @@ describe("ssoResume", () => {
     expect(normalizeSsoResume("javascript:/api/v1/auth/sso/authorize")).toBeNull();
     expect(normalizeSsoResume("")).toBeNull();
     expect(normalizeSsoResume(null)).toBeNull();
+  });
+
+  it("compares the path byte for byte: case, trailing slash and percent-encoding all differ", () => {
+    // URL paths are case-sensitive; the API would 404 on these, the SPA must not send anyone there.
+    expect(normalizeSsoResume("http://localhost:8000/api/v1/auth/sso/Authorize?app=x")).toBeNull();
+    expect(normalizeSsoResume("http://localhost:8000/API/v1/auth/sso/authorize?app=x")).toBeNull();
+    expect(normalizeSsoResume(`${AUTHORIZE}/?app=x`)).toBeNull();
+    expect(normalizeSsoResume(`${AUTHORIZE}/`)).toBeNull();
+    // `%61` is `a`: the URL parser keeps the escape as is, so the path is not the endpoint's.
+    expect(normalizeSsoResume("http://localhost:8000/api/v1/auth/sso/%61uthorize?app=x")).toBeNull();
+    expect(normalizeSsoResume("http://localhost:8000/api/v1/auth/sso/authoriz%65")).toBeNull();
+  });
+
+  it("drops a fragment: only the query string travels back to the API", () => {
+    expect(normalizeSsoResume(`${AUTHORIZE}?app=eticdocs#fragment`)).toBe(`${AUTHORIZE}?app=eticdocs`);
+    expect(normalizeSsoResume(`${AUTHORIZE}#fragment`)).toBe(AUTHORIZE);
   });
 
   it("always navigates to the configured API origin, whatever the resume's origin", () => {
@@ -69,5 +73,25 @@ describe("ssoResume", () => {
       `${AUTHORIZE}?app=eticdocs`,
     );
     expect(readSsoResume("")).toBeNull();
+  });
+});
+
+describe("loginSearchForProtectedPage", () => {
+  const resume = `${AUTHORIZE}?app=eticdocs&state=x`;
+
+  it("ne garde que la reprise, normalisée et sans _profile_prompted", () => {
+    const search = `?tab=1&resume=${encodeURIComponent(`http://auth.etic-insa.com/api/v1/auth/sso/authorize?app=eticdocs&_profile_prompted=1&state=x`)}`;
+    expect(new URLSearchParams(loginSearchForProtectedPage(search)).get("resume")).toBe(resume);
+  });
+
+  it("laisse intacte une reprise sans marqueur", () => {
+    expect(loginSearchForProtectedPage(`?resume=${encodeURIComponent(resume)}`)).toBe(
+      `?resume=${encodeURIComponent(resume)}`,
+    );
+  });
+
+  it("rend une query vide sans reprise valide", () => {
+    expect(loginSearchForProtectedPage("?tab=1")).toBe("");
+    expect(loginSearchForProtectedPage("?resume=https%3A%2F%2Fevil.example.com%2F")).toBe("");
   });
 });

@@ -1,0 +1,116 @@
+import type { ReactNode } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApplicationsListPage } from "./ApplicationsListPage";
+import { applicationsApi } from "../../api/applications";
+import { ApiError } from "../../api/client";
+import type { Application } from "../../types/api";
+
+vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: () => true }) }));
+vi.mock("../../api/applications", () => ({
+  applicationsApi: { list: vi.fn(), revokePreviousSecret: vi.fn() },
+}));
+
+const BASE: Application = {
+  id: "11111111-1111-1111-1111-111111111111",
+  code: "eticdocs",
+  name: "ETIC Docs",
+  description: null,
+  base_url: null,
+  is_active: true,
+  sso_enabled: true,
+  redirect_uris: [],
+  previous_secret_expires_at: null,
+  created_at: "2026-09-03T10:00:00Z",
+  updated_at: "2026-09-03T10:00:00Z",
+};
+const FUTURE = new Date(Date.now() + 3600_000).toISOString();
+const OVERLAPPING: Application = {
+  ...BASE,
+  id: "22222222-2222-2222-2222-222222222222",
+  code: "rotated",
+  name: "Appli en rotation",
+  previous_secret_expires_at: FUTURE,
+};
+const EXPIRED: Application = {
+  ...BASE,
+  id: "33333333-3333-3333-3333-333333333333",
+  code: "expired",
+  name: "Chevauchement échu",
+  previous_secret_expires_at: "2020-01-01T00:00:00Z",
+};
+
+function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  render(<ApplicationsListPage />, { wrapper: Wrapper });
+}
+
+const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr") as HTMLElement;
+
+beforeEach(() => {
+  vi.mocked(applicationsApi.list)
+    .mockReset()
+    .mockResolvedValue({ items: [BASE, OVERLAPPING, EXPIRED] });
+  vi.mocked(applicationsApi.revokePreviousSecret).mockReset();
+});
+
+afterEach(() => cleanup());
+
+describe("ApplicationsListPage — ancien secret encore accepté", () => {
+  it("n'indique l'échéance et ne propose l'invalidation que si elle est à venir", async () => {
+    renderPage();
+    const overlapping = await rowOf("Appli en rotation");
+    expect(overlapping).toHaveTextContent(/Ancien secret accepté jusqu'au/);
+    expect(within(overlapping).getByRole("button", { name: "Invalider l'ancien secret" })).toBeInTheDocument();
+
+    for (const name of ["ETIC Docs", "Chevauchement échu"]) {
+      const row = await rowOf(name);
+      expect(row).not.toHaveTextContent(/Ancien secret accepté/);
+      expect(within(row).queryByRole("button", { name: /Invalider l'ancien secret/ })).not.toBeInTheDocument();
+    }
+  });
+
+  it("confirme, appelle l'API et rafraîchit la liste", async () => {
+    vi.mocked(applicationsApi.revokePreviousSecret).mockResolvedValue({
+      ...OVERLAPPING,
+      previous_secret_expires_at: null,
+    });
+    renderPage();
+    const row = await rowOf("Appli en rotation");
+    fireEvent.click(within(row).getByRole("button", { name: "Invalider l'ancien secret" }));
+    expect(applicationsApi.revokePreviousSecret).not.toHaveBeenCalled();
+
+    const confirm = screen.getByRole("dialog", { name: "Invalider l'ancien secret" });
+    expect(confirm).toHaveTextContent(/recevra des 401/);
+    vi.mocked(applicationsApi.list).mockResolvedValue({
+      items: [BASE, { ...OVERLAPPING, previous_secret_expires_at: null }, EXPIRED],
+    });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Invalider l'ancien secret" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Invalider l'ancien secret" })).not.toBeInTheDocument(),
+    );
+    expect(applicationsApi.revokePreviousSecret).toHaveBeenCalledWith(OVERLAPPING.id);
+    // Cache invalidé : la liste est relue et l'échéance disparaît.
+    await waitFor(() => expect(applicationsApi.list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(/Ancien secret accepté/)).not.toBeInTheDocument());
+  });
+
+  it("garde la confirmation ouverte et affiche l'erreur", async () => {
+    vi.mocked(applicationsApi.revokePreviousSecret).mockRejectedValue(
+      new ApiError(403, "forbidden", "Permission refusée", null),
+    );
+    renderPage();
+    const row = await rowOf("Appli en rotation");
+    fireEvent.click(within(row).getByRole("button", { name: "Invalider l'ancien secret" }));
+    const confirm = screen.getByRole("dialog", { name: "Invalider l'ancien secret" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Invalider l'ancien secret" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Permission refusée");
+  });
+});

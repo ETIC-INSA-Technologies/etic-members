@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
 import { useMember } from "../hooks/useMembers";
 import { Button } from "./Button";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { ErrorBanner } from "./ErrorBanner";
 import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
 import { resumeSso } from "../auth/ssoResumeNavigation";
 import { readSsoResume } from "../utils/ssoResume";
@@ -134,13 +136,18 @@ export function Layout() {
     !profilePromptClosed && shouldPromptProfileCompletion(me, hasPermission);
 
   // Satellite SSO held on an incomplete profile: the API sent the browser to
-  // `/profile?resume=<its authorize URL>`. Once the prompt is answered (saved or ignored) —
-  // or if there was nothing to prompt — go back to the API, which then issues the code.
-  const ssoResume = readSsoResume();
+  // `/profile?resume=<its authorization URL>`. Once the prompt is answered (saved or ignored) —
+  // or if there was nothing to prompt — go back to the API, which then issues the code. Only a
+  // network failure keeps us here: it is shown rather than turned into a browser error page.
+  const ssoResume = readSsoResume(location.search);
+  // Once per page display: not doubled by StrictMode, re-armed by a bfcache restore.
+  const [ssoResumeError, setSsoResumeError] = useState<unknown>(null);
+  const claimSsoResume = useOncePerPageShow();
   useEffect(() => {
     if (!ssoResume || showProfilePrompt) return;
-    void resumeSso(ssoResume);
-  }, [ssoResume, showProfilePrompt]);
+    if (!claimSsoResume()) return;
+    resumeSso(ssoResume).catch((err) => setSsoResumeError(err));
+  }, [ssoResume, showProfilePrompt, claimSsoResume]);
 
   // Keep only sections that still have at least one permitted item.
   const visibleSections = NAV_SECTIONS.map((section) => ({
@@ -298,6 +305,11 @@ export function Layout() {
         </div>
       </aside>
       <div className="main-area" inert={navOpen}>
+        {ssoResumeError ? (
+          <div className="page" style={{ paddingBottom: 0, flex: "none" }}>
+            <ErrorBanner error={ssoResumeError} />
+          </div>
+        ) : null}
         <Outlet />
       </div>
 

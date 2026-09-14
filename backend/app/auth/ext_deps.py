@@ -12,19 +12,18 @@ here — the two APIs share no auth path (ARCHITECTURE.md « SSO et API externe 
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Callable
 
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
-from app.auth import app_tokens, satellite
+from app.auth import satellite
 from app.auth.deps import _extract_bearer_token
-from app.core.config import settings
 from app.core.db import get_db
-from app.core.errors import AppError, forbidden
+from app.core.errors import AppError, forbidden, member_disabled
 from app.models import Application, Member
 from app.services import rbac
+from app.services import sso as sso_service
 
 
 def require_application(request: Request, db: Session = Depends(get_db)) -> Application:
@@ -68,23 +67,17 @@ def get_ext_member(
 ) -> tuple[Member, Application]:
     """Resolve the member behind the Bearer app token, scoped to the calling application.
 
-    401 when the token is missing/invalid/expired/minted for another app or its member no
-    longer exists; 403 when the member is disabled.
+    Same resolver as introspection (``sso.resolve_app_token``), so a token that introspects
+    ``active: false`` opens nothing here either: 403 when the member is disabled; 401 for
+    every other refusal — token missing, invalid, expired or minted for another app, member
+    gone, SSO disabled on the app, session ended by a logout (``tv``). A missing signing
+    key is the named 500.
     """
     token = _extract_bearer_token(request)
     try:
-        claims = app_tokens.verify_app_token(token, app.code, settings)
-    except app_tokens.AppTokenError as exc:
-        raise AppError("unauthenticated", str(exc), 401) from exc
-
-    try:
-        member_id = uuid.UUID(claims["sub"])
-    except (ValueError, TypeError) as exc:
+        member, _claims = sso_service.resolve_app_token(db, app, token)
+    except sso_service.AppTokenRejected as exc:
+        if exc.reason == "member_disabled":
+            raise member_disabled() from exc
         raise AppError("unauthenticated", "Jeton applicatif invalide.", 401) from exc
-
-    member = db.get(Member, member_id)
-    if member is None:
-        raise AppError("unauthenticated", "Jeton applicatif invalide.", 401)
-    if member.status == "disabled":
-        raise forbidden("Compte désactivé.")
     return member, app

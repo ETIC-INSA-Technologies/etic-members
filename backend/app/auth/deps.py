@@ -4,12 +4,13 @@ Public signatures (do not change without notifying all feature agents):
     get_current_member(request, db=Depends(get_db)) -> Member
     require_permission(code: str) -> Callable[..., Member]   # FastAPI dependency
     get_calling_application(request, db=Depends(get_db)) -> Application | None
+    reject_token_in_query(request) -> None                    # router-level dependency
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 from fastapi import Depends, Request
 from sqlalchemy import select
@@ -19,6 +20,7 @@ from app.auth import satellite
 from app.auth.google import GoogleIdentity, TokenVerificationError
 from app.auth.session import check_token_version
 from app.auth.tokens import verify_token
+from app.core import clock
 from app.core.config import settings
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.db import get_db
@@ -31,6 +33,9 @@ logger = get_logger("app.auth.deps")
 
 # Query-param names that must never carry a token (cahier §9.3: no token in URL).
 _FORBIDDEN_TOKEN_PARAMS = ("access_token", "id_token", "token")
+# The SSO back-channel also carries refresh tokens, authorization codes and PKCE verifiers,
+# all as credential-grade as a token: none of them belongs in a logged URL either.
+_FORBIDDEN_SSO_PARAMS = (*_FORBIDDEN_TOKEN_PARAMS, "refresh_token", "code", "code_verifier")
 
 # BOOTSTRAP_SUB_PREFIX is re-exported from app.core.constants for backward compatibility.
 
@@ -48,20 +53,34 @@ _AUDITED_DENIAL_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 def _touch_last_login(db: Session, member: Member) -> None:
     """Record that ``member`` just authenticated, throttled to one write per window."""
-    now = datetime.now(UTC)
+    now = clock.now()
     last = member.last_login_at
-    if last is not None and last.tzinfo is None:
-        last = last.replace(tzinfo=UTC)
-    if last is None or now - last >= _LAST_LOGIN_THROTTLE:
+    if last is None or now - clock.as_utc(last) >= _LAST_LOGIN_THROTTLE:
         member.last_login_at = now
         db.flush()
 
 
+def _has_query_param(request: Request, names: tuple[str, ...]) -> bool:
+    return any(name in request.query_params for name in names)
+
+
+def reject_token_in_query(request: Request) -> None:
+    """Router-level dependency: ``400 invalid_request`` if a credential rides in the URL.
+
+    For the external SSO back-channel (``/api/ext/v1/sso/*``, api/ext/sso.py): a token,
+    refresh token, authorization code or PKCE verifier in the query string ends up in proxy
+    and access logs. Refused even when the body carries the real value. NOT for
+    ``GET /api/v1/auth/sso/authorize``, a browser navigation whose redirect legitimately
+    carries ``code``.
+    """
+    if _has_query_param(request, _FORBIDDEN_SSO_PARAMS):
+        raise AppError("invalid_request", "Jeton ou code transmis dans l'URL refusé.", 400)
+
+
 def _extract_bearer_token(request: Request) -> str:
     # Refuse tokens passed in the URL query string.
-    for param in _FORBIDDEN_TOKEN_PARAMS:
-        if param in request.query_params:
-            raise AppError("unauthenticated", "Token transmis dans l'URL refusé.", 401)
+    if _has_query_param(request, _FORBIDDEN_TOKEN_PARAMS):
+        raise AppError("unauthenticated", "Token transmis dans l'URL refusé.", 401)
 
     header = request.headers.get("Authorization")
     if not header:

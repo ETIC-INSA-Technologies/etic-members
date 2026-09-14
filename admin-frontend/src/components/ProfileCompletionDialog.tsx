@@ -30,7 +30,8 @@ function nullify(value: string): string | null {
 
 /**
  * Opens at login when required profile information is missing (see
- * `utils/profileCompletion.ts`), on the admin UI and on the SSO `/authorize` flow alike.
+ * `utils/profileCompletion.ts`), on the admin UI and on a satellite SSO login alike (the API
+ * holds the SSO round-trip on `/profile?resume=…` until the prompt is answered, see Layout).
  * All expected fields are shown (not only the missing ones): a person fills name, phone
  * and birth date — plus an optional profile photo; a functional account fills its role.
  * Three exits: save, ignore (asks again next login), or log out.

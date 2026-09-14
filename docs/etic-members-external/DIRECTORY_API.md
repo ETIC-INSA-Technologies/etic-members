@@ -1,12 +1,15 @@
 # Lire les données membres via l'annuaire (API externe)
 
-> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit le même contrat
+> **v1.0.1** — 2026-09-14 · toute `1.0.x` décrit le même contrat
+>
+> `1.0.1` : correction des renvois vers `AUTHENTICATION.md` (même dossier) et précision de la
+> forme du `429` — le contrat de l'annuaire est inchangé.
 
 L'annuaire permet à une application (automatisation, génération de documents, script…) de
 récupérer des ensembles précis de **données membres** en machine-à-machine, **sans
 utilisateur connecté** : seuls les identifiants d'application suffisent. C'est le pendant
-« lecture de données » de `docs/EXTERNAL_AUTHENTICATION.md` (qui, lui, couvre la connexion
-des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activé pour utiliser l'annuaire.
+« lecture de données » de `docs/etic-members-external/AUTHENTICATION.md` (qui, lui, couvre
+la connexion des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activé pour utiliser l'annuaire.
 
 ---
 
@@ -15,10 +18,10 @@ des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activé pour utilis
 - **Ce n'est PAS un accès base de données.** Aucune connexion SQL, aucune `DATABASE_URL` :
   uniquement des requêtes HTTPS `GET` vers `https://auth.etic-insa.com/api/ext/v1/directory`,
   portant les deux en-têtes d'application. Pourquoi c'est un invariant : voir
-  `docs/EXTERNAL_AUTHENTICATION.md` §1.
+  `AUTHENTICATION.md` §1 (même dossier).
 - **Authentification = les deux en-têtes d'application** (`X-Application-Code` /
   `X-Application-Secret`), sur chaque appel. Aucun jeton utilisateur ici. Enregistrement de
-  l'app et obtention des identifiants : `docs/EXTERNAL_AUTHENTICATION.md` §2.
+  l'app et obtention des identifiants : `AUTHENTICATION.md` §2.
 - **Deux scopes** gouvernent ce qui est lisible ; par défaut on ne voit que le socle, et
   **jamais** l'e-mail ni le téléphone sans les demander explicitement (§2).
 - **Lecture seule, rate-limitée, journalisée.** Paginez, mettez en cache ce qui change
@@ -35,8 +38,8 @@ des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activé pour utilis
 
 ## 1. Prérequis
 
-1. **Enregistrer l'application** et obtenir ses identifiants — voir
-   `docs/EXTERNAL_AUTHENTICATION.md` §2. Le SSO peut rester désactivé.
+1. **Enregistrer l'application** et obtenir ses identifiants — voir `AUTHENTICATION.md`
+   §2. Le SSO peut rester désactivé.
 2. **Rattacher les scopes** nécessaires à l'application (ci-dessous).
 3. Chaque requête porte : `X-Application-Code`, `X-Application-Secret`.
 
@@ -162,10 +165,11 @@ mettre en cache.
 
 | Situation | Réponse |
 |---|---|
-| Identifiants d'app absents/faux | `401` |
-| App révoquée, scope manquant, champ ou filtre hors scope | `403` (le détail liste la permission requise) |
+| Identifiants d'app absents, `code` inconnu ou secret faux (indistinguables) | `401` |
+| App révoquée (secret valide) | `403 application_revoked` |
+| Scope manquant, champ ou filtre hors scope | `403 forbidden` (le détail liste la permission requise) |
 | Champ inconnu, filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `mandate_year`…) | `422` |
-| Trop de requêtes | `429` + en-tête `Retry-After` |
+| Trop de requêtes (`/members` : 60/min par IP, 300 global ; `/officers`, `/reference` : 30/min par IP, 120 global) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
 
 Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`.
 

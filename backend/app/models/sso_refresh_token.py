@@ -19,8 +19,10 @@ One row per refresh token, chained by rotation:
 - ``expires_at`` is the family's ABSOLUTE expiry (inherited across rotations): a satellite
   session never outlives ``SSO_REFRESH_TOKEN_TTL_SECONDS`` from the initial login.
 
-Expired and long-revoked rows are purged opportunistically at the next exchange or
-refresh, like the authorization codes.
+Expired and long-revoked rows are swept by the periodic purge (services/sso.py
+``purge_stale``, run from the hourly maintenance task), like the authorization codes —
+hence the indexes on ``expires_at`` / ``revoked_at``; ``replaced_by_id`` is indexed for the
+rotation chain walk (grace-window replay).
 """
 
 from __future__ import annotations
@@ -52,10 +54,12 @@ class SsoRefreshToken(Base):
     token_version: Mapped[int] = mapped_column(Integer, nullable=False)
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Absolute expiry of the family (not extended by rotation).
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
     # Set when the token was consumed by a refresh; the successor is ``replaced_by_id``.
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("sso_refresh_tokens.id", ondelete="SET NULL")
+        Uuid, ForeignKey("sso_refresh_tokens.id", ondelete="SET NULL"), index=True
     )
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

@@ -45,12 +45,8 @@ from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.models import Member
-from app.schemas.auth import (
-    GoogleTokenRequest,
-    SessionTokenResponse,
-    SsoAuthorizeRequest,
-    SsoAuthorizeResponse,
-)
+from app.schemas.auth import GoogleTokenRequest, SessionTokenResponse
+from app.schemas.ext import PKCE_PATTERN
 from app.services import members as members_service
 from app.services import sso as sso_service
 
@@ -245,7 +241,9 @@ def sso_authorize_redirect(
     request: Request,
     app: str = Query(min_length=1, max_length=100),
     redirect_uri: str = Query(min_length=1, max_length=2048),
-    state: str | None = Query(None, max_length=512),
+    state: str = Query(min_length=16, max_length=512),
+    code_challenge: str | None = Query(None, pattern=PKCE_PATTERN),
+    code_challenge_method: str | None = Query(None, max_length=5),
     _sso_attempt: str | None = Query(None, max_length=8),
     _profile_prompted: str | None = Query(None, max_length=8),
     db: Session = Depends(get_db),
@@ -257,12 +255,17 @@ def sso_authorize_redirect(
     a Bearer: there is none on a navigation. Steps, in this order:
 
     1. ``app`` and ``redirect_uri`` are validated BEFORE any redirect: a non-whitelisted URI
-       is a ``400`` on this page, never a ``302`` towards it.
+       is a ``400`` on this page, never a ``302`` towards it. ``state`` is mandatory (at
+       least 16 characters: it is the satellite's CSRF binding of the callback, an optional
+       or trivial one protects nothing). PKCE is optional but, when used, S256 only —
+       ``plain`` (RFC 7636's default when the method is omitted) is refused as
+       ``invalid_request``: it would bind the code to a value visible in the redirect.
     2. Valid cookie → one-time code → ``302`` to the whitelisted ``redirect_uri``.
     3. No/invalid cookie → ``302`` to the SPA's ``/login?resume=<this URL>``; the SPA comes
        back here after login (``window.location.assign``). The resume URL carries a marker:
        being called again with it and still no cookie means the browser blocks cookies —
-       an explicit error then, not another redirect (no loop).
+       a ``302`` to the SPA's ``/login?error=sso_cookie_unavailable`` then, where the
+       message can be shown, not another bounce (no loop) and not a bare JSON page.
     4. Incomplete profile (product rule kept from the SPA page) → ``302`` to the SPA's
        ``/profile?resume=…`` first; the return trip carries a marker so the prompt is not
        held a second time.
@@ -270,6 +273,18 @@ def sso_authorize_redirect(
     A disabled member is a ``403`` (a session they cannot use is not "anonymous").
     """
     sso_service.validate_authorization_request(db, app_code=app, redirect_uri=redirect_uri)
+    if (code_challenge is None) != (code_challenge_method is None):
+        raise AppError(
+            "invalid_request",
+            "code_challenge et code_challenge_method vont ensemble.",
+            400,
+        )
+    if code_challenge_method is not None and code_challenge_method != "S256":
+        raise AppError(
+            "invalid_request",
+            "Seule la méthode PKCE S256 est acceptée.",
+            400,
+        )
 
     member: Member | None = None
     cookie = request.cookies.get(COOKIE_NAME)
@@ -281,19 +296,15 @@ def sso_authorize_redirect(
                 raise
             member = None  # expired, revoked, unknown account: anonymous
 
-    base_params = {"app": app, "redirect_uri": redirect_uri}
-    if state is not None:
-        base_params["state"] = state
+    base_params = {"app": app, "redirect_uri": redirect_uri, "state": state}
+    if code_challenge is not None:
+        base_params["code_challenge"] = code_challenge
+        base_params["code_challenge_method"] = "S256"
 
     if member is None:
         if _sso_attempt:
-            raise AppError(
-                "sso_cookie_unavailable",
-                "Impossible d'établir la session SSO : le navigateur n'a pas renvoyé le cookie "
-                "de session d'ETIC Members. Vérifiez que les cookies ne sont pas bloqués pour "
-                "ce site, puis réessayez depuis l'application.",
-                400,
-            )
+            error_url = f"{settings.admin_frontend_url}/login?error=sso_cookie_unavailable"
+            return RedirectResponse(error_url, status_code=302)
         resume = _resume_url(request, {**base_params, _ATTEMPT_MARKER: "1"})
         login_url = f"{settings.admin_frontend_url}/login?{urlencode({'resume': resume})}"
         return RedirectResponse(login_url, status_code=302)
@@ -304,31 +315,12 @@ def sso_authorize_redirect(
         return RedirectResponse(profile_url, status_code=302)
 
     _app, redirect_url = sso_service.issue_authorization_code(
-        db, member, app_code=app, redirect_uri=redirect_uri, state=state, request=request
-    )
-    return RedirectResponse(redirect_url, status_code=302)
-
-
-@router.post("/sso/authorize", response_model=SsoAuthorizeResponse)
-def sso_authorize(
-    body: SsoAuthorizeRequest,
-    request: Request,
-    current: Member = Depends(get_current_member),
-    db: Session = Depends(get_db),
-) -> SsoAuthorizeResponse:
-    """Mint a one-time SSO code for the connected member towards a satellite application.
-
-    TRANSITION — kept one version for satellites still pointing at the SPA's ``/authorize``
-    page (which now merely forwards to ``GET /auth/sso/authorize``). Session required, no
-    permission — being an active member IS the requirement; the satellite decides what the
-    member may do from the permissions it gets at introspection.
-    """
-    app, redirect_url = sso_service.issue_authorization_code(
         db,
-        current,
-        app_code=body.app_code,
-        redirect_uri=body.redirect_uri,
-        state=body.state,
+        member,
+        app_code=app,
+        redirect_uri=redirect_uri,
+        state=state,
+        code_challenge=code_challenge,
         request=request,
     )
-    return SsoAuthorizeResponse(redirect_url=redirect_url, app_name=app.name)
+    return RedirectResponse(redirect_url, status_code=302)

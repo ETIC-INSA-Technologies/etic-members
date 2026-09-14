@@ -1,6 +1,11 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
-> **v1.0.0** — 2026-09-05 · toute `1.0.x` décrit les mêmes conventions
+> **v1.1.0** — 2026-09-14 · toute `1.1.x` décrit les mêmes conventions
+>
+> Depuis `1.1.0` : le SSO est décrit tel qu'il est servi par l'API (`GET
+> /api/v1/auth/sso/authorize`, PKCE optionnel), et §7 reflète les en-têtes et le limiteur de
+> débit actuels (`Cache-Control: no-store`, `429` + `Retry-After`, IP cliente lue derrière un
+> proxy de confiance). Les chemins des deux guides d'intégration sont corrigés.
 
 Ce document décrit **comment ETIC Members est construit**, à destination des agents qui
 développent une autre application de la suite ETIC (ex. **ETIC Docs**). Objectif : que la
@@ -9,8 +14,8 @@ avoir à relire le dépôt d'ETIC Members.
 
 Il ne couvre **pas** l'intégration à l'authentification centrale, traitée en détail ailleurs :
 
-- `docs/EXTERNAL_AUTHENTICATION.md` — identifiants d'application, SSO utilisateurs, introspection ;
-- `docs/EXTERNAL_DIRECTORY_API.md` — lecture des données membres (annuaire M2M).
+- `docs/etic-members-external/AUTHENTICATION.md` — identifiants d'application, SSO utilisateurs, introspection ;
+- `docs/etic-members-external/DIRECTORY_API.md` — lecture des données membres (annuaire M2M).
 
 **Règle d'or** : s'inspirer de l'architecture, **ne pas dupliquer le domaine**. Membres,
 groupes, permissions, pôles, postes et mandats n'existent qu'ici ; une application satellite
@@ -153,8 +158,12 @@ mots de passe, ni RBAC**. Rappel du modèle (détail complet dans les deux docs 
 - L'application s'authentifie sur chaque appel serveur-à-serveur par deux en-têtes
   (`X-Application-Code` / `X-Application-Secret`) ; ce secret ne doit **jamais** atteindre un
   navigateur, et il n'y a volontairement **aucun CORS** sur `/api/ext/v1`.
-- L'utilisateur s'authentifie par le **SSO** : redirection vers `/authorize` de l'admin ETIC
-  Members → code à usage unique (TTL 60 s) → `POST /api/ext/v1/sso/token` → jeton d'app.
+- L'utilisateur s'authentifie par le **SSO** : redirection du navigateur vers
+  `GET https://auth…/api/v1/auth/sso/authorize` (un endpoint de l'API, pas une page de
+  l'admin ; `state` obligatoire, PKCE S256 optionnel) → code à usage unique (TTL 60 s) →
+  `POST /api/ext/v1/sso/token` → jeton d'accès (JWT 1 h, sans e-mail ni nom dans ses claims)
+  + jeton de rafraîchissement (30 j, rotation à chaque usage), révoqué par `POST
+  /api/ext/v1/sso/revoke` à la déconnexion.
 - La **révocation passe par l'introspection** (`POST /api/ext/v1/sso/introspect`), pas par
   l'expiration : introspecter à chaque requête, cache court (30–60 s) toléré.
 - L'identité renvoyée porte un **libellé prêt à afficher**, `display_name` (personne :
@@ -193,8 +202,8 @@ l'état final.
 
 - **Data router** `createBrowserRouter` (et non `<BrowserRouter>`) : requis par `useBlocker`,
   qui retient une navigation quittant un formulaire modifié.
-- Arborescence de routes : `Root` (providers) → routes publiques (`/login`, `/auth/callback`,
-  `/authorize`) → `ProtectedRoute` → `Layout` → `PageBoundary` (ErrorBoundary remontée à chaque
+- Arborescence de routes : `Root` (providers) → routes publiques (`/login`, `/auth/callback`)
+  → `ProtectedRoute` → `Layout` → `PageBoundary` (ErrorBoundary remontée à chaque
   changement de route : une page qui plante garde la navigation) → les pages.
 - **TanStack Query** pour tout le serveur-state (`retry: 1`, `refetchOnWindowFocus: false`),
   un hook par ressource (`useMembers`, `usePoles`…) au-dessus d'un module `api/*.ts`.
@@ -235,13 +244,24 @@ l'état final.
   d'exception non gérée et par les tâches de fond.
 - **Middlewares** (`main.py`, du plus interne au plus externe) : limite de taille du corps
   (413, plafond relu dans `app_settings`), rate limiting en mémoire à fenêtre glissante sur les
-  chemins non authentifiés et coûteux (**deux plafonds : par IP *et* global par endpoint**, le
-  second tenant même si `X-Forwarded-For` est falsifié), CORS restreint aux origines du front,
-  en-têtes de sécurité (`nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
-  CSP `default-src 'none'` pour une API).
+  chemins non authentifiés ou protégés par le seul secret d'application (**deux plafonds : par
+  IP *et* global par endpoint** ; réponse `429` dans l'enveloppe standard, `code:
+  rate_limited`, `details.retry_after_seconds` et en-tête `Retry-After`), CORS restreint aux
+  origines du front, en-têtes de sécurité (`nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, CSP `default-src 'none'` pour une API, **`Cache-Control:
+  no-store` sur toute réponse** — RFC 6749 §5.1, posé globalement pour qu'aucune route à jetons
+  ne puisse l'oublier).
+- **IP cliente derrière le proxy** : le limiteur ne parse pas `X-Forwarded-For` lui-même ; c'est
+  uvicorn (`--proxy-headers --forwarded-allow-ips $FORWARDED_ALLOW_IPS`) qui réécrit l'IP
+  cliente, et seulement quand la connexion vient d'un proxy déclaré de confiance. Un client
+  direct qui forge l'en-tête n'obtient pas de clé à lui ; le plafond global reste le filet. Sans
+  `FORWARDED_ALLOW_IPS` (sous-réseau de Traefik), toutes les requêtes semblent venir du proxy.
 - **Garde de démarrage** (`check_startup_configuration`) : un secret vide ou resté au
   placeholder du dépôt fait **échouer le démarrage**. Une API qui répond « healthy » avec des
-  sessions forgeables est le pire mode de panne.
+  sessions forgeables est le pire mode de panne. Même logique pour l'URL publique de l'API
+  (`API_PUBLIC_URL`, obligatoire en production : derrière le proxy, uvicorn ne voit que l'hôte
+  interne) et pour l'invariant **SPA et API same-site** (même domaine enregistrable, sinon le
+  cookie SSO devient un cookie tiers — averti au démarrage).
 - `/docs`, `/redoc`, `/openapi.json` sont **désactivés en production**.
 - Tâches de fond : `asyncio.create_task` dans le `lifespan`, avec `asyncio.to_thread` autour du
   SQLAlchemy synchrone (sinon la boucle d'événements — donc toutes les requêtes — bloque), et

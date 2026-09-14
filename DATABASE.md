@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0031_member_hubspot_id_unique`**.
+> Révision Alembic décrite ici : **`0033_application_secret_overlap`**.
 
 SGBD : PostgreSQL 18 — l'instance mutualisée **ETIC Data** (`etic-data-cb7s2d`), base
 `eticmembers`, externe au compose depuis le 2026-08-30. Trois rôles : `eticmembers_owner`
@@ -173,6 +173,8 @@ erDiagram
         text base_url
         boolean is_active "défaut true"
         varchar secret_hash "64, SHA-256 hex"
+        varchar previous_secret_hash "64, ancien secret accepté jusqu'à previous_secret_expires_at"
+        timestamptz previous_secret_expires_at "NULL hors fenêtre de recouvrement"
         boolean sso_enabled "défaut false"
         text redirect_uris "une URI par ligne, match exact"
         timestamptz created_at
@@ -185,6 +187,8 @@ erDiagram
         uuid application_id FK "-> applications.id, CASCADE"
         uuid member_id FK "-> members.id, CASCADE"
         text redirect_uri
+        integer token_version "instantané de members.token_version, défaut 1"
+        varchar code_challenge "128, PKCE S256, NULL sans PKCE"
         timestamptz expires_at
         timestamptz used_at "NULL tant que non consommé"
         timestamptz created_at
@@ -199,10 +203,10 @@ erDiagram
         uuid family_id "indexé, partagé par la chaîne de rotation"
         integer token_version "instantané de members.token_version"
         timestamptz issued_at
-        timestamptz expires_at "expiration ABSOLUE de la famille"
+        timestamptz expires_at "expiration ABSOLUE de la famille, indexé"
         timestamptz used_at "NULL tant que non consommé par un rafraîchissement"
-        uuid replaced_by_id FK "-> sso_refresh_tokens.id, SET NULL"
-        timestamptz revoked_at
+        uuid replaced_by_id FK "-> sso_refresh_tokens.id, SET NULL, indexé"
+        timestamptz revoked_at "indexé"
     }
 
     application_permissions {
@@ -454,9 +458,22 @@ période »), distinct des droits (« avoir les droits du président », porté 
 ### 2.10 `applications` — applications satellites
 
 `secret_hash` contient le digest SHA-256 hexadécimal du secret partagé de l'application,
-utilisé pour l'authentification backend-à-backend (`app/auth/satellite.py`).
+utilisé pour l'authentification backend-à-backend (`app/auth/satellite.py`). Un `code`
+inconnu et un secret faux répondent le même `401` : la table ne sert jamais d'oracle
+d'existence.
 
-Colonnes SSO (voir `ARCHITECTURE.md` §13 et `docs/EXTERNAL_AUTHENTICATION.md`) :
+`previous_secret_hash` / `previous_secret_expires_at` (migration `0033`) : rotation **avec
+recouvrement**. `POST /applications/{id}/rotate-secret` déplace le hash courant dans
+`previous_secret_hash`, accepté jusqu'à `previous_secret_expires_at` (défaut
+`APPLICATION_SECRET_OVERLAP_SECONDS` = 24 h), le temps de redéployer le satellite sans
+coupure. Un seul ancien secret à la fois (une seconde rotation dans la fenêtre écrase le
+précédent) ; `NULL` tant qu'aucune rotation n'a eu lieu, et remis à `NULL` par une
+révocation — la fenêtre ne survit pas à `is_active = false`. Chaque appel encore signé avec
+l'ancien secret est audité (`application.previous_secret_used`, une trace par heure).
+`POST /applications/{id}/revoke-previous-secret` remet les deux colonnes à `NULL` sans
+attendre l'échéance (secret fuité), audité `application.previous_secret_revoked`.
+
+Colonnes SSO (voir `ARCHITECTURE.md` §13 et `docs/etic-members-external/AUTHENTICATION.md`) :
 
 - `sso_enabled` : l'application peut faire transiter ses utilisateurs par le flux
   `/authorize`. Non impliqué par la possession d'un secret — une app purement consommatrice
@@ -488,11 +505,15 @@ Pont entre la redirection navigateur du flux SSO et l'échange serveur-à-serveu
 | `code_hash` | SHA-256 hexadécimal du code remis au navigateur — le clair n'est **jamais** stocké ni journalisé |
 | `application_id` / `member_id` | à qui et pour quelle app le code a été émis (FK `ON DELETE CASCADE`) |
 | `redirect_uri` | URL de retour exacte de l'émission, re-comparée à l'échange |
+| `token_version` | instantané de `members.token_version` à l'émission (migration `0032`, `NOT NULL`, défaut `1`) ; un logout entre la redirection et l'échange fait échouer l'échange (`token_version_mismatch`) — même règle que les jetons de rafraîchissement |
+| `code_challenge` | PKCE S256 (RFC 7636), optionnel : `BASE64URL(SHA-256(code_verifier))` sans padding. La méthode n'est pas stockée : seule `S256` est acceptée, et l'endpoint d'autorisation refuse toute autre valeur avant d'émettre le code. Présent, l'échange exige le `code_verifier` correspondant (`pkce_mismatch` sinon) ; `NULL`, un verifier envoyé est ignoré |
 | `expires_at` | émission + `SSO_CODE_TTL_SECONDS` (60 s par défaut) |
 | `used_at` | usage unique : réclamé par `UPDATE … WHERE used_at IS NULL` atomique (un seul gagnant, quel que soit le nombre de workers) |
 
-Les lignes périmées sont purgées opportunément au prochain échange — pas de cron. Un code
-ayant échoué à l'échange reste brûlé : le rejouer après un échec ne fonctionne pas non plus.
+Les lignes expirées depuis plus d'une heure sont purgées par le **balayage horaire** de
+`main.py` (`services/sso.purge_stale`), plus à chaque échange : une ligne périmée n'est de
+toute façon jamais acceptée. Un code ayant échoué à l'échange reste brûlé : le rejouer après
+un échec ne fonctionne pas non plus.
 
 ### 2.11 ter `sso_refresh_tokens` — jetons de rafraîchissement SSO
 
@@ -506,18 +527,22 @@ repasser par le navigateur.
 |---|---|
 | `token_hash` | SHA-256 hexadécimal du jeton remis au satellite — le clair n'est **jamais** stocké |
 | `application_id` / `member_id` | pour quelle app et quel membre (FK `ON DELETE CASCADE`) |
-| `family_id` | partagé par toute la chaîne née d'un échange de code : révoquer la famille tue la chaîne entière |
+| `family_id` | partagé par toute la chaîne née d'un échange de code : révoquer la famille tue la chaîne entière. Pour une famille créée depuis la migration `0032`, vaut l'`id` de sa ligne racine : rotation et révocation verrouillent cette seule ligne (`SELECT … FOR UPDATE`) au lieu de toute la famille. Les familles antérieures (identifiant aléatoire, sans ligne racine correspondante) tournent sans ce verrou, protégées par la réclamation atomique, et disparaissent en 30 jours au plus |
 | `token_version` | instantané de `members.token_version` à l'émission ; un logout ou une désactivation (qui l'incrémentent) fait échouer tout rafraîchissement de la famille |
 | `issued_at` / `expires_at` | `expires_at` est l'expiration **absolue** de la famille (`SSO_REFRESH_TOKEN_TTL_SECONDS`, 30 j), héritée à chaque rotation, jamais prolongée |
 | `used_at` / `replaced_by_id` | rotation : le jeton consommé est **conservé** (pas supprimé) avec son successeur, pour reconnaître un rejeu tardif — qui révoque la famille (détection de vol) |
 | `revoked_at` | révocation (`/sso/revoke`, rejeu, logout, désactivation) |
 
 Le successeur d'un jeton est **dérivé** de son prédécesseur (HMAC clé `INTERNAL_JWT_SECRET`),
-ce qui permet, dans la fenêtre de grâce `SSO_REFRESH_REUSE_GRACE_SECONDS` (30 s), de rendre
+ce qui permet, dans la fenêtre de grâce `SSO_REFRESH_REUSE_GRACE_SECONDS` (10 s), de rendre
 la même réponse à deux requêtes parallèles porteuses du même ancien jeton sans stocker de
-clair. Purge opportuniste (à chaque échange ou rafraîchissement) des familles expirées et des
-lignes révoquées depuis plus longtemps que la grâce ; les lignes consommées vivent jusqu'à
-l'expiration de la famille.
+clair. Les jetons eux-mêmes ne sont pas signés : faire tourner `INTERNAL_JWT_SECRET` ne les
+invalide pas — `scripts/revoke_sso_sessions.py --yes` révoque toutes les familles d'un coup
+(audit `sso.all_tokens_revoked`). Purge par le **balayage horaire** de `main.py` (plus par
+requête) des familles expirées et des lignes révoquées depuis plus longtemps que la grâce ;
+les lignes consommées vivent jusqu'à l'expiration de la famille. D'où les index
+`expires_at`, `revoked_at` (balayage) et `replaced_by_id` (remontée de la chaîne lors d'un
+rejeu dans la grâce), ajoutés par la migration `0032`.
 
 ### 2.12 `logs` — journal d'audit des actions utilisateur
 
@@ -529,7 +554,13 @@ Exemples d'`action` : `member.created`, `member.updated`, `member.disabled`,
 `member.deleted`, `group.created`, `member_group.added`, `permission.created`,
 `group_permission.added`, `mandate.created`, `position.created`, `pole.deleted`,
 `authz.denied`, `sso.code_issued`, `sso.token_issued`, `sso.token_exchange_failed`,
-`sso.introspection_failed`.
+`sso.token_refreshed`, `sso.refresh_failed`, `sso.refresh_reuse_detected`,
+`sso.token_revoked`, `sso.all_tokens_revoked`, `sso.introspection_failed`,
+`application.secret_rotated`, `application.previous_secret_used`,
+`application.previous_secret_revoked`. Les échecs d'échange et de
+rafraîchissement sont dédupliqués (2 min par application, raison et famille), les lectures
+répétitives (introspection échouée, rafraîchissement réussi, usage de l'ancien secret) aussi ;
+les mutations et les incidents (`sso.refresh_reuse_detected`) jamais.
 
 > La table s'appelle `logs` (renommée depuis `audit_logs` par la migration
 > `0004_rename_audit_logs_to_logs`). Le chemin réseau reste `/api/v1/audit-logs` pour que les

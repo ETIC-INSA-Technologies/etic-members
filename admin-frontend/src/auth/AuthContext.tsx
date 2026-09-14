@@ -81,9 +81,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       // La reprise sert aussi de *démarrage* quand le jeton vient du handshake d'un autre onglet :
       // l'effet de montage ci-dessous ne lève alors pas `isLoading` (il ne le fait qu'en l'absence
-      // de jeton), et personne d'autre ne le ferait. Une page qui attend la fin du chargement —
-      // /authorize en tête, bloquée sur « Vérification… » — resterait figée indéfiniment. On
-      // conclut donc ici, quel que soit le sort de /me.
+      // de jeton), et personne d'autre ne le ferait. Une page qui attend la fin du chargement
+      // (ProtectedRoute, /login avec un `resume` SSO) resterait figée sur « Vérification… »
+      // indéfiniment. On conclut donc ici, quel que soit le sort de /me.
       setIsLoading(false);
     }
   }, [queryClient]);

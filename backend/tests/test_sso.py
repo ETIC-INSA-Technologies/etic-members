@@ -7,6 +7,7 @@ admin API (session tokens) and the external API (app tokens).
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -20,44 +21,67 @@ from app.auth.tokens import verify_token
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.core.errors import AppError
+from app.main import _RATE_LIMIT_RULES
 from app.models import (
     Application,
     Log,
     Member,
     SsoAuthorizationCode,
+    SsoRefreshToken,
 )
 from app.services import sso as sso_service
-from tests.conftest import REDIRECT, app_headers, attach_app_permission, auth_headers
+from tests.conftest import (
+    REDIRECT,
+    app_headers,
+    attach_app_permission,
+    auth_headers,
+    establish_cookie,
+    https_client,
+    pkce_pair,
+)
+from tests.conftest import (
+    SSO_INTERNAL_SECRET as INTERNAL_SECRET,
+)
+from tests.conftest import (
+    SSO_SESSION_SECRET as SESSION_SECRET,
+)
 
-INTERNAL_SECRET = "unit-test-internal-secret"
-SESSION_SECRET = "unit-test-session-secret"
+AUTHORIZE = "/api/v1/auth/sso/authorize"
+STATE = "state-0123456789abcdef"
 
 
-@pytest.fixture(autouse=True)
-def _secrets(monkeypatch):
-    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", INTERNAL_SECRET)
-    monkeypatch.setattr(settings, "SESSION_SECRET", SESSION_SECRET)
+pytestmark = pytest.mark.usefixtures("sso_secrets")
 
 
-def authorize(client, member, *, app_code="cave", redirect_uri=REDIRECT, state="xyz"):
-    return client.post(
-        "/api/v1/auth/sso/authorize",
-        json={"app_code": app_code, "redirect_uri": redirect_uri, "state": state},
-        headers=auth_headers(member.google_sub, member.email),
-    )
+def authorize(client, member, *, app_code="cave", redirect_uri=REDIRECT, state=STATE, **params):
+    """``GET /auth/sso/authorize`` the way a browser does it: session in the SSO cookie
+    (set through ``POST /auth/sso/session`` over https), no Bearer, redirects not followed.
+    ``client`` only lends its app: the navigation needs an https client for the cookie.
+    The profile-completion hold is skipped (marker already set): it has its own tests in
+    test_sso_authorize.py and would otherwise catch any member with profile rights."""
+    https = https_client(client.app)
+    establish_cookie(https, member)
+    query = {
+        "app": app_code,
+        "redirect_uri": redirect_uri,
+        "state": state,
+        "_profile_prompted": "1",
+        **params,
+    }
+    return https.get(AUTHORIZE, params=query, follow_redirects=False)
 
 
 def obtain_code(client, member, **kwargs) -> str:
     resp = authorize(client, member, **kwargs)
-    assert resp.status_code == 200, resp.text
-    query = parse_qs(urlsplit(resp.json()["redirect_url"]).query)
+    assert resp.status_code == 302, resp.text
+    query = parse_qs(urlsplit(resp.headers["location"]).query)
     return query["code"][0]
 
 
-def redeem(client, app, secret, code, redirect_uri=REDIRECT):
+def redeem(client, app, secret, code, redirect_uri=REDIRECT, **body):
     return client.post(
         "/api/ext/v1/sso/token",
-        json={"code": code, "redirect_uri": redirect_uri},
+        json={"code": code, "redirect_uri": redirect_uri, **body},
         headers=app_headers(app, secret),
     )
 
@@ -78,13 +102,11 @@ def test_full_flow_authorize_token_introspect_me(client, make_member, make_app, 
 
     # 1. authorize: code + state in the redirect URL, towards the whitelisted URI.
     resp = authorize(client, member)
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["app_name"] == "Cave"
-    parts = urlsplit(body["redirect_url"])
-    assert body["redirect_url"].startswith(REDIRECT + "?")
-    query = parse_qs(parts.query)
-    assert query["state"] == ["xyz"]
+    assert resp.status_code == 302
+    location = resp.headers["location"]
+    assert location.startswith(REDIRECT + "?")
+    query = parse_qs(urlsplit(location).query)
+    assert query["state"] == [STATE]
     code = query["code"][0]
 
     # 2. code → app token.
@@ -101,6 +123,10 @@ def test_full_flow_authorize_token_introspect_me(client, make_member, make_app, 
     assert claims["aud"] == "cave"
     assert claims["sub"] == str(member.id)
     assert claims["exp"] - claims["iat"] == settings.APP_TOKEN_TTL_SECONDS
+    # One display claim; identities come from the token response and introspection, not
+    # from a base64 payload that transits through the satellite's logs.
+    assert claims["name"] == "Test Member"
+    assert not {"email", "given_name", "family_name"} & claims.keys()
 
     # 3. introspection: fresh identity + app-scoped permissions.
     resp = introspect(client, app, secret, token)
@@ -254,13 +280,17 @@ def test_display_name_follows_the_member_after_a_rename(client, make_member, mak
 # --- authorize errors ------------------------------------------------------------
 
 
-def test_authorize_requires_authentication(client, make_app):
+def test_legacy_post_authorize_is_gone(client, make_member, make_app):
+    """The Bearer-authenticated ``POST /auth/sso/authorize`` no longer exists: the path
+    only answers browser navigations (test_sso_authorize.py)."""
     make_app()
+    member = make_member()
     resp = client.post(
-        "/api/v1/auth/sso/authorize",
-        json={"app_code": "cave", "redirect_uri": REDIRECT},
+        AUTHORIZE,
+        json={"app_code": "cave", "redirect_uri": REDIRECT, "state": STATE},
+        headers=auth_headers(member.google_sub, member.email),
     )
-    assert resp.status_code == 401
+    assert resp.status_code == 405
 
 
 def test_authorize_unknown_app(client, make_member):
@@ -373,12 +403,15 @@ def test_app_revoked_between_code_and_exchange(client, make_member, make_app):
         session.commit()
     finally:
         session.close()
-    assert redeem(client, app, secret, code).status_code == 403
+    resp = redeem(client, app, secret, code)
+    assert resp.status_code == 403
+    assert resp.json()["error"] == {
+        "code": "application_revoked",
+        "message": "Application révoquée.",
+    }
 
 
 def test_member_disabled_between_code_and_exchange(client, make_member, make_app):
-    from app.models import Member
-
     app, secret = make_app()
     member = make_member()
     code = obtain_code(client, member)
@@ -388,7 +421,140 @@ def test_member_disabled_between_code_and_exchange(client, make_member, make_app
         session.commit()
     finally:
         session.close()
-    assert redeem(client, app, secret, code).status_code == 403
+    resp = redeem(client, app, secret, code)
+    assert resp.status_code == 403
+    assert resp.json()["error"] == {"code": "member_disabled", "message": "Compte désactivé."}
+    assert _failure_reasons("sso.token_exchange_failed") == ["member_disabled"]
+
+
+def _failure_reasons(action: str) -> list[str]:
+    session = SessionLocal()
+    try:
+        logs = session.query(Log).filter_by(action=action).order_by(Log.created_at).all()
+        return [log.new_value["reason"] for log in logs]
+    finally:
+        session.close()
+
+
+def test_sso_disabled_between_code_and_exchange(client, make_member, make_app):
+    """The application row is re-read at the exchange: switching SSO off ends the flow
+    there too, not only at the next authorize."""
+    app, secret = make_app()
+    code = obtain_code(client, make_member())
+    session = SessionLocal()
+    try:
+        session.get(Application, app.id).sso_enabled = False
+        session.commit()
+    finally:
+        session.close()
+    resp = redeem(client, app, secret, code)
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "invalid_grant"
+    assert _failure_reasons("sso.token_exchange_failed") == ["sso_disabled"]
+
+
+def test_logout_between_code_and_exchange_burns_the_code(client, make_member, make_app):
+    """The code freezes the member's ``token_version``: a logout in between (the member
+    closed ETIC Members before the satellite redeemed) must not open a satellite session."""
+    app, secret = make_app()
+    member = make_member()
+    code = obtain_code(client, member)
+    _logout(client, member)
+    resp = redeem(client, app, secret, code)
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "invalid_grant"
+    assert _failure_reasons("sso.token_exchange_failed") == ["token_version_mismatch"]
+
+
+def test_exchange_failures_are_deduplicated_per_reason(client, make_member, make_app):
+    """A satellite retrying a dead code in a loop leaves one journal row per (app, reason)
+    over the dedup window — but distinct reasons are each traced."""
+    app, secret = make_app()
+    code = obtain_code(client, make_member())
+    assert redeem(client, app, secret, code).status_code == 200
+    for _ in range(3):
+        assert redeem(client, app, secret, code).status_code == 400
+    assert _failure_reasons("sso.token_exchange_failed") == ["code_unknown_or_reused"]
+
+    other = obtain_code(client, make_member())
+    assert redeem(client, app, secret, other, redirect_uri=REDIRECT + "x").status_code == 400
+    assert _failure_reasons("sso.token_exchange_failed") == [
+        "code_unknown_or_reused",
+        "redirect_uri_mismatch",
+    ]
+
+
+# --- PKCE at the exchange -----------------------------------------------------------
+
+
+def _pkce_code(client, member) -> tuple[str, str]:
+    verifier, challenge = pkce_pair()
+    code = obtain_code(client, member, code_challenge=challenge, code_challenge_method="S256")
+    return code, verifier
+
+
+def test_pkce_exchange_with_the_right_verifier(client, make_member, make_app):
+    app, secret = make_app()
+    code, verifier = _pkce_code(client, make_member())
+    resp = redeem(client, app, secret, code, code_verifier=verifier)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["access_token"]
+
+
+def test_pkce_exchange_with_a_wrong_verifier_is_invalid_grant(client, make_member, make_app):
+    app, secret = make_app()
+    code, _verifier = _pkce_code(client, make_member())
+    other_verifier, _ = pkce_pair()
+    resp = redeem(client, app, secret, code, code_verifier=other_verifier)
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "invalid_grant"
+    assert _failure_reasons("sso.token_exchange_failed") == ["pkce_mismatch"]
+    # Burnt: the right verifier does not resurrect it.
+    assert redeem(client, app, secret, code, code_verifier=_verifier).status_code == 400
+
+
+def test_pkce_exchange_without_verifier_is_invalid_grant(client, make_member, make_app):
+    app, secret = make_app()
+    code, _verifier = _pkce_code(client, make_member())
+    resp = redeem(client, app, secret, code)
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "invalid_grant"
+    assert _failure_reasons("sso.token_exchange_failed") == ["pkce_mismatch"]
+
+
+def test_verifier_is_ignored_for_a_code_issued_without_challenge(client, make_member, make_app):
+    """Phase 1: PKCE is opt-in per authorization request; a satellite that sends a verifier
+    with a challenge-less code (mixed deployment) is not penalised."""
+    app, secret = make_app()
+    code = obtain_code(client, make_member())
+    verifier, _ = pkce_pair()
+    assert redeem(client, app, secret, code, code_verifier=verifier).status_code == 200
+
+
+@pytest.mark.parametrize("verifier", ["x" * 42, "x" * 129, "a" * 43 + "/"])
+def test_verifier_shape_is_validated(client, make_member, make_app, verifier):
+    app, secret = make_app()
+    code = obtain_code(client, make_member())
+    assert redeem(client, app, secret, code, code_verifier=verifier).status_code == 422
+
+
+# --- Request shape ------------------------------------------------------------------
+
+
+def test_code_length_is_bounded(client, make_app):
+    app, secret = make_app()
+    assert redeem(client, app, secret, "c" * 256).status_code == 400  # hashed, unknown
+    assert redeem(client, app, secret, "c" * 257).status_code == 422
+
+
+def test_body_with_both_code_and_refresh_token_needs_a_grant_type(client, make_app):
+    app, secret = make_app()
+    resp = client.post(
+        "/api/ext/v1/sso/token",
+        json={"code": "c", "redirect_uri": REDIRECT, "refresh_token": "r"},
+        headers=app_headers(app, secret),
+    )
+    assert resp.status_code == 422
 
 
 def test_exchange_claim_is_single_winner_at_service_level(client, make_member, make_app):
@@ -460,8 +626,6 @@ def test_introspect_other_apps_token_inactive(client, make_member, make_app):
 
 
 def test_introspect_disabled_member_inactive(client, make_member, make_app):
-    from app.models import Member
-
     app, secret = make_app()
     member, token = _get_token(client, make_member, app, secret)
     session = SessionLocal()
@@ -472,6 +636,58 @@ def test_introspect_disabled_member_inactive(client, make_member, make_app):
         session.close()
     # Revocation: the still-unexpired token dies at the next introspection.
     assert introspect(client, app, secret, token).json() == {"active": False}
+
+
+def test_introspect_inactive_once_sso_is_disabled_on_the_app(client, make_member, make_app):
+    app, secret = make_app()
+    _member, token = _get_token(client, make_member, app, secret)
+    session = SessionLocal()
+    try:
+        session.get(Application, app.id).sso_enabled = False
+        session.commit()
+    finally:
+        session.close()
+    assert introspect(client, app, secret, token).json() == {"active": False}
+    assert _failure_reasons("sso.introspection_failed") == ["sso_disabled"]
+
+
+@pytest.mark.parametrize(
+    ("path", "param"),
+    [
+        pytest.param("introspect", "token", id="introspect-token"),
+        pytest.param("introspect", "access_token", id="introspect-access_token"),
+        pytest.param("introspect", "id_token", id="introspect-id_token"),
+        pytest.param("token", "refresh_token", id="token-refresh_token"),
+        pytest.param("token", "code", id="token-code"),
+        pytest.param("token", "code_verifier", id="token-code_verifier"),
+        pytest.param("revoke", "token", id="revoke-token"),
+    ],
+)
+def test_sso_back_channel_refuses_a_secret_in_the_query_string(
+    client, make_member, make_app, path, param
+):
+    """Router-wide (auth/deps.py ``reject_token_in_query``): the value in the URL is refused
+    even when the body is valid, before any grant logic — nothing consumed, nothing revoked."""
+    app, secret = make_app()
+    member, token = _get_token(client, make_member, app, secret)
+    body = {"introspect": {"token": token}, "revoke": {"token": token}}.get(
+        path, {"code": obtain_code(client, member), "redirect_uri": REDIRECT}
+    )
+    resp = client.post(
+        f"/api/ext/v1/sso/{path}?{param}=leaked", json=body, headers=app_headers(app, secret)
+    )
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"]["code"] == "invalid_request"
+    assert introspect(client, app, secret, token).json()["active"] is True
+    assert all(row.revoked_at is None for row in _refresh_rows())
+
+
+def _refresh_rows() -> list[SsoRefreshToken]:
+    session = SessionLocal()
+    try:
+        return session.query(SsoRefreshToken).all()
+    finally:
+        session.close()
 
 
 def _logout(client, member) -> None:
@@ -520,6 +736,77 @@ def test_introspect_inactive_after_admin_logout(client, make_member, make_app):
     finally:
         session.close()
     assert reasons == ["token_version_mismatch"]
+
+
+def _ext_me(client, app, secret, token, method="GET"):
+    headers = {**app_headers(app, secret), "Authorization": f"Bearer {token}"}
+    if method == "PATCH":
+        return client.patch("/api/ext/v1/me", json={"hubspot_id": "83871199"}, headers=headers)
+    return client.get("/api/ext/v1/me", headers=headers)
+
+
+def _assert_invalid_app_token(resp) -> None:
+    assert resp.status_code == 401, resp.text
+    assert resp.json()["error"] == {
+        "code": "unauthenticated",
+        "message": "Jeton applicatif invalide.",
+    }
+
+
+@pytest.mark.parametrize("method", ["GET", "PATCH"])
+def test_ext_me_refuses_the_token_after_admin_logout(client, make_member, make_app, method):
+    """``/ext/me`` resolves the Bearer through the same resolver as introspection: the
+    admin logout that makes it ``active: false`` also closes ``/ext/me`` (it used to keep
+    answering until ``exp``)."""
+    app, secret = make_app()
+    attach_app_permission(app, "eticmembers.directory.link")
+    member, token = _get_token(client, make_member, app, secret)
+    assert _ext_me(client, app, secret, token).status_code == 200
+
+    _logout(client, member)
+    _assert_invalid_app_token(_ext_me(client, app, secret, token, method))
+    session = SessionLocal()
+    try:
+        assert session.get(Member, member.id).hubspot_id is None
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("method", ["GET", "PATCH"])
+def test_ext_me_refuses_the_token_once_sso_is_disabled(client, make_member, make_app, method):
+    app, secret = make_app()
+    attach_app_permission(app, "eticmembers.directory.link")
+    _member, token = _get_token(client, make_member, app, secret)
+    session = SessionLocal()
+    try:
+        session.get(Application, app.id).sso_enabled = False
+        session.commit()
+    finally:
+        session.close()
+    _assert_invalid_app_token(_ext_me(client, app, secret, token, method))
+
+
+def test_ext_me_disabled_member_is_403(client, make_member, make_app):
+    app, secret = make_app()
+    member, token = _get_token(client, make_member, app, secret)
+    session = SessionLocal()
+    try:
+        session.get(Member, member.id).status = "disabled"
+        session.commit()
+    finally:
+        session.close()
+    resp = _ext_me(client, app, secret, token)
+    assert resp.status_code == 403
+    assert resp.json()["error"] == {"code": "member_disabled", "message": "Compte désactivé."}
+
+
+def test_ext_me_refuses_forged_and_non_integer_tv_tokens(client, make_member, make_app):
+    app, secret = make_app()
+    member = make_member()
+    _assert_invalid_app_token(_ext_me(client, app, secret, "not-a-jwt"))
+    _assert_invalid_app_token(_ext_me(client, app, secret, _forge_app_token(app, member, tv="1")))
+    # A token without ``tv`` still counts as the default generation, as on introspection.
+    assert _ext_me(client, app, secret, _forge_app_token(app, member)).status_code == 200
 
 
 def test_introspect_unaffected_by_another_members_logout(client, make_member, make_app):
@@ -654,18 +941,308 @@ def test_ext_me_requires_app_credentials_even_with_valid_token(client, make_memb
     assert resp.status_code == 401
 
 
-# --- token minting unit checks -------------------------------------------------------
+# --- Missing signing key: a named 500, never a silent "inactive" ---------------------
 
 
-def test_mint_requires_internal_secret(monkeypatch, make_member, make_app, client):
-    app, secret = make_app()
+def test_mint_requires_internal_secret(monkeypatch, make_member, make_app):
+    app, _secret = make_app()
     member = make_member()
-    code = obtain_code(client, member)
     monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "")
     with pytest.raises(app_tokens.InternalSecretUnavailable):
+        app_tokens.mint_app_token(member, app, settings, token_version=1)
+
+
+def test_exchange_without_internal_secret_is_server_misconfigured(
+    monkeypatch, make_member, make_app, client
+):
+    app, secret = make_app()
+    code = obtain_code(client, make_member())
+    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "")
+    resp = redeem(client, app, secret, code)
+    assert resp.status_code == 500
+    assert resp.json()["error"]["code"] == "server_misconfigured"
+    # Nothing was consumed: the code is still redeemable once the key is back.
+    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", INTERNAL_SECRET)
+    assert redeem(client, app, secret, code).status_code == 200
+
+
+def test_introspect_without_internal_secret_is_server_misconfigured(
+    monkeypatch, make_member, make_app, client
+):
+    """An operator's mistake must not read as "session revoked" on the satellite side."""
+    app, secret = make_app()
+    _member, token = _get_token(client, make_member, app, secret)
+    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "change-me")
+    resp = introspect(client, app, secret, token)
+    assert resp.status_code == 500
+    assert resp.json()["error"]["code"] == "server_misconfigured"
+    assert _failure_reasons("sso.introspection_failed") == []
+
+
+def test_ext_me_without_internal_secret_is_server_misconfigured(
+    monkeypatch, make_member, make_app, client
+):
+    """Same resolver, same answer: a missing key is the named 500, not a 401 that would
+    send every user of the satellite back through the login."""
+    app, secret = make_app()
+    _member, token = _get_token(client, make_member, app, secret)
+    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "change-me")
+    resp = _ext_me(client, app, secret, token)
+    assert resp.status_code == 500
+    assert resp.json()["error"]["code"] == "server_misconfigured"
+
+
+# --- Hard-deleted member, deleted application: the schema's cascades ------------------
+
+
+def _members_admin(make_member, grant_permission):
+    grant_permission("membres_admin", "eticmembers.members.manage")
+    return make_member(groups=["membres_admin"])
+
+
+def _sso_rows(**filters) -> tuple[int, int]:
+    """``(authorization codes, refresh tokens)`` matching ``filters``."""
+    session = SessionLocal()
+    try:
+        return (
+            session.query(SsoAuthorizationCode).filter_by(**filters).count(),
+            session.query(SsoRefreshToken).filter_by(**filters).count(),
+        )
+    finally:
+        session.close()
+
+
+def test_hard_deleted_member_cascades_sso_rows_and_every_token_dies(
+    client, make_member, make_app, grant_permission
+):
+    """``DELETE /members/{id}`` is a hard delete: with the foreign keys enforced (SQLite
+    here as PostgreSQL in production) the member's codes and refresh-token families go with
+    the row, and everything issued before — a code not yet redeemed, a refresh token, an
+    access token — is refused afterwards; the journal keeps its rows, detached from the
+    vanished actor."""
+    app, secret = make_app()
+    admin = _members_admin(make_member, grant_permission)
+    member = make_member()
+    pending_code = obtain_code(client, member)
+    body = redeem(client, app, secret, obtain_code(client, member)).json()
+    assert introspect(client, app, secret, body["access_token"]).json()["active"] is True
+    assert _sso_rows(member_id=member.id) == (2, 1)
+
+    resp = client.delete(
+        f"/api/v1/members/{member.id}", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 204, resp.text
+    assert _sso_rows(member_id=member.id) == (0, 0)
+    session = SessionLocal()
+    try:
+        issued = session.query(Log).filter_by(action="sso.token_issued").one()
+        assert issued.actor_member_id is None and issued.application_id == app.id
+    finally:
+        session.close()
+
+    resp = redeem(client, app, secret, pending_code)
+    assert resp.status_code == 400 and resp.json()["error"]["code"] == "invalid_grant"
+    resp = client.post(
+        "/api/ext/v1/sso/token",
+        json={"grant_type": "refresh_token", "refresh_token": body["refresh_token"]},
+        headers=app_headers(app, secret),
+    )
+    assert resp.status_code == 400 and resp.json()["error"]["code"] == "invalid_grant"
+    assert introspect(client, app, secret, body["access_token"]).json() == {"active": False}
+    assert _failure_reasons("sso.token_exchange_failed") == ["code_unknown_or_reused"]
+    assert _failure_reasons("sso.refresh_failed") == ["refresh_unknown"]
+    assert _failure_reasons("sso.introspection_failed") == ["member_missing"]
+
+
+def test_deleting_an_application_row_cascades_its_sso_rows_only(client, make_member, make_app):
+    """Applications are revoked, never deleted, through the API; should an operator drop
+    the row anyway, the schema copes: its codes and refresh tokens cascade, another
+    application's rows are untouched, and the journal keeps its rows with
+    ``application_id`` set to NULL."""
+    app, secret = make_app()
+    other, other_secret = make_app("autreapp")
+    member = make_member()
+    obtain_code(client, member)  # pending, for cave
+    assert redeem(client, app, secret, obtain_code(client, member)).status_code == 200
+    assert (
+        redeem(
+            client, other, other_secret, obtain_code(client, member, app_code="autreapp")
+        ).status_code
+        == 200
+    )
+    assert _sso_rows(application_id=app.id) == (2, 1)
+
+    session = SessionLocal()
+    try:
+        session.delete(session.get(Application, app.id))
+        session.commit()
+        journal = session.query(Log).filter_by(resource_id=app.id).all()
+        assert journal and all(log.application_id is None for log in journal)
+        assert all(
+            log.application_id == other.id
+            for log in session.query(Log).filter_by(resource_id=other.id).all()
+        )
+    finally:
+        session.close()
+    assert _sso_rows(application_id=app.id) == (0, 0)
+    assert _sso_rows(application_id=other.id) == (1, 1)
+    # The surviving satellite is unaffected.
+    code = obtain_code(client, member, app_code="autreapp")
+    assert redeem(client, other, other_secret, code).status_code == 200
+
+
+# --- Audit of failed exchanges: every reason, never the code ----------------------------
+
+
+def _exchange_failures() -> list[Log]:
+    session = SessionLocal()
+    try:
+        return (
+            session.query(Log)
+            .filter_by(action="sso.token_exchange_failed")
+            .order_by(Log.created_at)
+            .all()
+        )
+    finally:
+        session.close()
+
+
+def assert_journal_holds_none_of(logs: list[Log], *secrets: str) -> None:
+    """No journal value may carry even a prefix of a code, a token or an application
+    secret — the hashes are what the tables hold, the journal must not undo that."""
+    for log in logs:
+        dumped = json.dumps([log.old_value, log.new_value])
+        for secret in secrets:
+            assert secret and secret[:8] not in dumped, (log.action, log.new_value)
+
+
+ALT_REDIRECT = "https://cave.etic-insa.com/alt/callback"
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "code_unknown_or_reused",
+        "code_expired",
+        "redirect_uri_mismatch",
+        "code_for_other_application",
+        "sso_disabled",
+        "token_version_mismatch",
+        "pkce_mismatch",
+    ],
+)
+def test_every_exchange_failure_is_audited_with_its_reason_and_without_the_code(
+    client, make_member, make_app, reason
+):
+    """The caller only ever sees ``invalid_grant``; the journal has the reason, the calling
+    application, and never the code itself (nor a prefix of it)."""
+    app, secret = make_app(redirect_uris=[REDIRECT, ALT_REDIRECT])
+    member = make_member()
+    caller, caller_secret = app, secret
+    redeem_kwargs: dict[str, str] = {}
+
+    if reason == "pkce_mismatch":
+        code, _verifier = _pkce_code(client, member)
+        redeem_kwargs["code_verifier"], _challenge = pkce_pair()
+    else:
+        code = obtain_code(client, member)
+    if reason == "code_unknown_or_reused":
+        assert redeem(client, app, secret, code).status_code == 200
+    elif reason == "code_expired":
         session = SessionLocal()
         try:
-            app_row = session.get(Application, app.id)
-            sso_service.exchange_code(session, app_row, code=code, redirect_uri=REDIRECT)
+            session.query(SsoAuthorizationCode).one().expires_at = datetime.now(UTC) - timedelta(
+                seconds=5
+            )
+            session.commit()
         finally:
             session.close()
+    elif reason == "redirect_uri_mismatch":
+        redeem_kwargs["redirect_uri"] = ALT_REDIRECT
+    elif reason == "code_for_other_application":
+        caller, caller_secret = make_app("autreapp")
+    elif reason == "sso_disabled":
+        session = SessionLocal()
+        try:
+            session.get(Application, app.id).sso_enabled = False
+            session.commit()
+        finally:
+            session.close()
+    elif reason == "token_version_mismatch":
+        _logout(client, member)
+
+    resp = redeem(client, caller, caller_secret, code, **redeem_kwargs)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"]["code"] == "invalid_grant"
+
+    (entry,) = _exchange_failures()
+    assert entry.new_value["reason"] == reason
+    assert entry.application_id == caller.id and entry.resource_id == caller.id
+    assert entry.resource_type == "application"
+    assert_journal_holds_none_of([entry], code, secret, caller_secret)
+
+
+# --- Introspection failures are deduplicated ----------------------------------------------
+
+
+def test_introspection_failures_are_deduplicated_per_app_and_reason(client, make_member, make_app):
+    """A satellite re-introspects a dead token on every poll: one journal row per
+    (application, reason) inside the window, not one per call — but another application's
+    polls, and a distinct reason, are each traced."""
+    app, secret = make_app()
+    other, other_secret = make_app("autreapp")
+    for _ in range(3):
+        assert introspect(client, app, secret, "not-a-jwt").json() == {"active": False}
+    session = SessionLocal()
+    try:
+        (entry,) = session.query(Log).filter_by(action="sso.introspection_failed").all()
+        assert entry.new_value == {"reason": "token_invalid"}
+        assert entry.application_id == app.id and entry.actor_member_id is None
+    finally:
+        session.close()
+
+    introspect(client, other, other_secret, "not-a-jwt")
+    member, token = _get_token(client, make_member, app, secret)
+    _set_token_version(member.id, 7)
+    introspect(client, app, secret, token)
+    introspect(client, app, secret, token)
+    session = SessionLocal()
+    try:
+        entries = (
+            session.query(Log)
+            .filter_by(action="sso.introspection_failed")
+            .order_by(Log.created_at)
+            .all()
+        )
+        assert [(e.application_id, e.new_value["reason"]) for e in entries] == [
+            (app.id, "token_invalid"),
+            (other.id, "token_invalid"),
+            (app.id, "token_version_mismatch"),
+        ]
+    finally:
+        session.close()
+
+
+# --- Rate limiting: the 429 itself -------------------------------------------------------
+
+
+def test_exchange_rate_limit_response_carries_retry_after_and_the_error_envelope(client, make_app):
+    """A satellite that hits the cap must be told how long to wait, in the header RFC 6585
+    prescribes AND in the usual error envelope its client code already parses."""
+    app, _secret = make_app()
+    rule = _RATE_LIMIT_RULES["/api/ext/v1/sso/token"]
+    for _ in range(rule.per_ip):
+        assert redeem(client, app, "wrong-secret", "no-such-code").status_code == 401
+    resp = redeem(client, app, "wrong-secret", "no-such-code")
+    assert resp.status_code == 429
+    retry_after = int(resp.headers["Retry-After"])
+    assert 1 <= retry_after <= rule.window_seconds + 1
+    assert resp.json() == {
+        "error": {
+            "code": "rate_limited",
+            "message": "Trop de tentatives. Réessayez dans quelques instants.",
+            "details": {"retry_after_seconds": retry_after},
+        }
+    }
+    # The limiter sits under the security-headers middleware: a 429 is not cacheable either.
+    assert resp.headers["cache-control"] == "no-store"

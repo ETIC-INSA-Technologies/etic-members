@@ -12,6 +12,9 @@ export interface EnvSnippetInput {
   sso_enabled: boolean;
 }
 
+/** Chemin, sur l'API, du seul point d'entrée SSO (`GET /api/v1/auth/sso/authorize`). */
+const AUTHORIZE_PATH = "/api/v1/auth/sso/authorize";
+
 /**
  * L'origine de l'API, telle qu'un satellite doit la configurer.
  *
@@ -34,11 +37,12 @@ export function buildEnvSnippet(
   apiBaseUrl: string,
   adminOrigin: string,
 ): string {
-  const lines = [`ETIC_MEMBERS_API=${apiOrigin(apiBaseUrl, adminOrigin)}`];
-  // La page /authorize est servie par l'admin (App.tsx), pas par l'API : deux origines
-  // distinctes en production. Inutile sans SSO — une application qui ne fait que lire des
-  // données n'envoie jamais personne s'y connecter.
-  if (app.sso_enabled) lines.push(`ETIC_MEMBERS_AUTHORIZE_URL=${adminOrigin}/authorize`);
+  const origin = apiOrigin(apiBaseUrl, adminOrigin);
+  const lines = [`ETIC_MEMBERS_API=${origin}`];
+  // Le point d'entrée SSO est servi par l'API elle-même (cookie de session lu côté serveur),
+  // pas par l'admin : c'est là qu'un satellite envoie le navigateur. Inutile sans SSO — une
+  // application qui ne fait que lire des données n'envoie jamais personne s'y connecter.
+  if (app.sso_enabled) lines.push(`ETIC_MEMBERS_AUTHORIZE_URL=${origin}${AUTHORIZE_PATH}`);
   lines.push(`ETIC_APP_CODE=${app.code}`, `ETIC_APP_SECRET=${app.secret}`);
   return lines.join("\n");
 }

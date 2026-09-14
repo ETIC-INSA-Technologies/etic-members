@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { MouseEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useApplications } from "../../hooks/useApplications";
+import { useApplications, useRevokePreviousSecret } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
 import { BoolBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
@@ -15,6 +15,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ApplicationFormModal } from "./ApplicationFormModal";
 import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
 import { isRowActivation } from "../../utils/rowActivation";
+import { formatDateTime } from "../../utils/date";
+import { previousSecretDeadline, revokePreviousSecretMessage } from "./previousSecret";
 import type { Application, ApplicationCreatedResponse } from "../../types/api";
 
 export function ApplicationsListPage() {
@@ -37,8 +39,10 @@ function ApplicationsListPageContent() {
   const [editing, setEditing] = useState<Application | null>(null);
   const [toDelete, setToDelete] = useState<Application | null>(null);
   const [toRotate, setToRotate] = useState<Application | null>(null);
-  // Le secret en clair ne vit que dans cet état, le temps que l'utilisateur le copie :
-  // il n'est jamais remis dans le cache de la liste, que `invalidate()` referait tourner.
+  const [toRevokePrevious, setToRevokePrevious] = useState<Application | null>(null);
+  // Le secret en clair vit ici le temps que l'utilisateur le copie — et dans `data` de la
+  // mutation qui l'a obtenu, d'où le `reset()` à la fermeture (voir `closeRevealed`). Il n'est
+  // jamais remis dans le cache de la liste, que `invalidate()` referait tourner.
   const [revealed, setRevealed] = useState<{
     application: ApplicationCreatedResponse;
     mode: "created" | "rotated";
@@ -65,6 +69,9 @@ function ApplicationsListPageContent() {
       invalidate();
     },
   });
+
+  // Invalide lui-même le cache de la liste (hooks/useApplications.ts).
+  const revokePreviousMutation = useRevokePreviousSecret();
 
   const updateMutation = useMutation({
     mutationFn: (values: {
@@ -93,6 +100,14 @@ function ApplicationsListPageContent() {
       invalidate();
     },
   });
+
+  // Fermer le dialogue du secret, c'est aussi l'oublier : les mutations de création et de
+  // rotation gardent leur réponse (`data`, secret compris) tant qu'on ne les remet pas à zéro.
+  function closeRevealed() {
+    setRevealed(null);
+    createMutation.reset();
+    rotateMutation.reset();
+  }
 
   return (
     <div className="page">
@@ -123,39 +138,57 @@ function ApplicationsListPageContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((a) => (
-                    <tr key={a.id} className="clickable-row" onClick={(e) => openEdit(e, a)}>
-                      <td>{a.name}</td>
-                      <td className="mono">{a.code}</td>
-                      <td className="text-muted">{a.base_url || "—"}</td>
-                      <td>
-                        <BoolBadge value={a.sso_enabled} trueLabel="Activé" falseLabel="—" />
-                      </td>
-                      <td>
-                        <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
-                      </td>
-                      <RowActions>
-                        <Button
-                          size="sm"
-                          disabled={rotateMutation.isPending}
-                          onClick={() => setToRotate(a)}
-                          title="Générer un nouveau secret d'application"
-                        >
-                          Régénérer le secret
-                        </Button>
-                        <Button
-                          size="sm"
-                          disabled={toggleActiveMutation.isPending}
-                          onClick={() =>
-                            toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
-                          }
-                        >
-                          {a.is_active ? "Révoquer" : "Réactiver"}
-                        </Button>
-                        <DeleteButton label="cette application" onClick={() => setToDelete(a)} />
-                      </RowActions>
-                    </tr>
-                  ))}
+                  {data.items.map((a) => {
+                    const previousDeadline = previousSecretDeadline(a);
+                    return (
+                      <tr key={a.id} className="clickable-row" onClick={(e) => openEdit(e, a)}>
+                        <td>{a.name}</td>
+                        <td className="mono">{a.code}</td>
+                        <td className="text-muted">{a.base_url || "—"}</td>
+                        <td>
+                          <BoolBadge value={a.sso_enabled} trueLabel="Activé" falseLabel="—" />
+                        </td>
+                        <td>
+                          <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
+                          {previousDeadline ? (
+                            <p className="help-text">
+                              Ancien secret accepté jusqu'au {formatDateTime(previousDeadline)}
+                            </p>
+                          ) : null}
+                        </td>
+                        <RowActions>
+                          {previousDeadline ? (
+                            <Button
+                              size="sm"
+                              disabled={revokePreviousMutation.isPending}
+                              onClick={() => setToRevokePrevious(a)}
+                              title="Couper tout de suite l'ancien secret, sans attendre l'échéance"
+                            >
+                              Invalider l'ancien secret
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            disabled={rotateMutation.isPending}
+                            onClick={() => setToRotate(a)}
+                            title="Générer un nouveau secret d'application"
+                          >
+                            Régénérer le secret
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={toggleActiveMutation.isPending}
+                            onClick={() =>
+                              toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
+                            }
+                          >
+                            {a.is_active ? "Révoquer" : "Réactiver"}
+                          </Button>
+                          <DeleteButton label="cette application" onClick={() => setToDelete(a)} />
+                        </RowActions>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -213,11 +246,30 @@ function ApplicationsListPageContent() {
         />
       ) : null}
 
+      {toRevokePrevious ? (
+        <ConfirmDialog
+          title="Invalider l'ancien secret"
+          message={revokePreviousSecretMessage(toRevokePrevious.name)}
+          confirmLabel="Invalider l'ancien secret"
+          error={revokePreviousMutation.error}
+          busy={revokePreviousMutation.isPending}
+          onConfirm={() =>
+            revokePreviousMutation.mutate(toRevokePrevious.id, {
+              onSuccess: () => setToRevokePrevious(null),
+            })
+          }
+          onCancel={() => {
+            setToRevokePrevious(null);
+            revokePreviousMutation.reset();
+          }}
+        />
+      ) : null}
+
       {revealed ? (
         <ApplicationSecretDialog
           application={revealed.application}
           mode={revealed.mode}
-          onClose={() => setRevealed(null)}
+          onClose={closeRevealed}
         />
       ) : null}
 

@@ -141,7 +141,10 @@ internal Docker service name — adjust per your Traefik/Nginx routing setup.
 
 - `/login` — Google login button.
 - `/auth/callback` — completes the PKCE code exchange.
-- `/authorize` — SSO entry point for satellite applications.
+- Satellite SSO has **no page here**: its only entry point is the API's
+  `GET /api/v1/auth/sso/authorize` (cookie-based). When the browser holds no
+  session the API sends it to `/login?resume=<that URL>`, and the SPA navigates
+  back once logged in (`src/auth/ssoResumeNavigation.ts`).
 - `/members` — search, status/group filters, pagination, create, CSV import.
 - `/members/import` — bulk CSV import utility (server-side draft, conflict opt-in).
 - `/members/:id` — profile, groups (assign/remove), effective permissions,

@@ -662,7 +662,18 @@ def test_restore_really_replays_on_a_throwaway_database(s3, monkeypatch):
 # --- La page « Gestion serveur » et le chien de garde ----------------------------------------
 
 
+class _ServiceClock(datetime):
+    """``datetime`` dont ``now`` est figé — seul le service de la page voit cette horloge."""
+
+    @classmethod
+    def now(cls, tz=None):  # noqa: ARG003 - mirrors datetime.now(UTC)
+        return datetime(2026, 8, 30, 6, 0, tzinfo=UTC)  # TS + 3 h : passé la marge de 2 h
+
+
 def test_overview_reads_the_bucket_per_base(s3, client, make_member, grant_permission, monkeypatch):
+    # Les artefacts sont datés de TS (un dimanche 03:00, cadence par défaut) : sans horloge
+    # figée, « overdue » bascule à True dès la cadence suivante et le test casse avec le temps.
+    monkeypatch.setattr(system_service, "datetime", _ServiceClock)
     seed_db(s3, f"eticmembers_{TS}.dump", b"PGDMP" * 100)
     seed_db(s3, f"eticdocs_{TS}.dump", b"PGDMP-d" * 100)
     seed_db(s3, f"globals_{TS}.sql", GLOBALS_SQL)

@@ -437,6 +437,8 @@
           "Jo-VH60OrtCm408qHQqFf",
           "G1gs088DquoM3OmrbdVLG",
           "wGcqn3724j-I9jtYy_JLa",
+          "VdzpDKSRSHTz6eA7SqDqi",
+          "Lp6mnnYHaq_QSsj0NtKJ7",
           "4VUrLC2bktu7g1vj9LQP7",
           "lQ4YkF-x2xOQerkMWuwpf",
           "2lZnX9bAZzDhzfmUwXtVc",
@@ -450,6 +452,8 @@
           "Jo-VH60OrtCm408qHQqFf",
           "G1gs088DquoM3OmrbdVLG",
           "wGcqn3724j-I9jtYy_JLa",
+          "VdzpDKSRSHTz6eA7SqDqi",
+          "Lp6mnnYHaq_QSsj0NtKJ7",
           "4VUrLC2bktu7g1vj9LQP7",
           "lQ4YkF-x2xOQerkMWuwpf",
           "2lZnX9bAZzDhzfmUwXtVc",
@@ -464,7 +468,7 @@
           "color": ""
         },
         "meta": {
-          "updateAt": 1789333449591,
+          "updateAt": 1789369034729,
           "createAt": 1783700007809
         }
       },
@@ -626,6 +630,8 @@
           "V2HLU19Tp5p8gFDz7R0sB",
           "zdqq1lzgGWKmXeaK7T28z",
           "R0LS5DjL4xVK68ieCHpUA",
+          "Z-UfthHSVpVaG7vmqENWP",
+          "BXmwGGQ6gEZe6HDlZAv0V",
           "ZfoUmT4pT02Ym2tgJB-P2",
           "QXeyr_2HN7DeGmSYsgBtz",
           "nI-iDseAWF3R17wLMNVE7",
@@ -637,6 +643,8 @@
           "V2HLU19Tp5p8gFDz7R0sB",
           "zdqq1lzgGWKmXeaK7T28z",
           "R0LS5DjL4xVK68ieCHpUA",
+          "Z-UfthHSVpVaG7vmqENWP",
+          "BXmwGGQ6gEZe6HDlZAv0V",
           "ZfoUmT4pT02Ym2tgJB-P2",
           "QXeyr_2HN7DeGmSYsgBtz",
           "nI-iDseAWF3R17wLMNVE7",
@@ -651,7 +659,7 @@
           "color": ""
         },
         "meta": {
-          "updateAt": 1789333367431,
+          "updateAt": 1789369034729,
           "createAt": 1783690211988
         }
       },
@@ -4334,6 +4342,86 @@
         "meta": {
           "updateAt": 1789333176483,
           "createAt": 1789333176483
+        }
+      },
+      "Z-UfthHSVpVaG7vmqENWP": {
+        "id": "Z-UfthHSVpVaG7vmqENWP",
+        "tableId": "H5EiS-bIK1fXrst5rK5Lh",
+        "name": "token_version",
+        "comment": "instantané de members.token_version, défaut 1",
+        "dataType": "INTEGER",
+        "default": "1",
+        "options": 8,
+        "ui": {
+          "keys": 0,
+          "widthName": 91,
+          "widthComment": 270,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1789369034729,
+          "createAt": 1789369034729
+        }
+      },
+      "BXmwGGQ6gEZe6HDlZAv0V": {
+        "id": "BXmwGGQ6gEZe6HDlZAv0V",
+        "tableId": "H5EiS-bIK1fXrst5rK5Lh",
+        "name": "code_challenge",
+        "comment": "128, PKCE S256, NULL sans PKCE",
+        "dataType": "VARCHAR",
+        "default": "",
+        "options": 0,
+        "ui": {
+          "keys": 0,
+          "widthName": 98,
+          "widthComment": 180,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1789369034729,
+          "createAt": 1789369034729
+        }
+      },
+      "VdzpDKSRSHTz6eA7SqDqi": {
+        "id": "VdzpDKSRSHTz6eA7SqDqi",
+        "tableId": "aDPHTCyM0q6RoCYMfGGI5",
+        "name": "previous_secret_hash",
+        "comment": "64, SHA-256, ancien secret accepté jusqu'à previous_secret_expires_at",
+        "dataType": "VARCHAR",
+        "default": "",
+        "options": 0,
+        "ui": {
+          "keys": 0,
+          "widthName": 140,
+          "widthComment": 414,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1789369034729,
+          "createAt": 1789369034729
+        }
+      },
+      "Lp6mnnYHaq_QSsj0NtKJ7": {
+        "id": "Lp6mnnYHaq_QSsj0NtKJ7",
+        "tableId": "aDPHTCyM0q6RoCYMfGGI5",
+        "name": "previous_secret_expires_at",
+        "comment": "NULL hors fenêtre de recouvrement",
+        "dataType": "TIMESTAMPZ",
+        "default": "",
+        "options": 0,
+        "ui": {
+          "keys": 0,
+          "widthName": 182,
+          "widthComment": 198,
+          "widthDataType": 72,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1789369034729,
+          "createAt": 1789369034729
         }
       }
     },

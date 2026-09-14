@@ -22,8 +22,17 @@ from __future__ import annotations
 
 from fastapi import Response
 
+from app.core.config import settings
+
 COOKIE_NAME = "etic_sso_session"
 COOKIE_PATH = "/api/v1/auth/sso"
+
+
+def _secure() -> bool:
+    """``Secure`` is unconditional in production. Outside it, a developer testing the SSO
+    flow under Safari on http://localhost is the one case where it must be droppable
+    (SSO_COOKIE_SECURE_IN_DEV=false); Chrome and Firefox accept a Secure cookie there."""
+    return settings.is_production or settings.SSO_COOKIE_SECURE_IN_DEV
 
 
 def set_sso_cookie(response: Response, token: str, max_age: int) -> None:
@@ -33,12 +42,12 @@ def set_sso_cookie(response: Response, token: str, max_age: int) -> None:
         max_age=max(1, max_age),
         path=COOKIE_PATH,
         httponly=True,
-        secure=True,
+        secure=_secure(),
         samesite="lax",
     )
 
 
 def clear_sso_cookie(response: Response) -> None:
     response.delete_cookie(
-        key=COOKIE_NAME, path=COOKIE_PATH, httponly=True, secure=True, samesite="lax"
+        key=COOKIE_NAME, path=COOKIE_PATH, httponly=True, secure=_secure(), samesite="lax"
     )

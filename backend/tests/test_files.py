@@ -787,3 +787,95 @@ def test_media_root_sentinel_is_created(client, make_member, grant_permission, t
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert (tmp_path / MEDIA_SENTINEL).exists()
+
+
+# --- browser cache of downloads (derogation to the global no-store) ------------------------
+
+
+def _upload_photo(client, admin, target, content=PNG_MAGIC):
+    resp = client.post(
+        f"/api/v1/members/{target.id}/photo",
+        files={"file": ("photo.png", content, "image/png")},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_photo_download_is_privately_cacheable_and_revalidated(
+    client, make_member, grant_permission
+):
+    """``private, no-cache`` instead of ``no-store``: the browser keeps the avatar and
+    revalidates it — a 304 without a body while the file has not changed."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    _upload_photo(client, admin, target)
+    h = auth_headers(admin.google_sub, admin.email)
+    url = f"/api/v1/members/{target.id}/photo"
+
+    first = client.get(url, headers=h)
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "private, no-cache"
+    etag, last_modified = first.headers["etag"], first.headers["last-modified"]
+    # The other security headers still apply.
+    assert first.headers["x-content-type-options"] == "nosniff"
+
+    revalidated = client.get(url, headers={**h, "If-None-Match": etag})
+    assert revalidated.status_code == 304
+    assert revalidated.content == b""
+    assert revalidated.headers["etag"] == etag
+    assert revalidated.headers["cache-control"] == "private, no-cache"
+
+    by_date = client.get(url, headers={**h, "If-Modified-Since": last_modified})
+    assert by_date.status_code == 304
+
+    stale = client.get(url, headers={**h, "If-None-Match": '"not-the-etag"'})
+    assert stale.status_code == 200
+    assert stale.content == first.content
+
+
+def test_replacing_the_photo_changes_its_etag(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    h = auth_headers(admin.google_sub, admin.email)
+    url = f"/api/v1/members/{target.id}/photo"
+    _upload_photo(client, admin, target)
+    etag = client.get(url, headers=h).headers["etag"]
+
+    _upload_photo(client, admin, target, content=PNG_MAGIC_V2)
+    resp = client.get(url, headers={**h, "If-None-Match": etag})
+    assert resp.status_code == 200
+    assert resp.content == PNG_MAGIC_V2
+    assert resp.headers["etag"] != etag
+
+
+def test_revalidation_still_goes_through_access_control(client, make_member, grant_permission):
+    """``no-cache`` means every use hits the server: an actor without read access gets a
+    403, never a 304 confirming their cached copy."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    _upload_photo(client, admin, target)
+    url = f"/api/v1/members/{target.id}/photo"
+    etag = client.get(url, headers=auth_headers(admin.google_sub, admin.email)).headers["etag"]
+
+    outsider = make_member()
+    resp = client.get(
+        url, headers={**auth_headers(outsider.google_sub, outsider.email), "If-None-Match": etag}
+    )
+    assert resp.status_code == 403
+    assert resp.headers["cache-control"] == "no-store"
+
+
+def test_membership_form_download_is_privately_cacheable(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+    h = auth_headers(admin.google_sub, admin.email)
+    client.post(
+        f"/api/v1/members/{target.id}/membership-form",
+        files={"file": ("ba.pdf", PDF_MAGIC, "application/pdf")},
+        headers=h,
+    )
+    url = f"/api/v1/members/{target.id}/membership-form"
+    first = client.get(url, headers=h)
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "private, no-cache"
+    assert client.get(url, headers={**h, "If-None-Match": first.headers["etag"]}).status_code == 304
