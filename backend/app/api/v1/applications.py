@@ -17,6 +17,7 @@ from app.schemas.application import (
     ApplicationListResponse,
     ApplicationPermissionActionResponse,
     ApplicationPermissionAttach,
+    ApplicationPermissionItem,
     ApplicationPermissionsResponse,
     ApplicationResponse,
     ApplicationUpdate,
@@ -130,10 +131,19 @@ def revoke_previous_secret(
 def list_application_permissions(
     application_id: uuid.UUID, db: Session = Depends(get_db)
 ) -> ApplicationPermissionsResponse:
-    """Documents which permissions a satellite application uses (cahier §8.9)."""
+    """Documents which permissions a satellite application uses (cahier §8.9): the attached
+    scopes, and the codes under its own prefix it sees without any link."""
     app = applications_service.get_application(db, application_id)
-    codes = applications_service.list_application_permissions(db, app)
-    return ApplicationPermissionsResponse(items=codes)
+    return ApplicationPermissionsResponse(
+        items=[
+            ApplicationPermissionItem.model_validate(p)
+            for p in applications_service.list_application_permissions(db, app)
+        ],
+        own=[
+            ApplicationPermissionItem.model_validate(p)
+            for p in applications_service.list_own_prefix_permissions(db, app)
+        ],
+    )
 
 
 @router.post("/{application_id}/permissions", response_model=ApplicationPermissionActionResponse)

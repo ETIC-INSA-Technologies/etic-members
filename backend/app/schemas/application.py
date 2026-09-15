@@ -94,5 +94,18 @@ class ApplicationPermissionActionResponse(BaseModel):
     removed: bool | None = None
 
 
+class ApplicationPermissionItem(BaseModel):
+    code: str
+    name: str
+    description: str | None = None
+    is_system: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class ApplicationPermissionsResponse(BaseModel):
-    items: list[str]
+    # Codes explicitly attached (``application_permissions``): the app's scopes beyond its
+    # own prefix — M2M routes they open, and other-prefix codes it may see on its users.
+    items: list[ApplicationPermissionItem]
+    # Codes under the app's own prefix (``<code>.…``): visible to it without any link.
+    own: list[ApplicationPermissionItem]

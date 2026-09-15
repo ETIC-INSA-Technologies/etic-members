@@ -14,6 +14,24 @@ export function useApplications({ enabled = true }: UseApplicationsOptions = {})
   });
 }
 
+/** Une application, pour sa fiche. Couverte par l'invalidation du préfixe `["applications"]`. */
+export function useApplication(id: string | undefined) {
+  return useQuery({
+    queryKey: ["applications", id],
+    queryFn: () => applicationsApi.get(id as string),
+    enabled: Boolean(id),
+  });
+}
+
+/** Droits rattachés à une application et droits acquis par son préfixe. */
+export function useApplicationPermissions(id: string | undefined) {
+  return useQuery({
+    queryKey: ["application-permissions", id],
+    queryFn: () => applicationsApi.permissions(id as string),
+    enabled: Boolean(id),
+  });
+}
+
 /**
  * Invalide sur-le-champ l'ancien secret d'une application après une rotation, puis rafraîchit
  * la liste (l'échéance « Ancien secret accepté jusqu'au … » disparaît).

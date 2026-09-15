@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApplicationsListPage } from "./ApplicationsListPage";
 import { applicationsApi } from "../../api/applications";
@@ -9,7 +10,7 @@ import type { Application } from "../../types/api";
 
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: () => true }) }));
 vi.mock("../../api/applications", () => ({
-  applicationsApi: { list: vi.fn(), revokePreviousSecret: vi.fn() },
+  applicationsApi: { list: vi.fn(), create: vi.fn(), revokePreviousSecret: vi.fn() },
 }));
 
 const BASE: Application = {
@@ -48,7 +49,20 @@ function renderPage() {
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }
-  render(<ApplicationsListPage />, { wrapper: Wrapper });
+  render(
+    <MemoryRouter initialEntries={["/applications"]}>
+      <Routes>
+        <Route path="/applications" element={<ApplicationsListPage />} />
+        <Route path="/applications/:id" element={<DetailStub />} />
+      </Routes>
+    </MemoryRouter>,
+    { wrapper: Wrapper },
+  );
+}
+
+function DetailStub() {
+  const { id } = useParams();
+  return <p>Fiche {id}</p>;
 }
 
 const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr") as HTMLElement;
@@ -112,5 +126,46 @@ describe("ApplicationsListPage — ancien secret encore accepté", () => {
     const confirm = screen.getByRole("dialog", { name: "Invalider l'ancien secret" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Invalider l'ancien secret" }));
     expect(await within(confirm).findByRole("alert")).toHaveTextContent("Permission refusée");
+  });
+});
+
+describe("ApplicationsListPage — fiche de l'application", () => {
+  it("ouvre la fiche au clic sur une ligne", async () => {
+    renderPage();
+    fireEvent.click(await rowOf("ETIC Docs"));
+    expect(await screen.findByText(`Fiche ${BASE.id}`)).toBeInTheDocument();
+  });
+
+  it("déclare sans SSO, invite à configurer depuis la fiche, puis y mène", async () => {
+    vi.mocked(applicationsApi.create).mockResolvedValue({
+      ...BASE,
+      id: "44444444-4444-4444-4444-444444444444",
+      code: "cave",
+      name: "Cave",
+      sso_enabled: false,
+      secret: "s3cr3t",
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Déclarer une application/ }));
+    const form = screen.getByRole("dialog", { name: "Déclarer une application" });
+    expect(within(form).queryByLabelText(/SSO/)).not.toBeInTheDocument();
+    expect(form).toHaveTextContent(/configurez sa connexion SSO et ses droits depuis sa fiche/);
+
+    fireEvent.change(within(form).getByLabelText(/Code/), { target: { value: "cave" } });
+    fireEvent.change(within(form).getByLabelText(/Nom affiché/), { target: { value: "Cave" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(applicationsApi.create).toHaveBeenCalled());
+    expect(vi.mocked(applicationsApi.create).mock.calls[0][0]).toEqual({
+      code: "cave",
+      name: "Cave",
+      description: "",
+      base_url: "",
+      sso_enabled: false,
+    });
+    const secretDialog = await screen.findByRole("dialog", { name: "Application déclarée" });
+    // Le bouton de pied porte sa conséquence : il ferme sans redemander.
+    fireEvent.click(within(secretDialog).getByRole("button", { name: "Fermer sans copier" }));
+    expect(await screen.findByText("Fiche 44444444-4444-4444-4444-444444444444")).toBeInTheDocument();
   });
 });

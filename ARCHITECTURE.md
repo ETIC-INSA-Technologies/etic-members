@@ -646,7 +646,11 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
 - **Attacher les scopes** : les deux codes sont des permissions core `is_system` semées
   par le seed, attachées aux apps via `POST /api/v1/applications/{id}/permissions`
   (`access.manage` **+** `critical.manage` — ouvrir la base membres à un satellite est un
-  geste critique). Le code d'application `eticmembers` est réservé à la création (une app
+  geste critique ; le retrait exige la même autorité). Côté admin, la fiche
+  `/applications/:id` liste les droits rattachés et ceux acquis par le préfixe
+  (`GET …/permissions` → `items` / `own`) et applique la différence du sélecteur. `*` et les
+  codes du préfixe propre sont refusés au rattachement (`400 invalid_application_permission`) :
+  ni l'un ni l'autre ne changerait ce que l'application voit. Le code d'application `eticmembers` est réservé à la création (une app
   ainsi nommée hériterait de tous les scopes par la règle de préfixe).
 - **Traçabilité & débit** : une trace d'audit **dédupliquée** par app/endpoint/jeu de
   champs (`directory.read`, acteur = application), pas une ligne par requête ; rate

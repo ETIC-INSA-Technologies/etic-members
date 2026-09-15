@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { MouseEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApplications, useRevokePreviousSecret } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
@@ -30,13 +31,14 @@ export function ApplicationsListPage() {
 function ApplicationsListPageContent() {
   const applicationsQuery = useApplications();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [showCreate, setShowCreate] = useState(false);
 
-  function openEdit(e: MouseEvent<HTMLTableRowElement>, a: Application) {
+  // SSO, redirect URIs and scopes live on the application's page, not in the list.
+  function openApplication(e: MouseEvent<HTMLTableRowElement>, a: Application) {
     if (!isRowActivation(e)) return;
-    setEditing(a);
+    navigate(`/applications/${a.id}`);
   }
-  const [editing, setEditing] = useState<Application | null>(null);
   const [toDelete, setToDelete] = useState<Application | null>(null);
   const [toRotate, setToRotate] = useState<Application | null>(null);
   const [toRevokePrevious, setToRevokePrevious] = useState<Application | null>(null);
@@ -73,20 +75,6 @@ function ApplicationsListPageContent() {
   // Invalide lui-même le cache de la liste (hooks/useApplications.ts).
   const revokePreviousMutation = useRevokePreviousSecret();
 
-  const updateMutation = useMutation({
-    mutationFn: (values: {
-      name: string;
-      description: string;
-      base_url: string;
-      sso_enabled: boolean;
-      redirect_uris: string[];
-    }) => applicationsApi.update(editing!.id, values),
-    onSuccess: () => {
-      setEditing(null);
-      invalidate();
-    },
-  });
-
   const toggleActiveMutation = useMutation({
     mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
       applicationsApi.setActive(id, isActive),
@@ -104,9 +92,12 @@ function ApplicationsListPageContent() {
   // Fermer le dialogue du secret, c'est aussi l'oublier : les mutations de création et de
   // rotation gardent leur réponse (`data`, secret compris) tant qu'on ne les remet pas à zéro.
   function closeRevealed() {
+    const created = revealed?.mode === "created" ? revealed.application.id : null;
     setRevealed(null);
     createMutation.reset();
     rotateMutation.reset();
+    // A new application is not usable yet: carry on with its SSO and scopes, on its page.
+    if (created) navigate(`/applications/${created}`);
   }
 
   return (
@@ -141,7 +132,7 @@ function ApplicationsListPageContent() {
                   {data.items.map((a) => {
                     const previousDeadline = previousSecretDeadline(a);
                     return (
-                      <tr key={a.id} className="clickable-row" onClick={(e) => openEdit(e, a)}>
+                      <tr key={a.id} className="clickable-row" onClick={(e) => openApplication(e, a)}>
                         <td>{a.name}</td>
                         <td className="mono">{a.code}</td>
                         <td className="text-muted">{a.base_url || "—"}</td>
@@ -205,23 +196,8 @@ function ApplicationsListPageContent() {
             setShowCreate(false);
             createMutation.reset();
           }}
-          onSubmit={(values) => createMutation.mutate(values)}
-        />
-      ) : null}
-
-      {editing ? (
-        <ApplicationFormModal
-          mode="edit"
-          initial={editing}
-          busy={updateMutation.isPending}
-          error={updateMutation.error}
-          onClose={() => {
-            setEditing(null);
-            updateMutation.reset();
-          }}
-          // The modal always returns `code`, but PATCH forbids it (immutable field):
-          // strip it before sending.
-          onSubmit={({ code: _code, ...values }) => updateMutation.mutate(values)}
+          // Declared without SSO: it is enabled afterwards, from the application's page.
+          onSubmit={(values) => createMutation.mutate({ ...values, sso_enabled: false })}
         />
       ) : null}
 

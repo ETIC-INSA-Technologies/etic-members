@@ -31,6 +31,14 @@ function apiOrigin(apiBaseUrl: string, adminOrigin: string): string {
   }
 }
 
+/**
+ * L'URL où un satellite envoie le navigateur pour la connexion SSO (`ETIC_MEMBERS_AUTHORIZE_URL`).
+ * Affichée aussi sur la fiche : le SSO s'active après la création, donc après le `.env` initial.
+ */
+export function authorizeUrl(apiBaseUrl: string, adminOrigin: string): string {
+  return `${apiOrigin(apiBaseUrl, adminOrigin)}${AUTHORIZE_PATH}`;
+}
+
 /** Les variables d'environnement du satellite, une par ligne, prêtes à coller. */
 export function buildEnvSnippet(
   app: EnvSnippetInput,
@@ -42,7 +50,7 @@ export function buildEnvSnippet(
   // Le point d'entrée SSO est servi par l'API elle-même (cookie de session lu côté serveur),
   // pas par l'admin : c'est là qu'un satellite envoie le navigateur. Inutile sans SSO — une
   // application qui ne fait que lire des données n'envoie jamais personne s'y connecter.
-  if (app.sso_enabled) lines.push(`ETIC_MEMBERS_AUTHORIZE_URL=${origin}${AUTHORIZE_PATH}`);
+  if (app.sso_enabled) lines.push(`ETIC_MEMBERS_AUTHORIZE_URL=${authorizeUrl(apiBaseUrl, adminOrigin)}`);
   lines.push(`ETIC_APP_CODE=${app.code}`, `ETIC_APP_SECRET=${app.secret}`);
   return lines.join("\n");
 }

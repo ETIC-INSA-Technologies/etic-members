@@ -688,7 +688,8 @@ export interface paths {
         };
         /**
          * List Application Permissions
-         * @description Documents which permissions a satellite application uses (cahier §8.9).
+         * @description Documents which permissions a satellite application uses (cahier §8.9): the attached
+         *     scopes, and the codes under its own prefix it sees without any link.
          */
         get: operations["list_application_permissions_api_v1_applications__application_id__permissions_get"];
         put?: never;
@@ -1565,10 +1566,23 @@ export interface components {
             /** Permission Code */
             permission_code: string;
         };
+        /** ApplicationPermissionItem */
+        ApplicationPermissionItem: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /** Is System */
+            is_system: boolean;
+        };
         /** ApplicationPermissionsResponse */
         ApplicationPermissionsResponse: {
             /** Items */
-            items: string[];
+            items: components["schemas"]["ApplicationPermissionItem"][];
+            /** Own */
+            own: components["schemas"]["ApplicationPermissionItem"][];
         };
         /** ApplicationResponse */
         ApplicationResponse: {
@@ -3098,6 +3112,10 @@ export interface components {
             membership_form_url?: string | null;
             /** Groups */
             groups: string[];
+            /** Group Names */
+            group_names: {
+                [key: string]: string;
+            };
             /** Inherited Groups */
             inherited_groups: components["schemas"]["InheritedGroupBrief"][];
             /** Mandates */

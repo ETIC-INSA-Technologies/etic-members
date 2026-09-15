@@ -190,6 +190,9 @@ class MemberDetail(BaseModel):
     # Groups assigned directly (removable). Inherited-from-position groups are listed
     # separately in ``inherited_groups`` so the UI can grey them out and block removal.
     groups: list[str]
+    # Display name of each group in ``groups``, keyed by code: the detail page shows names,
+    # and ``GET /groups`` (which would give them) needs a permission a reader may lack.
+    group_names: dict[str, str]
     inherited_groups: list[InheritedGroupBrief]
     mandates: list[MandateBrief]
     permissions: list[str]

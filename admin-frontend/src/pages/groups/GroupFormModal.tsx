@@ -2,10 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { FormModal } from "../../components/FormModal";
 import { Field } from "../../components/Field";
-import { CheckboxPicker } from "../../components/CheckboxPicker";
-import { CriticalLock } from "../../components/StatusBadge";
-import { usePermissionPrefixes, usePermissions } from "../../hooks/usePermissions";
-import { useAppLabel } from "../../hooks/useAppLabel";
+import { PermissionPicker } from "../../components/PermissionPicker";
 import { toSnakeCode } from "../../utils/slug";
 import type { Group } from "../../types/api";
 
@@ -31,79 +28,6 @@ interface GroupFormModalProps {
 /** Wildcard permission of the superadmin group: revoking it would lock everyone out. */
 const WILDCARD = "*";
 
-interface PermissionPickerProps {
-  selected: string[];
-  onToggle: (code: string) => void;
-  /** The group cannot exist without the wildcard, so its box stays locked. */
-  lockWildcard: boolean;
-  isCreate: boolean;
-}
-
-/**
- * The group's permissions, as a checkbox grid filtered by application. Its own component
- * so the permission catalogue is only fetched while the modal is open.
- */
-function GroupPermissionPicker({ selected, onToggle, lockWildcard, isCreate }: PermissionPickerProps) {
-  // Narrows the checkbox list to one application. The selection is untouched by the filter,
-  // so permissions picked under one application stay selected while browsing another.
-  const [appFilter, setAppFilter] = useState("");
-  const appLabel = useAppLabel();
-  const prefixesQuery = usePermissionPrefixes();
-  // The whole catalogue, not one page: this is a picker, not a browsable list.
-  const permissionsQuery = usePermissions({ limit: 200, app: appFilter || undefined });
-  const permissions = permissionsQuery.data?.items ?? [];
-
-  const help =
-    selected.length > 0
-      ? `${selected.length} droit${selected.length > 1 ? "s" : ""} sélectionné${selected.length > 1 ? "s" : ""}.`
-      : isCreate
-        ? "Les droits peuvent aussi être associés après la création, depuis la fiche du groupe."
-        : "Ce groupe n'accorde aucun droit.";
-
-  return (
-    <Field label="Droits du groupe" help={help}>
-      <label className="sr-only" htmlFor="group-app-filter">
-        Limiter aux droits d'une application
-      </label>
-      <select
-        id="group-app-filter"
-        name="app-filter"
-        value={appFilter}
-        onChange={(e) => setAppFilter(e.target.value)}
-        style={{ marginBottom: 8 }}
-      >
-        <option value="">Toutes les applications</option>
-        {(prefixesQuery.data?.items ?? []).map((prefix) => (
-          <option key={prefix} value={prefix}>
-            {appLabel(prefix)}
-          </option>
-        ))}
-      </select>
-      <CheckboxPicker
-        options={permissions.map((p) => {
-          const locked = lockWildcard && p.code === WILDCARD;
-          return {
-            key: p.code,
-            disabled: locked,
-            title: locked
-              ? "Droit indispensable au groupe superadministrateur : retrait impossible"
-              : undefined,
-            label: (
-              <>
-                <span className="mono">{p.code}</span>
-                {p.is_system ? <CriticalLock title="Droit critique" /> : null}
-              </>
-            ),
-          };
-        })}
-        selected={selected}
-        onToggle={onToggle}
-        empty="Aucun droit disponible."
-      />
-    </Field>
-  );
-}
-
 export function GroupFormModal({
   mode,
   initial,
@@ -119,6 +43,7 @@ export function GroupFormModal({
   const [permissions, setPermissions] = useState<string[]>(initialPermissions ?? []);
 
   const isCreate = mode === "create";
+  const lockWildcard = !isCreate && !!initial?.is_core;
 
   function togglePermission(permissionCode: string) {
     setPermissions((prev) =>
@@ -170,11 +95,24 @@ export function GroupFormModal({
           onChange={(e) => setDescription(e.target.value)}
         />
       </Field>
-      <GroupPermissionPicker
+      <PermissionPicker
+        id="group"
+        label="Droits du groupe"
+        help={
+          permissions.length > 0
+            ? `${permissions.length} droit${permissions.length > 1 ? "s" : ""} sélectionné${permissions.length > 1 ? "s" : ""}.`
+            : isCreate
+              ? "Les droits peuvent aussi être associés après la création, depuis la fiche du groupe."
+              : "Ce groupe n'accorde aucun droit."
+        }
         selected={permissions}
         onToggle={togglePermission}
-        lockWildcard={!isCreate && !!initial?.is_core}
-        isCreate={isCreate}
+        // The group cannot exist without the wildcard, so its box stays locked.
+        lockReason={(p) =>
+          lockWildcard && p.code === WILDCARD
+            ? "Droit indispensable au groupe superadministrateur : retrait impossible"
+            : undefined
+        }
       />
     </FormModal>
   );

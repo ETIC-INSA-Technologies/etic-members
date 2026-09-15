@@ -494,6 +494,8 @@ une application ne voit des permissions du membre que celles de son propre préf
 (`<app_code>.…`) plus celles explicitement rattachées ici
 (`rbac.effective_permissions_for_app`). Rattacher `eticmembers.members.read` à une app est
 donc l'acte, audité, qui l'autorise à connaître cette permission-là de ses utilisateurs.
+Le joker `*` (toujours retiré des scopes) et les codes du préfixe propre (déjà visibles) sont
+refusés au rattachement : aucune ligne sans effet n'y est créée.
 
 ### 2.11 bis `sso_authorization_codes` — codes SSO à usage unique
 

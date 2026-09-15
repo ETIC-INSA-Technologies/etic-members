@@ -654,6 +654,7 @@ def test_get_member_detail(client, make_member, grant_permission):
     body = resp.json()
     assert body["id"] == str(target.id)
     assert body["groups"] == ["membre"]
+    assert body["group_names"] == {"membre": "Membre"}
     assert body["inherited_groups"] == []
     assert body["mandates"] == []
     assert set(body) == {
@@ -675,6 +676,7 @@ def test_get_member_detail(client, make_member, grant_permission):
         "profile_picture_url",
         "membership_form_url",
         "groups",
+        "group_names",
         "inherited_groups",
         "mandates",
         "permissions",

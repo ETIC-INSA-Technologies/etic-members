@@ -4,12 +4,15 @@ import type {
   ApplicationCreateRequest,
   ApplicationCreatedResponse,
   ApplicationDeleteResponse,
+  ApplicationPermissionActionResponse,
+  ApplicationPermissionsResponse,
   ApplicationUpdateRequest,
   ApplicationsListResponse,
 } from "../types/api";
 
 export const applicationsApi = {
   list: () => api.get<ApplicationsListResponse>("/applications"),
+  get: (id: string) => api.get<Application>(`/applications/${id}`),
   // La création rend un `ApplicationCreatedResponse` : c'est l'unique moment où le serveur
   // livre le secret en clair. Le typer `Application` effaçait ce champ du contrat côté front.
   create: (payload: ApplicationCreateRequest) =>
@@ -30,4 +33,15 @@ export const applicationsApi = {
   /** Convenience: revoke = PATCH is_active:false; matches "active/revoked state" from the brief. */
   setActive: (id: string, isActive: boolean) =>
     api.patch<Application>(`/applications/${id}`, { is_active: isActive }),
+  /** Droits rattachés (scopes) et droits acquis par le préfixe de l'application. */
+  permissions: (id: string) =>
+    api.get<ApplicationPermissionsResponse>(`/applications/${id}/permissions`),
+  attachPermission: (id: string, permissionCode: string) =>
+    api.post<ApplicationPermissionActionResponse>(`/applications/${id}/permissions`, {
+      permission_code: permissionCode,
+    }),
+  detachPermission: (id: string, permissionCode: string) =>
+    api.delete<ApplicationPermissionActionResponse>(
+      `/applications/${id}/permissions/${encodeURIComponent(permissionCode)}`,
+    ),
 };

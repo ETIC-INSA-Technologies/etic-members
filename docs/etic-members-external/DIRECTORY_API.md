@@ -53,8 +53,8 @@ ETIC_APP_SECRET=<secret affiché à la création>
 
 ## 2. Scopes et champs
 
-L'accès est découpé en deux **scopes**, à rattacher à l'application depuis l'admin (onglet
-permissions de l'app ; ce rattachement exige `eticmembers.access.manage` **et**
+L'accès est découpé en deux **scopes**, à rattacher à l'application depuis l'admin (carte
+« Droits rattachés » de la fiche de l'application ; ce rattachement exige `eticmembers.access.manage` **et**
 `eticmembers.critical.manage`) :
 
 | Scope | Champs ouverts |

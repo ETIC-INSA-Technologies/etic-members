@@ -142,8 +142,9 @@ Dans l'admin ETIC Members (page **Applications**, permission `eticmembers.access
    `401`. Chaque appel encore signé avec l'ancien secret est
    journalisé (`application.previous_secret_used`, une trace par heure) : l'administrateur
    voit si le satellite a réellement basculé.
-3. Pour le SSO (§3) : cocher **SSO activé** et renseigner les **URLs de retour** (une par
-   ligne). La comparaison est **exacte** — `https://mon-app.etic-insa.com/auth/callback`
+3. Pour le SSO (§3), depuis la **fiche de l'application** (carte « Connexion SSO ») : cocher
+   **SSO activé** et renseigner les **URLs de retour** (une par ligne) ; la carte donne alors
+   l'`ETIC_MEMBERS_AUTHORIZE_URL` à copier. La comparaison est **exacte** — `https://mon-app.etic-insa.com/auth/callback`
    n'autorise ni `…/auth/callback/` ni `…/auth/callback?x=1`. HTTPS obligatoire (hors
    `localhost` pour le dev), ni query ni fragment.
 
@@ -413,8 +414,8 @@ droit en soi.
 
 > **Quelles permissions une application voit-elle ?** Uniquement **ses propres** codes
 > (préfixés par son `code`). Pour qu'elle *voie* un droit d'un autre préfixe (ex.
-> `eticmembers.members.read`), il faut le rattacher explicitement à l'application (onglet
-> permissions de l'app). Sans rattachement, les codes des autres applications ne sont jamais
+> `eticmembers.members.read`), il faut le rattacher explicitement à l'application (carte
+> **« Droits rattachés »** de sa fiche). Sans rattachement, les codes des autres applications ne sont jamais
 > exposés.
 
 ### 3.5 Afficher le nom d'un membre (`display_name`)

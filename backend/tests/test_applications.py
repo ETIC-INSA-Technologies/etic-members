@@ -14,7 +14,7 @@ from app.core import clock
 from app.core.config import settings
 from app.core.db import SessionLocal, engine
 from app.core.errors import AppError
-from app.models import Application, Log
+from app.models import Application, ApplicationPermission, Log, Permission
 from tests.conftest import audit_actions, auth_headers
 
 INVALID_CREDENTIALS = "Identifiants d'application invalides."
@@ -439,21 +439,110 @@ def test_attach_and_detach_application_permission(client, make_member, grant_per
     created = _create_app(client, admin).json()
 
     # A permission must exist to be linked.
-    client.post("/api/v1/permissions", json={"code": "eticdocs.read", "name": "Read"}, headers=h)
+    client.post(
+        "/api/v1/permissions", json={"code": "eticmembers.custom.read", "name": "Read"}, headers=h
+    )
 
     attach = client.post(
         f"/api/v1/applications/{created['id']}/permissions",
-        json={"permission_code": "eticdocs.read"},
+        json={"permission_code": "eticmembers.custom.read"},
         headers=h,
     )
     assert attach.status_code == 200
     assert attach.json()["assigned"] is True
+    assert "application_permission.added" in audit_actions()
 
-    listing = client.get(f"/api/v1/applications/{created['id']}/permissions", headers=h)
-    assert "eticdocs.read" in listing.json()["items"]
+    listing = client.get(f"/api/v1/applications/{created['id']}/permissions", headers=h).json()
+    assert listing["items"] == [
+        {
+            "code": "eticmembers.custom.read",
+            "name": "Read",
+            "description": None,
+            "is_system": False,
+        }
+    ]
 
     detach = client.delete(
-        f"/api/v1/applications/{created['id']}/permissions/eticdocs.read", headers=h
+        f"/api/v1/applications/{created['id']}/permissions/eticmembers.custom.read", headers=h
     )
     assert detach.status_code == 200
     assert detach.json()["removed"] is True
+    assert client.get(
+        f"/api/v1/applications/{created['id']}/permissions", headers=h
+    ).json()["items"] == []
+
+
+def test_application_permissions_list_own_prefix_apart(client, make_member, grant_permission):
+    """``own`` lists what the app sees through its prefix alone; attached codes of another
+    prefix stay in ``items`` only, and another app's codes appear in neither."""
+    admin = _apps_admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = _create_app(client, admin).json()
+    _create_app(client, admin, code="cave", name="Cave")
+    for code in ("eticdocs.read", "eticdocs.manage", "cave.stock.read", "eticmembers.custom.read"):
+        client.post("/api/v1/permissions", json={"code": code, "name": code}, headers=h)
+    client.post(
+        f"/api/v1/applications/{created['id']}/permissions",
+        json={"permission_code": "eticmembers.custom.read"},
+        headers=h,
+    )
+
+    listing = client.get(f"/api/v1/applications/{created['id']}/permissions", headers=h).json()
+    assert [p["code"] for p in listing["own"]] == ["eticdocs.manage", "eticdocs.read"]
+    assert [p["code"] for p in listing["items"]] == ["eticmembers.custom.read"]
+
+
+@pytest.mark.parametrize("code", ["*", "eticdocs.read"])
+def test_attach_refuses_links_without_effect(client, make_member, grant_permission, code):
+    """``*`` is always stripped from an app's scopes, and its own prefix is already visible:
+    storing either link would only mislead whoever reads the application's rights."""
+    admin = _apps_admin(make_member, grant_permission)
+    grant_permission("apps_admin", "eticmembers.critical.manage")
+    grant_permission("wildcard_holder", "*")  # makes the ``*`` row exist
+    h = auth_headers(admin.google_sub, admin.email)
+    created = _create_app(client, admin).json()
+    client.post("/api/v1/permissions", json={"code": "eticdocs.read", "name": "Read"}, headers=h)
+
+    resp = client.post(
+        f"/api/v1/applications/{created['id']}/permissions",
+        json={"permission_code": code},
+        headers=h,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "invalid_application_permission"
+    assert client.get(
+        f"/api/v1/applications/{created['id']}/permissions", headers=h
+    ).json()["items"] == []
+
+
+def test_detach_critical_permission_requires_system_authority(
+    client, make_member, grant_permission
+):
+    """Granting and revoking are one power: removing a critical scope on ``access.manage``
+    alone would make the application route a back door around the group route."""
+    admin = _apps_admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = _create_app(client, admin).json()
+    session = SessionLocal()
+    try:
+        perm = Permission(code="eticmembers.scope.read", name="Scope", is_system=True)
+        session.add(perm)
+        session.flush()
+        session.add(
+            ApplicationPermission(application_id=uuid.UUID(created["id"]), permission_id=perm.id)
+        )
+        session.commit()
+    finally:
+        session.close()
+    url = f"/api/v1/applications/{created['id']}/permissions/eticmembers.scope.read"
+
+    listed = client.get(f"/api/v1/applications/{created['id']}/permissions", headers=h).json()
+    assert listed["items"][0]["is_system"] is True
+
+    denied = client.delete(url, headers=h)
+    assert denied.status_code == 403
+    assert denied.json()["error"]["details"]["required_permission"] == "eticmembers.critical.manage"
+
+    grant_permission("apps_admin", "eticmembers.critical.manage")
+    allowed = client.delete(url, headers=h)
+    assert allowed.status_code == 200

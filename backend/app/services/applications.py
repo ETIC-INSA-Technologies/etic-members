@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.auth import satellite
 from app.core import clock
 from app.core.config import settings
-from app.core.constants import ETIC_MEMBERS_APP_CODE
+from app.core.constants import ETIC_MEMBERS_APP_CODE, WILDCARD_PERMISSION
 from app.core.errors import AppError, conflict, not_found
 from app.models import Application, ApplicationPermission, Member, Permission
 from app.schemas.application import ApplicationCreate, ApplicationUpdate
@@ -255,20 +255,49 @@ def revoke_previous_secret(
     return app
 
 
-def list_application_permissions(db: Session, app: Application) -> list[str]:
+def list_application_permissions(db: Session, app: Application) -> list[Permission]:
     stmt = (
-        select(Permission.code)
+        select(Permission)
         .join(ApplicationPermission, ApplicationPermission.permission_id == Permission.id)
         .where(ApplicationPermission.application_id == app.id)
         .order_by(Permission.code)
     )
-    return [code for (code,) in db.execute(stmt).all()]
+    return list(db.execute(stmt).scalars().all())
+
+
+def list_own_prefix_permissions(db: Session, app: Application) -> list[Permission]:
+    """Permissions under the app's own prefix — visible to it without any link (same
+    criterion as ``rbac._app_visible_criterion``)."""
+    stmt = (
+        select(Permission)
+        .where(Permission.code.like(f"{app.code}.%"))
+        .order_by(Permission.code)
+    )
+    return list(db.execute(stmt).scalars().all())
 
 
 def attach_permission(
     db: Session, actor: Member, request: Request | None, app: Application, permission_code: str
 ) -> Permission:
     permission = get_permission_by_code_or_404(db, permission_code)
+
+    # Links that would have no effect are refused rather than stored: ``*`` is always stripped
+    # from an app's scopes (it would read as « full access » while granting nothing), and a
+    # code under the app's own prefix is already visible to it. Detaching stays open, so a
+    # legacy link of either kind can still be removed.
+    if permission.code == WILDCARD_PERMISSION:
+        raise AppError(
+            "invalid_application_permission",
+            "Le joker « * » ne peut pas être rattaché à une application.",
+            400,
+        )
+    if permission.code.startswith(f"{app.code}."):
+        raise AppError(
+            "invalid_application_permission",
+            "Cette permission appartient déjà à l'application (même préfixe) : "
+            "inutile de la rattacher.",
+            400,
+        )
 
     # Symmetric with ``groups.attach_permission``: widening a satellite's scope to a critical
     # permission is a critical RBAC edge — the app then sees (and acts on) that code for every

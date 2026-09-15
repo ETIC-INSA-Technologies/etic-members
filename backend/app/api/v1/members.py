@@ -108,6 +108,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         profile_picture_url=member.profile_picture_url,
         membership_form_url=member.membership_form_url,
         groups=groups,
+        group_names={g.code: g.name for g in member.groups},
         inherited_groups=inherited_groups,
         mandates=mandates,
         permissions=permissions,

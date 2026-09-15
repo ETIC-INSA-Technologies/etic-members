@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
-import { buildEnvSnippet } from "./envSnippet";
+import { authorizeUrl, buildEnvSnippet } from "./envSnippet";
 import { applicationsApi } from "../../api/applications";
 import { ApiError } from "../../api/client";
 import type { ApplicationCreatedResponse } from "../../types/api";
@@ -51,6 +51,17 @@ function stubClipboard() {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("authorizeUrl", () => {
+  it("sert le point d'entrée SSO depuis l'origine de l'API, relative ou non", () => {
+    expect(authorizeUrl("https://auth.etic-insa.com/api/v1", "https://admin.etic-insa.com")).toBe(
+      "https://auth.etic-insa.com/api/v1/auth/sso/authorize",
+    );
+    expect(authorizeUrl("/api/v1", "https://admin.etic-insa.com")).toBe(
+      "https://admin.etic-insa.com/api/v1/auth/sso/authorize",
+    );
+  });
 });
 
 describe("buildEnvSnippet", () => {

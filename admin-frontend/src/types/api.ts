@@ -316,6 +316,10 @@ export type ApplicationUpdateRequest = Schemas["ApplicationUpdate"];
 /** Création et rotation rendent le secret en clair — une seule fois. */
 export type ApplicationCreatedResponse = Res<Schemas["ApplicationCreatedResponse"]>;
 export type ApplicationDeleteResponse = Res<Schemas["ApplicationDeleteResponse"]>;
+/** Droits d'une application : `items` rattachés (scopes), `own` acquis par son préfixe. */
+export type ApplicationPermissionItem = Res<Schemas["ApplicationPermissionItem"]>;
+export type ApplicationPermissionsResponse = Res<Schemas["ApplicationPermissionsResponse"]>;
+export type ApplicationPermissionActionResponse = Res<Schemas["ApplicationPermissionActionResponse"]>;
 
 // Mandat
 

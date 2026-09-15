@@ -15,6 +15,7 @@ import { GroupsListPage } from "./pages/groups/GroupsListPage";
 import { GroupDetailPage } from "./pages/groups/GroupDetailPage";
 import { PermissionsListPage } from "./pages/permissions/PermissionsListPage";
 import { ApplicationsListPage } from "./pages/applications/ApplicationsListPage";
+import { ApplicationDetailPage } from "./pages/applications/ApplicationDetailPage";
 import { MandatePage } from "./pages/mandate/MandatePage";
 import { HandoverPage } from "./pages/mandate/handover/HandoverPage";
 import { PolesPage } from "./pages/poles/PolesPage";
@@ -97,6 +98,7 @@ const router = createBrowserRouter([
                   { path: "/groups/:id", element: <GroupDetailPage /> },
                   { path: "/permissions", element: <PermissionsListPage /> },
                   { path: "/applications", element: <ApplicationsListPage /> },
+                  { path: "/applications/:id", element: <ApplicationDetailPage /> },
                   { path: "/mandate", element: <MandatePage /> },
                   { path: "/mandate/handover", element: <HandoverPage /> },
                   { path: "/poles", element: <PolesPage /> },

@@ -345,11 +345,11 @@ function MemberDetailPageContent() {
         <div className="chip-list">
           {directGroups.map((code) => (
             <span className="chip" key={code}>
-              {code}
+              {member.group_names[code] ?? code}
               <PermissionGate permission="eticmembers.access.manage">
                 <button
                   type="button"
-                  aria-label={`Retirer le groupe ${code}`}
+                  aria-label={`Retirer le groupe ${member.group_names[code] ?? code}`}
                   onClick={() => removeGroupMutation.mutate(code)}
                 >
                   ✕
@@ -368,7 +368,7 @@ function MemberDetailPageContent() {
                   : `Groupe imposé par le poste « ${g.position_name} » : il ne peut pas être retiré manuellement.`
               }
             >
-              {g.code}
+              {g.name}
               <span className="chip-lock" aria-hidden="true">
                 <LockIcon />
               </span>
