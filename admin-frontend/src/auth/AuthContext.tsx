@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { meApi } from "../api/me";
@@ -14,7 +14,8 @@ import {
   subscribeSession,
 } from "./tokenStorage";
 import { clearProfilePromptDismissal } from "../utils/profileCompletion";
-import type { MeResponse } from "../types/api";
+import { applyAndRememberTheme, applyTheme, isThemePreference, THEME_STORAGE_KEY } from "../utils/theme";
+import type { MeResponse, ThemePreference } from "../types/api";
 
 interface AuthContextValue {
   me: MeResponse | null;
@@ -33,6 +34,13 @@ interface AuthContextValue {
   /** True when the connected member is a super administrateur (holds `*`). */
   isSuperadmin: boolean;
   refresh: () => Promise<void>;
+  /** Change le thème du compte : peint aussitôt, puis enregistré sur le compte. Si
+   *  l'enregistrement échoue, le thème précédent est rétabli et la promesse rejette. */
+  setTheme: (theme: ThemePreference) => Promise<void>;
+}
+
+function withTheme(me: MeResponse, theme: ThemePreference): MeResponse {
+  return me.preferences?.theme === theme ? me : { ...me, preferences: { ...me.preferences, theme } };
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -47,6 +55,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [sessionExpired, setSessionExpired] = useState(false);
+
+  // Le thème suit le compte : appliqué dès que /me est chargé, puis à chaque changement. Rien ne
+  // se passe à la déconnexion — l'écran de login garde le dernier thème de ce navigateur.
+  // `?.` sur `preferences` : un backend pas encore migré (déploiement décalé) ne doit pas faire
+  // tomber toute l'application pour une question de couleurs.
+  const theme = me?.preferences?.theme;
+  useEffect(() => {
+    if (theme) applyAndRememberTheme(theme);
+  }, [theme]);
+
+  // Un changement de thème dans un autre onglet (même compte : la session est partagée) arrive
+  // par l'événement `storage` de la copie locale ; on s'y aligne sans rappeler le serveur.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY || !isThemePreference(event.newValue)) return;
+      const next = event.newValue;
+      applyTheme(next);
+      setMe((prev) => (prev ? withTheme(prev, next) : prev));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   /** Charge /me. Rejette si la session n'est pas (ou plus) valide, en purgeant le jeton : les
    * appelants (démarrage, callback de login) affichent l'erreur ou repartent au login. */
@@ -173,6 +203,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionExpired(false);
   }, []);
 
+  // Seule la dernière demande a le droit de conclure : deux clics rapprochés dont les réponses
+  // se croiseraient laisseraient sinon le thème du premier.
+  const themeRequest = useRef(0);
+  const setTheme = useCallback(
+    async (next: ThemePreference) => {
+      const request = ++themeRequest.current;
+      const previous = me?.preferences?.theme;
+      setMe((prev) => (prev ? withTheme(prev, next) : prev));
+      try {
+        const updated = await meApi.updatePreferences({ theme: next });
+        if (request === themeRequest.current) setMe(updated);
+      } catch (err) {
+        if (request === themeRequest.current && previous) {
+          setMe((prev) => (prev ? withTheme(prev, previous) : prev));
+        }
+        throw err;
+      }
+    },
+    [me],
+  );
+
   // A super administrateur holds the wildcard "*", which grants every permission.
   const hasPermission = useCallback(
     (permission: string) =>
@@ -193,8 +244,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasPermission,
       isSuperadmin,
       refresh: loadMe,
+      setTheme,
     }),
-    [me, isLoading, sessionExpired, loginWithToken, logout, hasPermission, isSuperadmin, loadMe],
+    [
+      me,
+      isLoading,
+      sessionExpired,
+      loginWithToken,
+      logout,
+      hasPermission,
+      isSuperadmin,
+      loadMe,
+      setTheme,
+    ],
   );
 
   return (

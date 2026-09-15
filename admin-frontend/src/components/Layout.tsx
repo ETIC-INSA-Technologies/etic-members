@@ -9,6 +9,7 @@ import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
+import { ThemeSwitcher } from "./ThemeSwitcher";
 import { resumeSso } from "../auth/ssoResumeNavigation";
 import { readSsoResume } from "../utils/ssoResume";
 import { meDisplayName, meInitials } from "../utils/memberName";
@@ -291,12 +292,13 @@ export function Layout() {
             <Button size="sm" style={{ flex: 1 }} onClick={() => setConfirmLogout(true)}>
               Se déconnecter
             </Button>
+            <ThemeSwitcher />
             {hasPermission("eticmembers.settings.manage") ? (
               <NavLink
                 to="/settings"
                 title="Réglages"
                 aria-label="Réglages"
-                className={() => `btn btn-sm sidebar-gear${isItemActive("/settings") ? " active" : ""}`}
+                className={() => `btn btn-sm sidebar-icon-btn${isItemActive("/settings") ? " active" : ""}`}
               >
                 <GearIcon />
               </NavLink>

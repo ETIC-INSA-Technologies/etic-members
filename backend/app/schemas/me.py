@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -30,6 +31,25 @@ class MeProfile(BaseModel):
     profile_picture_url: str | None = None
 
 
+ThemePreference = Literal["system", "light", "dark"]  # models.member.MEMBER_THEMES
+
+
+class MePreferences(BaseModel):
+    """Interface preferences of the connected member, stored on their account so they follow
+    them from one browser to another. Not personal data: served with identity and rights,
+    whatever the member's permissions."""
+
+    theme: ThemePreference = "system"
+
+
+class MePreferencesUpdate(BaseModel):
+    """Body of ``PATCH /me/preferences``. Partial: an absent field is left alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: ThemePreference | None = None
+
+
 class MeResponse(BaseModel):
     """Response for ``GET /me`` (cahier §11.3).
 
@@ -47,6 +67,7 @@ class MeResponse(BaseModel):
     permissions: list[str]
     # True when the member holds the wildcard permission (super administrateur).
     is_superadmin: bool = False
+    preferences: MePreferences
     # None when the member lacks eticmembers.profile.read (and members.read).
     profile: MeProfile | None = None
 

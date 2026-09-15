@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApplicationDetailPage } from "./ApplicationDetailPage";
 import { applicationsApi } from "../../api/applications";
 import { permissionsApi } from "../../api/permissions";
+import { ApiError } from "../../api/client";
 import type { Application, ApplicationPermissionsResponse, Permission } from "../../types/api";
 
 const auth = vi.hoisted(() => ({ permissions: new Set<string>() }));
@@ -21,6 +22,10 @@ vi.mock("../../api/applications", () => ({
     permissions: vi.fn(),
     attachPermission: vi.fn(),
     detachPermission: vi.fn(),
+    setActive: vi.fn(),
+    rotateSecret: vi.fn(),
+    revokePreviousSecret: vi.fn(),
+    remove: vi.fn(),
   },
 }));
 vi.mock("../../api/permissions", () => ({
@@ -81,6 +86,7 @@ function renderPage() {
     <MemoryRouter initialEntries={[`/applications/${APP.id}`]}>
       <Routes>
         <Route path="/applications/:id" element={<ApplicationDetailPage />} />
+        <Route path="/applications" element={<p>Liste des applications</p>} />
       </Routes>
     </MemoryRouter>,
     { wrapper: Wrapper },
@@ -118,6 +124,10 @@ beforeEach(() => {
     limit: 200,
     offset: 0,
   });
+  vi.mocked(applicationsApi.setActive).mockReset().mockResolvedValue({ ...APP, is_active: false });
+  vi.mocked(applicationsApi.rotateSecret)
+    .mockReset()
+    .mockResolvedValue({ ...APP, secret: "s3cr3t-nouveau" });
   vi.mocked(permissionsApi.prefixes).mockReset().mockResolvedValue({ items: ["eticdocs", "eticmembers"] });
 });
 
@@ -220,6 +230,17 @@ describe("ApplicationDetailPage — SSO", () => {
     ]);
   });
 
+  it("prévient qu'un SSO activé sans URL de retour refuse toute connexion", async () => {
+    vi.mocked(applicationsApi.get).mockResolvedValue({ ...APP, sso_enabled: true, redirect_uris: [] });
+    renderPage();
+    const sso = await card("Connexion SSO");
+    expect(await within(sso).findByText(/Aucune URL de retour déclarée/)).toBeInTheDocument();
+
+    fireEvent.click(within(sso).getByRole("button", { name: "Configurer le SSO" }));
+    const modal = screen.getByRole("dialog", { name: "Connexion SSO" });
+    expect(modal).toHaveTextContent(/Sans URL de retour, toute connexion SSO sera refusée/);
+  });
+
   it("donne l'URL d'autorisation à copier quand le SSO est activé", async () => {
     vi.mocked(applicationsApi.get).mockResolvedValue({
       ...APP,
@@ -232,5 +253,107 @@ describe("ApplicationDetailPage — SSO", () => {
     expect(sso).toHaveTextContent("https://docs.etic-insa.com/auth/callback");
     expect(sso).toHaveTextContent(/\/api\/v1\/auth\/sso\/authorize/);
     expect(within(sso).getByRole("button", { name: "Copier" })).toBeInTheDocument();
+  });
+});
+
+describe("ApplicationDetailPage — accès à l'API", () => {
+  it("confirme avant de révoquer l'application", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Révoquer" }));
+    expect(applicationsApi.setActive).not.toHaveBeenCalled();
+
+    const confirm = screen.getByRole("dialog", { name: "Révoquer l'application" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Révoquer" }));
+    await waitFor(() => expect(applicationsApi.setActive).toHaveBeenCalledWith(APP.id, false));
+  });
+
+  it("signale une application révoquée et n'y permet pas de régénérer le secret", async () => {
+    vi.mocked(applicationsApi.get).mockResolvedValue({ ...APP, is_active: false });
+    renderPage();
+    expect(await screen.findByText(/Application révoquée : elle ne peut plus appeler l'API/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Réactiver" })).toBeEnabled();
+    const secret = await card("Secret d'application");
+    expect(within(secret).getByRole("button", { name: "Régénérer le secret" })).toBeDisabled();
+    expect(secret).toHaveTextContent("Aucun secret n'est accepté tant que l'application est révoquée.");
+    expect(secret).not.toHaveTextContent("seul le secret actuel est accepté");
+  });
+
+  it("supprime définitivement depuis la fiche, puis revient à la liste", async () => {
+    vi.mocked(applicationsApi.remove).mockReset().mockResolvedValue(undefined);
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Supprimer définitivement cette application" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Supprimer l'application" });
+    expect(await within(dialog).findByText(/eticdocs\.manage, eticdocs\.read/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Ses 2 droits rattachés lui sont retirés.");
+    const confirm = within(dialog).getByRole("button", { name: "Supprimer définitivement" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(applicationsApi.remove).toHaveBeenCalledWith(APP.id));
+    expect(await screen.findByText("Liste des applications")).toBeInTheDocument();
+  });
+
+  it("ne laisse pas confirmer la suppression tant que les permissions emportées sont inconnues", async () => {
+    vi.mocked(applicationsApi.permissions).mockRejectedValue(
+      new ApiError(500, "internal_error", "Erreur serveur", null),
+    );
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Supprimer définitivement cette application" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Supprimer l'application" });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Erreur serveur");
+    expect(within(dialog).getByRole("button", { name: "Supprimer définitivement" })).toBeDisabled();
+  });
+
+  it("affiche l'échec d'une réactivation, qui n'a pas de confirmation", async () => {
+    vi.mocked(applicationsApi.get).mockResolvedValue({ ...APP, is_active: false });
+    vi.mocked(applicationsApi.setActive).mockRejectedValue(
+      new ApiError(403, "forbidden", "Permission refusée", null),
+    );
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Réactiver" }));
+    await waitFor(() => expect(applicationsApi.setActive).toHaveBeenCalledWith(APP.id, true));
+    expect(await card("Informations")).toHaveTextContent("Permission refusée");
+  });
+
+  it("régénère le secret depuis la fiche et l'affiche une fois", async () => {
+    renderPage();
+    const secret = await card("Secret d'application");
+    expect(secret).toHaveTextContent("seul le secret actuel est accepté");
+    fireEvent.click(within(secret).getByRole("button", { name: "Régénérer le secret" }));
+    const confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Régénérer" }));
+
+    await waitFor(() => expect(applicationsApi.rotateSecret).toHaveBeenCalledWith(APP.id));
+    expect(await screen.findAllByText(/s3cr3t-nouveau/)).not.toHaveLength(0);
+  });
+
+  it("propose d'invalider l'ancien secret tant qu'il est accepté", async () => {
+    vi.mocked(applicationsApi.get).mockResolvedValue({
+      ...APP,
+      previous_secret_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    renderPage();
+    const secret = await card("Secret d'application");
+    await within(secret).findByText(/Accepté jusqu'au/);
+    fireEvent.click(within(secret).getByRole("button", { name: "Invalider l'ancien secret" }));
+    expect(screen.getByRole("dialog", { name: "Invalider l'ancien secret" })).toBeInTheDocument();
+  });
+
+  it("signale un catalogue de droits illisible au lieu d'un catalogue vide", async () => {
+    vi.mocked(permissionsApi.list).mockRejectedValue(new Error("boom"));
+    renderPage();
+    const attached = await card("Droits rattachés");
+    const manage = within(attached).getByRole("button", { name: "Gérer les droits" });
+    await waitFor(() => expect(manage).toBeEnabled());
+    fireEvent.click(manage);
+
+    const modal = screen.getByRole("dialog", { name: "Droits de l'application" });
+    await waitFor(() => expect(within(modal).queryByText("Chargement…")).not.toBeInTheDocument());
+    expect(modal).not.toHaveTextContent("Aucun droit disponible.");
+    expect(within(modal).queryAllByRole("checkbox")).toHaveLength(0);
   });
 });

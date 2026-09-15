@@ -148,8 +148,14 @@ def update_application(
         app.description = data.description
     if data.base_url is not None:
         app.base_url = data.base_url
+    revoked = data.is_active is False and app.is_active
     if data.is_active is not None:
         app.is_active = data.is_active
+    if revoked:
+        # A revoked application authenticates with NEITHER of its secrets: the overlap window
+        # does not survive a revocation, and a later reactivation must not revive it.
+        app.previous_secret_hash = None
+        app.previous_secret_expires_at = None
     if data.sso_enabled is not None:
         app.sso_enabled = data.sso_enabled
     if data.redirect_uris is not None:
@@ -174,20 +180,7 @@ def update_application(
         new_value=new_value,
         request=request,
     )
-    return app
-
-
-def revoke_application(
-    db: Session, actor: Member, request: Request | None, app: Application
-) -> Application:
-    """``DELETE /applications/{id}``: revoke rather than hard-delete (cahier §16.1.1) — a
-    revoked application can no longer authenticate against ``auth/satellite.py``, with
-    EITHER of its secrets: the overlap window does not survive a revocation."""
-    if app.is_active:
-        app.is_active = False
-        app.previous_secret_hash = None
-        app.previous_secret_expires_at = None
-        db.flush()
+    if revoked:
         audit.record(
             db,
             actor_member_id=actor.id,
@@ -197,6 +190,58 @@ def revoke_application(
             request=request,
         )
     return app
+
+
+def delete_application(
+    db: Session, actor: Member, request: Request | None, app: Application
+) -> None:
+    """``DELETE /applications/{id}``: definitive deletion, leaving no trace of the application
+    but the audit log. Revocation (``PATCH is_active=false``) is the reversible gesture.
+
+    Goes with it:
+    - its scopes (``application_permissions``, ORM cascade);
+    - its SSO codes and refresh tokens (``ondelete=CASCADE``): its members' sessions end;
+    - the permissions under its own prefix, with their links to groups and to other
+      applications. Every permission must belong to a declared application
+      (``services/permissions.create_permission``): left behind, they would be orphans, and
+      silently handed to any future application reusing the code.
+
+    ``logs.application_id`` goes NULL (``ondelete=SET NULL``, applied by the database as the
+    table owner — the runtime role cannot UPDATE ``logs``). Destroying edges to critical
+    permissions takes the same authority as detaching them one by one."""
+    scopes = [link.permission for link in app.permission_links]
+    own = list_own_prefix_permissions(db, app)
+    require_authority_over_permissions(db, actor, [*scopes, *own])
+
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="application.deleted",
+        resource_type="application",
+        resource_id=app.id,
+        old_value={
+            "code": app.code,
+            "name": app.name,
+            "is_active": app.is_active,
+            "scopes": sorted(p.code for p in scopes),
+            "own_permissions": [p.code for p in own],
+        },
+        request=request,
+    )
+    for permission in own:
+        audit.record(
+            db,
+            actor_member_id=actor.id,
+            action="permission.deleted",
+            resource_type="permission",
+            resource_id=permission.id,
+            old_value={"code": permission.code, "name": permission.name},
+            new_value={"reason": "application_deleted", "application_code": app.code},
+            request=request,
+        )
+        db.delete(permission)
+    db.delete(app)
+    db.flush()
 
 
 def rotate_secret(db: Session, actor: Member, request: Request | None, app: Application) -> str:
@@ -270,7 +315,7 @@ def list_own_prefix_permissions(db: Session, app: Application) -> list[Permissio
     criterion as ``rbac._app_visible_criterion``)."""
     stmt = (
         select(Permission)
-        .where(Permission.code.like(f"{app.code}.%"))
+        .where(Permission.code.startswith(f"{app.code}.", autoescape=True))
         .order_by(Permission.code)
     )
     return list(db.execute(stmt).scalars().all())

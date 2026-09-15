@@ -1,12 +1,12 @@
 import { useState } from "react";
 import type { MouseEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useApplications, useRevokePreviousSecret } from "../../hooks/useApplications";
+import { useApplications } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
+import { Badge } from "../../components/Badge";
 import { BoolBadge } from "../../components/StatusBadge";
 import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
 import { RowActions } from "../../components/RowActions";
 import { PlusIcon } from "../../components/Icons";
 import { PageHeader } from "../../components/PageHeader";
@@ -17,7 +17,7 @@ import { ApplicationFormModal } from "./ApplicationFormModal";
 import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
 import { isRowActivation } from "../../utils/rowActivation";
 import { formatDateTime } from "../../utils/date";
-import { previousSecretDeadline, revokePreviousSecretMessage } from "./previousSecret";
+import { previousSecretDeadline, rotateSecretMessage } from "./previousSecret";
 import type { Application, ApplicationCreatedResponse } from "../../types/api";
 
 export function ApplicationsListPage() {
@@ -34,14 +34,13 @@ function ApplicationsListPageContent() {
   const navigate = useNavigate();
   const [showCreate, setShowCreate] = useState(false);
 
-  // SSO, redirect URIs and scopes live on the application's page, not in the list.
+  // SSO, redirect URIs, scopes, revocation and deletion live on the application's page: the
+  // list only opens it, declares, and rotates a secret.
   function openApplication(e: MouseEvent<HTMLTableRowElement>, a: Application) {
     if (!isRowActivation(e)) return;
     navigate(`/applications/${a.id}`);
   }
-  const [toDelete, setToDelete] = useState<Application | null>(null);
   const [toRotate, setToRotate] = useState<Application | null>(null);
-  const [toRevokePrevious, setToRevokePrevious] = useState<Application | null>(null);
   // Le secret en clair vit ici le temps que l'utilisateur le copie — et dans `data` de la
   // mutation qui l'a obtenu, d'où le `reset()` à la fermeture (voir `closeRevealed`). Il n'est
   // jamais remis dans le cache de la liste, que `invalidate()` referait tourner.
@@ -68,23 +67,6 @@ function ApplicationsListPageContent() {
     onSuccess: (application) => {
       setToRotate(null);
       setRevealed({ application, mode: "rotated" });
-      invalidate();
-    },
-  });
-
-  // Invalide lui-même le cache de la liste (hooks/useApplications.ts).
-  const revokePreviousMutation = useRevokePreviousSecret();
-
-  const toggleActiveMutation = useMutation({
-    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
-      applicationsApi.setActive(id, isActive),
-    onSuccess: invalidate,
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => applicationsApi.remove(id),
-    onSuccess: () => {
-      setToDelete(null);
       invalidate();
     },
   });
@@ -117,15 +99,15 @@ function ApplicationsListPageContent() {
         <QueryBoundary query={applicationsQuery} empty="Aucune application déclarée.">
           {(data) => (
             <div className="table-wrap">
-              <table>
+              <table className="applications-table">
                 <thead>
                   <tr>
                     <th>Nom</th>
-                    <th>Code</th>
-                    <th>URL</th>
+                    <th className="col-code">Code</th>
+                    <th className="col-url">URL</th>
                     <th>SSO</th>
                     <th>État</th>
-                    <th />
+                    <th className="col-actions" />
                   </tr>
                 </thead>
                 <tbody>
@@ -133,49 +115,57 @@ function ApplicationsListPageContent() {
                     const previousDeadline = previousSecretDeadline(a);
                     return (
                       <tr key={a.id} className="clickable-row" onClick={(e) => openApplication(e, a)}>
-                        <td>{a.name}</td>
-                        <td className="mono">{a.code}</td>
-                        <td className="text-muted">{a.base_url || "—"}</td>
                         <td>
-                          <BoolBadge value={a.sso_enabled} trueLabel="Activé" falseLabel="—" />
+                          {/* The link is the visible cue that the row opens the application. */}
+                          <Link to={`/applications/${a.id}`}>{a.name}</Link>
+                        </td>
+                        <td className="mono col-code">{a.code}</td>
+                        <td className="text-muted col-url" title={a.base_url || undefined}>
+                          {a.base_url || "—"}
                         </td>
                         <td>
-                          <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
-                          {previousDeadline ? (
-                            <p className="help-text">
-                              Ancien secret accepté jusqu'au {formatDateTime(previousDeadline)}
-                            </p>
-                          ) : null}
+                          {/* Off is not an error: neutral, not red. */}
+                          {a.sso_enabled && a.redirect_uris.length === 0 ? (
+                            <Badge
+                              variant="warning"
+                              title="Aucune URL de retour : toute connexion SSO est refusée"
+                            >
+                              Incomplet
+                            </Badge>
+                          ) : a.sso_enabled ? (
+                            <Badge variant="success">Activé</Badge>
+                          ) : (
+                            <Badge>Désactivé</Badge>
+                          )}
+                        </td>
+                        <td>
+                          <div className="inline-badges">
+                            <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
+                            {previousDeadline ? (
+                              <span className="overlap-badge">
+                                <Badge
+                                  variant="warning"
+                                  title={`Ancien secret accepté jusqu'au ${formatDateTime(previousDeadline)} : l'invalider depuis la fiche`}
+                                >
+                                  Ancien secret
+                                </Badge>
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <RowActions>
-                          {previousDeadline ? (
-                            <Button
-                              size="sm"
-                              disabled={revokePreviousMutation.isPending}
-                              onClick={() => setToRevokePrevious(a)}
-                              title="Couper tout de suite l'ancien secret, sans attendre l'échéance"
-                            >
-                              Invalider l'ancien secret
-                            </Button>
-                          ) : null}
                           <Button
                             size="sm"
-                            disabled={rotateMutation.isPending}
+                            disabled={rotateMutation.isPending || !a.is_active}
                             onClick={() => setToRotate(a)}
-                            title="Générer un nouveau secret d'application"
+                            title={
+                              a.is_active
+                                ? "Générer un nouveau secret d'application"
+                                : "Application révoquée : réactivez-la d'abord"
+                            }
                           >
                             Régénérer le secret
                           </Button>
-                          <Button
-                            size="sm"
-                            disabled={toggleActiveMutation.isPending}
-                            onClick={() =>
-                              toggleActiveMutation.mutate({ id: a.id, isActive: !a.is_active })
-                            }
-                          >
-                            {a.is_active ? "Révoquer" : "Réactiver"}
-                          </Button>
-                          <DeleteButton label="cette application" onClick={() => setToDelete(a)} />
                         </RowActions>
                       </tr>
                     );
@@ -204,13 +194,7 @@ function ApplicationsListPageContent() {
       {toRotate ? (
         <ConfirmDialog
           title="Régénérer le secret"
-          message={
-            <>
-              Générer un nouveau secret pour « {toRotate.name} » ? L'actuel cessera
-              immédiatement de fonctionner : l'application recevra des 401 jusqu'à ce que son{" "}
-              <span className="mono">ETIC_APP_SECRET</span> soit mis à jour et redéployé.
-            </>
-          }
+          message={rotateSecretMessage(toRotate)}
           confirmLabel="Régénérer"
           error={rotateMutation.error}
           busy={rotateMutation.isPending}
@@ -222,44 +206,11 @@ function ApplicationsListPageContent() {
         />
       ) : null}
 
-      {toRevokePrevious ? (
-        <ConfirmDialog
-          title="Invalider l'ancien secret"
-          message={revokePreviousSecretMessage(toRevokePrevious.name)}
-          confirmLabel="Invalider l'ancien secret"
-          error={revokePreviousMutation.error}
-          busy={revokePreviousMutation.isPending}
-          onConfirm={() =>
-            revokePreviousMutation.mutate(toRevokePrevious.id, {
-              onSuccess: () => setToRevokePrevious(null),
-            })
-          }
-          onCancel={() => {
-            setToRevokePrevious(null);
-            revokePreviousMutation.reset();
-          }}
-        />
-      ) : null}
-
       {revealed ? (
         <ApplicationSecretDialog
           application={revealed.application}
           mode={revealed.mode}
           onClose={closeRevealed}
-        />
-      ) : null}
-
-      {toDelete ? (
-        <ConfirmDialog
-          title="Supprimer l'application"
-          message={`Supprimer « ${toDelete.name} » ? Elle ne pourra plus appeler l'API.`}
-          error={deleteMutation.error}
-          busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate(toDelete.id)}
-          onCancel={() => {
-            setToDelete(null);
-            deleteMutation.reset();
-          }}
         />
       ) : null}
     </div>

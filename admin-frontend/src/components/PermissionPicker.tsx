@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { CheckboxPicker } from "./CheckboxPicker";
+import { ErrorBanner } from "./ErrorBanner";
 import { Field } from "./Field";
+import { Loading } from "./Loading";
 import { CriticalLock } from "./StatusBadge";
 import { usePermissionPrefixes, usePermissions } from "../hooks/usePermissions";
 import { useAppLabel } from "../hooks/useAppLabel";
@@ -62,7 +64,14 @@ export function PermissionPicker({
           </option>
         ))}
       </select>
+      {permissionsQuery.isError ? (
+        // Never "Aucun droit disponible." for a catalogue that failed to load.
+        <ErrorBanner error={permissionsQuery.error} />
+      ) : permissionsQuery.isLoading ? (
+        <Loading />
+      ) : (
       <CheckboxPicker
+        className="checkbox-picker-permissions"
         options={permissions.map((p) => {
           const reason = lockReason?.(p);
           return {
@@ -70,10 +79,15 @@ export function PermissionPicker({
             disabled: Boolean(reason),
             title: reason,
             label: (
-              <>
-                <span className="mono">{p.code}</span>
-                {p.is_system ? <CriticalLock title="Droit critique" /> : null}
-              </>
+              <span className="permission-option">
+                <span className="permission-option-code">
+                  <span className="mono">{p.code}</span>
+                  {p.is_system ? <CriticalLock title="Droit critique" /> : null}
+                </span>
+                {p.name && p.name !== p.code ? (
+                  <span className="permission-option-name">{p.name}</span>
+                ) : null}
+              </span>
             ),
           };
         })}
@@ -81,6 +95,7 @@ export function PermissionPicker({
         onToggle={onToggle}
         empty="Aucun droit disponible."
       />
+      )}
     </Field>
   );
 }

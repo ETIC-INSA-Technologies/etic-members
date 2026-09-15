@@ -75,12 +75,6 @@ class ApplicationListResponse(BaseModel):
     items: list[ApplicationResponse]
 
 
-class ApplicationDeleteResponse(BaseModel):
-    id: uuid.UUID
-    is_active: bool
-    revoked: bool = True
-
-
 class ApplicationPermissionAttach(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

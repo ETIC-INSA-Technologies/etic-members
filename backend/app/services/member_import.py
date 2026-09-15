@@ -83,6 +83,7 @@ NON_IMPORTABLE_FIELDS: dict[str, str] = {
     "notes": "Note interne saisie au cas par cas sur une fiche, hors d'un import de masse.",
     "email_verified": "Dérivé de l'authentification Google, jamais fourni par un appelant.",
     "disabled_at": "Dérivé du passage au statut « disabled ».",
+    "theme": "Préférence d'affichage choisie par le membre lui-même, pas une donnée d'adhésion.",
     "last_login_at": "Dérivé de l'authentification.",
     "created_at": "Horodatage de la base.",
     "updated_at": "Horodatage de la base.",

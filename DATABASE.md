@@ -4,7 +4,7 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0033_application_secret_overlap`**.
+> Révision Alembic décrite ici : **`0034_member_theme`**.
 
 SGBD : PostgreSQL 18 — l'instance mutualisée **ETIC Data** (`etic-data-cb7s2d`), base
 `eticmembers`, externe au compose depuis le 2026-08-30. Trois rôles : `eticmembers_owner`
@@ -85,6 +85,7 @@ erDiagram
         timestamptz disabled_at
         timestamptz last_login_at "indexé"
         integer token_version "défaut 1, révocation des sessions"
+        varchar theme "10, CHECK system|light|dark, défaut system"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -358,6 +359,14 @@ Les jetons d'app des satellites SSO portent le même instantané (`tv`) : l'incr
 inactifs dès l'introspection suivante, et fait échouer le rafraîchissement de leurs familles
 (`sso_refresh_tokens.token_version`).
 
+`theme` (migration `0034`, `NOT NULL`, défaut `system`) est le thème de l'interface
+d'administration choisi par le membre : `system` suit `prefers-color-scheme`, `light` / `dark` le
+forcent. Préférence d'interface et non donnée de profil : elle est servie dans
+`GET /me → preferences` quelles que soient les permissions, modifiable par le membre via
+`PATCH /me/preferences` sans permission, et non journalisée. Stockée sur le compte pour suivre le
+membre d'un navigateur à l'autre ; le navigateur n'en garde qu'une copie (`localStorage`
+`etic-theme`, relue par `public/theme-boot.js`) pour peindre la première image sans flash.
+
 ### 2.2 `groups` — groupes métier (RBAC)
 
 Seul le groupe `superadministrateur` est seedé (porteur du joker `*`, `is_system = true`).
@@ -472,6 +481,18 @@ révocation — la fenêtre ne survit pas à `is_active = false`. Chaque appel e
 l'ancien secret est audité (`application.previous_secret_used`, une trace par heure).
 `POST /applications/{id}/revoke-previous-secret` remet les deux colonnes à `NULL` sans
 attendre l'échéance (secret fuité), audité `application.previous_secret_revoked`.
+
+**Révoquer ou supprimer.** La révocation (`PATCH /applications/{id}` avec
+`is_active = false`, auditée `application.revoked`) est réversible : l'application ne
+s'authentifie plus, mais tout est conservé. `DELETE /applications/{id}` (`204`, audité
+`application.deleted`) supprime définitivement : ses scopes (`application_permissions`), ses
+codes et jetons SSO (`CASCADE`, les sessions de ses membres prennent fin) et les permissions
+de son préfixe `<code>.…`, avec leurs liens aux groupes et aux autres applications (chacune
+auditée `permission.deleted`). Sans cela, elles resteraient orphelines, et une future
+application du même code en hériterait. Seul le journal reste : `logs.application_id` passe
+à `NULL`. Détruire un lien vers une permission critique exige `critical.manage`, comme le
+retrait unitaire. Le préfixe se compare littéralement : `_`, légal dans un code, n'est pas
+un joker `LIKE`.
 
 Colonnes SSO (voir `ARCHITECTURE.md` §13 et `docs/etic-members-external/AUTHENTICATION.md`) :
 

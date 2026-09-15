@@ -106,6 +106,8 @@ def test_me_shape(client, make_member, grant_permission):
         "groups",
         "permissions",
         "is_superadmin",
+        # Interface preferences (theme): served whatever the permissions, never personal data.
+        "preferences",
         "profile",
     }
     # The personal data sits in `profile`, served only with `eticmembers.profile.read`.

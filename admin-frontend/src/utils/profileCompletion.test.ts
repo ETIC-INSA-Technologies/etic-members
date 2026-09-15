@@ -21,6 +21,7 @@ function me(
     groups: [],
     permissions: ["eticmembers.profile.update"],
     is_superadmin: false,
+    preferences: { theme: "system" },
     profile: profilePresent
       ? {
           gender: "female",

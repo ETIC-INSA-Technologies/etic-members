@@ -1,12 +1,17 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useApplication, useApplicationPermissions } from "../../hooks/useApplications";
+import {
+  useApplication,
+  useApplicationPermissions,
+  useRevokePreviousSecret,
+} from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
 import { Button } from "../../components/Button";
 import { BackButton } from "../../components/BackButton";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
+import { DeleteButton } from "../../components/DeleteButton";
 import { DetailItem } from "../../components/DetailItem";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { ArrowLeftIcon } from "../../components/Icons";
@@ -14,14 +19,24 @@ import { Loading } from "../../components/Loading";
 import { RequirePermission } from "../../components/RequirePermission";
 import { SectionCard } from "../../components/SectionCard";
 import { BoolBadge, CriticalLock } from "../../components/StatusBadge";
+import { Badge } from "../../components/Badge";
 import { useAuth } from "../../auth/AuthContext";
 import { API_BASE_URL } from "../../config";
+import { ApplicationDeleteDialog } from "./ApplicationDeleteDialog";
 import { ApplicationFormModal } from "./ApplicationFormModal";
 import { ApplicationPermissionsModal } from "./ApplicationPermissionsModal";
+import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
 import { ApplicationSsoModal } from "./ApplicationSsoModal";
 import type { ApplicationSsoValues } from "./ApplicationSsoModal";
 import { authorizeUrl } from "./envSnippet";
-import type { ApplicationPermissionItem } from "../../types/api";
+import {
+  previousSecretDeadline,
+  revokeApplicationMessage,
+  revokePreviousSecretMessage,
+  rotateSecretMessage,
+} from "./previousSecret";
+import { formatDateTime } from "../../utils/date";
+import type { ApplicationCreatedResponse, ApplicationPermissionItem } from "../../types/api";
 
 const CRITICAL_MANAGE = "eticmembers.critical.manage";
 
@@ -46,6 +61,13 @@ function ApplicationDetailPageContent() {
   const [showSso, setShowSso] = useState(false);
   const [showPermissions, setShowPermissions] = useState(false);
   const [toDetach, setToDetach] = useState<ApplicationPermissionItem | null>(null);
+  const navigate = useNavigate();
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
+  const [confirmRevokePrevious, setConfirmRevokePrevious] = useState(false);
+  // The plain secret only lives here while it is shown, as in the list (see its closeRevealed).
+  const [rotated, setRotated] = useState<ApplicationCreatedResponse | null>(null);
 
   const invalidateApplication = () => queryClient.invalidateQueries({ queryKey: ["applications"] });
   const invalidatePermissions = () =>
@@ -59,6 +81,25 @@ function ApplicationDetailPageContent() {
       invalidateApplication();
     },
   });
+
+  const activeMutation = useMutation({
+    mutationFn: (isActive: boolean) => applicationsApi.setActive(id as string, isActive),
+    onSuccess: () => {
+      setConfirmRevoke(false);
+      invalidateApplication();
+    },
+  });
+
+  const rotateMutation = useMutation({
+    mutationFn: () => applicationsApi.rotateSecret(id as string),
+    onSuccess: (application) => {
+      setConfirmRotate(false);
+      setRotated(application);
+      invalidateApplication();
+    },
+  });
+
+  const revokePreviousMutation = useRevokePreviousSecret();
 
   const ssoMutation = useMutation({
     mutationFn: (values: ApplicationSsoValues) => applicationsApi.update(id as string, values),
@@ -123,27 +164,90 @@ function ApplicationDetailPageContent() {
   const permissionsReady = permissionsQuery.isSuccess;
   const adminOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const ssoAuthorizeUrl = authorizeUrl(API_BASE_URL, adminOrigin);
+  const previousDeadline = previousSecretDeadline(application);
 
   return (
     <div className="page">
       <div className="page-header">
         <div>
           <BackButton fallback="/applications" />
-          <h1 style={{ marginTop: 12 }}>{application.name}</h1>
+          <div className="inline-badges" style={{ marginTop: 12 }}>
+            <h1 style={{ margin: 0 }}>{application.name}</h1>
+            <BoolBadge value={application.is_active} trueLabel="Active" falseLabel="Révoquée" />
+          </div>
           <p className="mono">{application.code}</p>
         </div>
         <div className="header-actions">
           <Button onClick={() => setShowEdit(true)}>Modifier</Button>
+          {application.is_active ? (
+            // Reversible: a plain button, the red one is kept for the definitive deletion.
+            <Button onClick={() => setConfirmRevoke(true)}>Révoquer</Button>
+          ) : (
+            <Button disabled={activeMutation.isPending} onClick={() => activeMutation.mutate(true)}>
+              Réactiver
+            </Button>
+          )}
+          <DeleteButton
+            size="md"
+            withLabel
+            label="définitivement cette application"
+            onClick={() => setConfirmDelete(true)}
+          />
         </div>
       </div>
 
+      {!application.is_active ? (
+        <div className="alert alert-warning">
+          Application révoquée : elle ne peut plus appeler l'API et la connexion SSO de ses
+          membres échoue. « Réactiver » la rétablit avec son secret actuel.
+        </div>
+      ) : null}
+
       <SectionCard title="Informations">
         <div className="detail-grid">
-          <DetailItem label="État">
-            <BoolBadge value={application.is_active} trueLabel="Active" falseLabel="Révoquée" />
-          </DetailItem>
           <DetailItem label="URL principale">{application.base_url || null}</DetailItem>
           <DetailItem label="Description">{application.description || null}</DetailItem>
+        </div>
+        {activeMutation.isError && !confirmRevoke ? <ErrorBanner error={activeMutation.error} /> : null}
+      </SectionCard>
+
+      <SectionCard
+        title="Secret d'application"
+        actions={
+          <Button
+            disabled={!application.is_active}
+            title={application.is_active ? undefined : "Application révoquée : réactivez-la d'abord"}
+            onClick={() => setConfirmRotate(true)}
+          >
+            Régénérer le secret
+          </Button>
+        }
+      >
+        <p className="help-text" style={{ margin: "0 0 10px" }}>
+          Le secret (<span className="mono">ETIC_APP_SECRET</span>) n'est affiché qu'une fois, à
+          sa création ou à sa régénération. Perdu, il ne peut qu'être régénéré.
+        </p>
+        <div className="detail-grid">
+          <DetailItem label="Ancien secret">
+            {previousDeadline ? (
+              <div className="inline-actions">
+                <span>Accepté jusqu'au {formatDateTime(previousDeadline)}</span>
+                <Button
+                  size="sm"
+                  disabled={revokePreviousMutation.isPending}
+                  onClick={() => setConfirmRevokePrevious(true)}
+                >
+                  Invalider l'ancien secret
+                </Button>
+              </div>
+            ) : (
+              <span className="text-muted">
+                {application.is_active
+                  ? "Aucun : seul le secret actuel est accepté."
+                  : "Aucun secret n'est accepté tant que l'application est révoquée."}
+              </span>
+            )}
+          </DetailItem>
         </div>
       </SectionCard>
 
@@ -151,9 +255,19 @@ function ApplicationDetailPageContent() {
         title="Connexion SSO"
         actions={<Button onClick={() => setShowSso(true)}>Configurer le SSO</Button>}
       >
+        {application.sso_enabled && application.redirect_uris.length === 0 ? (
+          <div className="alert alert-warning">
+            Aucune URL de retour déclarée : toute connexion SSO sera refusée tant qu'il n'y en a
+            pas au moins une.
+          </div>
+        ) : null}
         <div className="detail-grid">
           <DetailItem label="Connexion des membres via ETIC Members">
-            <BoolBadge value={application.sso_enabled} trueLabel="Activée" falseLabel="Désactivée" />
+            {application.sso_enabled ? (
+              <Badge variant="success">Activée</Badge>
+            ) : (
+              <Badge>Désactivée</Badge>
+            )}
           </DetailItem>
           <DetailItem label="URLs de retour">
             {application.redirect_uris.length > 0 ? (
@@ -166,8 +280,10 @@ function ApplicationDetailPageContent() {
           </DetailItem>
           {application.sso_enabled ? (
             <DetailItem label="ETIC_MEMBERS_AUTHORIZE_URL">
-              <span className="mono">{ssoAuthorizeUrl}</span>{" "}
-              <CopyButton value={ssoAuthorizeUrl} />
+              <div className="inline-actions">
+                <span className="mono">{ssoAuthorizeUrl}</span>
+                <CopyButton value={ssoAuthorizeUrl} />
+              </div>
             </DetailItem>
           ) : null}
         </div>
@@ -181,7 +297,7 @@ function ApplicationDetailPageContent() {
           </Button>
         }
       >
-        <p className="help-text" style={{ marginTop: 0 }}>
+        <p className="help-text" style={{ margin: "0 0 10px" }}>
           Les scopes de l'application : ils ouvrent les API d'ETIC Members (annuaire, lecture des
           droits…) et lui rendent visibles, chez ses utilisateurs, les droits d'un autre préfixe.
         </p>
@@ -206,20 +322,20 @@ function ApplicationDetailPageContent() {
                     }
                     onClick={() => setToDetach(p)}
                   >
-                    ✕
+                    <span aria-hidden="true">✕</span>
                   </button>
                 </span>
               );
             })}
             {attached.length === 0 ? (
-              <span className="text-muted">Aucun droit rattaché.</span>
+              <span className="text-muted empty-inline">Aucun droit rattaché.</span>
             ) : null}
           </div>
         )}
       </SectionCard>
 
       <SectionCard title={`Droits propres (préfixe ${application.code}.)`}>
-        <p className="help-text" style={{ marginTop: 0 }}>
+        <p className="help-text" style={{ margin: "0 0 10px" }}>
           Acquis sans rattachement. Ils se déclarent depuis Permissions et s'accordent aux membres
           via les groupes.
         </p>
@@ -232,7 +348,9 @@ function ApplicationDetailPageContent() {
               </span>
             ))}
             {own.length === 0 ? (
-              <span className="text-muted">Aucune permission déclarée sous ce préfixe.</span>
+              <span className="text-muted empty-inline">
+                Aucune permission déclarée sous ce préfixe.
+              </span>
             ) : null}
           </div>
         ) : null}
@@ -278,6 +396,74 @@ function ApplicationDetailPageContent() {
             permissionsMutation.reset();
           }}
           onSubmit={(permissions) => permissionsMutation.mutate(permissions)}
+        />
+      ) : null}
+
+      {confirmDelete ? (
+        <ApplicationDeleteDialog
+          application={application}
+          onDeleted={() => navigate("/applications", { replace: true })}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      ) : null}
+
+      {confirmRevoke ? (
+        <ConfirmDialog
+          title="Révoquer l'application"
+          message={revokeApplicationMessage(application.name)}
+          confirmLabel="Révoquer"
+          error={activeMutation.error}
+          busy={activeMutation.isPending}
+          onConfirm={() => activeMutation.mutate(false)}
+          onCancel={() => {
+            setConfirmRevoke(false);
+            activeMutation.reset();
+          }}
+        />
+      ) : null}
+
+      {confirmRotate ? (
+        <ConfirmDialog
+          title="Régénérer le secret"
+          message={rotateSecretMessage(application)}
+          confirmLabel="Régénérer"
+          error={rotateMutation.error}
+          busy={rotateMutation.isPending}
+          onConfirm={() => rotateMutation.mutate()}
+          onCancel={() => {
+            setConfirmRotate(false);
+            rotateMutation.reset();
+          }}
+        />
+      ) : null}
+
+      {confirmRevokePrevious ? (
+        <ConfirmDialog
+          title="Invalider l'ancien secret"
+          message={revokePreviousSecretMessage(application.name)}
+          confirmLabel="Invalider l'ancien secret"
+          error={revokePreviousMutation.error}
+          busy={revokePreviousMutation.isPending}
+          onConfirm={() =>
+            revokePreviousMutation.mutate(application.id, {
+              onSuccess: () => setConfirmRevokePrevious(false),
+            })
+          }
+          onCancel={() => {
+            setConfirmRevokePrevious(false);
+            revokePreviousMutation.reset();
+          }}
+        />
+      ) : null}
+
+      {rotated ? (
+        <ApplicationSecretDialog
+          application={rotated}
+          mode="rotated"
+          onClose={() => {
+            setRotated(null);
+            rotateMutation.reset();
+          }}
         />
       ) : null}
 

@@ -350,6 +350,7 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `POST /members/{id}/groups`, `DELETE /members/{id}/groups/{group_code}` | `eticmembers.access.manage` |
 | `GET /me` (identité + droits : `member_id`, `google_sub`, `email`, `account_type`, `status`, `groups`, `permissions`, `is_superadmin`), `GET /me/groups`, `GET /me/permissions` | authenticated only — **no permission**: a member must be able to discover their own permissions before any can be checked |
 | `GET /me` → bloc `profile` (`first_name`, `last_name`, `role`, `gender`, `phone`, `birth_date`, `notes`, `profile_picture_url`) | `eticmembers.profile.read` (own) / `eticmembers.members.read` (broader). Sans la permission, `profile` vaut `null` : les champs sont **absents de la réponse**, ce n'est pas un masquage d'interface |
+| `PATCH /me/preferences` (préférences d'interface : `theme` = `system`\|`light`\|`dark`, renvoyées dans `GET /me → preferences`) | authenticated only — **no permission**, not audited: a display choice grants and discloses nothing |
 | `PATCH /me` (self-editable fields only — person: gender, first_name, last_name, phone, birth_date ; functional: role) | `eticmembers.profile.update` |
 | profile photo | read: `eticmembers.profile.read` (own) / `eticmembers.members.read` (others) · write: `eticmembers.profile.update` (own) / `eticmembers.members.manage` (others) |
 | membership form (bulletin PDF) | read: same as photo · write: `eticmembers.members.manage` **always**, even on one's own record |
@@ -652,6 +653,10 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   codes du préfixe propre sont refusés au rattachement (`400 invalid_application_permission`) :
   ni l'un ni l'autre ne changerait ce que l'application voit. Le code d'application `eticmembers` est réservé à la création (une app
   ainsi nommée hériterait de tous les scopes par la règle de préfixe).
+- **Révoquer ou supprimer une application** : la révocation (`PATCH is_active=false`) coupe
+  l'accès et reste réversible. `DELETE /api/v1/applications/{id}` supprime tout
+  (scopes, codes et jetons SSO, permissions du préfixe et leurs liens aux groupes) sauf le
+  journal d'audit, voir `DATABASE.md` §2.10.
 - **Traçabilité & débit** : une trace d'audit **dédupliquée** par app/endpoint/jeu de
   champs (`directory.read`, acteur = application), pas une ligne par requête ; rate
   limiting en mémoire sur les trois chemins fixes (main.py).

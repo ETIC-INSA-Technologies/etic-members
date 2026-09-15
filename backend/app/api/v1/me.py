@@ -13,6 +13,8 @@ from app.schemas.me import (
     GroupBrief,
     MeGroupsResponse,
     MePermissionsResponse,
+    MePreferences,
+    MePreferencesUpdate,
     MeProfile,
     MeResponse,
     MeUpdate,
@@ -52,6 +54,7 @@ def _me_response(db: Session, member: Member) -> MeResponse:
         groups=sorted(g.code for g in member.groups),
         permissions=sorted(effective),
         is_superadmin=WILDCARD_PERMISSION in effective,
+        preferences=MePreferences(theme=member.theme),
         profile=profile,
     )
 
@@ -83,6 +86,22 @@ def update_me(
     reachable here — admin fields stay behind ``eticmembers.members.manage``."""
     members_service.assert_profile_write_access(db, current, current)
     members_service.update_own_profile(db, member=current, data=payload, request=request)
+    return _me_response(db, current)
+
+
+@router.patch("/preferences", response_model=MeResponse)
+def update_my_preferences(
+    payload: MePreferencesUpdate,
+    current: Member = Depends(get_current_member),
+    db: Session = Depends(get_db),
+) -> MeResponse:
+    """Change one's interface preferences (theme). Authentication only, like ``GET /me``: a
+    display choice grants nothing and exposes nothing, so gating it behind
+    ``profile.update`` would only deny a dark theme to members without that right. Not
+    audited either — the journal records changes to data, not to how a page is painted."""
+    if payload.theme is not None:
+        current.theme = payload.theme
+        db.flush()
     return _me_response(db, current)
 
 

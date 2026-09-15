@@ -48,15 +48,17 @@ export function ApplicationSsoModal({
       onSubmit={handleSubmit}
       onClose={onClose}
     >
-      <label className="checkbox-row" htmlFor="sso_enabled">
-        <input
-          id="sso_enabled"
-          type="checkbox"
-          checked={ssoEnabled}
-          onChange={(e) => setSsoEnabled(e.target.checked)}
-        />
-        <span>Autoriser la connexion des membres via ETIC Members (SSO)</span>
-      </label>
+      <div className="field">
+        <label className="checkbox-row" htmlFor="sso_enabled">
+          <input
+            id="sso_enabled"
+            type="checkbox"
+            checked={ssoEnabled}
+            onChange={(e) => setSsoEnabled(e.target.checked)}
+          />
+          <span>Autoriser la connexion des membres via ETIC Members (SSO)</span>
+        </label>
+      </div>
       {ssoEnabled ? (
         <Field
           label="URLs de retour SSO (une par ligne)"
@@ -66,11 +68,18 @@ export function ApplicationSsoModal({
           <textarea
             id="redirect_uris"
             rows={3}
+            spellCheck={false}
+            autoComplete="off"
             value={redirectUris}
             onChange={(e) => setRedirectUris(e.target.value)}
             placeholder={"https://app.etic-insa.com/auth/callback"}
           />
         </Field>
+      ) : null}
+      {ssoEnabled && redirectUris.trim() === "" ? (
+        <div className="alert alert-warning" role="status">
+          Sans URL de retour, toute connexion SSO sera refusée.
+        </div>
       ) : null}
     </FormModal>
   );

@@ -30,7 +30,14 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
+:root[data-theme="light"] {
+  /* A forced theme must reach the browser's own controls too (checkboxes, date and select
+     pop-ups, scrollbars): `light dark` alone follows the system, not the member's choice. */
+  color-scheme: light;
+}
+
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --color-bg: #14161a;
   --color-surface: #1d2026;
   --color-border: #2c303a;
@@ -279,16 +286,18 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
   color: var(--color-text-muted);
 }
 
+/* Positioned: the theme menu opens above this row, across its whole width. */
 .sidebar-footer-actions {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 8px;
 }
 
-/* Square icon button next to "Se déconnecter". Renders with `.btn .btn-sm` so it
-   shares the button's border, radius and hover; the parent's `align-items: stretch`
-   makes it match the logout button's height exactly. */
-.sidebar-gear {
+/* Square icon buttons next to "Se déconnecter" (theme, settings). Render with `.btn .btn-sm`
+   so they share the button's border, radius and hover; the parent's `align-items: stretch`
+   makes them match the logout button's height exactly. */
+.sidebar-icon-btn {
   padding: 0;
   width: 36px;
   flex-shrink: 0;
@@ -296,15 +305,91 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
   color: var(--color-text-muted);
 }
 
-.sidebar-gear:hover {
+.sidebar-icon-btn:hover,
+.theme-menu-toggle[aria-expanded="true"] {
   color: var(--color-text);
 }
 
-.sidebar-gear.active,
-.sidebar-gear.active:hover {
+.sidebar-icon-btn.active,
+.sidebar-icon-btn.active:hover {
   background: var(--color-primary);
   border-color: var(--color-primary);
   color: var(--color-primary-contrast);
+}
+
+/* Theme menu. The wrapper is a flex item so the toggle stretches like the gear; it is NOT
+   positioned, so the panel anchors to `.sidebar-footer-actions` and spans the row. */
+.theme-menu {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.theme-menu-panel,
+.theme-menu-error {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+}
+
+.theme-menu-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+}
+
+.theme-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-menu-item svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.theme-menu-item:hover {
+  background: var(--color-neutral-bg);
+}
+
+.theme-menu-item:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.theme-menu-item[aria-checked="true"],
+.theme-menu-item[aria-checked="true"] svg {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.theme-menu-check {
+  margin-left: auto;
+}
+
+.theme-menu-error {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--color-danger);
+  border-color: var(--color-danger);
 }
 
 .main-area {
@@ -1721,6 +1806,94 @@ tr.is-clickable:hover {
   flex-shrink: 0;
 }
 
+/* Permission options: the code, its padlock, and the human name underneath. Wider columns,
+   since codes like `eticmembers.directory.contact` overflowed 200px; a code still too long
+   breaks rather than being clipped, and the padlock stays glued to it. */
+.checkbox-picker-permissions {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.checkbox-picker-permissions .checkbox-row {
+  align-items: flex-start;
+}
+
+.checkbox-picker-permissions .checkbox-row input {
+  margin-top: 2px;
+}
+
+.permission-option {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.permission-option-code {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.permission-option-code .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.permission-option-name {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+/* A value followed by its action (a URL and « Copier », a deadline and « Invalider »). */
+.inline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.inline-actions > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* What a definitive deletion takes with it, one consequence per line. */
+.delete-consequences {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* An empty list stated inside a card body: no louder than the help text above it. */
+.empty-inline {
+  font-size: 13px;
+}
+
+/* Applications list: state badges stacked, each on one line; a long URL is cut, not wrapped
+   over three lines (the full URL is in the cell's tooltip). */
+.applications-table .inline-badges {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.applications-table .badge {
+  white-space: nowrap;
+}
+
+/* `max-width: 0` drops the URL's min-content width: the column takes what the others leave,
+   instead of forcing the table wider than its card. */
+.applications-table td.col-url {
+  width: 25%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .section-title {
   font-size: 13px;
   font-weight: 600;
@@ -3047,6 +3220,11 @@ a.mobile-topbar-brand:focus-visible {
   padding: 8px;
 }
 
+.app-shell.is-mobile .theme-menu-item {
+  padding: 11px 10px;
+  font-size: 14px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app-shell.is-mobile .sidebar,
   .app-shell.is-mobile .sidebar.open,
@@ -3117,4 +3295,33 @@ a.mobile-topbar-brand:focus-visible {
 /* 40px de marge verticale sur un état vide, c'est un écran de téléphone à moitié blanc. */
 .app-shell.is-mobile .empty-state {
   padding: 24px 12px;
+}
+
+/* --- Applications sur mobile --------------------------------------------------------- */
+
+/* La liste garde nom, SSO et état : le code, l'URL et les actions sortaient de l'écran. Toutes
+   les actions sont sur la fiche, à un toucher de la ligne. */
+.app-shell.is-mobile .applications-table .col-code,
+.app-shell.is-mobile .applications-table .col-url,
+.app-shell.is-mobile .applications-table .col-actions,
+.app-shell.is-mobile .applications-table .row-actions,
+.app-shell.is-mobile .applications-table .overlap-badge {
+  display: none;
+}
+
+/* Fiches : une valeur insécable (URL de retour, URL d'autorisation) sortait de la carte — un
+   élément de grille a `min-width: auto` par défaut. */
+.app-shell.is-mobile .detail-grid > * {
+  min-width: 0;
+}
+
+.app-shell.is-mobile .detail-item .value {
+  overflow-wrap: anywhere;
+}
+
+/* A card action stays on one line; the card title wraps instead (« Régénérer le secret »
+   broke into two lines and dragged the title with it). */
+.app-shell.is-mobile .card-header .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }

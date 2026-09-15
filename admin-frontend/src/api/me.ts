@@ -3,6 +3,7 @@ import type {
   MeResponse,
   MeGroupsResponse,
   MePermissionsResponse,
+  MePreferencesUpdateRequest,
   MeUpdateRequest,
 } from "../types/api";
 
@@ -19,4 +20,7 @@ export const meApi = {
   permissions: () => api.get<MePermissionsResponse>("/me/permissions"),
   /** Edit one's own profile. Only the self-editable fields are accepted (see MeUpdateRequest). */
   update: (body: MeUpdateRequest) => api.patch<MeResponse>("/me", body),
+  /** Interface preferences (theme) — authentication only, no permission required. */
+  updatePreferences: (body: MePreferencesUpdateRequest) =>
+    api.patch<MeResponse>("/me/preferences", body),
 };

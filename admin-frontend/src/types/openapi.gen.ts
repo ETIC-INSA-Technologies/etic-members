@@ -170,6 +170,29 @@ export interface paths {
         patch: operations["update_me_api_v1_me_patch"];
         trace?: never;
     };
+    "/api/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update My Preferences
+         * @description Change one's interface preferences (theme). Authentication only, like ``GET /me``: a
+         *     display choice grants nothing and exposes nothing, so gating it behind
+         *     ``profile.update`` would only deny a dark theme to members without that right. Not
+         *     audited either — the journal records changes to data, not to how a page is painted.
+         */
+        patch: operations["update_my_preferences_api_v1_me_preferences_patch"];
+        trace?: never;
+    };
     "/api/v1/me/groups": {
         parameters: {
             query?: never;
@@ -624,11 +647,12 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Revoke Application
-         * @description Revoke (``is_active=false``) rather than hard-delete — a revoked application can no
-         *     longer authenticate against the API (cahier §16.1.1).
+         * Delete Application
+         * @description Delete the application for good: scopes, SSO codes and sessions, and the permissions
+         *     under its prefix go with it; only the audit log remains. To merely cut its access,
+         *     revoke it instead (``PATCH`` with ``is_active=false``, reversible).
          */
-        delete: operations["revoke_application_api_v1_applications__application_id__delete"];
+        delete: operations["delete_application_api_v1_applications__application_id__delete"];
         options?: never;
         head?: never;
         /** Update Application */
@@ -1526,21 +1550,6 @@ export interface components {
             updated_at: string;
             /** Secret */
             secret: string;
-        };
-        /** ApplicationDeleteResponse */
-        ApplicationDeleteResponse: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Is Active */
-            is_active: boolean;
-            /**
-             * Revoked
-             * @default true
-             */
-            revoked: boolean;
         };
         /** ApplicationListResponse */
         ApplicationListResponse: {
@@ -2885,6 +2894,28 @@ export interface components {
             permissions: string[];
         };
         /**
+         * MePreferences
+         * @description Interface preferences of the connected member, stored on their account so they follow
+         *     them from one browser to another. Not personal data: served with identity and rights,
+         *     whatever the member's permissions.
+         */
+        MePreferences: {
+            /**
+             * Theme
+             * @default system
+             * @enum {string}
+             */
+            theme: "system" | "light" | "dark";
+        };
+        /**
+         * MePreferencesUpdate
+         * @description Body of ``PATCH /me/preferences``. Partial: an absent field is left alone.
+         */
+        MePreferencesUpdate: {
+            /** Theme */
+            theme?: ("system" | "light" | "dark") | null;
+        };
+        /**
          * MeProfile
          * @description The member's personal data — the part of ``GET /me`` gated by
          *     ``eticmembers.profile.read`` (or the broader ``eticmembers.members.read``).
@@ -2942,6 +2973,7 @@ export interface components {
              * @default false
              */
             is_superadmin: boolean;
+            preferences: components["schemas"]["MePreferences"];
             profile?: components["schemas"]["MeProfile"] | null;
         };
         /**
@@ -4715,6 +4747,111 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_my_preferences_api_v1_me_preferences_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MePreferencesUpdate"];
             };
         };
         responses: {
@@ -8978,7 +9115,7 @@ export interface operations {
             };
         };
     };
-    revoke_application_api_v1_applications__application_id__delete: {
+    delete_application_api_v1_applications__application_id__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -8990,13 +9127,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["ApplicationDeleteResponse"];
-                };
+                content?: never;
             };
             /** @description Requête malformée. */
             400: {

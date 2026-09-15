@@ -13,7 +13,6 @@ from app.models import Member
 from app.schemas.application import (
     ApplicationCreate,
     ApplicationCreatedResponse,
-    ApplicationDeleteResponse,
     ApplicationListResponse,
     ApplicationPermissionActionResponse,
     ApplicationPermissionAttach,
@@ -77,18 +76,18 @@ def update_application(
     return ApplicationResponse.model_validate(app)
 
 
-@router.delete("/{application_id}", response_model=ApplicationDeleteResponse)
-def revoke_application(
+@router.delete("/{application_id}", status_code=204)
+def delete_application(
     application_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_db),
     current: Member = Depends(require_permission("eticmembers.access.manage")),
-) -> ApplicationDeleteResponse:
-    """Revoke (``is_active=false``) rather than hard-delete — a revoked application can no
-    longer authenticate against the API (cahier §16.1.1)."""
+) -> None:
+    """Delete the application for good: scopes, SSO codes and sessions, and the permissions
+    under its prefix go with it; only the audit log remains. To merely cut its access,
+    revoke it instead (``PATCH`` with ``is_active=false``, reversible)."""
     app = applications_service.get_application(db, application_id)
-    app = applications_service.revoke_application(db, current, request, app)
-    return ApplicationDeleteResponse(id=app.id, is_active=app.is_active)
+    applications_service.delete_application(db, current, request, app)
 
 
 @router.post("/{application_id}/rotate-secret", response_model=ApplicationCreatedResponse)

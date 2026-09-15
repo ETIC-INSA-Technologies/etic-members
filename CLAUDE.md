@@ -11,6 +11,7 @@ Backend (depuis `backend/`) :
 
 Frontend (depuis `admin-frontend/`) :
 - Tests : `npm test` (~3 s). Lint : `npm run lint`. Typecheck : `npx tsc -b`.
+- Après toute modification visible de l'admin, vérifier le rendu avec le MCP Playwright (captures bureau et mobile) avant de conclure.
 
 ## Dépôt frère : ETIC Docs
 

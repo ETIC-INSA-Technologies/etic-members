@@ -14,7 +14,16 @@ from app.core import clock
 from app.core.config import settings
 from app.core.db import SessionLocal, engine
 from app.core.errors import AppError
-from app.models import Application, ApplicationPermission, Log, Permission
+from app.models import (
+    Application,
+    ApplicationPermission,
+    Group,
+    GroupPermission,
+    Log,
+    Permission,
+    SsoAuthorizationCode,
+    SsoRefreshToken,
+)
 from tests.conftest import audit_actions, auth_headers
 
 INVALID_CREDENTIALS = "Identifiants d'application invalides."
@@ -64,6 +73,17 @@ def _as_utc(value: str) -> datetime:
 def _apps_admin(make_member, grant_permission, group_code="apps_admin"):
     grant_permission(group_code, "eticmembers.access.manage")
     return make_member(groups=[group_code])
+
+
+def _revoke(client, admin, app_id):
+    """Revocation is the reversible gesture: ``PATCH is_active=false`` (DELETE deletes)."""
+    resp = client.patch(
+        f"/api/v1/applications/{app_id}",
+        json={"is_active": False},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
 
 
 def _create_app(client, admin, code="eticdocs", name="EticDocs"):
@@ -143,12 +163,7 @@ def test_issued_secret_authenticates_then_revocation_refuses(client, make_member
         session.close()
 
     # Revoke the application.
-    revoke = client.delete(
-        f"/api/v1/applications/{created['id']}",
-        headers=auth_headers(admin.google_sub, admin.email),
-    )
-    assert revoke.status_code == 200
-    assert revoke.json()["is_active"] is False
+    assert _revoke(client, admin, created["id"])["is_active"] is False
 
     # A revoked application can no longer authenticate.
     session = SessionLocal()
@@ -185,9 +200,7 @@ def test_revoked_application_is_only_told_so_to_a_valid_secret(
     anyone: the secret is checked first, and a wrong one gets the uniform 401."""
     admin = _apps_admin(make_member, grant_permission)
     created = _create_app(client, admin).json()
-    client.delete(
-        f"/api/v1/applications/{created['id']}", headers=auth_headers(admin.google_sub, admin.email)
-    )
+    _revoke(client, admin, created["id"])
     assert _refused("eticdocs", "wrong-secret").http_status == 401
     revoked = _refused("eticdocs", created["secret"])
     assert (revoked.http_status, revoked.message) == (403, "Application révoquée.")
@@ -239,16 +252,23 @@ def test_old_secret_is_refused_after_revocation(client, make_member, grant_permi
     admin = _apps_admin(make_member, grant_permission)
     created = _create_app(client, admin).json()
     rotated = _rotate(client, admin, created["id"])
-    revoke = client.delete(
-        f"/api/v1/applications/{created['id']}", headers=auth_headers(admin.google_sub, admin.email)
-    )
-    assert revoke.status_code == 200
+    _revoke(client, admin, created["id"])
+    assert "application.revoked" in audit_actions()
     assert _refused("eticdocs", created["secret"]).http_status == 401
     assert _refused("eticdocs", rotated["secret"]).http_status == 403
     got = client.get(
         f"/api/v1/applications/{created['id']}", headers=auth_headers(admin.google_sub, admin.email)
     ).json()
     assert got["previous_secret_expires_at"] is None
+
+    # Reactivating does not revive the overlap window.
+    client.patch(
+        f"/api/v1/applications/{created['id']}",
+        json={"is_active": True},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert _refused("eticdocs", created["secret"]).http_status == 401
+    assert _verify("eticdocs", rotated["secret"]) == "eticdocs"
 
 
 def test_a_second_rotation_replaces_the_previous_secret(client, make_member, grant_permission):
@@ -546,3 +566,154 @@ def test_detach_critical_permission_requires_system_authority(
     grant_permission("apps_admin", "eticmembers.critical.manage")
     allowed = client.delete(url, headers=h)
     assert allowed.status_code == 200
+
+
+# --- definitive deletion -----------------------------------------------------
+
+
+def _seed_sso_rows(app_id: uuid.UUID, member_id: uuid.UUID) -> None:
+    now = datetime.now(UTC)
+    session = SessionLocal()
+    try:
+        session.add(
+            SsoAuthorizationCode(
+                code_hash="code-" + app_id.hex[:8],
+                application_id=app_id,
+                member_id=member_id,
+                redirect_uri="https://docs.etic-insa.com/cb",
+                expires_at=now + timedelta(minutes=1),
+            )
+        )
+        session.add(
+            SsoRefreshToken(
+                token_hash="rt-" + app_id.hex[:8],
+                application_id=app_id,
+                member_id=member_id,
+                family_id=uuid.uuid4(),
+                token_version=1,
+                issued_at=now,
+                expires_at=now + timedelta(days=1),
+            )
+        )
+        session.add(Log(application_id=app_id, action="satellite.call", resource_type="test"))
+        session.commit()
+    finally:
+        session.close()
+
+
+def test_delete_application_leaves_no_trace_but_the_audit_log(
+    client, make_member, grant_permission
+):
+    admin = _apps_admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = _create_app(client, admin).json()
+    app_id = uuid.UUID(created["id"])
+    cave = _create_app(client, admin, code="cave", name="Cave").json()
+    for code in ("eticdocs.read", "cave.stock.read", "eticmembers.custom.read"):
+        client.post("/api/v1/permissions", json={"code": code, "name": code}, headers=h)
+    client.post(
+        f"/api/v1/applications/{created['id']}/permissions",
+        json={"permission_code": "eticmembers.custom.read"},
+        headers=h,
+    )
+    # Another application sees eticdocs.read through a scope, a group grants it.
+    client.post(
+        f"/api/v1/applications/{cave['id']}/permissions",
+        json={"permission_code": "eticdocs.read"},
+        headers=h,
+    )
+    grant_permission("docs_readers", "eticdocs.read")
+    _seed_sso_rows(app_id, admin.id)
+
+    resp = client.delete(f"/api/v1/applications/{created['id']}", headers=h)
+    assert resp.status_code == 204
+
+    assert client.get(f"/api/v1/applications/{created['id']}", headers=h).status_code == 404
+    session = SessionLocal()
+    try:
+        assert session.get(Application, app_id) is None
+        codes = {p.code for p in session.query(Permission).all()}
+        assert "eticdocs.read" not in codes
+        # Other prefixes survive: the app's scope and the other application's own code.
+        assert {"cave.stock.read", "eticmembers.custom.read"} <= codes
+        docs_readers = session.query(Group).filter_by(code="docs_readers").one()
+        assert session.query(GroupPermission).filter_by(group_id=docs_readers.id).count() == 0
+        assert session.query(ApplicationPermission).count() == 0
+        assert session.query(SsoAuthorizationCode).filter_by(application_id=app_id).count() == 0
+        assert session.query(SsoRefreshToken).filter_by(application_id=app_id).count() == 0
+        # The audit log stays, detached from the vanished application.
+        (call,) = session.query(Log).filter_by(action="satellite.call").all()
+        assert call.application_id is None
+    finally:
+        session.close()
+    assert _refused("eticdocs", created["secret"]).http_status == 401
+
+    actions = audit_actions()
+    assert "application.deleted" in actions
+    assert "permission.deleted" in actions
+    (entry,) = _audit_entries("application.deleted")
+    assert entry.old_value["scopes"] == ["eticmembers.custom.read"]
+    assert entry.old_value["own_permissions"] == ["eticdocs.read"]
+
+    # The code is free again, and a new application does not inherit anything.
+    recreated = _create_app(client, admin).json()
+    listing = client.get(f"/api/v1/applications/{recreated['id']}/permissions", headers=h).json()
+    assert listing == {"items": [], "own": []}
+
+
+def test_delete_application_with_critical_links_requires_system_authority(
+    client, make_member, grant_permission
+):
+    admin = _apps_admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    created = _create_app(client, admin).json()
+    session = SessionLocal()
+    try:
+        perm = Permission(code="eticmembers.scope.read", name="Scope", is_system=True)
+        session.add(perm)
+        session.flush()
+        session.add(
+            ApplicationPermission(application_id=uuid.UUID(created["id"]), permission_id=perm.id)
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    denied = client.delete(f"/api/v1/applications/{created['id']}", headers=h)
+    assert denied.status_code == 403
+    assert client.get(f"/api/v1/applications/{created['id']}", headers=h).status_code == 200
+
+    grant_permission("apps_admin", "eticmembers.critical.manage")
+    assert client.delete(f"/api/v1/applications/{created['id']}", headers=h).status_code == 204
+
+
+def test_delete_application_requires_access_manage(client, make_member, grant_permission):
+    admin = _apps_admin(make_member, grant_permission)
+    created = _create_app(client, admin).json()
+    grant_permission("reader", "eticmembers.members.read")
+    reader = make_member(groups=["reader"])
+    resp = client.delete(
+        f"/api/v1/applications/{created['id']}",
+        headers=auth_headers(reader.google_sub, reader.email),
+    )
+    assert resp.status_code == 403
+
+
+def test_own_prefix_is_not_a_like_pattern(client, make_member, grant_permission):
+    """`_` is legal in an application code and a LIKE wildcard: app `e_ic` must neither see
+    nor delete `etic.*` codes."""
+    admin = _apps_admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    _create_app(client, admin, code="etic", name="Etic")
+    tricky = _create_app(client, admin, code="e_ic", name="Tricky").json()
+    client.post("/api/v1/permissions", json={"code": "etic.read", "name": "Read"}, headers=h)
+
+    listing = client.get(f"/api/v1/applications/{tricky['id']}/permissions", headers=h).json()
+    assert listing["own"] == []
+    assert client.delete(f"/api/v1/applications/{tricky['id']}", headers=h).status_code == 204
+    session = SessionLocal()
+    try:
+        assert session.query(Permission).filter_by(code="etic.read").count() == 1
+    finally:
+        session.close()
+

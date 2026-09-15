@@ -16,23 +16,32 @@ interface CheckboxPickerProps {
   onToggle: (key: string) => void;
   /** Shown in place of the grid when there is nothing to pick. */
   empty?: string;
+  /** Extra class on the grid, for pickers whose options need another layout. */
+  className?: string;
 }
 
 /**
  * A scrollable grid of checkboxes, for picking a set of codes inside a form
  * (a poste's mandatory groups, a group's permissions, …).
  */
-export function CheckboxPicker({ options, selected, onToggle, empty = "Aucun élément disponible." }: CheckboxPickerProps) {
+export function CheckboxPicker({
+  options,
+  selected,
+  onToggle,
+  empty = "Aucun élément disponible.",
+  className,
+}: CheckboxPickerProps) {
+  const classes = ["checkbox-picker", className].filter(Boolean).join(" ");
   if (options.length === 0) {
     return (
-      <div className="checkbox-picker">
+      <div className={classes}>
         <span className="text-muted">{empty}</span>
       </div>
     );
   }
 
   return (
-    <div className="checkbox-picker">
+    <div className={classes}>
       {options.map((option) => (
         <label key={option.key} className="checkbox-row" title={option.title}>
           <input

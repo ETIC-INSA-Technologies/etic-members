@@ -3,7 +3,6 @@ import type {
   Application,
   ApplicationCreateRequest,
   ApplicationCreatedResponse,
-  ApplicationDeleteResponse,
   ApplicationPermissionActionResponse,
   ApplicationPermissionsResponse,
   ApplicationUpdateRequest,
@@ -28,9 +27,13 @@ export const applicationsApi = {
    */
   revokePreviousSecret: (id: string) =>
     api.post<Application>(`/applications/${id}/revoke-previous-secret`),
-  // DELETE ne détruit pas la ligne : il révoque l'application (is_active = false).
-  remove: (id: string) => api.delete<ApplicationDeleteResponse>(`/applications/${id}`),
-  /** Convenience: revoke = PATCH is_active:false; matches "active/revoked state" from the brief. */
+  /**
+   * Suppression définitive : scopes, codes et sessions SSO, permissions du préfixe et leurs
+   * liens aux groupes. Seul le journal d'audit reste. Pour couper l'accès sans rien perdre,
+   * révoquer (`setActive(id, false)`).
+   */
+  remove: (id: string) => api.delete<void>(`/applications/${id}`),
+  /** Révocation réversible : PATCH is_active. */
   setActive: (id: string, isActive: boolean) =>
     api.patch<Application>(`/applications/${id}`, { is_active: isActive }),
   /** Droits rattachés (scopes) et droits acquis par le préfixe de l'application. */

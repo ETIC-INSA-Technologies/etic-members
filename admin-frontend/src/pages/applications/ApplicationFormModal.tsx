@@ -56,6 +56,8 @@ export function ApplicationFormModal({
         <Field label="Code" htmlFor="code" required>
           <input
             id="code"
+            spellCheck={false}
+            autoComplete="off"
             value={code}
             onChange={(e) => setCode(toSnakeCode(e.target.value))}
             disabled={mode === "edit"}
@@ -63,13 +65,21 @@ export function ApplicationFormModal({
           />
         </Field>
         <Field label="Nom affiché" htmlFor="name" required>
-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
+          <input
+            id="name"
+            autoComplete="off"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
         </Field>
       </div>
       <Field label="URL principale" htmlFor="base_url">
         <input
           id="base_url"
           type="url"
+          spellCheck={false}
+          autoComplete="off"
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
           placeholder="https://app.etic-insa.com"

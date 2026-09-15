@@ -197,6 +197,14 @@ export type MeResponse = NarrowFields<
  */
 export type MeUpdateRequest = NarrowFields<Schemas["MeUpdate"], { gender?: Gender | null }>;
 
+/**
+ * Préférences d'interface du compte (`PATCH /me/preferences`) : ouvertes à tout membre
+ * authentifié, sans permission — ce ne sont pas des données de profil.
+ */
+export type MePreferences = Res<Schemas["MePreferences"]>;
+export type ThemePreference = MePreferences["theme"];
+export type MePreferencesUpdateRequest = Schemas["MePreferencesUpdate"];
+
 export type GroupBrief = Res<Schemas["GroupBrief"]>;
 export type MeGroupsResponse = Res<Schemas["MeGroupsResponse"]>;
 export type MePermissionsResponse = Res<Schemas["MePermissionsResponse"]>;
@@ -315,7 +323,6 @@ export type ApplicationCreateRequest = Schemas["ApplicationCreate"];
 export type ApplicationUpdateRequest = Schemas["ApplicationUpdate"];
 /** Création et rotation rendent le secret en clair — une seule fois. */
 export type ApplicationCreatedResponse = Res<Schemas["ApplicationCreatedResponse"]>;
-export type ApplicationDeleteResponse = Res<Schemas["ApplicationDeleteResponse"]>;
 /** Droits d'une application : `items` rattachés (scopes), `own` acquis par son préfixe. */
 export type ApplicationPermissionItem = Res<Schemas["ApplicationPermissionItem"]>;
 export type ApplicationPermissionsResponse = Res<Schemas["ApplicationPermissionsResponse"]>;

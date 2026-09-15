@@ -129,7 +129,10 @@ def _app_visible_criterion(app: Application) -> ColumnElement[bool]:
     attached = select(ApplicationPermission.permission_id).where(
         ApplicationPermission.application_id == app.id
     )
-    return or_(Permission.code.like(f"{app.code}.%"), Permission.id.in_(attached))
+    # `startswith(autoescape=True)`, not `like("{code}.%")`: `_` is legal in an application
+    # code and is a LIKE wildcard — app `e_ic` would otherwise see every `etic.*` code.
+    own_prefix = Permission.code.startswith(f"{app.code}.", autoescape=True)
+    return or_(own_prefix, Permission.id.in_(attached))
 
 
 def app_visible_permission_codes(db: Session, app: Application) -> set[str]:

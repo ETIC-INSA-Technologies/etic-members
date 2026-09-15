@@ -133,6 +133,8 @@ export function ApplicationSecretDialog({
           <input
             id="app-secret"
             className="mono"
+            spellCheck={false}
+            autoComplete="off"
             value={application.secret}
             readOnly
             onFocus={(e) => e.currentTarget.select()}

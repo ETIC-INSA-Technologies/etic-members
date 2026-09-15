@@ -5,12 +5,15 @@ import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApplicationsListPage } from "./ApplicationsListPage";
 import { applicationsApi } from "../../api/applications";
-import { ApiError } from "../../api/client";
 import type { Application } from "../../types/api";
 
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: () => true }) }));
 vi.mock("../../api/applications", () => ({
-  applicationsApi: { list: vi.fn(), create: vi.fn(), revokePreviousSecret: vi.fn() },
+  applicationsApi: {
+    list: vi.fn(),
+    create: vi.fn(),
+    rotateSecret: vi.fn(),
+  },
 }));
 
 const BASE: Application = {
@@ -71,61 +74,22 @@ beforeEach(() => {
   vi.mocked(applicationsApi.list)
     .mockReset()
     .mockResolvedValue({ items: [BASE, OVERLAPPING, EXPIRED] });
-  vi.mocked(applicationsApi.revokePreviousSecret).mockReset();
 });
 
 afterEach(() => cleanup());
 
 describe("ApplicationsListPage — ancien secret encore accepté", () => {
-  it("n'indique l'échéance et ne propose l'invalidation que si elle est à venir", async () => {
+  it("ne signale l'ancien secret que si son échéance est à venir", async () => {
     renderPage();
     const overlapping = await rowOf("Appli en rotation");
-    expect(overlapping).toHaveTextContent(/Ancien secret accepté jusqu'au/);
-    expect(within(overlapping).getByRole("button", { name: "Invalider l'ancien secret" })).toBeInTheDocument();
+    expect(within(overlapping).getByText("Ancien secret")).toHaveAttribute(
+      "title",
+      expect.stringMatching(/^Ancien secret accepté jusqu'au/),
+    );
 
     for (const name of ["ETIC Docs", "Chevauchement échu"]) {
-      const row = await rowOf(name);
-      expect(row).not.toHaveTextContent(/Ancien secret accepté/);
-      expect(within(row).queryByRole("button", { name: /Invalider l'ancien secret/ })).not.toBeInTheDocument();
+      expect(within(await rowOf(name)).queryByText("Ancien secret")).not.toBeInTheDocument();
     }
-  });
-
-  it("confirme, appelle l'API et rafraîchit la liste", async () => {
-    vi.mocked(applicationsApi.revokePreviousSecret).mockResolvedValue({
-      ...OVERLAPPING,
-      previous_secret_expires_at: null,
-    });
-    renderPage();
-    const row = await rowOf("Appli en rotation");
-    fireEvent.click(within(row).getByRole("button", { name: "Invalider l'ancien secret" }));
-    expect(applicationsApi.revokePreviousSecret).not.toHaveBeenCalled();
-
-    const confirm = screen.getByRole("dialog", { name: "Invalider l'ancien secret" });
-    expect(confirm).toHaveTextContent(/recevra des 401/);
-    vi.mocked(applicationsApi.list).mockResolvedValue({
-      items: [BASE, { ...OVERLAPPING, previous_secret_expires_at: null }, EXPIRED],
-    });
-    fireEvent.click(within(confirm).getByRole("button", { name: "Invalider l'ancien secret" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Invalider l'ancien secret" })).not.toBeInTheDocument(),
-    );
-    expect(applicationsApi.revokePreviousSecret).toHaveBeenCalledWith(OVERLAPPING.id);
-    // Cache invalidé : la liste est relue et l'échéance disparaît.
-    await waitFor(() => expect(applicationsApi.list).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.queryByText(/Ancien secret accepté/)).not.toBeInTheDocument());
-  });
-
-  it("garde la confirmation ouverte et affiche l'erreur", async () => {
-    vi.mocked(applicationsApi.revokePreviousSecret).mockRejectedValue(
-      new ApiError(403, "forbidden", "Permission refusée", null),
-    );
-    renderPage();
-    const row = await rowOf("Appli en rotation");
-    fireEvent.click(within(row).getByRole("button", { name: "Invalider l'ancien secret" }));
-    const confirm = screen.getByRole("dialog", { name: "Invalider l'ancien secret" });
-    fireEvent.click(within(confirm).getByRole("button", { name: "Invalider l'ancien secret" }));
-    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Permission refusée");
   });
 });
 
@@ -167,5 +131,53 @@ describe("ApplicationsListPage — fiche de l'application", () => {
     // Le bouton de pied porte sa conséquence : il ferme sans redemander.
     fireEvent.click(within(secretDialog).getByRole("button", { name: "Fermer sans copier" }));
     expect(await screen.findByText("Fiche 44444444-4444-4444-4444-444444444444")).toBeInTheDocument();
+  });
+});
+
+describe("ApplicationsListPage — actions de ligne", () => {
+  it("laisse révocation, suppression et invalidation de l'ancien secret à la fiche", async () => {
+    vi.mocked(applicationsApi.list).mockResolvedValue({
+      items: [BASE, OVERLAPPING, { ...EXPIRED, is_active: false }],
+    });
+    renderPage();
+    for (const name of ["ETIC Docs", "Appli en rotation", "Chevauchement échu"]) {
+      const row = await rowOf(name);
+      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([
+        "Régénérer le secret",
+      ]);
+    }
+  });
+
+  it("signale un SSO activé sans URL de retour", async () => {
+    vi.mocked(applicationsApi.list).mockResolvedValue({
+      items: [BASE, { ...OVERLAPPING, redirect_uris: ["https://x.etic-insa.com/cb"] }],
+    });
+    renderPage();
+    const incomplete = within(await rowOf("ETIC Docs")).getByText("Incomplet");
+    expect(incomplete).toHaveAttribute("title", expect.stringMatching(/Aucune URL de retour/));
+    expect(within(await rowOf("Appli en rotation")).getByText("Activé")).toBeInTheDocument();
+  });
+
+  it("ne permet pas de régénérer le secret d'une application révoquée", async () => {
+    vi.mocked(applicationsApi.list).mockResolvedValue({ items: [{ ...BASE, is_active: false }] });
+    renderPage();
+    expect(
+      within(await rowOf("ETIC Docs")).getByRole("button", { name: "Régénérer le secret" }),
+    ).toBeDisabled();
+  });
+
+  it("dit que le secret actuel reste accepté, et ce que coupe une rotation en transition", async () => {
+    renderPage();
+    fireEvent.click(within(await rowOf("ETIC Docs")).getByRole("button", { name: "Régénérer le secret" }));
+    let confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
+    expect(confirm).toHaveTextContent(/L'actuel restera accepté pendant la période de transition/);
+    expect(confirm).not.toHaveTextContent(/cessera immédiatement/);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Annuler" }));
+
+    fireEvent.click(
+      within(await rowOf("Appli en rotation")).getByRole("button", { name: "Régénérer le secret" }),
+    );
+    confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
+    expect(confirm).toHaveTextContent(/l'ancien secret, encore accepté jusqu'au .*, cessera immédiatement/);
   });
 });

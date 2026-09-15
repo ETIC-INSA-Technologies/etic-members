@@ -46,6 +46,11 @@ MEMBER_ACCOUNT_TYPES = ("person", "functional")
 # ``test_the_import_requires_exactly_what_a_member_cannot_live_without`` (tests/test_member_import).
 MEMBER_GENDERS = ("male", "female")
 
+# Appearance of the admin UI chosen by the member. ``system`` follows the OS / browser setting
+# (``prefers-color-scheme``); ``light`` and ``dark`` force a theme. Stored on the account — not
+# only in the browser — so the choice follows the member from one device to another.
+MEMBER_THEMES = ("system", "light", "dark")
+
 
 class Member(Base, TimestampMixin):
     __tablename__ = "members"
@@ -71,6 +76,10 @@ class Member(Base, TimestampMixin):
         CheckConstraint(
             "gender IS NULL OR gender IN ('male', 'female')",
             name="ck_members_gender",
+        ),
+        CheckConstraint(
+            "theme IN ('system', 'light', 'dark')",
+            name="ck_members_theme",
         ),
     )
 
@@ -110,6 +119,11 @@ class Member(Base, TimestampMixin):
     # C'est le seul état serveur d'une session par ailleurs stateless — voir auth/session.py.
     token_version: Mapped[int] = mapped_column(
         Integer, default=1, server_default="1", nullable=False
+    )
+    # Interface preference (MEMBER_THEMES), not profile data: editable by the member through
+    # ``PATCH /me/preferences`` without any permission, and never audited.
+    theme: Mapped[str] = mapped_column(
+        String(10), default="system", server_default="system", nullable=False
     )
     # Last time this account authenticated (admin view or satellite app); NULL if never.
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

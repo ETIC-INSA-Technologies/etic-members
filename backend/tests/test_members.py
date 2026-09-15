@@ -774,6 +774,63 @@ def test_update_own_profile_null_clears_field(client, make_member, grant_permiss
     assert resp.json()["profile"]["phone"] is None
 
 
+def test_theme_preference_defaults_to_system(client, make_member):
+    me = make_member(email="theme.default@etic-insa.com")
+    resp = client.get("/api/v1/me", headers=auth_headers(me.google_sub, me.email))
+    assert resp.status_code == 200
+    assert resp.json()["preferences"] == {"theme": "system"}
+
+
+def test_theme_preference_needs_no_permission_and_persists(client, make_member):
+    """A display choice is not profile data: a member holding no permission at all (so no
+    ``profile.update``) may still pick a theme, and it is stored on the account."""
+    me = make_member(email="theme.noperm@etic-insa.com")
+    h = auth_headers(me.google_sub, me.email)
+
+    resp = client.patch("/api/v1/me/preferences", json={"theme": "dark"}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["preferences"]["theme"] == "dark"
+    assert client.get("/api/v1/me", headers=h).json()["preferences"]["theme"] == "dark"
+
+    # An empty body leaves the stored choice alone.
+    resp = client.patch("/api/v1/me/preferences", json={}, headers=h)
+    assert resp.json()["preferences"]["theme"] == "dark"
+
+
+def test_theme_preference_rejects_unknown_values_and_fields(client, make_member):
+    me = make_member(email="theme.invalid@etic-insa.com")
+    h = auth_headers(me.google_sub, me.email)
+
+    assert (
+        client.patch("/api/v1/me/preferences", json={"theme": "blue"}, headers=h).status_code
+        == 422
+    )
+    # extra="forbid": the endpoint is open to everyone, it must never become a way around the
+    # permissions of PATCH /me.
+    resp = client.patch(
+        "/api/v1/me/preferences", json={"theme": "light", "phone": "0612345678"}, headers=h
+    )
+    assert resp.status_code == 422
+    assert client.get("/api/v1/me", headers=h).json()["preferences"]["theme"] == "system"
+
+
+def test_theme_preference_is_not_audited(client, make_member):
+    from tests.conftest import audit_actions
+
+    me = make_member(email="theme.audit@etic-insa.com")
+    before = audit_actions()
+    client.patch(
+        "/api/v1/me/preferences",
+        json={"theme": "light"},
+        headers=auth_headers(me.google_sub, me.email),
+    )
+    assert audit_actions() == before
+
+
+def test_theme_preference_requires_authentication(client):
+    assert client.patch("/api/v1/me/preferences", json={"theme": "dark"}).status_code == 401
+
+
 def test_update_member_forbids_google_sub_change(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     target = make_member()
