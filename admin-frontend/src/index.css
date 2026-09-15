@@ -2531,6 +2531,52 @@ td.num {
   height: 28px;
 }
 
+/* Copy button (see <CopyButton>): a muted clipboard that darkens on hover, then a green check
+   for the two seconds after a copy. `position: relative` anchors its live region. */
+.btn-copy {
+  position: relative;
+  color: var(--color-text-muted);
+}
+
+.btn-copy:not(:disabled):hover {
+  color: var(--color-text);
+}
+
+.btn-copy.is-copied,
+.btn-copy.is-copied:hover {
+  color: var(--color-success);
+}
+
+/* A value followed by its copy icon (the SSO authorize URL). Unlike `.inline-actions` it never
+   wraps: the value breaks inside its own box and the icon stays level with its first line. */
+.copyable {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.copyable > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-top: 4px;
+}
+
+/* A code block with its copy icon on the right, level with its first line — beside the block
+   rather than over it: the block scrolls sideways, and an icon laid on top would hide text. */
+.code-block-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.code-block-row > .code-block {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
 /* Le couvercle de la poubelle s'entrouvre au survol du bouton : un retour visuel qui confirme
    qu'on vise bien une suppression avant de cliquer. Pivot sur l'extrémité DROITE de la barre
    (coordonnées du viewBox de <TrashIcon>, d'où `transform-box: view-box`) : le couvercle se
@@ -3084,7 +3130,7 @@ td.num {
 
 /* --- Affichage mobile ------------------------------------------------------------------
    Piloté par `useIsMobile()` (hooks/useIsMobile.ts), qui fait poser `.is-mobile` sur
-   `.app-shell` sous 768px. Le seuil vit en JS, seule source de vérité ; le CSS ne fait que
+   `.app-shell` sous 1024px. Le seuil vit en JS, seule source de vérité ; le CSS ne fait que
    suivre la classe. Ce bloc ne contient que des surcharges : aucune règle de base n'est
    modifiée pour le mobile, et hors `.is-mobile` rien d'ici ne s'applique — l'affichage
    ordinateur reste celui d'avant, à l'octet près. */

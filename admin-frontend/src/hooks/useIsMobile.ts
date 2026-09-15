@@ -5,11 +5,11 @@ import { useSyncExternalStore } from "react";
  * le CSS ne connaît pas ce nombre, il réagit à la classe `.is-mobile` que le `Layout` pose
  * d'après ce hook. Changer de seuil se fait donc ici, et nulle part ailleurs.
  *
- * 768px englobe les téléphones en portrait et en paysage ; une tablette en portrait (768px)
- * bascule aussi, ce qui est voulu : la colonne latérale de 232px y mange encore un tiers de
- * la largeur.
+ * 1024px englobe les téléphones et les tablettes, en portrait comme en paysage (1024px) : la
+ * colonne latérale de 232px y mange encore près d'un quart de la largeur, trop pour les
+ * tableaux de l'admin.
  */
-export const MOBILE_MEDIA_QUERY = "(max-width: 768px)";
+export const MOBILE_MEDIA_QUERY = "(max-width: 1024px)";
 
 // Un seul MediaQueryList pour toute l'application : `matchMedia` en créerait un neuf à chaque
 // rendu, et `useSyncExternalStore` compare les snapshots par identité, pas leur contenu.

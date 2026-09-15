@@ -139,7 +139,12 @@ export function ApplicationSecretDialog({
             readOnly
             onFocus={(e) => e.currentTarget.select()}
           />
-          <CopyButton value={application.secret} size="md" onCopied={() => setCopied(true)} />
+          <CopyButton
+            value={application.secret}
+            label="Copier le secret"
+            size="md"
+            onCopied={() => setCopied(true)}
+          />
         </div>
       </Field>
 
@@ -147,13 +152,14 @@ export function ApplicationSecretDialog({
         label="Configuration du satellite"
         help="À stocker côté serveur du satellite uniquement : le secret ne doit jamais atteindre un navigateur, un bundle frontend ni un dépôt Git."
       >
-        <pre className="mono code-block">
-          {envSnippet}
-        </pre>
-        <div className="control-row">
+        <div className="code-block-row">
+          <pre className="mono code-block">
+            {envSnippet}
+          </pre>
           <CopyButton
             value={envSnippet}
             label="Copier le bloc .env"
+            size="md"
             onCopied={() => setCopied(true)}
           />
         </div>

@@ -280,9 +280,9 @@ function ApplicationDetailPageContent() {
           </DetailItem>
           {application.sso_enabled ? (
             <DetailItem label="ETIC_MEMBERS_AUTHORIZE_URL">
-              <div className="inline-actions">
+              <div className="copyable">
                 <span className="mono">{ssoAuthorizeUrl}</span>
-                <CopyButton value={ssoAuthorizeUrl} />
+                <CopyButton value={ssoAuthorizeUrl} label="Copier l'URL d'autorisation" />
               </div>
             </DetailItem>
           ) : null}

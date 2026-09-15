@@ -100,3 +100,5 @@ Thumbs.db
 # Claude Code — configuration locale (chemins propres au poste)
 # ---------------------------------------------------------------------------
 .claude/settings.local.json
+# Sorties du MCP Playwright (logs console, snapshots, captures d'écran)
+.playwright-mcp/

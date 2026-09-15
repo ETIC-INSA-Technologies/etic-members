@@ -109,7 +109,7 @@ describe("ApplicationSecretDialog", () => {
 
     expect(screen.getByLabelText(/Secret de/)).toHaveValue("s3cr3t-en-clair");
 
-    fireEvent.click(screen.getByRole("button", { name: "Copier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copier le secret" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("s3cr3t-en-clair"));
   });
 
@@ -130,7 +130,7 @@ describe("ApplicationSecretDialog", () => {
 
     expect(screen.getByRole("button", { name: "Fermer sans copier" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Copier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copier le secret" }));
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Terminé" })).toBeInTheDocument(),
@@ -252,7 +252,7 @@ describe("ApplicationSecretDialog — fermeture implicite", () => {
     const onClose = vi.fn();
     render(<ApplicationSecretDialog application={APP} mode="created" onClose={onClose} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Copier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copier le secret" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Terminé" })).toBeInTheDocument());
     // La copie arrive hors de tout événement React : on laisse l'effet du Modal réabonner
     // Échap sur la closure qui sait que le secret est copié (le navigateur le fait avant tout

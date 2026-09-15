@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { startGoogleLogin } from "../auth/googleAuth";
+import { devAdminToken } from "../auth/mockAuth";
 import { useAuth } from "../auth/AuthContext";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
@@ -11,7 +12,7 @@ import { readSsoResume } from "../utils/ssoResume";
 import { describeLoginError } from "./loginError";
 
 export function LoginPage() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, loginWithToken } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [busy, setBusy] = useState(false);
@@ -44,6 +45,19 @@ export function LoginPage() {
     setBusy(true);
     try {
       await startGoogleLogin(rememberMe, resume);
+    } catch (err) {
+      setError(err);
+      setBusy(false);
+    }
+  }
+
+  // Connexion développeur (mock) : forge un jeton local et ouvre la session sans Google. Le
+  // `useEffect` ci-dessus prend le relais dès que `isAuthenticated` passe à vrai et navigue.
+  async function handleMockLogin() {
+    setError(null);
+    setBusy(true);
+    try {
+      await loginWithToken(devAdminToken(), rememberMe);
     } catch (err) {
       setError(err);
       setBusy(false);
@@ -93,6 +107,20 @@ export function LoginPage() {
               Garde la session ouverte 30 jours sur cet appareil, au lieu de deux heures. À éviter
               sur un ordinateur partagé.
             </p>
+
+            {import.meta.env.DEV && (
+              // Dev uniquement (jamais dans un build de production) : connexion mock sans Google,
+              // adossée à `AUTH_MODE=mock` côté backend. Voir auth/mockAuth.ts.
+              <Button
+                variant="default"
+                size="sm"
+                style={{ width: "100%", marginTop: 12 }}
+                onClick={handleMockLogin}
+                disabled={busy}
+              >
+                Connexion développeur (mock)
+              </Button>
+            )}
           </>
         )}
       </div>

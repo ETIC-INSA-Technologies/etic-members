@@ -243,7 +243,9 @@ export function ErrorsTab() {
                         )}
                       </td>
                       <RowActions>
-                        {/* Pas de bouton « Détails » : cliquer la ligne l'ouvre déjà (toggleRow). */}
+                        {/* Pas de bouton « Détails » : cliquer la ligne l'ouvre déjà (toggleRow). La
+                            copie est à portée sans déplier la ligne. */}
+                        <CopyButton value={formatEventForCopy(evt)} label="Copier l'erreur" />
                         <Button
                           size="sm"
                           disabled={resolveMutation.isPending}
@@ -258,9 +260,6 @@ export function ErrorsTab() {
                     {expanded === evt.id ? (
                       <tr>
                         <td colSpan={7}>
-                          <div className="row-actions" style={{ marginBottom: 8 }}>
-                            <CopyButton value={formatEventForCopy(evt)} label="Copier l'erreur" />
-                          </div>
                           {evt.path ? (
                             <p className="help-text">
                               Requête :{" "}

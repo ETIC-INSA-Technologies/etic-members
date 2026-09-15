@@ -12,7 +12,6 @@ vi.mock("../../api/applications", () => ({
   applicationsApi: {
     list: vi.fn(),
     create: vi.fn(),
-    rotateSecret: vi.fn(),
   },
 }));
 
@@ -134,17 +133,14 @@ describe("ApplicationsListPage — fiche de l'application", () => {
   });
 });
 
-describe("ApplicationsListPage — actions de ligne", () => {
-  it("laisse révocation, suppression et invalidation de l'ancien secret à la fiche", async () => {
+describe("ApplicationsListPage — lignes", () => {
+  it("n'offre aucune action de ligne : tout se fait depuis la fiche", async () => {
     vi.mocked(applicationsApi.list).mockResolvedValue({
       items: [BASE, OVERLAPPING, { ...EXPIRED, is_active: false }],
     });
     renderPage();
     for (const name of ["ETIC Docs", "Appli en rotation", "Chevauchement échu"]) {
-      const row = await rowOf(name);
-      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([
-        "Régénérer le secret",
-      ]);
+      expect(within(await rowOf(name)).queryAllByRole("button")).toHaveLength(0);
     }
   });
 
@@ -156,28 +152,5 @@ describe("ApplicationsListPage — actions de ligne", () => {
     const incomplete = within(await rowOf("ETIC Docs")).getByText("Incomplet");
     expect(incomplete).toHaveAttribute("title", expect.stringMatching(/Aucune URL de retour/));
     expect(within(await rowOf("Appli en rotation")).getByText("Activé")).toBeInTheDocument();
-  });
-
-  it("ne permet pas de régénérer le secret d'une application révoquée", async () => {
-    vi.mocked(applicationsApi.list).mockResolvedValue({ items: [{ ...BASE, is_active: false }] });
-    renderPage();
-    expect(
-      within(await rowOf("ETIC Docs")).getByRole("button", { name: "Régénérer le secret" }),
-    ).toBeDisabled();
-  });
-
-  it("dit que le secret actuel reste accepté, et ce que coupe une rotation en transition", async () => {
-    renderPage();
-    fireEvent.click(within(await rowOf("ETIC Docs")).getByRole("button", { name: "Régénérer le secret" }));
-    let confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
-    expect(confirm).toHaveTextContent(/L'actuel restera accepté pendant la période de transition/);
-    expect(confirm).not.toHaveTextContent(/cessera immédiatement/);
-    fireEvent.click(within(confirm).getByRole("button", { name: "Annuler" }));
-
-    fireEvent.click(
-      within(await rowOf("Appli en rotation")).getByRole("button", { name: "Régénérer le secret" }),
-    );
-    confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
-    expect(confirm).toHaveTextContent(/l'ancien secret, encore accepté jusqu'au .*, cessera immédiatement/);
   });
 });

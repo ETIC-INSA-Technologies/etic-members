@@ -252,7 +252,7 @@ describe("ApplicationDetailPage — SSO", () => {
     await within(sso).findByText("Activée");
     expect(sso).toHaveTextContent("https://docs.etic-insa.com/auth/callback");
     expect(sso).toHaveTextContent(/\/api\/v1\/auth\/sso\/authorize/);
-    expect(within(sso).getByRole("button", { name: "Copier" })).toBeInTheDocument();
+    expect(within(sso).getByRole("button", { name: "Copier l'URL d'autorisation" })).toBeInTheDocument();
   });
 });
 
@@ -329,6 +329,29 @@ describe("ApplicationDetailPage — accès à l'API", () => {
 
     await waitFor(() => expect(applicationsApi.rotateSecret).toHaveBeenCalledWith(APP.id));
     expect(await screen.findAllByText(/s3cr3t-nouveau/)).not.toHaveLength(0);
+  });
+
+  it("dit que le secret actuel reste accepté, et ce que coupe une rotation en transition", async () => {
+    renderPage();
+    fireEvent.click(
+      within(await card("Secret d'application")).getByRole("button", { name: "Régénérer le secret" }),
+    );
+    const confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
+    expect(confirm).toHaveTextContent(/L'actuel restera accepté pendant la période de transition/);
+    expect(confirm).not.toHaveTextContent(/cessera immédiatement/);
+    cleanup();
+
+    vi.mocked(applicationsApi.get).mockResolvedValue({
+      ...APP,
+      previous_secret_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    renderPage();
+    const secret = await card("Secret d'application");
+    await within(secret).findByText(/Accepté jusqu'au/);
+    fireEvent.click(within(secret).getByRole("button", { name: "Régénérer le secret" }));
+    expect(screen.getByRole("dialog", { name: "Régénérer le secret" })).toHaveTextContent(
+      /l'ancien secret, encore accepté jusqu'au .*, cessera immédiatement/,
+    );
   });
 
   it("propose d'invalider l'ancien secret tant qu'il est accepté", async () => {

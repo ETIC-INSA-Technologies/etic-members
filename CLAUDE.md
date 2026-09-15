@@ -11,7 +11,26 @@ Backend (depuis `backend/`) :
 
 Frontend (depuis `admin-frontend/`) :
 - Tests : `npm test` (~3 s). Lint : `npm run lint`. Typecheck : `npx tsc -b`.
-- Après toute modification visible de l'admin, vérifier le rendu avec le MCP Playwright (captures bureau et mobile) avant de conclure.
+- Après une modification importante visible de l'admin, vérifier le rendu avec le MCP Playwright. Les modifications mineures sont exemptées.
+
+### Se connecter dans Playwright (dev)
+
+La page de connexion n'offre que Google, inutilisable en dev sans client OAuth. Pour ouvrir une
+session dans le navigateur Playwright (ou à la main en dev) :
+
+1. Backend lancé avec `APP_ENV=development` et `AUTH_MODE=mock` (le mode mock est refusé si
+   `APP_ENV=production`).
+2. Créer le superadmin de dev, une fois, sur la **même base** que le serveur (idempotent) :
+   `python -m seeds.seed_dev_admin` depuis `backend/`. Il faut pointer la même `DATABASE_URL` que
+   le serveur en cours — la retrouver au besoin dans son environnement
+   (`tr '\0' '\n' < /proc/$(pgrep -f 'uvicorn app.main')/environ | grep '^DATABASE_URL='`).
+3. Sur `/login`, cliquer **« Connexion développeur (mock) »** (bouton visible uniquement en build
+   de dev, `import.meta.env.DEV`). Il connecte le membre `dev-admin@etic-insa.com` (superadmin).
+
+Mécanique : le bouton forge un jeton mock (`admin-frontend/src/auth/mockAuth.ts`) dont le `sub`
+correspond au membre créé par le seed (`backend/seeds/seed_dev_admin.py`) ; garder ces deux
+constantes synchronisées. Rien de tout ceci n'existe en production (bouton absent du build, jeton
+mock refusé par le backend).
 
 ## Dépôt frère : ETIC Docs
 

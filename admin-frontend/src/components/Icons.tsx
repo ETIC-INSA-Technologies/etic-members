@@ -278,3 +278,43 @@ export function FileIcon({ size = 16 }: IconProps) {
     </svg>
   );
 }
+
+/** A clipboard: copying a value. The sheet sits behind a clip at the top, the usual glyph of
+ * "copy to clipboard" in developer tools. */
+export function ClipboardIcon({ size = 16 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M10.5 2.75h1.25A1.25 1.25 0 0 1 13 4v9.25a1.25 1.25 0 0 1-1.25 1.25h-7.5A1.25 1.25 0 0 1 3 13.25V4a1.25 1.25 0 0 1 1.25-1.25H5.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <rect
+        x="5.5"
+        y="1.5"
+        width="5"
+        height="2.5"
+        rx="0.75"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** A check mark: an action that just succeeded (a value copied). */
+export function CheckIcon({ size = 16 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M3.25 8.5 6.5 11.75l6.25-7.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
