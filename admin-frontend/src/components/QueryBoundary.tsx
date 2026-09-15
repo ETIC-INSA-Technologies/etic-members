@@ -1,14 +1,21 @@
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { Loading } from "./Loading";
 import { ErrorBanner } from "./ErrorBanner";
+import { EmptyState } from "./EmptyState";
+import { SkeletonTable } from "./Skeleton";
 
 interface QueryBoundaryProps<T> {
   query: UseQueryResult<T>;
-  /** Message shown when the data is empty. Omit to skip the empty state. */
+  /** Shown when the data is empty: a string becomes an <EmptyState> title, a node (an
+   * <EmptyState> with an action, say) is rendered as is. Omit to skip the empty state. */
   empty?: ReactNode;
   /** Emptiness predicate; defaults to `data.items.length === 0` for paginated shapes. */
   isEmpty?: (data: T) => boolean;
+  /** Placeholder while loading, in the shape of the content; defaults to table rows. */
+  skeleton?: ReactNode;
+  /** Forces the loading branch — for a query still waiting on its input (a disabled query is
+   * neither loading nor loaded, and would otherwise render nothing). */
+  pending?: boolean;
   children: (data: T) => ReactNode;
 }
 
@@ -22,8 +29,15 @@ function defaultIsEmpty(data: unknown): boolean {
  * result, meant to live inside a `.card`. Pages render only the success case;
  * the three other states look and behave the same everywhere.
  */
-export function QueryBoundary<T>({ query, empty, isEmpty, children }: QueryBoundaryProps<T>) {
-  if (query.isLoading) return <Loading />;
+export function QueryBoundary<T>({
+  query,
+  empty,
+  isEmpty,
+  skeleton,
+  pending = false,
+  children,
+}: QueryBoundaryProps<T>) {
+  if (pending || query.isLoading) return <>{skeleton ?? <SkeletonTable />}</>;
   if (query.isError) {
     return (
       <div className="card-body">
@@ -33,7 +47,7 @@ export function QueryBoundary<T>({ query, empty, isEmpty, children }: QueryBound
   }
   if (query.data === undefined) return null;
   if (empty !== undefined && (isEmpty ?? defaultIsEmpty)(query.data)) {
-    return <div className="empty-state">{empty}</div>;
+    return typeof empty === "string" ? <EmptyState title={empty} /> : <>{empty}</>;
   }
   return <>{children(query.data)}</>;
 }

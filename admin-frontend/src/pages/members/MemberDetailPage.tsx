@@ -5,29 +5,28 @@ import { useAuth } from "../../auth/AuthContext";
 import { useMember } from "../../hooks/useMembers";
 import { membersApi } from "../../api/members";
 import { filesApi } from "../../api/files";
-import { StatusBadge, BoolBadge, AccountTypeBadge, SuperadminBadge } from "../../components/StatusBadge";
+import { StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
 import { PermissionGate } from "../../components/PermissionGate";
 import { PermissionGroups } from "../../components/PermissionGroups";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
-import { ArrowLeftIcon, FileIcon, LockIcon, PlusIcon } from "../../components/Icons";
+import { ArrowLeftIcon, CloseIcon, FileIcon, LockIcon, PlusIcon } from "../../components/Icons";
 import { FileUploadButton } from "../../components/FileUploadButton";
-import { BackButton } from "../../components/BackButton";
+import { DetailHeader } from "../../components/DetailHeader";
 import { AvatarEditor } from "../../components/AvatarEditor";
 import { SectionCard } from "../../components/SectionCard";
 import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
 import { MemberGroupsModal } from "./MemberGroupsModal";
 import { MandateTimeline } from "./MandateTimeline";
-import { GENDER_LABELS } from "../../types/api";
+import { ACCOUNT_TYPE_LABELS, GENDER_LABELS } from "../../types/api";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
 import { formatDate, formatDateTimeLong } from "../../utils/date";
 import { isBootstrapSub } from "../../utils/googleSub";
 import { formatPhoneDisplay } from "../../utils/phone";
+import { SkeletonPage } from "../../components/Skeleton";
 
 export function MemberDetailPage() {
   return (
@@ -145,7 +144,7 @@ function MemberDetailPageContent() {
   if (memberQuery.isLoading) {
     return (
       <div className="page">
-        <Loading />
+        <SkeletonPage />
       </div>
     );
   }
@@ -172,225 +171,236 @@ function MemberDetailPageContent() {
   const inheritedCodes = new Set(inheritedGroups.map((g) => g.code));
   const directGroups = member.groups.filter((code) => !inheritedCodes.has(code));
 
+  const canManage = hasPermission("eticmembers.members.manage");
+
   return (
     <div className="page">
-      <div className="page-header">
+      <DetailHeader
+        parent={
+          isFunctional
+            ? { label: "Comptes fonctionnels", to: "/functional-accounts" }
+            : { label: "Comptes membres", to: "/members" }
+        }
+        title={memberDisplayName(member)}
+        badges={member.is_superadmin ? <SuperadminBadge /> : null}
+        actions={
+          canManage ? (
+            <>
+              <Button onClick={() => setShowEdit(true)}>Modifier</Button>
+              <Button
+                disabled={member.status === "disabled"}
+                onClick={() => setConfirmAction("disable")}
+              >
+                Désactiver
+              </Button>
+            </>
+          ) : null
+        }
+        overflow={
+          canManage
+            ? [{ label: "Supprimer ce membre", danger: true, onSelect: () => setConfirmAction("delete") }]
+            : []
+        }
+      />
+
+      <div className="detail-layout">
         <div>
-          <BackButton fallback="/members" />
-        </div>
-        <div className="header-actions">
-          <PermissionGate permission="eticmembers.members.manage">
-            <Button onClick={() => setShowEdit(true)}>Modifier</Button>
-          </PermissionGate>
-          <PermissionGate permission="eticmembers.members.manage">
-            <Button
-              disabled={member.status === "disabled"}
-              onClick={() => setConfirmAction("disable")}
-            >
-              Désactiver
-            </Button>
-          </PermissionGate>
-          <PermissionGate permission="eticmembers.members.manage">
-            <DeleteButton
-              size="md"
-              withLabel
-              label="ce membre"
-              onClick={() => setConfirmAction("delete")}
-            />
-          </PermissionGate>
-        </div>
-      </div>
-
-      <h1 className="detail-title">
-        {memberDisplayName(member)}
-        {member.is_superadmin ? <SuperadminBadge /> : null}
-      </h1>
-
-      <div className="card">
-        <div className="card-body">
-          <div className="profile-header">
-            <AvatarEditor
-              src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
-              initials={memberInitials(member)}
-              refreshKey={photoVersion}
-              canEdit={hasPermission("eticmembers.members.manage")}
-              uploading={uploadPhotoMutation.isPending}
-              deleting={deletePhotoMutation.isPending}
-              onSelect={(file) => uploadPhotoMutation.mutate(file)}
-              onDelete={() => setConfirmAction("deletePhoto")}
-              editLabel="Modifier la photo de profil"
-              deleteLabel="Supprimer la photo de profil"
-            />
-            <div>
-              <div className="inline-badges" style={{ marginBottom: 4 }}>
-                <AccountTypeBadge accountType={member.account_type} />
-                <StatusBadge status={member.status} />
-                <BoolBadge value={member.email_verified} trueLabel="E-mail vérifié" falseLabel="E-mail non vérifié" />
+          <div className="card">
+            <div className="card-body">
+              <div className="identity-summary">
+                <AvatarEditor
+                  src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
+                  initials={memberInitials(member)}
+                  refreshKey={photoVersion}
+                  canEdit={canManage}
+                  uploading={uploadPhotoMutation.isPending}
+                  deleting={deletePhotoMutation.isPending}
+                  onSelect={(file) => uploadPhotoMutation.mutate(file)}
+                  onDelete={() => setConfirmAction("deletePhoto")}
+                  editLabel="Modifier la photo de profil"
+                  deleteLabel="Supprimer la photo de profil"
+                />
+                <div>
+                  <StatusBadge status={member.status} />
+                  <div className="text-muted" style={{ marginTop: 6 }}>
+                    {member.email}
+                  </div>
+                  {isFunctional ? (
+                    <div style={{ marginTop: 4 }}>Rôle : {member.role || "—"}</div>
+                  ) : null}
+                </div>
               </div>
-              <div className="text-muted">{member.email}</div>
-              {isFunctional ? (
-                <div style={{ marginTop: 4 }}>Rôle : {member.role || "—"}</div>
+
+              {uploadPhotoMutation.isError ? (
+                <div style={{ marginTop: 12 }}>
+                  <ErrorBanner error={uploadPhotoMutation.error} />
+                </div>
+              ) : null}
+
+              {deletePhotoMutation.isError ? (
+                <div style={{ marginTop: 12 }}>
+                  <ErrorBanner error={deletePhotoMutation.error} />
+                </div>
+              ) : null}
+
+              <div className="detail-list">
+                {!isFunctional ? (
+                  <>
+                    <DetailItem label="Civilité">
+                      {member.gender ? GENDER_LABELS[member.gender] : null}
+                    </DetailItem>
+                    <DetailItem label="Téléphone">
+                      {member.phone ? (
+                        <a href={`tel:${member.phone}`}>{formatPhoneDisplay(member.phone)}</a>
+                      ) : null}
+                    </DetailItem>
+                    <DetailItem label="Date de naissance">
+                      {member.birth_date ? formatDate(member.birth_date) : null}
+                    </DetailItem>
+                  </>
+                ) : null}
+                <DetailItem label="Type de compte">{ACCOUNT_TYPE_LABELS[member.account_type]}</DetailItem>
+                <DetailItem label="Adresse e-mail">
+                  {member.email_verified ? "Vérifiée" : "Non vérifiée"}
+                </DetailItem>
+                <DetailItem label="Compte Google">
+                  {isBootstrapSub(member.google_sub) ? (
+                    <span className="text-muted">Non lié (première connexion attendue)</span>
+                  ) : (
+                    <span className="mono" style={{ overflowWrap: "anywhere" }}>
+                      {member.google_sub}
+                    </span>
+                  )}
+                </DetailItem>
+              </div>
+            </div>
+          </div>
+
+          <SectionCard title="Activité du compte">
+            <div className="detail-list" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
+              <DetailItem label="Date de création">{formatDateTimeLong(member.created_at)}</DetailItem>
+              <DetailItem label="Dernière connexion">
+                {member.last_login_at ? (
+                  formatDateTimeLong(member.last_login_at)
+                ) : (
+                  <span className="text-muted">Jamais connecté</span>
+                )}
+              </DetailItem>
+            </div>
+          </SectionCard>
+        </div>
+
+        <div>
+          {!isFunctional ? (
+            <SectionCard title="Historique des mandats">
+              <MandateTimeline
+                memberId={member.id}
+                memberLabel={`${memberDisplayName(member)} (${member.email})`}
+                mandates={member.mandates}
+              />
+            </SectionCard>
+          ) : null}
+
+          <SectionCard
+            title="Groupes"
+            actions={
+              <PermissionGate permission="eticmembers.access.manage">
+                <Button className="btn-icon" size="sm" onClick={() => setShowGroups(true)}>
+                  <PlusIcon />
+                  Ajouter des groupes
+                </Button>
+              </PermissionGate>
+            }
+          >
+            <div className="chip-list">
+              {directGroups.map((code) => (
+                <span className="chip" key={code}>
+                  {member.group_names[code] ?? code}
+                  <PermissionGate permission="eticmembers.access.manage">
+                    <button
+                      type="button"
+                      aria-label={`Retirer le groupe ${member.group_names[code] ?? code}`}
+                      onClick={() => removeGroupMutation.mutate(code)}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  </PermissionGate>
+                </span>
+              ))}
+              {inheritedGroups.map((g) => (
+                <span
+                  className="chip chip-inherited"
+                  key={`inherited-${g.code}`}
+                  title={
+                    member.groups.includes(g.code)
+                      ? `Groupe imposé par le poste « ${g.position_name} » et également assigné ` +
+                        "directement : il ne pourra être retiré qu'une fois le poste terminé."
+                      : `Groupe imposé par le poste « ${g.position_name} » : il ne peut pas être retiré manuellement.`
+                  }
+                >
+                  {g.name}
+                  <span className="chip-lock" aria-hidden="true">
+                    <LockIcon />
+                  </span>
+                </span>
+              ))}
+              {directGroups.length === 0 && inheritedGroups.length === 0 ? (
+                <span className="text-muted">Aucun groupe.</span>
               ) : null}
             </div>
-          </div>
+            {removeGroupMutation.isError ? <ErrorBanner error={removeGroupMutation.error} /> : null}
+          </SectionCard>
 
-          {uploadPhotoMutation.isError ? (
-            <div style={{ marginTop: 12 }}>
-              <ErrorBanner error={uploadPhotoMutation.error} />
-            </div>
-          ) : null}
-
-          {deletePhotoMutation.isError ? (
-            <div style={{ marginTop: 12 }}>
-              <ErrorBanner error={deletePhotoMutation.error} />
-            </div>
-          ) : null}
+          <SectionCard title="Permissions effectives">
+            <PermissionGroups permissions={member.permissions} />
+          </SectionCard>
 
           {!isFunctional ? (
-            <div className="detail-grid" style={{ marginTop: 20 }}>
-              <DetailItem label="Civilité">
-                {member.gender ? GENDER_LABELS[member.gender] : null}
-              </DetailItem>
-              <DetailItem label="Téléphone">
-                {member.phone ? (
-                  <a href={`tel:${member.phone}`}>{formatPhoneDisplay(member.phone)}</a>
-                ) : null}
-              </DetailItem>
-              <DetailItem label="Date de naissance">
-                {member.birth_date ? formatDate(member.birth_date) : null}
-              </DetailItem>
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      <SectionCard title="Activité du compte">
-        <div className="detail-grid">
-          <DetailItem label="Date de création">{formatDateTimeLong(member.created_at)}</DetailItem>
-          <DetailItem label="Dernière connexion">
-            {member.last_login_at ? (
-              formatDateTimeLong(member.last_login_at)
-            ) : (
-              <span className="text-muted">Jamais connecté</span>
-            )}
-          </DetailItem>
-        </div>
-      </SectionCard>
-
-      {/* Common to both account types, unlike "Informations supplémentaires" below. Read-only
-          card: hidden when empty (a note is added/edited through the modal, not here). */}
-      {member.notes ? (
-        <SectionCard title="Notes">
-          <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{member.notes}</p>
-        </SectionCard>
-      ) : null}
-
-      {!isFunctional ? (
-        <SectionCard title="Informations supplémentaires">
-          <div className="detail-grid">
-            <DetailItem label="Identifiant HubSpot">
-              {member.hubspot_id ? <span className="mono">{member.hubspot_id}</span> : null}
-            </DetailItem>
-            <DetailItem label="Identifiant Slack">
-              {member.slack_id ? <span className="mono">{member.slack_id}</span> : null}
-            </DetailItem>
-          </div>
-          <PermissionGate permission="eticmembers.members.manage">
-            <div className="field" style={{ marginTop: 20 }}>
-              <label>Bulletin d'adhésion (PDF)</label>
-              <div className="file-upload-row">
-                <FileUploadButton
-                  accept="application/pdf"
-                  busy={uploadFormMutation.isPending}
-                  onSelect={(file) => uploadFormMutation.mutate(file)}
-                >
-                  {member.membership_form_url ? "Remplacer le document" : "Transmettre un document"}
-                </FileUploadButton>
-                {member.membership_form_url ? (
-                  // Deux actions côte à côte : elles se lisent comme une paire, pas comme un
-                  // bouton flanqué d'un lien de prose.
-                  <Button className="btn-icon" onClick={openMembershipForm}>
-                    <FileIcon size={14} />
-                    Voir le document actuel
-                  </Button>
-                ) : (
-                  <span className="text-muted">Aucun bulletin transmis.</span>
-                )}
+            <SectionCard title="Informations supplémentaires">
+              <div className="detail-grid">
+                <DetailItem label="Identifiant HubSpot">
+                  {member.hubspot_id ? <span className="mono">{member.hubspot_id}</span> : null}
+                </DetailItem>
+                <DetailItem label="Identifiant Slack">
+                  {member.slack_id ? <span className="mono">{member.slack_id}</span> : null}
+                </DetailItem>
               </div>
-              {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
-            </div>
-          </PermissionGate>
-        </SectionCard>
-      ) : null}
-
-      {!isFunctional ? (
-        <SectionCard title="Historique des mandats">
-          <MandateTimeline
-            memberId={member.id}
-            memberLabel={`${memberDisplayName(member)} (${member.email})`}
-            mandates={member.mandates}
-          />
-        </SectionCard>
-      ) : null}
-
-      <SectionCard title="Groupes">
-        <PermissionGate permission="eticmembers.access.manage">
-          <div style={{ marginBottom: 12 }}>
-            <Button className="btn-icon" size="sm" onClick={() => setShowGroups(true)}>
-              <PlusIcon />
-              Ajouter des groupes
-            </Button>
-          </div>
-        </PermissionGate>
-        <div className="chip-list">
-          {directGroups.map((code) => (
-            <span className="chip" key={code}>
-              {member.group_names[code] ?? code}
-              <PermissionGate permission="eticmembers.access.manage">
-                <button
-                  type="button"
-                  aria-label={`Retirer le groupe ${member.group_names[code] ?? code}`}
-                  onClick={() => removeGroupMutation.mutate(code)}
-                >
-                  ✕
-                </button>
+              <PermissionGate permission="eticmembers.members.manage">
+                <div className="field" style={{ marginTop: 20 }}>
+                  <label>Bulletin d'adhésion (PDF)</label>
+                  <div className="file-upload-row">
+                    <FileUploadButton
+                      accept="application/pdf"
+                      busy={uploadFormMutation.isPending}
+                      onSelect={(file) => uploadFormMutation.mutate(file)}
+                    >
+                      {member.membership_form_url ? "Remplacer le document" : "Transmettre un document"}
+                    </FileUploadButton>
+                    {member.membership_form_url ? (
+                      // Deux actions côte à côte : elles se lisent comme une paire, pas comme un
+                      // bouton flanqué d'un lien de prose.
+                      <Button className="btn-icon" onClick={openMembershipForm}>
+                        <FileIcon size={14} />
+                        Voir le document actuel
+                      </Button>
+                    ) : (
+                      <span className="text-muted">Aucun bulletin transmis.</span>
+                    )}
+                  </div>
+                  {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
+                </div>
               </PermissionGate>
-            </span>
-          ))}
-          {inheritedGroups.map((g) => (
-            <span
-              className="chip chip-inherited"
-              key={`inherited-${g.code}`}
-              title={
-                member.groups.includes(g.code)
-                  ? `Groupe imposé par le poste « ${g.position_name} » et également assigné ` +
-                    "directement : il ne pourra être retiré qu'une fois le poste terminé."
-                  : `Groupe imposé par le poste « ${g.position_name} » : il ne peut pas être retiré manuellement.`
-              }
-            >
-              {g.name}
-              <span className="chip-lock" aria-hidden="true">
-                <LockIcon />
-              </span>
-            </span>
-          ))}
-          {directGroups.length === 0 && inheritedGroups.length === 0 ? (
-            <span className="text-muted">Aucun groupe.</span>
+            </SectionCard>
+          ) : null}
+
+          {/* Common to both account types. Read-only card: hidden when empty (a note is
+              added/edited through the modal, not here). */}
+          {member.notes ? (
+            <SectionCard title="Notes">
+              <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{member.notes}</p>
+            </SectionCard>
           ) : null}
         </div>
-        {removeGroupMutation.isError ? <ErrorBanner error={removeGroupMutation.error} /> : null}
-      </SectionCard>
-
-      <SectionCard title="Permissions effectives">
-        <PermissionGroups permissions={member.permissions} />
-      </SectionCard>
-
-      <div className="page-footnote">
-        {isBootstrapSub(member.google_sub) ? (
-          "Compte Google non lié"
-        ) : (
-          <span className="mono">google_sub : {member.google_sub}</span>
-        )}
       </div>
 
       {showGroups ? (

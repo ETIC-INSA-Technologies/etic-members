@@ -70,7 +70,6 @@ function ApplicationsListPageContent() {
     <div className="page">
       <PageHeader
         title="Applications satellites"
-        subtitle="Applications déclarées pouvant consommer l'API centrale."
         actions={
           <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
             <PlusIcon />

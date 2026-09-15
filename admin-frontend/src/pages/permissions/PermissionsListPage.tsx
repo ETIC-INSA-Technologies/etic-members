@@ -107,7 +107,6 @@ function PermissionsListPageContent() {
     <div className="page">
       <PageHeader
         title="Permissions"
-        subtitle="Permissions disponibles dans le système RBAC."
         actions={
           <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
             <PlusIcon />
@@ -142,10 +141,10 @@ function PermissionsListPageContent() {
         <QueryBoundary query={permissionsQuery} empty="Aucune permission.">
           {(data) => (
             <div className="table-wrap">
-              <table>
+              <table className="table-cards">
                 <thead>
                   <tr>
-                    <th>Code</th>
+                    <th className="col-code">Code</th>
                     <th>Nom</th>
                     <th>Description</th>
                     <th />
@@ -158,12 +157,18 @@ function PermissionsListPageContent() {
                       className={canEdit(p) ? "clickable-row" : undefined}
                       onClick={(e) => openEdit(e, p)}
                     >
-                      <td className="mono">
+                      <td className="mono col-code">
                         {p.code} {p.is_system ? <CriticalLock /> : null}
                         {p.is_core ? <CoreShield /> : null}
                       </td>
-                      <td>{p.name}</td>
-                      <td className="text-muted">{p.description || "—"}</td>
+                      <td data-label="Nom">{p.name}</td>
+                      <td
+                        className="text-muted col-description"
+                        data-label="Description"
+                        title={p.description || undefined}
+                      >
+                        {p.description || "—"}
+                      </td>
                       <RowActions>
                         {isSuperadmin ? (
                           <CriticalToggleButton

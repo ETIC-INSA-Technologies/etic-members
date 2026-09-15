@@ -37,6 +37,7 @@ export function CriticalToggleButton({
   return (
     <Button
       className="btn-square btn-critical"
+      variant="ghost"
       size="sm"
       disabled={busy || !!lockedReason}
       aria-pressed={isCritical}

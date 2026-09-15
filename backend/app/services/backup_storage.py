@@ -10,10 +10,12 @@ garde (``services/system.py``) lisent le bucket, et c'est depuis le bucket que l
 
 Ce module est la partie commune, sans état durable :
 
-- configuration et client S3 (``boto3``) ;
+- configuration et client S3 (``boto3``), dont le client partagé du chemin de lecture ;
 - disposition des clés dans le bucket, et lecture inverse (``describe``) ;
 - listage avec cache court (la page scrute l'aperçu toutes les 3 s pendant une sauvegarde
   forcée : un bucket n'a pas à être listé à ce rythme) ;
+- lecture des manifestes : en cache (un manifeste est immuable) et par lots parallèles,
+  parce que la page en lit un par archive média et qu'elle en attend le total ;
 - le **catalogue** : les artefacts présents, par cible, complets ou non — la seule source de
   vérité sur « ce qu'on peut restaurer ».
 
@@ -40,6 +42,7 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -170,11 +173,15 @@ def describe(name: str) -> dict[str, Any] | None:
 
 
 def client():
-    """Client S3 boto3 configuré pour l'endpoint OVH (SigV4, adressage par chemin).
+    """Un client S3 boto3 NEUF, configuré pour l'endpoint OVH (SigV4, adressage par chemin).
 
     Import paresseux : boto3 est lourd à charger et l'API ne le sollicite que sur la page
     « Gestion serveur ». Délais courts — la page ne doit pas rester suspendue sur un
     hébergeur qui ne répond pas.
+
+    Chaque appel reconstruit tout (modèle de service boto3, pool de connexions) : le chemin
+    de lecture passe par :func:`shared_client`, et seuls les traitements par lots (service
+    backup, restauration) en construisent un à eux.
     """
     import boto3
     from botocore.config import Config
@@ -197,6 +204,29 @@ def client():
 
 def bucket() -> str:
     return settings.BACKUP_S3_BUCKET.strip()
+
+
+_shared_client: Any = None
+
+
+def shared_client():
+    """Le client du chemin de LECTURE (page « Sauvegardes », chien de garde), construit une
+    seule fois par processus.
+
+    ``client()`` n'est pas gratuit : boto3 relit le modèle de service S3 à chaque appel
+    (quelques centaines de millisecondes) et repart d'un pool de connexions vide, donc d'une
+    poignée de main TLS par appel. En le construisant une fois, la page paie un aller-retour
+    réseau par objet lu, et non une reconstruction plus une poignée de main par objet.
+
+    Un client boto3 s'utilise depuis plusieurs fils d'exécution (:func:`read_manifests`) ;
+    seules les *ressources* ne le supportent pas. ``invalidate_cache`` le relâche : le
+    service backup, qui l'appelle après chaque envoi, repart d'une connexion neuve, et les
+    tests ne se passent jamais un client d'un cas à l'autre.
+    """
+    global _shared_client
+    if _shared_client is None:
+        _shared_client = client()
+    return _shared_client
 
 
 def _list_all(s3) -> list[S3Object]:
@@ -230,14 +260,15 @@ def list_objects(*, force: bool = False, s3=None) -> list[S3Object]:
     now = time.monotonic()
     if not force and _listing_cache is not None and now - _listing_cache[0] < _LISTING_TTL:
         return _listing_cache[1]
-    objects = _list_all(s3 or client())
+    objects = _list_all(s3 or shared_client())
     _listing_cache = (now, objects)
     return objects
 
 
 def invalidate_cache() -> None:
-    global _listing_cache
+    global _listing_cache, _shared_client
     _listing_cache = None
+    _shared_client = None
     _manifest_cache.clear()
 
 
@@ -355,7 +386,9 @@ def read_manifest(artifact: Artifact, *, s3=None) -> dict[str, str]:
     if cached is not None:
         return cached
     try:
-        body = (s3 or client()).get_object(Bucket=bucket(), Key=full_key(artifact.manifest_key))
+        body = (s3 or shared_client()).get_object(
+            Bucket=bucket(), Key=full_key(artifact.manifest_key)
+        )
         values = manifest_values(body["Body"].read().decode())
     except Exception as exc:  # noqa: BLE001 - un manifeste illisible n'est pas une panne de page
         logger.warning("manifeste %s illisible (%s)", artifact.manifest_key, error_text(exc))
@@ -363,6 +396,45 @@ def read_manifest(artifact: Artifact, *, s3=None) -> dict[str, str]:
     if len(_manifest_cache) > 512:
         _manifest_cache.clear()
     _manifest_cache[cache_key] = values
+    return values
+
+
+# La page « Sauvegardes » lit le manifeste de CHAQUE archive média (elle en affiche le nombre
+# de fichiers). En série, chacun coûte un aller-retour chez l'hébergeur et la page attend la
+# somme ; lancés ensemble sur un client partagé, ils en coûtent un seul. Le plafond vaut pour
+# le cas dégénéré d'un bucket jamais élagué — en régime normal il y a au plus
+# ``media_backup_max_count`` archives.
+_MANIFEST_FETCH_WORKERS = 8
+
+
+def read_manifests(artifacts: list[Artifact], *, s3=None) -> dict[str, dict[str, str]]:
+    """Les manifestes de plusieurs artefacts, indexés par nom d'artefact.
+
+    Même contrat que :func:`read_manifest` — artefact incomplet ou manifeste illisible donne
+    un dictionnaire vide — mais ceux qui manquent au cache sont lus EN PARALLÈLE sur un seul
+    client : la page attend un aller-retour réseau, pas autant qu'il y a d'archives.
+    """
+    values: dict[str, dict[str, str]] = {}
+    missing: list[Artifact] = []
+    for a in artifacts:
+        if not a.complete:
+            values[a.name] = {}
+            continue
+        cached = _manifest_cache.get((a.manifest_key, a.size_bytes))
+        if cached is None:
+            missing.append(a)
+        else:
+            values[a.name] = cached
+    if not missing:
+        return values
+    shared = s3 or shared_client()
+    if len(missing) == 1:  # pas de fil d'exécution pour un seul objet
+        values[missing[0].name] = read_manifest(missing[0], s3=shared)
+        return values
+    with ThreadPoolExecutor(max_workers=min(_MANIFEST_FETCH_WORKERS, len(missing))) as pool:
+        read = pool.map(lambda a: read_manifest(a, s3=shared), missing)
+        for artifact, manifest in zip(missing, read, strict=True):
+            values[artifact.name] = manifest
     return values
 
 

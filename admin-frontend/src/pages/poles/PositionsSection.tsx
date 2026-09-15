@@ -10,6 +10,7 @@ import { BoardBadge, CriticalLock } from "../../components/StatusBadge";
 import { RowActions } from "../../components/RowActions";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
+import { EmptyState } from "../../components/EmptyState";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ListControls } from "../../components/ListControls";
@@ -237,7 +238,20 @@ export function PositionsSection() {
 
       {updateMutation.isError ? <ErrorBanner error={updateMutation.error} /> : null}
 
-      <QueryBoundary query={positionsQuery} empty="Aucun poste défini.">
+      <QueryBoundary query={positionsQuery} empty={
+          <EmptyState
+            title="Aucun poste défini."
+            action={
+              <PermissionGate permission="eticmembers.org.manage">
+                <Button className="btn-icon" onClick={() => setShowCreate(true)}>
+                  <PlusIcon />
+                  Ajouter un poste
+                </Button>
+              </PermissionGate>
+            }
+          />
+        }
+      >
         {() => (
           <>
             <div className="card-controls">
@@ -282,7 +296,7 @@ export function PositionsSection() {
             </div>
 
             {filtered.length === 0 ? (
-              <div className="empty-state">Aucun poste pour ces critères.</div>
+              <EmptyState title="Aucun poste pour ces critères." />
             ) : (
               <div className="table-wrap">
                 <table>

@@ -47,16 +47,22 @@ export async function resumeSso(
   else window.location.assign(resume);
 }
 
+export interface ContinueAfterLoginOptions extends ResumeSsoOptions {
+  /** Page du SPA d'où vient le login (`next`, déjà validé par `utils/ssoResume.ts`). */
+  next?: string | null;
+}
+
 /**
- * Où aller une fois la session ouverte : la reprise SSO s'il y en a une, sinon la page
- * d'accueil (« / » choisit entre membres et profil selon les permissions, cf. App.tsx).
+ * Où aller une fois la session ouverte : la reprise SSO s'il y en a une, sinon la page d'où
+ * l'on venait (`next` : session expirée, lien profond), sinon la page d'accueil (« / » choisit
+ * entre membres et profil selon les permissions, cf. App.tsx).
  */
 export function continueAfterLogin(
   resume: string | null,
   navigate: NavigateFunction,
-  options: ResumeSsoOptions = {},
+  { next = null, ...options }: ContinueAfterLoginOptions = {},
 ): Promise<void> {
   if (resume) return resumeSso(resume, options);
-  navigate("/", { replace: true });
+  navigate(next ?? "/", { replace: true });
   return Promise.resolve();
 }

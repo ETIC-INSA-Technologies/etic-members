@@ -24,6 +24,9 @@ import { useRowSelection } from "../../hooks/useRowSelection";
 import { formatAge, formatBytes } from "./format";
 import { formatDateTime } from "../../utils/date";
 import type { StoredFile, StoredFileKind, StoredFileStatus } from "../../types/api";
+import { EmptyState } from "../../components/EmptyState";
+import { StatTile } from "../../components/StatTile";
+import { SkeletonCard } from "../../components/Skeleton";
 
 const KIND_LABELS: Record<StoredFileKind, string> = {
   photo: "Photo de profil",
@@ -121,7 +124,7 @@ function StoragePreviewModal({ file, onClose }: { file: StoredFile; onClose: () 
     <Modal title={title} onClose={onClose} className="modal-wide" footer={footer}>
       <div className="media-preview">
         {failed ? (
-          <div className="empty-state">Aperçu indisponible pour ce fichier.</div>
+          <EmptyState title="Aperçu indisponible pour ce fichier." />
         ) : !objectUrl ? (
           <Loading />
         ) : isPdf ? (
@@ -223,17 +226,21 @@ export function StorageTab() {
   const { allSelected, someSelected } = selectionState(pageDeletable);
   const selectedFiles = filterSelected(files);
 
-  if (storageQuery.isLoading) return <Loading />;
+  if (storageQuery.isLoading) return <SkeletonCard lines={4} />;
   if (storageQuery.isError) return <ErrorBanner error={storageQuery.error} />;
   if (!data) return null;
 
   if (!data.available) {
     return (
       <div className="card">
-        <div className="empty-state">
-          Répertoire de stockage introuvable ({data.directory}) — aucun média n'a encore été
-          stocké sur ce serveur.
-        </div>
+        <EmptyState
+          title="Aucun média stocké sur ce serveur"
+          description={
+            <>
+              Répertoire de stockage introuvable : <span className="mono">{data.directory}</span>
+            </>
+          }
+        />
       </div>
     );
   }
@@ -241,26 +248,22 @@ export function StorageTab() {
   return (
     <div className="stack-gap">
       <div className="stat-grid" style={{ marginBottom: 0 }}>
-        <div className="stat-tile">
-          <div className="stat-label">Fichiers stockés</div>
-          <div className="stat-value">{data.total_count}</div>
-          <div className="stat-hint">{formatBytes(data.total_size_bytes)} au total</div>
-        </div>
-        <div className="stat-tile">
-          <div className="stat-label">Photos de profil</div>
-          <div className="stat-value">{data.photos.count}</div>
-          <div className="stat-hint">{formatBytes(data.photos.size_bytes)}</div>
-        </div>
-        <div className="stat-tile">
-          <div className="stat-label">Bulletins d'adhésion</div>
-          <div className="stat-value">{data.membership_forms.count}</div>
-          <div className="stat-hint">{formatBytes(data.membership_forms.size_bytes)}</div>
-        </div>
-        <div className="stat-tile">
-          <div className="stat-label">Espace disque libre</div>
-          <div className="stat-value">{formatBytes(data.disk.free_bytes)}</div>
-          <div className="stat-hint">sur {formatBytes(data.disk.total_bytes)}</div>
-        </div>
+        <StatTile
+          label="Fichiers stockés"
+          value={data.total_count}
+          hint={`${formatBytes(data.total_size_bytes)} au total`}
+        />
+        <StatTile label="Photos de profil" value={data.photos.count} hint={formatBytes(data.photos.size_bytes)} />
+        <StatTile
+          label="Bulletins d'adhésion"
+          value={data.membership_forms.count}
+          hint={formatBytes(data.membership_forms.size_bytes)}
+        />
+        <StatTile
+          label="Espace disque libre"
+          value={formatBytes(data.disk.free_bytes)}
+          hint={`sur ${formatBytes(data.disk.total_bytes)}`}
+        />
       </div>
 
       <ListControls
@@ -335,7 +338,7 @@ export function StorageTab() {
 
       <div className="card">
         {files.length === 0 ? (
-          <div className="empty-state">Aucun fichier pour ces critères.</div>
+          <EmptyState title="Aucun fichier pour ces critères." />
         ) : (
           <div className="table-wrap">
             <table>

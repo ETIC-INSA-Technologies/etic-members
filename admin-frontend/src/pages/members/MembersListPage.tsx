@@ -11,7 +11,6 @@ export function MembersListPage() {
       <MemberListView
         accountType="person"
         title="Comptes membres"
-        subtitle="Rechercher, filtrer et administrer les membres de l'association."
         createLabel="Ajouter un membre"
         extraActions={
           <Button

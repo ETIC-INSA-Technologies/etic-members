@@ -930,7 +930,7 @@ function ColumnsPanel({
           {Object.entries(mappedColumns).map(([header, key]) => (
             <li key={header}>
               <Badge variant="success" title={`Renseigne le champ « ${fieldByKey.get(key)?.label} »`}>
-                {header} → {fieldByKey.get(key)?.label ?? key}
+                {header} <ArrowRightIcon size={12} /> {fieldByKey.get(key)?.label ?? key}
               </Badge>
             </li>
           ))}

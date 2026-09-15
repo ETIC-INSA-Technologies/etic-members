@@ -4,23 +4,22 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useGroup, useGroupMembers, useGroupPermissions } from "../../hooks/useGroups";
 import { groupsApi } from "../../api/groups";
 import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { ArrowLeftIcon } from "../../components/Icons";
-import { Loading } from "../../components/Loading";
+import { ArrowLeftIcon, CloseIcon } from "../../components/Icons";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { CoreShield, CriticalLock, StatusBadge } from "../../components/StatusBadge";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
 import { groupDeleteConflictMessage } from "../../utils/deleteConflict";
-import { BackButton } from "../../components/BackButton";
+import { DetailHeader } from "../../components/DetailHeader";
 import { GroupFormModal } from "./GroupFormModal";
 import type { GroupFormValues } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
 import { memberDisplayName } from "../../utils/memberName";
 import type { MouseEvent } from "react";
+import { SkeletonPage } from "../../components/Skeleton";
 
 export function GroupDetailPage() {
   return (
@@ -91,7 +90,7 @@ function GroupDetailPageContent() {
   if (groupQuery.isLoading) {
     return (
       <div className="page">
-        <Loading />
+        <SkeletonPage />
       </div>
     );
   }
@@ -116,16 +115,17 @@ function GroupDetailPageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <BackButton fallback="/groups" />
-          <h1 style={{ marginTop: 12 }}>
-            {group.name} {group.is_system ? <CriticalLock /> : null}
+      <DetailHeader
+        parent={{ label: "Groupes", to: "/groups" }}
+        title={group.name}
+        badges={
+          <>
+            {group.is_system ? <CriticalLock /> : null}
             {group.is_core ? <CoreShield /> : null}
-          </h1>
-          <p className="mono">{group.code}</p>
-        </div>
-        <div className="header-actions">
+          </>
+        }
+        meta={<span className="mono">{group.code}</span>}
+        actions={
           <Button
             disabled={(group.is_system && !isSuperadmin) || !permissionsReady}
             title={
@@ -137,22 +137,21 @@ function GroupDetailPageContent() {
           >
             Modifier
           </Button>
-          <DeleteButton
-            size="md"
-            withLabel
-            label="ce groupe"
-            disabled={group.is_system || group.is_core}
-            lockedReason={
-              group.is_core
-                ? "Groupe indispensable à l'application : suppression impossible"
-                : group.is_system
-                  ? "Groupe critique : suppression bloquée"
-                  : undefined
-            }
-            onClick={() => setShowDelete(true)}
-          />
-        </div>
-      </div>
+        }
+        overflow={[
+          {
+            label: "Supprimer ce groupe",
+            danger: true,
+            disabled: group.is_system || group.is_core,
+            title: group.is_core
+              ? "Groupe indispensable à l'application : suppression impossible"
+              : group.is_system
+                ? "Groupe critique : suppression bloquée"
+                : undefined,
+            onSelect: () => setShowDelete(true),
+          },
+        ]}
+      />
 
       {group.description ? (
         <div className="card">
@@ -183,7 +182,7 @@ function GroupDetailPageContent() {
                       aria-label={`Retirer ${p.code}`}
                       onClick={() => removePermissionMutation.mutate(p.code)}
                     >
-                      ✕
+                      <CloseIcon size={12} />
                     </button>
                   )}
                 </span>

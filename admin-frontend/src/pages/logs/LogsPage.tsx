@@ -1,6 +1,5 @@
 import { Fragment, useState } from "react";
 import { useLogs, useLogFacets } from "../../hooks/useLogs";
-import { Badge } from "../../components/Badge";
 import { PageHeader } from "../../components/PageHeader";
 import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
@@ -9,6 +8,7 @@ import { usePagination } from "../../hooks/usePagination";
 import { RequirePermission } from "../../components/RequirePermission";
 import { useExpandedRow } from "../../hooks/useExpandedRow";
 import { formatTimestamp } from "../../utils/date";
+import { auditActionLabel } from "../../utils/auditActions";
 
 export function LogsPage() {
   return (
@@ -34,13 +34,14 @@ function LogsPageContent() {
 
   return (
     <div className="page">
-      <PageHeader title="Logs" subtitle="Actions sensibles dans ETIC Members journalisées (lecture seule)." />
+      <PageHeader title="Logs" />
 
       <PaginatedListControls
         data={logsQuery.data}
         offset={offset}
         pageSize={pageSize}
         onPageSizeChange={setPageSize}
+        activeFilterCount={[action.trim(), resourceType.trim()].filter(Boolean).length}
         filters={
           <>
             <label className="sr-only" htmlFor="logs-action">
@@ -50,7 +51,7 @@ function LogsPageContent() {
               id="logs-action"
               name="action-filter"
               list="log-actions"
-              placeholder="Filtrer par action (ex. member.created)"
+              placeholder="Filtrer par action"
               value={action}
               onChange={(e) => {
                 setAction(e.target.value);
@@ -59,7 +60,9 @@ function LogsPageContent() {
             />
             <datalist id="log-actions">
               {(facetsQuery.data?.actions ?? []).map((a) => (
-                <option key={a} value={a} />
+                <option key={a} value={a}>
+                  {auditActionLabel(a)}
+                </option>
               ))}
             </datalist>
             <label className="sr-only" htmlFor="logs-resource-type">
@@ -69,7 +72,7 @@ function LogsPageContent() {
               id="logs-resource-type"
               name="resource-type-filter"
               list="log-resource-types"
-              placeholder="Filtrer par type de ressource (ex. member)"
+              placeholder="Filtrer par type de ressource"
               value={resourceType}
               onChange={(e) => {
                 setResourceType(e.target.value);
@@ -89,7 +92,7 @@ function LogsPageContent() {
         <QueryBoundary query={logsQuery} empty="Aucun événement pour ces critères.">
           {(data) => (
             <div className="table-wrap">
-              <table>
+              <table className="table-cards">
                 <thead>
                   <tr>
                     <th>Date</th>
@@ -103,13 +106,12 @@ function LogsPageContent() {
                   <Fragment key={log.id}>
                     <tr className="clickable-row" onClick={(e) => toggleRow(e, log.id)}>
                       <td>{formatTimestamp(log.created_at)}</td>
-                      <td>{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
-                      <td>
-                        <Badge>{log.action}</Badge>
+                      <td data-label="Acteur">{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
+                      <td data-label="Action">
+                        {auditActionLabel(log.action)}
+                        <span className="cell-sub mono">{log.action}</span>
                       </td>
-                      <td>
-                        {log.resource_label ?? log.resource_type}
-                      </td>
+                      <td data-label="Ressource">{log.resource_label ?? log.resource_type}</td>
                     </tr>
                     {expanded === log.id ? (
                       <tr>

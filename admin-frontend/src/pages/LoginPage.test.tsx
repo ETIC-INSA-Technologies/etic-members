@@ -6,7 +6,7 @@ import { LoginPage } from "./LoginPage";
 import { startGoogleLogin } from "../auth/googleAuth";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
 
-const auth = { isAuthenticated: false, isLoading: false };
+const auth = { isAuthenticated: false, isLoading: false, sessionExpired: false };
 vi.mock("../auth/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("../auth/googleAuth", () => ({ startGoogleLogin: vi.fn() }));
 vi.mock("../auth/ssoResumeNavigation", () => ({ continueAfterLogin: vi.fn() }));
@@ -30,6 +30,7 @@ function renderAt(path = "/login") {
 beforeEach(() => {
   auth.isAuthenticated = false;
   auth.isLoading = false;
+  auth.sessionExpired = false;
   vi.mocked(startGoogleLogin).mockReset().mockResolvedValue(undefined);
   vi.mocked(continueAfterLogin).mockReset().mockResolvedValue(undefined);
   vi.mocked(useNavigate).mockReset(); // retour à l'implémentation réelle
@@ -62,13 +63,13 @@ describe("LoginPage — reprise SSO", () => {
     renderAt(LOGIN_WITH_RESUME);
     fireEvent.click(screen.getByLabelText("Rester connecté"));
     fireEvent.click(screen.getByRole("button", { name: /Se connecter avec Google/ }));
-    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(true, RESUME));
+    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(true, RESUME, null));
   });
 
   it("ignore un resume qui ne pointe pas sur l'endpoint d'autorisation", async () => {
     renderAt("/login?resume=https%3A%2F%2Fevil.example.com%2F");
     fireEvent.click(screen.getByRole("button", { name: /Se connecter avec Google/ }));
-    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(false, null));
+    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(false, null, null));
   });
 
   it("ne repart qu'une fois malgré la double exécution des effets (StrictMode)", async () => {
@@ -104,6 +105,51 @@ describe("LoginPage — reprise SSO", () => {
     vi.mocked(continueAfterLogin).mockRejectedValue(new Error("Impossible de contacter l'API."));
     renderAt(LOGIN_WITH_RESUME);
     expect(await screen.findByRole("alert")).toHaveTextContent("Impossible de contacter l'API.");
+  });
+});
+
+describe("LoginPage — retour à la page d'origine (next)", () => {
+  const LOGIN_WITH_NEXT = `/login?next=${encodeURIComponent("/members/12?tab=groups")}`;
+
+  it("transmet la page d'origine au départ vers Google", async () => {
+    renderAt(LOGIN_WITH_NEXT);
+    fireEvent.click(screen.getByRole("button", { name: /Se connecter avec Google/ }));
+    await waitFor(() =>
+      expect(startGoogleLogin).toHaveBeenCalledWith(false, null, "/members/12?tab=groups"),
+    );
+  });
+
+  it("y retourne quand la session est ouverte", async () => {
+    auth.isAuthenticated = true;
+    renderAt(LOGIN_WITH_NEXT);
+    await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(continueAfterLogin).mock.calls[0][2]).toEqual({ next: "/members/12?tab=groups" });
+  });
+
+  it("ignore un next hors de l'application", async () => {
+    renderAt(`/login?next=${encodeURIComponent("//evil.example.com/x")}`);
+    fireEvent.click(screen.getByRole("button", { name: /Se connecter avec Google/ }));
+    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(false, null, null));
+  });
+
+  it("laisse la reprise SSO primer sur next", async () => {
+    renderAt(`${LOGIN_WITH_RESUME}&next=%2Fmembers`);
+    fireEvent.click(screen.getByRole("button", { name: /Se connecter avec Google/ }));
+    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(false, RESUME, null));
+  });
+
+  /**
+   * Ce que ce test protège : une session expirée garde `me` (la page d'origine reste intacte tant
+   * qu'on ne l'a pas quittée). Sans cette garde, /login repartait aussitôt vers `next`, sans
+   * proposer de se reconnecter — une boucle.
+   */
+  it("propose de se reconnecter quand la session a expiré, sans repartir", async () => {
+    auth.isAuthenticated = true;
+    auth.sessionExpired = true;
+    renderAt(LOGIN_WITH_NEXT);
+    await act(async () => {});
+    expect(continueAfterLogin).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Se connecter avec Google/ })).toBeInTheDocument();
   });
 });
 

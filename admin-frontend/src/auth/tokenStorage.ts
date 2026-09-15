@@ -20,7 +20,8 @@
  * session non « remembered » ouverte dans un onglet n'existe pas dans les autres. C'est ce qui
  * cassait la fenêtre « Session expirée » (se reconnecter dans un nouvel onglet laissait le jeton
  * dans le `sessionStorage` de *ce* nouvel onglet, invisible pour l'onglet d'origine) et laissait
- * deux comptes coexister dans deux onglets.
+ * deux comptes coexister dans deux onglets — c'est ce partage qui fait reprendre l'onglet d'origine
+ * quand on se reconnecte dans un autre.
  *
  * On diffuse donc les évènements de session sur un `BroadcastChannel` partagé par tous les onglets
  * de l'origine : une connexion propage le jeton, une déconnexion explicite la propage aussi, et un

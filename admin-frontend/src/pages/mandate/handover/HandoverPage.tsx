@@ -9,7 +9,7 @@ import { useAuth } from "../../../auth/AuthContext";
 import { Badge } from "../../../components/Badge";
 import { Button } from "../../../components/Button";
 import { DeleteButton } from "../../../components/DeleteButton";
-import { PlusIcon } from "../../../components/Icons";
+import { CloseIcon, PlusIcon } from "../../../components/Icons";
 import { ColumnPicker } from "../../../components/ColumnPicker";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { Modal } from "../../../components/Modal";
@@ -413,7 +413,7 @@ function HandoverPageContent() {
         title="Utilitaire de passation"
         subtitle={
           ctx
-            ? `Mandat actuel ${ctx.current_year} → préparation du mandat ${ctx.next_year}. ` +
+            ? `Mandat actuel ${ctx.current_year}, préparation du mandat ${ctx.next_year}. ` +
               `Les statuts prévus seront appliqués le ${formatDate(ctx.apply_on)}.`
             : "Préparation des mandats de l'année suivante."
         }
@@ -905,7 +905,7 @@ const AdditionRowLine = memo(function AdditionRowLine({
               title="Changer de membre"
               onClick={() => onPatch(addition.key, { member_id: null, member_label: null })}
             >
-              ✕
+              <CloseIcon />
             </button>
           </span>
         ) : (

@@ -8,14 +8,12 @@ import {
 } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
 import { Button } from "../../components/Button";
-import { BackButton } from "../../components/BackButton";
+import { DetailHeader } from "../../components/DetailHeader";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CopyButton } from "../../components/CopyButton";
-import { DeleteButton } from "../../components/DeleteButton";
 import { DetailItem } from "../../components/DetailItem";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { ArrowLeftIcon } from "../../components/Icons";
-import { Loading } from "../../components/Loading";
+import { ArrowLeftIcon, CloseIcon } from "../../components/Icons";
 import { RequirePermission } from "../../components/RequirePermission";
 import { SectionCard } from "../../components/SectionCard";
 import { BoolBadge, CriticalLock } from "../../components/StatusBadge";
@@ -37,6 +35,7 @@ import {
 } from "./previousSecret";
 import { formatDateTime } from "../../utils/date";
 import type { ApplicationCreatedResponse, ApplicationPermissionItem } from "../../types/api";
+import { SkeletonLine, SkeletonPage } from "../../components/Skeleton";
 
 const CRITICAL_MANAGE = "eticmembers.critical.manage";
 
@@ -139,7 +138,7 @@ function ApplicationDetailPageContent() {
   if (applicationQuery.isLoading) {
     return (
       <div className="page">
-        <Loading />
+        <SkeletonPage />
       </div>
     );
   }
@@ -168,33 +167,32 @@ function ApplicationDetailPageContent() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <BackButton fallback="/applications" />
-          <div className="inline-badges" style={{ marginTop: 12 }}>
-            <h1 style={{ margin: 0 }}>{application.name}</h1>
-            <BoolBadge value={application.is_active} trueLabel="Active" falseLabel="Révoquée" />
-          </div>
-          <p className="mono">{application.code}</p>
-        </div>
-        <div className="header-actions">
-          <Button onClick={() => setShowEdit(true)}>Modifier</Button>
-          {application.is_active ? (
-            // Reversible: a plain button, the red one is kept for the definitive deletion.
-            <Button onClick={() => setConfirmRevoke(true)}>Révoquer</Button>
-          ) : (
-            <Button disabled={activeMutation.isPending} onClick={() => activeMutation.mutate(true)}>
-              Réactiver
-            </Button>
-          )}
-          <DeleteButton
-            size="md"
-            withLabel
-            label="définitivement cette application"
-            onClick={() => setConfirmDelete(true)}
-          />
-        </div>
-      </div>
+      <DetailHeader
+        parent={{ label: "Applications", to: "/applications" }}
+        title={application.name}
+        badges={<BoolBadge value={application.is_active} trueLabel="Active" falseLabel="Révoquée" />}
+        meta={<span className="mono">{application.code}</span>}
+        actions={
+          <>
+            <Button onClick={() => setShowEdit(true)}>Modifier</Button>
+            {application.is_active ? (
+              // Reversible: a plain button; the definitive deletion lives in « Plus d'actions ».
+              <Button onClick={() => setConfirmRevoke(true)}>Révoquer</Button>
+            ) : (
+              <Button disabled={activeMutation.isPending} onClick={() => activeMutation.mutate(true)}>
+                Réactiver
+              </Button>
+            )}
+          </>
+        }
+        overflow={[
+          {
+            label: "Supprimer définitivement cette application",
+            danger: true,
+            onSelect: () => setConfirmDelete(true),
+          },
+        ]}
+      />
 
       {!application.is_active ? (
         <div className="alert alert-warning">
@@ -224,8 +222,8 @@ function ApplicationDetailPageContent() {
         }
       >
         <p className="help-text" style={{ margin: "0 0 10px" }}>
-          Le secret (<span className="mono">ETIC_APP_SECRET</span>) n'est affiché qu'une fois, à
-          sa création ou à sa régénération. Perdu, il ne peut qu'être régénéré.
+          Le secret d'application n'est affiché qu'une fois, à sa création ou à sa régénération.
+          Perdu, il ne peut qu'être régénéré.
         </p>
         <div className="detail-grid">
           <DetailItem label="Ancien secret">
@@ -264,14 +262,14 @@ function ApplicationDetailPageContent() {
         <div className="detail-grid">
           <DetailItem label="Connexion des membres via ETIC Members">
             {application.sso_enabled ? (
-              <Badge variant="success">Activée</Badge>
+              <Badge variant="success">Activé</Badge>
             ) : (
-              <Badge>Désactivée</Badge>
+              <Badge>Désactivé</Badge>
             )}
           </DetailItem>
           <DetailItem label="URLs de retour">
             {application.redirect_uris.length > 0 ? (
-              <ul className="mono" style={{ margin: 0, paddingLeft: 16 }}>
+              <ul className="mono" style={{ margin: 0, padding: 0, listStyle: "none" }}>
                 {application.redirect_uris.map((uri) => (
                   <li key={uri}>{uri}</li>
                 ))}
@@ -279,11 +277,14 @@ function ApplicationDetailPageContent() {
             ) : null}
           </DetailItem>
           {application.sso_enabled ? (
-            <DetailItem label="ETIC_MEMBERS_AUTHORIZE_URL">
+            <DetailItem label="URL d'autorisation">
               <div className="copyable">
                 <span className="mono">{ssoAuthorizeUrl}</span>
                 <CopyButton value={ssoAuthorizeUrl} label="Copier l'URL d'autorisation" />
               </div>
+              <span className="cell-sub">
+                Variable <span className="mono">ETIC_MEMBERS_AUTHORIZE_URL</span> de l'application
+              </span>
             </DetailItem>
           ) : null}
         </div>
@@ -304,7 +305,7 @@ function ApplicationDetailPageContent() {
         {permissionsQuery.isError ? (
           <ErrorBanner error={permissionsQuery.error} />
         ) : permissionsQuery.isLoading ? (
-          <Loading />
+          <SkeletonLine width="40%" />
         ) : (
           <div className="chip-list">
             {attached.map((p) => {
@@ -322,7 +323,7 @@ function ApplicationDetailPageContent() {
                     }
                     onClick={() => setToDetach(p)}
                   >
-                    <span aria-hidden="true">✕</span>
+                    <CloseIcon size={12} />
                   </button>
                 </span>
               );
@@ -334,10 +335,11 @@ function ApplicationDetailPageContent() {
         )}
       </SectionCard>
 
-      <SectionCard title={`Droits propres (préfixe ${application.code}.)`}>
+      <SectionCard title="Droits propres">
         <p className="help-text" style={{ margin: "0 0 10px" }}>
-          Acquis sans rattachement. Ils se déclarent depuis Permissions et s'accordent aux membres
-          via les groupes.
+          Acquises sans rattachement : ce sont les permissions{" "}
+          <span className="mono">{application.code}.*</span>. Elles se déclarent depuis Permissions
+          et s'accordent aux membres via les groupes.
         </p>
         {permissionsQuery.isSuccess ? (
           <div className="chip-list">

@@ -157,6 +157,11 @@ export const MEMBER_STATUS_LABELS: Record<MemberStatus, string> = {
   disabled: "Désactivé",
 };
 
+export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
+  person: "Personne",
+  functional: "Compte fonctionnel",
+};
+
 export const MANDATE_TYPE_LABELS: Record<MandateType, string> = {
   president: "Président",
   secretary_general: "Secrétaire général",

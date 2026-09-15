@@ -56,6 +56,10 @@ class FakeS3:
         self.store: dict[str, tuple[bytes, datetime]] = {}
         self.fail_uploads_matching: str | None = None
         self.calls: list[str] = []
+        self.built = 0  # nombre de fois que ``storage.client()`` a été appelé
+
+    def of(self, verb: str) -> list[str]:
+        return [c for c in self.calls if c.startswith(f"{verb} ")]
 
     def upload_file(self, Filename, Bucket, Key, ExtraArgs=None):  # noqa: N803
         self.calls.append(f"upload {Key}")
@@ -71,6 +75,7 @@ class FakeS3:
         return {"ContentLength": len(self.store[Key][0])}
 
     def get_object(self, Bucket, Key):  # noqa: N803
+        self.calls.append(f"get {Key}")
         return {"Body": io.BytesIO(self.store[Key][0])}
 
     def download_file(self, Bucket, Key, Filename):  # noqa: N803
@@ -128,7 +133,12 @@ def s3(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "BACKUP_S3_SECRET_ACCESS_KEY", "secret-test")
     monkeypatch.setattr(settings, "BACKUP_S3_PREFIX", "")
     monkeypatch.setattr(settings, "BACKUP_S3_ENCRYPTION_KEY", KEY_HEX)
-    monkeypatch.setattr(storage, "client", lambda: fake)
+
+    def _build_client():
+        fake.built += 1
+        return fake
+
+    monkeypatch.setattr(storage, "client", _build_client)
     monkeypatch.setattr(system_service, "_last_health_check", 0.0)
     storage.invalidate_cache()
     fake.media_root = media_root  # type: ignore[attr-defined]
@@ -984,10 +994,39 @@ def test_bootstrap_takes_the_missing_backups_at_once(s3, monkeypatch):
 def test_read_manifest_is_cached_per_object(s3):
     seed_media(s3, TS, {"photos/a.bin": b"x"})
     art = storage.catalogue(force=True).newest_complete("media")
-    calls_before = len(s3.calls)
+    reads_before = len(s3.of("get"))
     assert storage.read_manifest(art)["file_count"] == "1"
     assert storage.read_manifest(art)["file_count"] == "1"
-    assert (
-        len(s3.calls) == calls_before
-    )  # get_object n'est pas journalisé, mais surtout : pas de crash
+    # Un manifeste est immuable : la seconde lecture ne retourne pas chez l'hébergeur.
+    assert len(s3.of("get")) == reads_before + 1
     time.sleep(0)
+
+
+def test_page_reads_each_manifest_once_on_one_client(
+    s3, monkeypatch, client, make_member, grant_permission
+):
+    """Garde-fou de temps de chargement : la page « Sauvegardes » coûte un listage et un
+    manifeste par archive média, sur UN client — pas un client et un aller-retour chacun.
+
+    Le manifeste d'une archive donne son nombre de fichiers ; les lire en série, chacun
+    derrière un ``boto3.client`` neuf (donc une poignée de main TLS), était l'essentiel du
+    temps de chargement de la page.
+    """
+    for ts in (TS, OLDER, OLDEST):
+        seed_media(s3, ts, {"photos/a.bin": b"x"})
+    seed_db(s3, f"eticmembers_{TS}.dump")
+    h = _system_admin(make_member, grant_permission)
+
+    storage.invalidate_cache()
+    s3.calls.clear()
+    s3.built = 0
+    media = client.get("/api/v1/system/backups", headers=h).json()["media"]
+    assert [a["file_count"] for a in media["archives"]] == [1, 1, 1]
+    assert s3.built == 1, s3.built  # un seul client construit, partagé par tous les lecteurs
+    assert len(s3.of("get")) == 3, s3.calls  # un manifeste par archive, jamais deux fois
+
+    # Rechargement : le listage (60 s) comme les manifestes (immuables) sont servis du cache.
+    s3.calls.clear()
+    s3.built = 0
+    client.get("/api/v1/system/backups", headers=h)
+    assert s3.built == 0 and s3.of("get") == [], s3.calls

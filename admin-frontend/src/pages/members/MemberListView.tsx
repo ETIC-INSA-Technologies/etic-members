@@ -84,9 +84,12 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
 
 const ALL_KEYS = OPTIONAL_COLUMNS.map((c) => c.key);
 const COLUMN_BY_KEY = new Map(OPTIONAL_COLUMNS.map((c) => [c.key, c]));
-// Shown by default: who they are (civilité, e-mail), what they do (poste) and where they
-// stand (statut, date de naissance). The rest — timestamps, IDs externes — is opt-in.
-const DEFAULT_VISIBLE = ["gender", "email", "current_positions", "status", "birth_date"];
+// Shown by default: how to reach them (e-mail), what they do (poste), where they stand
+// (statut) and whether the account is used (dernière connexion). Civilité and date de
+// naissance, rarely filled at creation, were mostly columns of dashes: they are opt-in, like
+// the external IDs. The list API carries no groups, hence no groups column.
+// Members who already customised their columns keep their stored choice (useColumnPrefs).
+const DEFAULT_VISIBLE = ["email", "current_positions", "status", "last_login_at"];
 
 // Functional accounts have no person identity: their role is the primary column, so
 // the name/person-specific columns are neither offered nor selectable for that tab.
@@ -119,7 +122,7 @@ interface MemberListViewProps {
   /** Fixed account type this view lists and creates. */
   accountType: AccountType;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   createLabel: string;
   /** Extra header buttons, rendered before "Ajouter" (e.g. the CSV import on the persons tab). */
   extraActions?: ReactNode;
@@ -238,6 +241,7 @@ export function MemberListView({
           offset={offset}
           pageSize={pageSize}
           onPageSizeChange={setPageSize}
+          activeFilterCount={[search.trim(), status, group].filter(Boolean).length}
           filters={
             <>
               <label className="sr-only" htmlFor="members-search">
@@ -309,7 +313,7 @@ export function MemberListView({
         <QueryBoundary query={membersQuery} empty="Aucun compte ne correspond à ces critères.">
           {(data) => (
             <div className="table-wrap">
-              <table>
+              <table className="table-cards">
                 <thead>
                   <tr>
                     <SortableHeader
@@ -340,7 +344,9 @@ export function MemberListView({
                         {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}
                       </td>
                       {activeColumns.map((c) => (
-                        <td key={c.key}>{c.render(m)}</td>
+                        <td key={c.key} data-label={c.label}>
+                          {c.render(m)}
+                        </td>
                       ))}
                     </tr>
                   ))}

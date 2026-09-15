@@ -50,10 +50,62 @@ export function normalizeSsoResume(candidate: string | null | undefined): string
 export const PROFILE_PROMPTED_PARAM = "_profile_prompted";
 
 /**
- * The `/login` location for a protected page reached without a session: only its `resume`
- * travels, normalized and stripped of `_profile_prompted`. The login that follows starts a new
- * round-trip, and the API must be free to hold it on the profile prompt again. Any other
- * parameter of the protected page is dropped; an invalid `resume` yields a bare `/login`.
+ * Query parameter carrying the SPA page to come back to after login (`/login?next=/members/12`):
+ * a session that expired on that page, or a deep link opened without a session. Distinct from
+ * `resume`, whose validation only ever lets the API's authorization endpoint through.
+ */
+export const NEXT_PARAM = "next";
+
+/**
+ * Turn a `next` candidate into an internal SPA path (`pathname + search + hash`), or null.
+ *
+ * Only a same-origin, root-relative path is accepted — never `//host`, `/\host`, an absolute URL
+ * or a scheme — so the parameter cannot become an open redirect. The login pages themselves are
+ * refused (they would loop), and so is `/`, which is where a login lands anyway.
+ */
+export function normalizeLoginNext(candidate: string | null | undefined): string | null {
+  if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//") || candidate.startsWith("/\\")) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(candidate, window.location.origin);
+  } catch {
+    return null;
+  }
+  if (url.origin !== window.location.origin) return null;
+  if (url.pathname === "/" || url.pathname === "/login" || url.pathname.startsWith("/auth/")) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** The validated `next` path of the current page, or null. */
+export function readLoginNext(search: string = window.location.search): string | null {
+  return normalizeLoginNext(new URLSearchParams(search).get(NEXT_PARAM));
+}
+
+/**
+ * La query de `/login` : la reprise SSO si elle est là, sinon la page à rouvrir, sinon rien.
+ *
+ * Un seul endroit décide de cet arbitrage — une reprise satellite attend son code, la page
+ * interne peut toujours être rouverte après. `resume` est supposé déjà validé, `next` est validé
+ * ici (chemin interne seulement).
+ */
+export function loginSearch(resume: string | null, next?: string | null): string {
+  if (resume) return `?${new URLSearchParams({ [RESUME_PARAM]: resume })}`;
+  const path = normalizeLoginNext(next);
+  return path ? `?${new URLSearchParams({ [NEXT_PARAM]: path })}` : "";
+}
+
+/** The `/login` query that brings the user back to `path` once connected (empty if not allowed). */
+export function loginSearchForNext(path: string | null | undefined): string {
+  return loginSearch(null, path);
+}
+
+/**
+ * The `/login` query of a protected page's own `resume`, normalized and stripped of
+ * `_profile_prompted`: the login that follows starts a new round-trip, and the API must be free to
+ * hold it on the profile prompt again. Empty when the page carries no valid resume — the caller
+ * then decides what else may travel (cf. `ProtectedRoute`).
  */
 export function loginSearchForProtectedPage(search: string): string {
   const resume = readSsoResume(search);
@@ -61,7 +113,7 @@ export function loginSearchForProtectedPage(search: string): string {
   const url = new URL(resume);
   // Guarded: `delete` re-serializes the whole query even when the marker is absent.
   if (url.searchParams.has(PROFILE_PROMPTED_PARAM)) url.searchParams.delete(PROFILE_PROMPTED_PARAM);
-  return `?${new URLSearchParams({ [RESUME_PARAM]: url.toString() })}`;
+  return loginSearch(url.toString());
 }
 
 /** The normalized `resume` URL of the current page, or null. */

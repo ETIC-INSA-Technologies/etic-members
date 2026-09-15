@@ -7,10 +7,7 @@ export function PolesPage() {
   return (
     <RequirePermission anyOf={["eticmembers.org.read", "eticmembers.org.manage"]}>
       <div className="page">
-        <PageHeader
-          title="Pôles et postes"
-          subtitle="Pôles d'organisation et postes officiels de l'association (fonctions et droits associés)."
-        />
+        <PageHeader title="Pôles et postes" />
 
         <div className="card">
           <PolesSection />

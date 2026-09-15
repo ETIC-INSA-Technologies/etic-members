@@ -1,5 +1,5 @@
 import type { AccountType, MemberStatus } from "../types/api";
-import { MEMBER_STATUS_LABELS as STATUS_LABEL } from "../types/api";
+import { ACCOUNT_TYPE_LABELS, MEMBER_STATUS_LABELS as STATUS_LABEL } from "../types/api";
 import { Badge } from "./Badge";
 import { LockIcon, ShieldIcon } from "./Icons";
 import type { BadgeVariant } from "./Badge";
@@ -16,11 +16,6 @@ export function StatusBadge({ status }: { status: MemberStatus }) {
   );
 }
 
-const ACCOUNT_TYPE_LABEL: Record<AccountType, string> = {
-  person: "Personne",
-  functional: "Compte fonctionnel",
-};
-
 const ACCOUNT_TYPE_VARIANT: Record<AccountType, BadgeVariant> = {
   person: "neutral",
   functional: "primary",
@@ -29,7 +24,7 @@ const ACCOUNT_TYPE_VARIANT: Record<AccountType, BadgeVariant> = {
 export function AccountTypeBadge({ accountType }: { accountType: AccountType }) {
   return (
     <Badge variant={ACCOUNT_TYPE_VARIANT[accountType] ?? "neutral"}>
-      {ACCOUNT_TYPE_LABEL[accountType] ?? accountType}
+      {ACCOUNT_TYPE_LABELS[accountType] ?? accountType}
     </Badge>
   );
 }

@@ -1,15 +1,32 @@
 import { useEffect, useRef, useState } from "react";
+import type { ComponentType } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
 import { useMember } from "../hooks/useMembers";
-import { Button } from "./Button";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorBanner } from "./ErrorBanner";
 import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
 import { ThemeSwitcher } from "./ThemeSwitcher";
+import {
+  CalendarIcon,
+  CloseIcon,
+  GearIcon,
+  GridIcon,
+  IdCardIcon,
+  KeyIcon,
+  LayersIcon,
+  ListIcon,
+  MenuIcon,
+  ServerIcon,
+  ShieldCheckIcon,
+  UsersIcon,
+} from "./Icons";
+import type { IconProps } from "./Icons";
+import { UserMenu } from "./UserMenu";
+import logoUrl from "../assets/logo.svg";
 import { resumeSso } from "../auth/ssoResumeNavigation";
 import { readSsoResume } from "../utils/ssoResume";
 import { meDisplayName, meInitials } from "../utils/memberName";
@@ -22,6 +39,7 @@ import {
 interface NavItem {
   to: string;
   label: string;
+  icon: ComponentType<IconProps>;
   /** Shown if the user holds at least one of these permissions. Omit the field to always
    * show the item; an empty array hides it from everyone, superadmin included. */
   anyOf?: string[];
@@ -38,10 +56,16 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: "Membres",
     items: [
-      { to: "/members", label: "Comptes membres", anyOf: ["eticmembers.members.read"] },
+      {
+        to: "/members",
+        label: "Comptes membres",
+        icon: UsersIcon,
+        anyOf: ["eticmembers.members.read"],
+      },
       {
         to: "/functional-accounts",
         label: "Comptes fonctionnels",
+        icon: IdCardIcon,
         anyOf: ["eticmembers.members.read"],
       },
     ],
@@ -52,11 +76,13 @@ const NAV_SECTIONS: NavSection[] = [
       {
         to: "/mandate",
         label: "Mandat",
+        icon: CalendarIcon,
         anyOf: ["eticmembers.org.read"],
       },
       {
         to: "/poles",
         label: "Pôles et postes",
+        icon: LayersIcon,
         anyOf: ["eticmembers.org.read"],
       },
     ],
@@ -64,16 +90,23 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: "Accès & droits",
     items: [
-      { to: "/groups", label: "Groupes", anyOf: ["eticmembers.access.manage"] },
-      { to: "/permissions", label: "Permissions", anyOf: ["eticmembers.access.manage"] },
-      { to: "/applications", label: "Applications", anyOf: ["eticmembers.access.manage"] },
+      { to: "/groups", label: "Groupes", icon: ShieldCheckIcon, anyOf: ["eticmembers.access.manage"] },
+      { to: "/permissions", label: "Permissions", icon: KeyIcon, anyOf: ["eticmembers.access.manage"] },
+      {
+        to: "/applications",
+        label: "Applications",
+        icon: GridIcon,
+        anyOf: ["eticmembers.access.manage"],
+      },
     ],
   },
   {
     title: "Système",
     items: [
-      { to: "/logs", label: "Logs", anyOf: ["eticmembers.system.manage"] },
-      { to: "/server", label: "Gestion serveur", anyOf: ["eticmembers.system.manage"] },
+      { to: "/logs", label: "Logs", icon: ListIcon, anyOf: ["eticmembers.system.manage"] },
+      { to: "/server", label: "Gestion serveur", icon: ServerIcon, anyOf: ["eticmembers.system.manage"] },
+      // Aussi dans le menu du compte ; ici, la page a un lien qui porte son état actif.
+      { to: "/settings", label: "Paramètres", icon: GearIcon, anyOf: ["eticmembers.settings.manage"] },
     ],
   },
 ];
@@ -167,7 +200,7 @@ export function Layout() {
   const memberId = path.match(/^\/members\/([0-9a-f-]{36})$/i)?.[1];
   const viewedAccountType = useMember(memberId).data?.account_type;
 
-  // Clicking one's own name goes to the admin fiche when allowed, else to "Mon profil".
+  // « Mon profil » in the account menu opens the admin fiche when allowed, else /profile.
   const ownPath = ownMemberPath(me, hasPermission);
   const isOwnProfileActive = !!ownPath && path === ownPath;
 
@@ -197,7 +230,6 @@ export function Layout() {
         {/* "Prénom Nom" for a person, the role for a functional account. */}
         <span className="sidebar-user-name">{meDisplayName(me)}</span>
       </span>
-      {ownPath ? <ChevronIcon /> : null}
     </>
   ) : null;
 
@@ -221,6 +253,7 @@ export function Layout() {
             <MenuIcon />
           </button>
           <Link className="mobile-topbar-brand" to="/">
+            <img className="brand-logo" src={logoUrl} alt="" width={24} height={24} />
             ETIC Members
           </Link>
         </header>
@@ -247,14 +280,17 @@ export function Layout() {
             aria-label="Fermer le menu"
             onClick={closeNav}
           >
-            <CloseIcon />
+            <CloseIcon size={20} />
           </button>
         ) : null}
         {/* Points at the landing route, which redirects to members or profile depending on
             permissions — the brand must not duplicate that decision. */}
         <Link className="sidebar-brand" to="/">
-          ETIC Members
-          <span>Administration</span>
+          <img className="brand-logo" src={logoUrl} alt="" width={28} height={28} />
+          <span className="sidebar-brand-text">
+            ETIC Members
+            <span>Administration</span>
+          </span>
         </Link>
         <nav className="sidebar-nav">
           {visibleSections.map((section) => (
@@ -268,6 +304,7 @@ export function Layout() {
                   // (which would highlight "Comptes membres" on a functional account's detail).
                   className={() => `sidebar-link${isItemActive(item.to) ? " active" : ""}`}
                 >
+                  <item.icon size={16} />
                   {item.label}
                 </NavLink>
               ))}
@@ -275,34 +312,15 @@ export function Layout() {
           ))}
         </nav>
         <div className="sidebar-footer">
-          {ownPath ? (
-            <NavLink
-              to={ownPath}
-              title="Voir ma fiche"
-              // Function form: React Router would otherwise auto-add its own "active" class,
-              // which /members/:id would match on every other member's page too.
-              className={() => `sidebar-user is-link${isOwnProfileActive ? " active" : ""}`}
-            >
-              {userPreview}
-            </NavLink>
-          ) : (
-            <div className="sidebar-user">{userPreview}</div>
-          )}
           <div className="sidebar-footer-actions">
-            <Button size="sm" style={{ flex: 1 }} onClick={() => setConfirmLogout(true)}>
-              Se déconnecter
-            </Button>
+            <UserMenu
+              preview={userPreview}
+              profilePath={ownPath}
+              profileActive={isOwnProfileActive}
+              showSettings={hasPermission("eticmembers.settings.manage")}
+              onLogout={() => setConfirmLogout(true)}
+            />
             <ThemeSwitcher />
-            {hasPermission("eticmembers.settings.manage") ? (
-              <NavLink
-                to="/settings"
-                title="Réglages"
-                aria-label="Réglages"
-                className={() => `btn btn-sm sidebar-icon-btn${isItemActive("/settings") ? " active" : ""}`}
-              >
-                <GearIcon />
-              </NavLink>
-            ) : null}
           </div>
         </div>
       </aside>
@@ -329,81 +347,5 @@ export function Layout() {
         <ProfileCompletionDialog onContinue={() => setProfilePromptClosed(true)} />
       ) : null}
     </div>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <svg
-      className="sidebar-user-chevron"
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m9 18 6-6-6-6" />
-    </svg>
-  );
-}
-
-/** Trois traits : le bouton qui ouvre le tiroir de navigation sur mobile. */
-function MenuIcon() {
-  return (
-    <svg
-      width="22"
-      height="22"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M4 7h16M4 12h16M4 17h16" />
-    </svg>
-  );
-}
-
-/** La croix du bouton « Fermer le menu », dans le tiroir. */
-function CloseIcon() {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M6 6l12 12M18 6 6 18" />
-    </svg>
-  );
-}
-
-function GearIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-    </svg>
   );
 }

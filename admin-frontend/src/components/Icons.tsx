@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 /**
  * Line icons drawn in `currentColor`, so the caller's colour and font-size carry the
  * meaning. Each is a bare `<svg>`, `aria-hidden`, sized in px: the sense is carried by the
@@ -11,8 +13,33 @@
  * hardcoded rather than themed, and it lives with the login button that uses it.
  */
 
-interface IconProps {
+export interface IconProps {
   size?: number;
+  /** A stable hook for CSS (colour on an active state, a transition). */
+  className?: string;
+}
+
+/**
+ * The 24px/2-stroke grid shared by the navigation and theme glyphs, which were drawn on it.
+ * Only the grid differs from the 16px icons below: same `currentColor`, same `aria-hidden`.
+ */
+function Svg24({ size, className, children }: IconProps & { size: number; children: ReactNode }) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
 }
 
 /** A plus sign: creating or adding something. Replaces the literal "+" that create buttons
@@ -158,9 +185,9 @@ export function BackupIcon({ size = 16 }: IconProps) {
 
 /** An arrow pointing right: this line goes *into* that record. Reads as « vers » where a
  * sentence would not fit — a table cell, a badge caption. */
-export function ArrowRightIcon({ size = 16 }: IconProps) {
+export function ArrowRightIcon({ size = 16, className }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M2.75 8h10.5m0 0L9.5 4.25M13.25 8 9.5 11.75"
         stroke="currentColor"
@@ -305,9 +332,9 @@ export function ClipboardIcon({ size = 16 }: IconProps) {
 }
 
 /** A check mark: an action that just succeeded (a value copied). */
-export function CheckIcon({ size = 16 }: IconProps) {
+export function CheckIcon({ size = 16, className }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M3.25 8.5 6.5 11.75l6.25-7.5"
         stroke="currentColor"
@@ -316,5 +343,221 @@ export function CheckIcon({ size = 16 }: IconProps) {
         strokeLinejoin="round"
       />
     </svg>
+  );
+}
+
+/** A cross: closing a dialog or a drawer, removing a chip. Replaces the literal "✕". */
+export function CloseIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M4 4l8 8M12 4l-8 8"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** An exclamation mark: a state that needs attention without being a failure. */
+export function AlertIcon({ size = 16, className }: IconProps) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 3.5v5.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+      <circle cx="8" cy="12" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** A right-pointing chevron: a row that leads somewhere (the sidebar account card). */
+export function ChevronIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="m9 18 6-6-6-6" />
+    </Svg24>
+  );
+}
+
+/** Three bars: the button that opens the navigation drawer on mobile. */
+export function MenuIcon({ size = 22, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </Svg24>
+  );
+}
+
+/** A gear: the platform settings. */
+export function GearIcon({ size = 18, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </Svg24>
+  );
+}
+
+/** Light theme. */
+export function SunIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </Svg24>
+  );
+}
+
+/** Theme that follows the operating system. */
+export function MonitorIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </Svg24>
+  );
+}
+
+/** Dark theme. */
+export function MoonIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z" />
+    </Svg24>
+  );
+}
+
+/* --- Navigation (24px grid) --- */
+
+/** People: the member accounts. */
+export function UsersIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+    </Svg24>
+  );
+}
+
+/** A badge: accounts tied to a role rather than a person. */
+export function IdCardIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="9" cy="10" r="2" />
+      <path d="M15 9h3M15 13h3M6 16.5c.6-1.2 1.7-2 3-2s2.4.8 3 2" />
+    </Svg24>
+  );
+}
+
+/** A calendar: the mandate years. */
+export function CalendarIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
+    </Svg24>
+  );
+}
+
+/** Stacked layers: poles and positions, the organisation chart. */
+export function LayersIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="m12 2 10 5-10 5L2 7l10-5z" />
+      <path d="m2 17 10 5 10-5M2 12l10 5 10-5" />
+    </Svg24>
+  );
+}
+
+/** A shield with a check: the permission groups. */
+export function ShieldCheckIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="m9 12 2 2 4-4" />
+    </Svg24>
+  );
+}
+
+/** A key: the permissions. */
+export function KeyIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <circle cx="7.5" cy="15.5" r="5.5" />
+      <path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3" />
+    </Svg24>
+  );
+}
+
+/** Four tiles: the satellite applications. */
+export function GridIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="14" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+    </Svg24>
+  );
+}
+
+/** Lines of text: the audit log. */
+export function ListIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+    </Svg24>
+  );
+}
+
+/** A rack: the server page. */
+export function ServerIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <rect x="2" y="2" width="20" height="8" rx="2" />
+      <rect x="2" y="14" width="20" height="8" rx="2" />
+      <path d="M6 6h.01M6 18h.01" />
+    </Svg24>
+  );
+}
+
+/** A silhouette: one's own profile. */
+export function UserIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M20 21a8 8 0 0 0-16 0" />
+    </Svg24>
+  );
+}
+
+/** A door with an arrow: signing out. */
+export function LogOutIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+    </Svg24>
+  );
+}
+
+/** Up and down chevrons: a control that opens a menu above or below it. */
+export function ChevronsUpDownIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />
+    </Svg24>
+  );
+}
+
+/** Three dots: more actions, in a menu. */
+export function EllipsisIcon({ size = 16, className }: IconProps) {
+  return (
+    <Svg24 size={size} className={className}>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </Svg24>
   );
 }

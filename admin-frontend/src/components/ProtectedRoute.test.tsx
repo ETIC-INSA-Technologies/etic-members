@@ -13,8 +13,8 @@ function LoginProbe() {
   return <div>login{location.search}</div>;
 }
 
-function renderAt(path: string) {
-  return render(
+function tree(path: string) {
+  return (
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/login" element={<LoginProbe />} />
@@ -22,8 +22,12 @@ function renderAt(path: string) {
           <Route path="/profile" element={<div>Mon profil</div>} />
         </Route>
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+function renderAt(path: string) {
+  return render(tree(path));
 }
 
 afterEach(() => {
@@ -48,16 +52,22 @@ describe("ProtectedRoute", () => {
     expect(screen.getByText(`login?resume=${encodeURIComponent(RESUME)}`)).toBeInTheDocument();
   });
 
-  it("ne transmet ni les autres paramètres, ni un resume invalide", () => {
+  it("avec une reprise SSO, ne transmet qu'elle", () => {
     renderAt(`/profile?tab=security&resume=${encodeURIComponent(RESUME)}`);
     expect(screen.getByText(`login?resume=${encodeURIComponent(RESUME)}`)).toBeInTheDocument();
-    cleanup();
-    renderAt("/profile?tab=security&resume=https%3A%2F%2Fevil.example.com%2F");
-    expect(screen.getByText("login")).toBeInTheDocument();
   });
 
-  it("renvoie à un login sans query quand la page n'en avait pas", () => {
-    renderAt("/profile");
+  it("sans reprise SSO valide, transmet la page demandée pour y revenir après le login", () => {
+    renderAt("/profile?tab=security");
+    expect(screen.getByText(`login?next=${encodeURIComponent("/profile?tab=security")}`)).toBeInTheDocument();
+  });
+
+  it("après une déconnexion, renvoie à un login nu : le compte suivant n'a rien à faire ici", () => {
+    auth.isAuthenticated = true;
+    const view = renderAt("/profile");
+    expect(screen.getByText("Mon profil")).toBeInTheDocument();
+    auth.isAuthenticated = false;
+    view.rerender(tree("/profile"));
     expect(screen.getByText("login")).toBeInTheDocument();
   });
 

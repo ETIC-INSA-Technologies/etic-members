@@ -2,13 +2,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { AuthCallbackPage } from "./AuthCallbackPage";
-import { clearLoginResume, completeGoogleLogin, peekLoginResume } from "../auth/googleAuth";
+import { clearLoginReturn, completeGoogleLogin, peekLoginNext, peekLoginResume } from "../auth/googleAuth";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
 
 vi.mock("../auth/googleAuth", () => ({
   completeGoogleLogin: vi.fn(),
   peekLoginResume: vi.fn(),
-  clearLoginResume: vi.fn(),
+  peekLoginNext: vi.fn(),
+  clearLoginReturn: vi.fn(),
 }));
 vi.mock("../auth/ssoResumeNavigation", () => ({ continueAfterLogin: vi.fn() }));
 const loginWithToken = vi.fn();
@@ -40,7 +41,8 @@ beforeEach(() => {
   loginWithToken.mockReset().mockResolvedValue(undefined);
   vi.mocked(completeGoogleLogin).mockReset();
   vi.mocked(peekLoginResume).mockReset().mockReturnValue(null);
-  vi.mocked(clearLoginResume).mockReset();
+  vi.mocked(peekLoginNext).mockReset().mockReturnValue(null);
+  vi.mocked(clearLoginReturn).mockReset();
   vi.mocked(continueAfterLogin).mockReset().mockResolvedValue(undefined);
 });
 
@@ -52,20 +54,21 @@ describe("AuthCallbackPage", () => {
       token: "tok",
       rememberMe: true,
       resume: RAW_RESUME,
+      next: null,
     });
     renderAt();
 
     await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
     expect(completeGoogleLogin).toHaveBeenCalledWith("abc", "xyz");
     expect(loginWithToken).toHaveBeenCalledWith("tok", true);
-    expect(clearLoginResume).toHaveBeenCalledTimes(1);
+    expect(clearLoginReturn).toHaveBeenCalledTimes(1);
     const [resume, , options] = vi.mocked(continueAfterLogin).mock.calls[0];
     expect(resume).toBe(RESUME);
-    expect(options).toEqual({ establish: false });
+    expect(options).toEqual({ establish: false, next: null });
   });
 
   it("va à l'accueil sans reprise", async () => {
-    vi.mocked(completeGoogleLogin).mockResolvedValue({ token: "tok", rememberMe: false, resume: null });
+    vi.mocked(completeGoogleLogin).mockResolvedValue({ token: "tok", rememberMe: false, resume: null, next: null });
     renderAt();
     await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
     expect(vi.mocked(continueAfterLogin).mock.calls[0][0]).toBeNull();
@@ -95,13 +98,13 @@ describe("AuthCallbackPage", () => {
   });
 
   it("renvoie au login avec le resume quand la session ne s'ouvre pas", async () => {
-    vi.mocked(completeGoogleLogin).mockResolvedValue({ token: "tok", rememberMe: false, resume: RAW_RESUME });
+    vi.mocked(completeGoogleLogin).mockResolvedValue({ token: "tok", rememberMe: false, resume: RAW_RESUME, next: null });
     loginWithToken.mockRejectedValue(new Error("Compte désactivé."));
     vi.mocked(peekLoginResume).mockReturnValue(RAW_RESUME);
     renderAt();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Compte désactivé.");
-    expect(clearLoginResume).not.toHaveBeenCalled();
+    expect(clearLoginReturn).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Retour à la connexion" }));
     expect(screen.getByTestId("login")).toHaveTextContent(`?resume=${encodeURIComponent(RESUME)}`);
   });
@@ -112,6 +115,39 @@ describe("AuthCallbackPage", () => {
     await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Retour à la connexion" }));
     expect(screen.getByTestId("login").textContent).toBe("");
+  });
+
+  it("retourne à la page d'origine, revalidée", async () => {
+    vi.mocked(completeGoogleLogin).mockResolvedValue({
+      token: "tok",
+      rememberMe: false,
+      resume: null,
+      next: "/members/12",
+    });
+    renderAt();
+    await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(continueAfterLogin).mock.calls[0][2]).toEqual({ establish: false, next: "/members/12" });
+
+    cleanup();
+    vi.mocked(continueAfterLogin).mockClear();
+    vi.mocked(completeGoogleLogin).mockResolvedValue({
+      token: "tok",
+      rememberMe: false,
+      resume: null,
+      next: "https://evil.example.com/",
+    });
+    renderAt();
+    await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(continueAfterLogin).mock.calls[0][2]).toEqual({ establish: false, next: null });
+  });
+
+  it("renvoie au login avec la page d'origine quand la session ne s'ouvre pas", async () => {
+    vi.mocked(completeGoogleLogin).mockRejectedValue(new Error("boom"));
+    vi.mocked(peekLoginNext).mockReturnValue("/members/12");
+    renderAt();
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Retour à la connexion" }));
+    expect(screen.getByTestId("login")).toHaveTextContent(`?next=${encodeURIComponent("/members/12")}`);
   });
 
   it("annonce l'attente dans le titre de l'onglet, puis le rend", async () => {

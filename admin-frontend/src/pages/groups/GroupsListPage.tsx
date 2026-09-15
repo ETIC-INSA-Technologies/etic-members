@@ -88,7 +88,6 @@ function GroupsListPageContent() {
     <div className="page">
       <PageHeader
         title="Groupes"
-        subtitle="Groupes de droits et rattachement des membres."
         actions={
           <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
             <PlusIcon />
@@ -103,11 +102,11 @@ function GroupsListPageContent() {
         <QueryBoundary query={groupsQuery}>
           {(data) => (
             <div className="table-wrap">
-              <table>
+              <table className="table-cards">
                 <thead>
                   <tr>
                     <th>Nom</th>
-                    <th>Code</th>
+                    <th className="col-code">Code</th>
                     <th>Description</th>
                     <th />
                   </tr>
@@ -119,8 +118,14 @@ function GroupsListPageContent() {
                         {g.name} {g.is_system ? <CriticalLock /> : null}
                         {g.is_core ? <CoreShield /> : null}
                       </td>
-                      <td className="mono">{g.code}</td>
-                      <td className="text-muted">{g.description || "—"}</td>
+                      <td className="mono col-code" data-label="Code">{g.code}</td>
+                      <td
+                        className="text-muted col-description"
+                        data-label="Description"
+                        title={g.description || undefined}
+                      >
+                        {g.description || "—"}
+                      </td>
                       <RowActions>
                         {isSuperadmin ? (
                           <CriticalToggleButton

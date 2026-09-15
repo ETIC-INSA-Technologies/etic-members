@@ -30,6 +30,9 @@ interface DeleteButtonProps {
  * Icon-only because "Supprimer" repeated down a table's action column is noise — the icon is
  * recognised faster and keeps the row narrow. The wording moves to the tooltip and to the
  * confirmation dialog, which is where the user actually reads what they are about to destroy.
+ *
+ * The icon form is a ghost button: grey at rest, red only under the pointer. A column of red
+ * bins read as a column of alarms; the colour now confirms the target instead of shouting.
  */
 export function DeleteButton({
   onClick,
@@ -42,8 +45,8 @@ export function DeleteButton({
   const title = lockedReason ?? `Supprimer ${label}`;
   return (
     <Button
-      className={withLabel ? undefined : "btn-square"}
-      variant="danger"
+      className={withLabel ? undefined : "btn-square btn-ghost-danger"}
+      variant={withLabel ? "danger" : "ghost"}
       size={size}
       disabled={disabled}
       onClick={onClick}

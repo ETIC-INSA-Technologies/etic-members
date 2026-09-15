@@ -30,6 +30,8 @@ import { useAuth } from "../../auth/AuthContext";
 import { isRowActivation } from "../../utils/rowActivation";
 import { personDisplayName } from "../../utils/memberName";
 import type { MandateListItem, Officer } from "../../types/api";
+import { SkeletonTable } from "../../components/Skeleton";
+import { ErrorBanner } from "../../components/ErrorBanner";
 
 export function MandatePage() {
   return (
@@ -242,7 +244,6 @@ function MandatePageContent() {
     <div className="page">
       <PageHeader
         title="Mandat"
-        subtitle="Bureau actuel et historique des mandats par année de mandat."
         actions={
           <>
             {canHandover ? (
@@ -262,7 +263,7 @@ function MandatePageContent() {
         <div className="card-header">
           <h2>Bureau actuel{officers?.mandate_year ? ` — ${officers.mandate_year}` : ""}</h2>
         </div>
-        <QueryBoundary query={officersQuery}>
+        <QueryBoundary query={officersQuery} skeleton={<SkeletonTable rows={1} cols={3} />}>
           {(data) => (
             <div className="card-body">
               <div className="detail-grid">
@@ -279,7 +280,17 @@ function MandatePageContent() {
         <div className="card-header">
           <h2>Mandats</h2>
         </div>
-        <QueryBoundary query={mandatesQuery}>
+        {mandateYearsQuery.isError ? (
+          <div className="card-body">
+            <ErrorBanner error={mandateYearsQuery.error} />
+          </div>
+        ) : null}
+        {/* The mandates query waits for a year, itself picked once the years arrive: until
+            then it is disabled — neither loading nor loaded — so the wait is stated here. */}
+        <QueryBoundary
+          query={mandatesQuery}
+          pending={selectedYear === null && !mandateYearsQuery.isError}
+        >
           {() => (
             <>
               <div className="card-controls">

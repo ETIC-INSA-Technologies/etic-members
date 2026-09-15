@@ -265,7 +265,7 @@ export function ErrorsTab() {
                               Requête :{" "}
                               <span className="mono">
                                 {evt.http_method} {evt.path}
-                                {evt.status_code ? ` → ${evt.status_code}` : ""}
+                                {evt.status_code ? ` · ${evt.status_code}` : ""}
                               </span>
                             </p>
                           ) : null}

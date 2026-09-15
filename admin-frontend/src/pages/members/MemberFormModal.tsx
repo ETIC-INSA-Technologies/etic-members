@@ -5,7 +5,8 @@ import { FormSection } from "../../components/FormSection";
 import { Field } from "../../components/Field";
 import { PhoneField } from "../../components/PhoneField";
 import { NO_AUTOFILL } from "../../utils/noAutofill";
-import { GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
+import { ChevronIcon } from "../../components/Icons";
+import { GENDER_OPTIONS, MEMBER_STATUS_LABELS, NOTES_MAX_LENGTH } from "../../types/api";
 import type { AccountType, Gender, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
@@ -146,6 +147,75 @@ export function MemberFormModal({
     });
   }
 
+  const optionalSections = (
+    <>
+      {!isFunctional ? (
+        <>
+          <FormSection title="Contact">
+            <div className="field-row">
+              <PhoneField id="phone" value={phone} onChange={setPhone} />
+              <Field label="Date de naissance" htmlFor="birth_date">
+                <input
+                  id="birth_date"
+                  type="date"
+                  className={birthDate ? undefined : "date-empty"}
+                  value={birthDate}
+                  onChange={(e) => setBirthDate(e.target.value)}
+                />
+              </Field>
+            </div>
+          </FormSection>
+
+          <FormSection title="Intégrations">
+            <div className="field-row">
+              <Field
+                label="Identifiant HubSpot"
+                htmlFor="hubspot_id"
+                help="Identifiant d'utilisateur HubSpot (numérique), pas un identifiant de contact. Unique par membre."
+              >
+                <input
+                  id="hubspot_id"
+                  type="search"
+                  inputMode="numeric"
+                  value={hubspotId}
+                  onChange={(e) => setHubspotId(e.target.value)}
+                  placeholder="ex. 83871199"
+                  {...NO_AUTOFILL}
+                />
+              </Field>
+              <Field label="Identifiant Slack" htmlFor="slack_id">
+                <input
+                  id="slack_id"
+                  type="search"
+                  value={slackId}
+                  onChange={(e) => setSlackId(e.target.value)}
+                  placeholder="ex. U09BG3TKT32"
+                  {...NO_AUTOFILL}
+                />
+              </Field>
+            </div>
+          </FormSection>
+        </>
+      ) : null}
+
+      <FormSection title="Notes">
+        <Field
+          label="Notes"
+          htmlFor="notes"
+          help={`Informations diverses sur ce compte. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
+        >
+          <textarea
+            id="notes"
+            rows={4}
+            value={notes}
+            maxLength={NOTES_MAX_LENGTH}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </Field>
+      </FormSection>
+    </>
+  );
+
   return (
     <FormModal
       title={mode === "create" ? "Ajouter un membre" : "Modifier le membre"}
@@ -197,7 +267,7 @@ export function MemberFormModal({
               >
                 {STATUS_OPTIONS.map((s) => (
                   <option key={s} value={s}>
-                    {s}
+                    {MEMBER_STATUS_LABELS[s]}
                   </option>
                 ))}
               </select>
@@ -264,70 +334,20 @@ export function MemberFormModal({
         )}
       </FormSection>
 
-      {!isFunctional ? (
-        <>
-          <FormSection title="Contact">
-            <div className="field-row">
-              <PhoneField id="phone" value={phone} onChange={setPhone} />
-              <Field label="Date de naissance" htmlFor="birth_date">
-                <input
-                  id="birth_date"
-                  type="date"
-                  className={birthDate ? undefined : "date-empty"}
-                  value={birthDate}
-                  onChange={(e) => setBirthDate(e.target.value)}
-                />
-              </Field>
-            </div>
-          </FormSection>
-
-          <FormSection title="Intégrations">
-            <div className="field-row">
-              <Field
-                label="Identifiant HubSpot"
-                htmlFor="hubspot_id"
-                help="Identifiant d'utilisateur HubSpot (numérique), pas un identifiant de contact. Unique par membre."
-              >
-                <input
-                  id="hubspot_id"
-                  type="search"
-                  inputMode="numeric"
-                  value={hubspotId}
-                  onChange={(e) => setHubspotId(e.target.value)}
-                  placeholder="ex. 83871199"
-                  {...NO_AUTOFILL}
-                />
-              </Field>
-              <Field label="Identifiant Slack" htmlFor="slack_id">
-                <input
-                  id="slack_id"
-                  type="search"
-                  value={slackId}
-                  onChange={(e) => setSlackId(e.target.value)}
-                  placeholder="ex. U09BG3TKT32"
-                  {...NO_AUTOFILL}
-                />
-              </Field>
-            </div>
-          </FormSection>
-        </>
-      ) : null}
-
-      <FormSection title="Notes">
-        <Field
-          label="Notes"
-          htmlFor="notes"
-          help={`Informations diverses sur ce compte. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
-        >
-          <textarea
-            id="notes"
-            rows={4}
-            value={notes}
-            maxLength={NOTES_MAX_LENGTH}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </Field>
-      </FormSection>
+      {mode === "create" ? (
+        // À la création, seul l'e-mail compte (le reste se complète plus tard, et la personne
+        // est invitée à compléter son profil à sa première connexion) : le formulaire ne
+        // montre que l'identité, les autres sections restent à un clic.
+        <details className="form-more">
+          <summary>
+            <ChevronIcon size={14} className="form-more-chevron" />
+            {isFunctional ? "Ajouter une note" : "Plus de champs : contact, intégrations, notes"}
+          </summary>
+          {optionalSections}
+        </details>
+      ) : (
+        optionalSections
+      )}
     </FormModal>
   );
 }

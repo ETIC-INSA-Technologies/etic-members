@@ -5,13 +5,15 @@ import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import type { AppSettingsValues } from "../../types/api";
 import { PageHeader } from "../../components/PageHeader";
 import { SectionCard } from "../../components/SectionCard";
+import { SegmentedControl } from "../../components/SegmentedControl";
 import { Field } from "../../components/Field";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
 import { RequirePermission } from "../../components/RequirePermission";
 import { formatBytes } from "../server/format";
+import { CheckIcon } from "../../components/Icons";
+import { SkeletonCard } from "../../components/Skeleton";
 
 // Common cadence presets offered next to the free CRON field.
 const CRON_PRESETS: { label: string; value: string }[] = [
@@ -263,9 +265,16 @@ function SettingsPageContent() {
 
   if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data) {
     return (
-      <div className="page page-narrow">
-        <PageHeader title="Paramètres" subtitle="Configuration de l'application." />
-        {settingsQuery.isError ? <ErrorBanner error={settingsQuery.error} /> : <Loading />}
+      <div className="page settings-form">
+        <PageHeader title="Paramètres" subtitle="Réglages conservés en base et appliqués sans redémarrage ; les valeurs par défaut viennent du .env." />
+        {settingsQuery.isError ? (
+          <ErrorBanner error={settingsQuery.error} />
+        ) : (
+          <div className="settings-grid">
+            <SkeletonCard lines={4} />
+            <SkeletonCard lines={4} />
+          </div>
+        )}
       </div>
     );
   }
@@ -321,167 +330,172 @@ function SettingsPageContent() {
   }
 
   return (
-    <form className="page page-narrow" onSubmit={handleSubmit}>
+    <form className="page settings-form" onSubmit={handleSubmit}>
       <PageHeader
         title="Paramètres"
-        subtitle="Réglages conservés en base et appliqués sans redémarrage. La valeur par défaut de chaque champ provient du .env."
+        subtitle="Réglages conservés en base et appliqués sans redémarrage ; les valeurs par défaut viennent du .env."
       />
 
       {updateMutation.isError ? <ErrorBanner error={updateMutation.error} /> : null}
 
-      <SectionCard title="Sauvegardes — Base de données">
-        <div className="field-row">
-          <CronField
-            idPrefix="db-cron"
-            value={form.db_backup_cron}
-            defaultValue={defaults.db_backup_cron}
-            onChange={(v) => set("db_backup_cron", v)}
-          />
-          <Field
-            label="Sauvegardes conservées"
-            htmlFor="db-max"
-            help={
-              <FieldHelp error={errors.db_backup_max_count}>
-                Nombre de dumps à conserver.{" "}
-                <DefaultHint>{defaults.db_backup_max_count}</DefaultHint>
-              </FieldHelp>
-            }
-          >
-            <NumericInput
-              id="db-max"
-              className="input-count"
-              value={drafts.db_backup_max_count}
-              error={errors.db_backup_max_count}
-              onChange={(raw) => setDraft("db_backup_max_count", raw)}
+      <div className="settings-grid">
+        <SectionCard title="Sauvegardes — Base de données">
+          <div className="field-row">
+            <CronField
+              idPrefix="db-cron"
+              value={form.db_backup_cron}
+              defaultValue={defaults.db_backup_cron}
+              onChange={(v) => set("db_backup_cron", v)}
             />
-          </Field>
-        </div>
-      </SectionCard>
-
-      <SectionCard title="Sauvegardes — Médias (photos & PDF d'adhésion)">
-        <div className="field-row">
-          <CronField
-            idPrefix="media-cron"
-            value={form.media_backup_cron}
-            defaultValue={defaults.media_backup_cron}
-            onChange={(v) => set("media_backup_cron", v)}
-          />
-          <Field
-            label="Sauvegardes conservées"
-            htmlFor="media-max"
-            help={
-              <FieldHelp error={errors.media_backup_max_count}>
-                Nombre de snapshots à conserver.{" "}
-                <DefaultHint>{defaults.media_backup_max_count}</DefaultHint>
-              </FieldHelp>
-            }
-          >
-            <NumericInput
-              id="media-max"
-              className="input-count"
-              value={drafts.media_backup_max_count}
-              error={errors.media_backup_max_count}
-              onChange={(raw) => setDraft("media_backup_max_count", raw)}
-            />
-          </Field>
-        </div>
-      </SectionCard>
-
-      <SectionCard title="Mandat">
-        <div className="field-row">
-          <Field
-            label="Date de changement de mandat"
-            help={
-              <FieldHelp error={errors.changeover_day}>
-                Jour marquant la séparation entre deux mandats.{" "}
-                <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
-              </FieldHelp>
-            }
-          >
-            <div className="control-row">
-              <label className="sr-only" htmlFor="changeover-day">
-                Jour
-              </label>
+            <Field
+              label="Sauvegardes conservées"
+              htmlFor="db-max"
+              help={
+                <FieldHelp error={errors.db_backup_max_count}>
+                  Nombre de dumps à conserver.{" "}
+                  <DefaultHint>{defaults.db_backup_max_count}</DefaultHint>
+                </FieldHelp>
+              }
+            >
               <NumericInput
-                id="changeover-day"
-                className="input-day"
-                value={drafts.changeover_day}
-                error={errors.changeover_day}
-                onChange={(raw) => setDraft("changeover_day", raw)}
+                id="db-max"
+                className="input-count"
+                value={drafts.db_backup_max_count}
+                error={errors.db_backup_max_count}
+                onChange={(raw) => setDraft("db_backup_max_count", raw)}
               />
-              <label className="sr-only" htmlFor="changeover-month">
-                Mois
-              </label>
-              <select
-                id="changeover-month"
-                name="changeover-month"
-                value={month}
-                onChange={(e) => setMonth(Number(e.target.value))}
-              >
-                {MONTHS.map((name, i) => (
-                  <option key={name} value={i + 1}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </Field>
-          <Field
-            label="Première année de mandat"
-            htmlFor="mandate-start-year"
-            help={
-              <FieldHelp error={errors.mandate_start_year}>
-                Première année proposée dans le menu « année de mandat » (ex. 2010 →{" "}
-                <span className="mono">2010-2011</span>).{" "}
-                <DefaultHint>{defaults.mandate_start_year}</DefaultHint>
-              </FieldHelp>
-            }
-          >
-            <NumericInput
-              id="mandate-start-year"
-              className="input-count"
-              value={drafts.mandate_start_year}
-              error={errors.mandate_start_year}
-              onChange={(raw) => setDraft("mandate_start_year", raw)}
-            />
-          </Field>
-        </div>
-      </SectionCard>
+            </Field>
+          </div>
+        </SectionCard>
 
-      <SectionCard title="Fichiers — Taille maximale des envois">
-        <div className="field-row">
+        <SectionCard title="Sauvegardes — Médias (photos & PDF d'adhésion)">
+          <div className="field-row">
+            <CronField
+              idPrefix="media-cron"
+              value={form.media_backup_cron}
+              defaultValue={defaults.media_backup_cron}
+              onChange={(v) => set("media_backup_cron", v)}
+            />
+            <Field
+              label="Sauvegardes conservées"
+              htmlFor="media-max"
+              help={
+                <FieldHelp error={errors.media_backup_max_count}>
+                  Nombre de snapshots à conserver.{" "}
+                  <DefaultHint>{defaults.media_backup_max_count}</DefaultHint>
+                </FieldHelp>
+              }
+            >
+              <NumericInput
+                id="media-max"
+                className="input-count"
+                value={drafts.media_backup_max_count}
+                error={errors.media_backup_max_count}
+                onChange={(raw) => setDraft("media_backup_max_count", raw)}
+              />
+            </Field>
+          </div>
+        </SectionCard>
+
+        <SectionCard title="Mandat">
+          <div className="field-row">
+            <Field
+              label="Date de changement de mandat"
+              help={
+                <FieldHelp error={errors.changeover_day}>
+                  Jour marquant la séparation entre deux mandats.{" "}
+                  <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
+                </FieldHelp>
+              }
+            >
+              <div className="control-row">
+                <label className="sr-only" htmlFor="changeover-day">
+                  Jour
+                </label>
+                <NumericInput
+                  id="changeover-day"
+                  className="input-day"
+                  value={drafts.changeover_day}
+                  error={errors.changeover_day}
+                  onChange={(raw) => setDraft("changeover_day", raw)}
+                />
+                <label className="sr-only" htmlFor="changeover-month">
+                  Mois
+                </label>
+                <select
+                  id="changeover-month"
+                  name="changeover-month"
+                  value={month}
+                  onChange={(e) => setMonth(Number(e.target.value))}
+                >
+                  {MONTHS.map((name, i) => (
+                    <option key={name} value={i + 1}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </Field>
+            <Field
+              label="Première année de mandat"
+              htmlFor="mandate-start-year"
+              help={
+                <FieldHelp error={errors.mandate_start_year}>
+                  Première année proposée dans le menu « année de mandat » (ex. 2010 pour{" "}
+                  <span className="mono">2010-2011</span>).{" "}
+                  <DefaultHint>{defaults.mandate_start_year}</DefaultHint>
+                </FieldHelp>
+              }
+            >
+              <NumericInput
+                id="mandate-start-year"
+                className="input-count"
+                value={drafts.mandate_start_year}
+                error={errors.mandate_start_year}
+                onChange={(raw) => setDraft("mandate_start_year", raw)}
+              />
+            </Field>
+          </div>
+        </SectionCard>
+
+        <SectionCard title="Fichiers — Taille maximale des envois">
+          <div className="field-row">
+            <SizeField
+              id="max-photo"
+              label="Photo de profil"
+              help="Taille maximale d'une photo de profil."
+              value={drafts.max_photo_size_bytes}
+              error={errors.max_photo_size_bytes}
+              defaultValue={defaults.max_photo_size_bytes}
+              onChange={(raw) => setDraft("max_photo_size_bytes", raw)}
+            />
+            <SizeField
+              id="max-form"
+              label="Bulletin d'adhésion (PDF)"
+              help="Taille maximale d'un bulletin d'adhésion."
+              value={drafts.max_membership_form_size_bytes}
+              error={errors.max_membership_form_size_bytes}
+              defaultValue={defaults.max_membership_form_size_bytes}
+              onChange={(raw) => setDraft("max_membership_form_size_bytes", raw)}
+            />
+          </div>
           <SizeField
-            id="max-photo"
-            label="Photo de profil"
-            help="Taille maximale d'une photo de profil."
-            value={drafts.max_photo_size_bytes}
-            error={errors.max_photo_size_bytes}
-            defaultValue={defaults.max_photo_size_bytes}
-            onChange={(raw) => setDraft("max_photo_size_bytes", raw)}
+            id="max-body"
+            label="Plafond global d'une requête"
+            help="S'applique à tout corps de requête, avant même la vérification par fichier : il doit donc rester supérieur ou égal aux deux plafonds ci-dessus."
+            value={drafts.max_request_body_bytes}
+            error={errors.max_request_body_bytes}
+            defaultValue={defaults.max_request_body_bytes}
+            onChange={(raw) => setDraft("max_request_body_bytes", raw)}
           />
-          <SizeField
-            id="max-form"
-            label="Bulletin d'adhésion (PDF)"
-            help="Taille maximale d'un bulletin d'adhésion."
-            value={drafts.max_membership_form_size_bytes}
-            error={errors.max_membership_form_size_bytes}
-            defaultValue={defaults.max_membership_form_size_bytes}
-            onChange={(raw) => setDraft("max_membership_form_size_bytes", raw)}
-          />
-        </div>
-        <SizeField
-          id="max-body"
-          label="Plafond global d'une requête"
-          help="S'applique à tout corps de requête, avant même la vérification par fichier : il doit donc rester supérieur ou égal aux deux plafonds ci-dessus."
-          value={drafts.max_request_body_bytes}
-          error={errors.max_request_body_bytes}
-          defaultValue={defaults.max_request_body_bytes}
-          onChange={(raw) => setDraft("max_request_body_bytes", raw)}
-        />
-      </SectionCard>
+        </SectionCard>
+      </div>
 
       <div className="form-actions-bar">
-        {saved && !dirty ? <span className="settings-saved">✓ Enregistré</span> : null}
+        {saved && !dirty ? <span className="settings-saved">
+            <CheckIcon size={14} />
+            Enregistré
+          </span> : null}
         <Button
           type="submit"
           variant="primary"
@@ -554,22 +568,18 @@ function CronField({ idPrefix, value, defaultValue, onChange }: CronFieldProps) 
       htmlFor={`${idPrefix}-input`}
       help={
         <>
-          Expression CRON, interprétée en UTC. Prise en compte au prochain cycle du service de
-          sauvegarde. <DefaultHint>{defaultValue}</DefaultHint>
+          Expression CRON (avancé), interprétée en UTC. Prise en compte au prochain cycle du
+          service de sauvegarde. <DefaultHint>{defaultValue}</DefaultHint>
         </>
       }
     >
       <div className="cron-presets">
-        {CRON_PRESETS.map((preset) => (
-          <Button
-            key={preset.value}
-            size="sm"
-            variant={value.trim() === preset.value ? "primary" : "default"}
-            onClick={() => onChange(preset.value)}
-          >
-            {preset.label}
-          </Button>
-        ))}
+        <SegmentedControl
+          ariaLabel="Cadence prédéfinie"
+          value={CRON_PRESETS.find((preset) => preset.value === value.trim())?.value ?? null}
+          options={CRON_PRESETS}
+          onChange={onChange}
+        />
       </div>
       <input
         id={`${idPrefix}-input`}

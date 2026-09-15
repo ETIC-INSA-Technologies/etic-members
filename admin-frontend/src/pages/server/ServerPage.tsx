@@ -31,10 +31,7 @@ function ServerPageContent() {
 
   return (
     <div className="page">
-      <PageHeader
-        title="Gestion serveur"
-        subtitle="Santé de la plateforme : métriques système, erreurs serveur, état des sauvegardes et stockage interne des médias."
-      />
+      <PageHeader title="Gestion serveur" />
 
       <div className="tabs" role="tablist">
         {TABS.map((tab) => (

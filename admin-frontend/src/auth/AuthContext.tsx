@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { createPath, useLocation, useNavigate } from "react-router-dom";
 import { meApi } from "../api/me";
 import { AUTH_EVENT } from "../api/client";
 import { Button } from "../components/Button";
@@ -14,6 +15,7 @@ import {
   subscribeSession,
 } from "./tokenStorage";
 import { clearProfilePromptDismissal } from "../utils/profileCompletion";
+import { loginSearchForNext } from "../utils/ssoResume";
 import { applyAndRememberTheme, applyTheme, isThemePreference, THEME_STORAGE_KEY } from "../utils/theme";
 import type { MeResponse, ThemePreference } from "../types/api";
 
@@ -54,7 +56,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [sessionExpired, setSessionExpired] = useState(false);
+  // Trois états, pas deux drapeaux : fermer la fenêtre ne rend pas la session valide (« dismissed »
+  // compte encore comme expirée pour la page de login et le rattrapage au focus), et le prochain
+  // 401 la rouvre.
+  const [expiry, setExpiry] = useState<"none" | "open" | "dismissed">("none");
+  const sessionExpired = expiry !== "none";
 
   // Le thème suit le compte : appliqué dès que /me est chargé, puis à chaque changement. Rien ne
   // se passe à la déconnexion — l'écran de login garde le dernier thème de ce navigateur.
@@ -83,6 +89,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loadMe = useCallback(async () => {
     try {
       setMe(await meApi.get());
+      // Un /me qui répond prouve la session : plus d'expiration en cours (c'est ce qui laisse la
+      // page de login repartir vers `next` après une reconnexion).
+      setExpiry("none");
     } catch (err) {
       setMe(null);
       clearToken();
@@ -104,7 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const resume = useCallback(async () => {
     try {
       setMe(await meApi.get());
-      setSessionExpired(false);
+      setExpiry("none");
       queryClient.invalidateQueries();
     } catch {
       /* toujours pas de session valide : on laisse la page en l'état */
@@ -131,7 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearToken();
         clearProfilePromptDismissal();
         setMe(null);
-        setSessionExpired(false);
+        setExpiry("none");
       },
     });
   }, [resume]);
@@ -159,7 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // enverrait ProtectedRoute rediriger vers /login, ce qui emporterait l'import ou la passation
     // en cours — avec ses lignes, qui ne sont nulle part ailleurs. On lève juste le drapeau, la
     // fenêtre de reconnexion s'affiche par-dessus.
-    const handleUnauthorized = () => setSessionExpired(!!me);
+    const handleUnauthorized = () => setExpiry(me ? "open" : "none");
     window.addEventListener(AUTH_EVENT, handleUnauthorized);
     return () => window.removeEventListener(AUTH_EVENT, handleUnauthorized);
   }, [me]);
@@ -200,7 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // "Ignorer" on the profile-completion dialog only holds for the login session.
     clearProfilePromptDismissal();
     setMe(null);
-    setSessionExpired(false);
+    setExpiry("none");
   }, []);
 
   // Seule la dernière demande a le droit de conclure : deux clics rapprochés dont les réponses
@@ -262,8 +271,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider value={value}>
       {children}
-      {sessionExpired && me ? (
-        <SessionExpiredDialog onDismiss={() => setSessionExpired(false)} />
+      {expiry === "open" && me ? (
+        <SessionExpiredDialog onDismiss={() => setExpiry("dismissed")} />
       ) : null}
     </AuthContext.Provider>
   );
@@ -272,28 +281,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 /**
  * Session expirée, par-dessus la page — qui reste montée, avec ce qu'elle contient.
  *
- * Une seule action : se reconnecter dans un **autre onglet**. Se reconnecter ici passerait par une
- * redirection Google, qui emporterait la page et tout ce qui n'a pas été enregistré. La session
- * étant partagée entre les onglets (cf. tokenStorage), le jeton du nouvel onglet est aussitôt
- * diffusé à celui-ci, qui reprend tout seul.
+ * Action principale : se reconnecter **dans cet onglet**, via `/login?next=<cette page>` — même
+ * aller-retour que la reprise SSO (`next` traverse la redirection Google en sessionStorage, cf.
+ * googleAuth), puis retour sur la page. C'est une navigation du routeur, donc un formulaire modifié
+ * la retient (`useBlocker`) : la fenêtre se ferme d'abord, l'utilisateur a répondu ici et c'est à la
+ * confirmation du formulaire de parler (refuser de quitter laisse la page intacte, et le prochain
+ * enregistrement rouvre cette fenêtre). `replace` : l'entrée de la page cède la place au login, que
+ * `continueAfterLogin` remplace à son tour par la page — pas de doublon dans l'historique.
  *
- * Fermer la fenêtre laisse consulter la page ; le prochain enregistrement échoue en 401 et la
- * rouvre.
+ * Secours : se reconnecter dans un autre onglet, pour garder une saisie non enregistrée. La
+ * session étant partagée entre les onglets (cf. tokenStorage), celui-ci reprend alors tout seul.
+ *
+ * Sur /login, la fenêtre se masque : une requête tombée en 401 après le départ de la page la
+ * rouvrirait par-dessus le formulaire de connexion.
  */
 function SessionExpiredDialog({ onDismiss }: { onDismiss: () => void }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  if (location.pathname === "/login") return null;
+
+  const search = loginSearchForNext(createPath(location));
   return (
     <Modal
       title="Session expirée"
       onClose={onDismiss}
       footer={
-        <Button variant="primary" onClick={() => window.open("/login", "_blank", "noopener")}>
-          Se reconnecter dans un nouvel onglet
-        </Button>
+        <>
+          {/* Pas de `next` ici : le nouvel onglet n'a pas à rouvrir la page, celle-ci reprend seule. */}
+          <Button onClick={() => window.open("/login", "_blank", "noopener")}>
+            Nouvel onglet
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              onDismiss();
+              navigate({ pathname: "/login", search }, { replace: true });
+            }}
+          >
+            Se reconnecter
+          </Button>
+        </>
       }
     >
       <p>
-        Plus rien ne peut être enregistré. Reconnectez-vous dans un nouvel onglet : cette page reste
-        intacte et reprend d'elle-même, sans rien perdre.
+        Plus rien ne peut être enregistré. Reconnectez-vous : vous reviendrez ensuite sur cette page.
+      </p>
+      <p>
+        Une saisie en cours non enregistrée serait perdue — pour la garder, reconnectez-vous plutôt
+        dans un nouvel onglet : cette page reprendra d'elle-même.
       </p>
     </Modal>
   );

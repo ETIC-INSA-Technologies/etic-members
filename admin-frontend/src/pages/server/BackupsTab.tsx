@@ -1,12 +1,13 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { isBackupRunActive, useBackups, useRunBackup } from "../../hooks/useSystem";
 import { useAuth } from "../../auth/AuthContext";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
-import { BackupIcon } from "../../components/Icons";
+import { AlertIcon, BackupIcon, CheckIcon, CloseIcon } from "../../components/Icons";
+import type { IconProps } from "../../components/Icons";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
+import { EmptyState } from "../../components/EmptyState";
 import { describeCron, formatAgeRough, formatBytes, formatCountdown } from "./format";
 import { formatDate, formatDateTime } from "../../utils/date";
 import type {
@@ -17,6 +18,7 @@ import type {
   DbDatabaseBackups,
   MediaBackupsInfo,
 } from "../../types/api";
+import { SkeletonCard } from "../../components/Skeleton";
 
 /*
  * Cette page répond, dans cet ordre, aux trois seules questions qu'un administrateur se pose
@@ -29,7 +31,11 @@ import type {
 
 type Level = "ok" | "warn" | "down";
 
-const LEVEL_ICON: Record<Level, string> = { ok: "✓", warn: "!", down: "✕" };
+const LEVEL_ICON: Record<Level, ComponentType<IconProps>> = {
+  ok: CheckIcon,
+  warn: AlertIcon,
+  down: CloseIcon,
+};
 
 /** Fraîcheur d'une cible (base ou médias), telle que le backend l'a tranchée. */
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
@@ -216,11 +222,13 @@ function StatusPanel({ data }: { data: BackupsOverview }) {
   const usable = data.database.available || data.media.available;
   const error = runDb.error ?? runMedia.error;
 
+  const LevelIcon = LEVEL_ICON[verdict.level];
+
   return (
     <div>
       <div className={`status-panel is-${verdict.level}`}>
         <span className="status-panel-mark" aria-hidden="true">
-          {LEVEL_ICON[verdict.level]}
+          <LevelIcon size={18} />
         </span>
         <div className="status-panel-body">
           <p className="status-panel-title">{verdict.title}</p>
@@ -285,19 +293,25 @@ function RunOutcome({ runs }: { runs: (BackupRun | null)[] }) {
 function StorageDown({ storage }: { storage: BackupStorageInfo }) {
   if (!storage.configured) {
     return (
-      <div className="empty-state">
-        Aucun stockage de sauvegarde n'est configuré (<span className="mono">BACKUP_S3_BUCKET</span>
-        ) : il n'existe donc aucune sauvegarde.
-      </div>
+      <EmptyState
+        title="Aucun stockage de sauvegarde configuré"
+        description={
+          <>
+            La variable <span className="mono">BACKUP_S3_BUCKET</span> est vide : il n'existe donc
+            aucune sauvegarde.
+          </>
+        }
+      />
     );
   }
   if (storage.problem) {
-    return <div className="empty-state">{storage.problem}</div>;
+    return <EmptyState title="Stockage de sauvegarde indisponible" description={storage.problem} />;
   }
   return (
-    <div className="empty-state">
-      Stockage injoignable : <span className="mono">{storage.error}</span>
-    </div>
+    <EmptyState
+      title="Stockage de sauvegarde injoignable"
+      description={<span className="mono">{storage.error}</span>}
+    />
   );
 }
 
@@ -362,9 +376,10 @@ function DatabasesCard({ db, storage }: { db: DbBackupsInfo; storage: BackupStor
         {!db.available ? (
           <StorageDown storage={storage} />
         ) : db.databases.length === 0 ? (
-          <div className="empty-state">
-            Aucune sauvegarde de base pour le moment — la première partira au prochain cycle.
-          </div>
+          <EmptyState
+            title="Aucune sauvegarde de base pour le moment"
+            description="La première partira au prochain cycle."
+          />
         ) : (
           <>
             <DatabasesTable databases={db.databases} maxCount={db.max_count} />
@@ -619,7 +634,7 @@ export function BackupsTab() {
   const backupsQuery = useBackups();
   const { hasPermission } = useAuth();
 
-  if (backupsQuery.isLoading) return <Loading />;
+  if (backupsQuery.isLoading) return <SkeletonCard lines={4} />;
   if (backupsQuery.isError) return <ErrorBanner error={backupsQuery.error} />;
   const data = backupsQuery.data;
   if (!data) return null;

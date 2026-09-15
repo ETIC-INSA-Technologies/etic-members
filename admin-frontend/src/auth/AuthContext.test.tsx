@@ -1,9 +1,11 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { clearToken, setToken } from "./tokenStorage";
 import { meApi } from "../api/me";
+import { AUTH_EVENT } from "../api/client";
 import { THEME_STORAGE_KEY } from "../utils/theme";
 import type { MeResponse, ThemePreference } from "../types/api";
 
@@ -161,5 +163,43 @@ describe("AuthProvider — thème du compte", () => {
     await screen.findByText("theme:dark");
     expect(dataTheme()).toBe("dark");
     expect(meApi.updatePreferences).not.toHaveBeenCalled();
+  });
+});
+
+function LoginProbe() {
+  const location = useLocation();
+  return <div>login{location.search}</div>;
+}
+
+/**
+ * Ce que ce test protège : la reconnexion **dans le même onglet** après une expiration, avec retour
+ * sur la page d'origine. Avant, la seule issue ouvrait un nouvel onglet, qui se retrouvait en double
+ * de celui-ci.
+ */
+describe("AuthProvider — session expirée", () => {
+  it("se reconnecte dans cet onglet via /login?next=<la page>, fenêtre masquée sur le login", async () => {
+    vi.mocked(meApi.get).mockResolvedValue(ME);
+    setToken("session");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/members/12?tab=groups"]}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/members/:id" element={<Probe />} />
+              <Route path="/login" element={<LoginProbe />} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText("authenticated");
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(AUTH_EVENT));
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Se reconnecter" }));
+
+    expect(screen.getByText(`login?next=${encodeURIComponent("/members/12?tab=groups")}`)).toBeInTheDocument();
+    expect(screen.queryByText("Session expirée")).not.toBeInTheDocument();
   });
 });

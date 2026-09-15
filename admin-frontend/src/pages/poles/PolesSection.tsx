@@ -7,6 +7,7 @@ import { DeleteButton } from "../../components/DeleteButton";
 import { PlusIcon } from "../../components/Icons";
 import { RowActions } from "../../components/RowActions";
 import { QueryBoundary } from "../../components/QueryBoundary";
+import { EmptyState } from "../../components/EmptyState";
 import { PermissionGate } from "../../components/PermissionGate";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useAuth } from "../../auth/AuthContext";
@@ -65,7 +66,20 @@ export function PolesSection() {
         </PermissionGate>
       </div>
 
-      <QueryBoundary query={polesQuery} empty="Aucun pôle défini.">
+      <QueryBoundary query={polesQuery} empty={
+          <EmptyState
+            title="Aucun pôle défini."
+            action={
+              <PermissionGate permission="eticmembers.org.manage">
+                <Button className="btn-icon" onClick={() => setShowCreate(true)}>
+                  <PlusIcon />
+                  Ajouter un pôle
+                </Button>
+              </PermissionGate>
+            }
+          />
+        }
+      >
         {(data) => (
           <div className="table-wrap">
             <table>

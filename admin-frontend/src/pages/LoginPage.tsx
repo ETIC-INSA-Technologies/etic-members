@@ -8,11 +8,15 @@ import { ErrorBanner } from "../components/ErrorBanner";
 import { Loading } from "../components/Loading";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
 import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
-import { readSsoResume } from "../utils/ssoResume";
+import { readLoginNext, readSsoResume } from "../utils/ssoResume";
 import { describeLoginError } from "./loginError";
+import logoUrl from "../assets/logo.svg";
 
 export function LoginPage() {
-  const { isAuthenticated, isLoading, loginWithToken } = useAuth();
+  const { isAuthenticated: hasMember, sessionExpired, isLoading, loginWithToken } = useAuth();
+  // Une session expirée garde `me` (cf. AuthContext) : ici elle compte pour « non connecté », sinon
+  // le login repartirait aussitôt vers `next` sans rien demander.
+  const isAuthenticated = hasMember && !sessionExpired;
   const navigate = useNavigate();
   const location = useLocation();
   const [busy, setBusy] = useState(false);
@@ -22,6 +26,9 @@ export function LoginPage() {
   // A satellite SSO login lands here from the API (`/login?resume=<its authorize URL>`).
   // Only that exact endpoint is ever navigated back to (see utils/ssoResume.ts).
   const resume = readSsoResume(location.search);
+  // …or the admin sends it back to a page of its own (`/login?next=/members/12`): a session that
+  // expired there, a deep link opened without one. A resume, when present, wins.
+  const next = resume ? null : readLoginNext(location.search);
   // …or the API gave up on the SSO round-trip and says why (`/login?error=<code>`).
   const urlError = describeLoginError(new URLSearchParams(location.search).get("error"));
 
@@ -37,14 +44,14 @@ export function LoginPage() {
   useEffect(() => {
     if (!isAuthenticated || urlError) return;
     if (!claimNavigation()) return;
-    continueAfterLogin(resume, navigate).catch((err) => setError(err));
-  }, [isAuthenticated, urlError, resume, navigate, claimNavigation]);
+    continueAfterLogin(resume, navigate, { next }).catch((err) => setError(err));
+  }, [isAuthenticated, urlError, resume, next, navigate, claimNavigation]);
 
   async function handleGoogleLogin() {
     setError(null);
     setBusy(true);
     try {
-      await startGoogleLogin(rememberMe, resume);
+      await startGoogleLogin(rememberMe, resume, next);
     } catch (err) {
       setError(err);
       setBusy(false);
@@ -67,6 +74,7 @@ export function LoginPage() {
   return (
     <div className="login-screen">
       <div className="login-card">
+        <img className="brand-logo login-logo" src={logoUrl} alt="" width={40} height={40} />
         <h1>ETIC Members</h1>
         <p className="subtitle">Interface d'administration</p>
 

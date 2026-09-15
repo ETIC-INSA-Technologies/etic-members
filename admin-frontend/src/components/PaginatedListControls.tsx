@@ -12,6 +12,8 @@ interface PaginatedListControlsProps<T> {
   filters?: ReactNode;
   /** Extra controls on the right (e.g. the member list's column picker). */
   children?: ReactNode;
+  /** See {@link ListControls}: folds the filters on mobile. */
+  activeFilterCount?: number;
 }
 
 /**
@@ -28,6 +30,7 @@ export function PaginatedListControls<T>({
   onPageSizeChange,
   filters,
   children,
+  activeFilterCount,
 }: PaginatedListControlsProps<T>) {
   if (!data) return null;
   return (
@@ -38,6 +41,7 @@ export function PaginatedListControls<T>({
       pageSize={pageSize}
       onPageSizeChange={onPageSizeChange}
       filters={filters}
+      activeFilterCount={activeFilterCount}
     >
       {children}
     </ListControls>

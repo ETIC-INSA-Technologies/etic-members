@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  loginSearch,
   loginSearchForProtectedPage,
+  normalizeLoginNext,
   normalizeSsoResume,
   readSsoResume,
   SERVER_AUTHORIZE_URL,
@@ -93,5 +95,41 @@ describe("loginSearchForProtectedPage", () => {
   it("rend une query vide sans reprise valide", () => {
     expect(loginSearchForProtectedPage("?tab=1")).toBe("");
     expect(loginSearchForProtectedPage("?resume=https%3A%2F%2Fevil.example.com%2F")).toBe("");
+  });
+});
+
+describe("normalizeLoginNext", () => {
+  it("garde un chemin interne, avec sa query et son ancre", () => {
+    expect(normalizeLoginNext("/members/12?tab=groups#x")).toBe("/members/12?tab=groups#x");
+  });
+
+  it("refuse tout ce qui pourrait sortir de l'application (redirection ouverte)", () => {
+    for (const candidate of [
+      "//evil.example.com/x",
+      "/\\evil.example.com/x",
+      "https://evil.example.com/",
+      "javascript:alert(1)",
+      "members",
+      "",
+      null,
+    ]) {
+      expect(normalizeLoginNext(candidate)).toBeNull();
+    }
+  });
+
+  it("refuse les pages de login (boucle) et l'accueil (déjà la destination par défaut)", () => {
+    expect(normalizeLoginNext("/login?next=%2Fmembers")).toBeNull();
+    expect(normalizeLoginNext("/auth/callback?code=x")).toBeNull();
+    expect(normalizeLoginNext("/")).toBeNull();
+  });
+});
+
+describe("loginSearch", () => {
+  it("laisse la reprise SSO primer sur la page interne, et rend vide sans l'une ni l'autre", () => {
+    const resume = `${AUTHORIZE}?app=eticdocs`;
+    expect(loginSearch(resume, "/profile")).toBe(`?resume=${encodeURIComponent(resume)}`);
+    expect(loginSearch(null, "/profile?tab=1")).toBe(`?next=${encodeURIComponent("/profile?tab=1")}`);
+    expect(loginSearch(null, "//evil.example.com/x")).toBe("");
+    expect(loginSearch(null, null)).toBe("");
   });
 });

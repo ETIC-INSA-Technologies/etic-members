@@ -212,7 +212,7 @@ describe("ApplicationDetailPage — SSO", () => {
   it("active le SSO et enregistre les URLs de retour depuis la fiche", async () => {
     renderPage();
     const sso = await card("Connexion SSO");
-    expect(sso).toHaveTextContent("Désactivée");
+    expect(sso).toHaveTextContent("Désactivé");
     expect(sso).not.toHaveTextContent("ETIC_MEMBERS_AUTHORIZE_URL");
 
     fireEvent.click(within(sso).getByRole("button", { name: "Configurer le SSO" }));
@@ -249,7 +249,7 @@ describe("ApplicationDetailPage — SSO", () => {
     });
     renderPage();
     const sso = await card("Connexion SSO");
-    await within(sso).findByText("Activée");
+    await within(sso).findByText("Activé");
     expect(sso).toHaveTextContent("https://docs.etic-insa.com/auth/callback");
     expect(sso).toHaveTextContent(/\/api\/v1\/auth\/sso\/authorize/);
     expect(within(sso).getByRole("button", { name: "Copier l'URL d'autorisation" })).toBeInTheDocument();
@@ -281,8 +281,9 @@ describe("ApplicationDetailPage — accès à l'API", () => {
   it("supprime définitivement depuis la fiche, puis revient à la liste", async () => {
     vi.mocked(applicationsApi.remove).mockReset().mockResolvedValue(undefined);
     renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Plus d'actions" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Supprimer définitivement cette application" }),
+      screen.getByRole("menuitem", { name: "Supprimer définitivement cette application" }),
     );
     const dialog = screen.getByRole("dialog", { name: "Supprimer l'application" });
     expect(await within(dialog).findByText(/eticdocs\.manage, eticdocs\.read/)).toBeInTheDocument();
@@ -300,8 +301,9 @@ describe("ApplicationDetailPage — accès à l'API", () => {
       new ApiError(500, "internal_error", "Erreur serveur", null),
     );
     renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Plus d'actions" }));
     fireEvent.click(
-      await screen.findByRole("button", { name: "Supprimer définitivement cette application" }),
+      screen.getByRole("menuitem", { name: "Supprimer définitivement cette application" }),
     );
     const dialog = screen.getByRole("dialog", { name: "Supprimer l'application" });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Erreur serveur");

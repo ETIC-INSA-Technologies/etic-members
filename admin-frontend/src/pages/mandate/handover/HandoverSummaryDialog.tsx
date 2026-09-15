@@ -2,6 +2,7 @@ import { Modal } from "../../../components/Modal";
 import { Button } from "../../../components/Button";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { Badge } from "../../../components/Badge";
+import { ArrowRightIcon } from "../../../components/Icons";
 import type { HandoverPlanItem, HandoverPreviewResponse, MemberStatus } from "../../../types/api";
 
 const STATUS_LABEL: Record<MemberStatus, string> = {
@@ -22,7 +23,7 @@ function StatusArrow({ item }: { item: HandoverPlanItem }) {
   if (!item.status_scheduled) return <span className="text-muted">{STATUS_LABEL[item.status_to]}</span>;
   return (
     <span>
-      {STATUS_LABEL[item.status_from]} → <strong>{STATUS_LABEL[item.status_to]}</strong>
+      {STATUS_LABEL[item.status_from]} <ArrowRightIcon size={12} className="text-icon" /> <strong>{STATUS_LABEL[item.status_to]}</strong>
     </span>
   );
 }
@@ -171,7 +172,7 @@ export function HandoverSummaryDialog({
         items={changed}
         detail={(i) => (
           <>
-            {i.current_position} → <strong>{i.position}</strong>
+            {i.current_position} <ArrowRightIcon size={12} className="text-icon" /> <strong>{i.position}</strong>
             {i.action === "update" ? (
               <span className="text-muted"> (mandat existant retargeté)</span>
             ) : null}{" "}

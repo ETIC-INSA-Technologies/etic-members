@@ -9,14 +9,17 @@ import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Field } from "../../components/Field";
-import { Loading } from "../../components/Loading";
 import { PermissionGroups } from "../../components/PermissionGroups";
 import { PhoneField } from "../../components/PhoneField";
 import { SectionCard } from "../../components/SectionCard";
-import { AccountTypeBadge, StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
+import { StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
+import { DetailHeader } from "../../components/DetailHeader";
+import { EmptyState } from "../../components/EmptyState";
 import { meDisplayName, meInitials } from "../../utils/memberName";
-import { GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
+import { ACCOUNT_TYPE_LABELS, GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
 import type { Gender } from "../../types/api";
+import { CheckIcon } from "../../components/Icons";
+import { SkeletonPage } from "../../components/Skeleton";
 
 /**
  * "Mon profil" — the page every authenticated member can open, whatever their permissions.
@@ -91,7 +94,12 @@ export function ProfilePage() {
     },
   });
 
-  if (!me) return <Loading />;
+  if (!me)
+    return (
+      <div className="page">
+        <SkeletonPage />
+      </div>
+    );
 
   const isFunctional = me.account_type === "functional";
   // Absent without `eticmembers.profile.read`: the server does not send these fields at all,
@@ -102,10 +110,10 @@ export function ProfilePage() {
 
   return (
     <div className="page">
-      <h1 className="detail-title">
-        {meDisplayName(me)}
-        {me.is_superadmin ? <SuperadminBadge /> : null}
-      </h1>
+      <DetailHeader
+        title={meDisplayName(me)}
+        badges={me.is_superadmin ? <SuperadminBadge /> : null}
+      />
 
       <div className="card">
         <div className="card-body">
@@ -124,10 +132,11 @@ export function ProfilePage() {
             />
             <div>
               <div className="inline-badges" style={{ marginBottom: 4 }}>
-                <AccountTypeBadge accountType={me.account_type} />
                 <StatusBadge status={me.status} />
               </div>
-              <div className="text-muted">{me.email}</div>
+              <div className="text-muted">
+                {me.email} · {ACCOUNT_TYPE_LABELS[me.account_type]}
+              </div>
               {isFunctional ? (
                 <div style={{ marginTop: 4 }}>Rôle : {profile?.role || "—"}</div>
               ) : null}
@@ -150,13 +159,12 @@ export function ProfilePage() {
 
       <SectionCard title="Informations personnelles">
         {!profile ? (
-          <div className="empty-state">
-            Vous n'avez pas la permission de consulter vos informations personnelles.
-          </div>
+          <EmptyState
+            title="Informations personnelles non consultables"
+            description="Votre compte n'a pas la permission de les afficher."
+          />
         ) : isFunctional ? (
-          <div className="empty-state">
-            Un compte fonctionnel n'a pas d'informations personnelles.
-          </div>
+          <EmptyState title="Un compte fonctionnel n'a pas d'informations personnelles." />
         ) : (
           <>
             <div className="field-row">
@@ -198,7 +206,10 @@ export function ProfilePage() {
                 >
                   {saveProfile.isPending ? "Enregistrement…" : "Enregistrer"}
                 </Button>
-                {saved && !dirty ? <span className="text-muted">✓ Enregistré</span> : null}
+                {saved && !dirty ? <span className="settings-saved">
+                    <CheckIcon size={14} />
+                    Enregistré
+                  </span> : null}
               </div>
             ) : (
               <p className="help-text">Vous n'avez pas la permission de modifier votre profil.</p>
@@ -240,7 +251,10 @@ export function ProfilePage() {
                 >
                   {saveNotes.isPending ? "Enregistrement…" : "Enregistrer"}
                 </Button>
-                {notesSaved && !notesDirty ? <span className="text-muted">✓ Enregistré</span> : null}
+                {notesSaved && !notesDirty ? <span className="settings-saved">
+                    <CheckIcon size={14} />
+                    Enregistré
+                  </span> : null}
               </div>
               {saveNotes.isError ? <ErrorBanner error={saveNotes.error} /> : null}
             </>

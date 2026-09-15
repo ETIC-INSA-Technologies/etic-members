@@ -1,29 +1,14 @@
 import { useSystemMetrics } from "../../hooks/useSystem";
-import { Badge } from "../../components/Badge";
+import { StatTile } from "../../components/StatTile";
+import { usageTone } from "../../utils/usageTone";
+import type { Tone } from "../../utils/usageTone";
+import type { SystemMetrics } from "../../types/api";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
 import { formatAgeShort, formatBytes, formatDuration, formatLoadPct } from "./format";
 import { formatTimestamp } from "../../utils/date";
+import { SkeletonCard } from "../../components/Skeleton";
 
-/** Meter severity: normal below 70%, warning below 90%, danger above. */
-function meterClass(ratio: number): string {
-  if (ratio >= 0.85) return "meter danger";
-  if (ratio >= 0.6) return "meter warning";
-  return "meter";
-}
-
-/** Colour a CPU load value by its share of total capacity (same thresholds as the meters). */
-function loadColor(
-  load: number | null | undefined,
-  cpuCount: number | null | undefined,
-): string | undefined {
-  if (load === null || load === undefined || !cpuCount) return undefined;
-  const ratio = load / cpuCount;
-  if (ratio >= 0.9) return "var(--color-danger)";
-  if (ratio >= 0.7) return "var(--color-warning)";
-  return "var(--color-success)";
-}
-
+/** CPU load as a share of capacity; coloured only when it warrants attention. */
 function LoadPct({
   load,
   cpuCount,
@@ -31,17 +16,20 @@ function LoadPct({
   load: number | null | undefined;
   cpuCount: number | null | undefined;
 }) {
+  const tone = load === null || load === undefined || !cpuCount ? "neutral" : usageTone(load / cpuCount);
   return (
-    <span style={{ color: loadColor(load, cpuCount), fontWeight: 600 }}>
+    <span className={tone === "warn" || tone === "danger" ? `tone-${tone}` : undefined} style={{ fontWeight: 600 }}>
       {formatLoadPct(load, cpuCount)}
     </span>
   );
 }
 
+const METER_CLASS = { ok: "meter", neutral: "meter", warn: "meter warning", danger: "meter danger" } as const;
+
 function Meter({ label, used, total }: { label: string; used: number; total: number }) {
   const ratio = total > 0 ? used / total : 0;
   return (
-    <div className={meterClass(ratio)}>
+    <div className={METER_CLASS[usageTone(ratio)]}>
       <div className="meter-header">
         <span>{label}</span>
         <span className="meter-detail">
@@ -55,10 +43,20 @@ function Meter({ label, used, total }: { label: string; used: number; total: num
   );
 }
 
+function backupsTile(backups: SystemMetrics["backups"]): { value: string; tone: Tone } {
+  if (!backups.storage_configured) return { value: "Aucune", tone: "danger" };
+  if (backups.storage_reachable === false) return { value: "Bucket injoignable", tone: "danger" };
+  if (backups.db_backup_overdue || backups.media_backup_overdue) return { value: "En retard", tone: "danger" };
+  if (backups.last_db_backup_at === null && backups.last_media_backup_at === null) {
+    return { value: "Inconnues", tone: "neutral" };
+  }
+  return { value: "À jour", tone: "ok" };
+}
+
 export function MetricsTab() {
   const metricsQuery = useSystemMetrics();
 
-  if (metricsQuery.isLoading) return <Loading />;
+  if (metricsQuery.isLoading) return <SkeletonCard lines={4} />;
   if (metricsQuery.isError) return <ErrorBanner error={metricsQuery.error} />;
   const m = metricsQuery.data;
   if (!m) return null;
@@ -73,70 +71,41 @@ export function MetricsTab() {
   return (
     <div className="stack-gap">
       <div className="stat-grid" style={{ marginBottom: 0 }}>
-        <div className="stat-tile">
-          <div className="stat-label">Base de données</div>
-          <div className="stat-value">
-            {m.database.reachable ? (
-              <Badge variant="success">✓ Opérationnelle</Badge>
-            ) : (
-              <Badge variant="danger">✗ Injoignable</Badge>
-            )}
-          </div>
-          <div className="stat-hint">
-            {m.database.latency_ms !== null ? `Latence ${m.database.latency_ms} ms` : "—"}
-          </div>
-        </div>
+        <StatTile
+          label="Base de données"
+          value={m.database.reachable ? "Opérationnelle" : "Injoignable"}
+          tone={m.database.reachable ? "ok" : "danger"}
+          hint={m.database.latency_ms !== null ? `Latence ${m.database.latency_ms} ms` : "—"}
+        />
 
-        <div className="stat-tile">
-          <div className="stat-label">Erreurs ouvertes</div>
-          <div className="stat-value">
-            {openTotal === 0 ? (
-              <Badge variant="success">✓ Aucune</Badge>
-            ) : (
-              <span className={m.incidents.open_critical > 0 ? "badge badge-danger" : "badge badge-warning"}>
-                {openTotal}
-              </span>
-            )}
-          </div>
-          <div className="stat-hint">
-            {m.incidents.open_critical > 0
+        <StatTile
+          label="Erreurs ouvertes"
+          value={openTotal === 0 ? "Aucune" : openTotal}
+          tone={openTotal === 0 ? "ok" : m.incidents.open_critical > 0 ? "danger" : "warn"}
+          hint={
+            m.incidents.open_critical > 0
               ? `dont ${m.incidents.open_critical} critique${m.incidents.open_critical > 1 ? "s" : ""}`
-              : `${m.incidents.last_24h} événement${m.incidents.last_24h > 1 ? "s" : ""} sur 24 h`}
-          </div>
-        </div>
+              : `${m.incidents.last_24h} événement${m.incidents.last_24h > 1 ? "s" : ""} sur 24 h`
+          }
+        />
 
-        <div className="stat-tile">
-          <div className="stat-label">Sauvegardes</div>
-          <div className="stat-value">
-            {/* Le bucket S3 est le SEUL lieu des sauvegardes : non configuré ou injoignable,
-                il n'y a rien à dater — c'est l'alerte prioritaire de cette tuile. */}
-            {!m.backups.storage_configured ? (
-              <Badge variant="danger">✗ Aucune</Badge>
-            ) : m.backups.storage_reachable === false ? (
-              <Badge variant="danger">⚠ Bucket injoignable</Badge>
-            ) : m.backups.db_backup_overdue || m.backups.media_backup_overdue ? (
-              <Badge variant="danger">⚠ En retard</Badge>
-            ) : m.backups.last_db_backup_at === null &&
-              m.backups.last_media_backup_at === null ? (
-              <span className="text-muted">Inconnues</span>
-            ) : (
-              <Badge variant="success">✓ À jour</Badge>
-            )}
-          </div>
-          <div className="stat-hint">
-            {!m.backups.storage_configured
-              ? "bucket S3 non configuré"
-              : `BDD ${formatAgeShort(m.backups.last_db_backup_at)} · médias ${formatAgeShort(m.backups.last_media_backup_at)}`}
-          </div>
-        </div>
+        {/* Le bucket S3 est le SEUL lieu des sauvegardes : non configuré ou injoignable,
+            il n'y a rien à dater — c'est l'alerte prioritaire de cette tuile. */}
+        <StatTile
+          label="Sauvegardes"
+          {...backupsTile(m.backups)}
+          hint={
+            !m.backups.storage_configured
+              ? "Bucket S3 non configuré"
+              : `Base ${formatAgeShort(m.backups.last_db_backup_at)} · médias ${formatAgeShort(m.backups.last_media_backup_at)}`
+          }
+        />
 
-        <div className="stat-tile">
-          <div className="stat-label">API en ligne depuis</div>
-          <div className="stat-value">{formatDuration(m.app.uptime_seconds)}</div>
-          <div className="stat-hint">
-            env. {m.app.environment} · Python {m.app.python_version}
-          </div>
-        </div>
+        <StatTile
+          label="API en ligne depuis"
+          value={formatDuration(m.app.uptime_seconds)}
+          hint={`Environnement ${m.app.environment} · Python ${m.app.python_version}`}
+        />
       </div>
 
       <div className="card">

@@ -12,9 +12,11 @@ const STATE_KEY = "etic_admin_pkce_state";
 const REMEMBER_KEY = "etic_admin_remember_me";
 // Same round trip for the SSO `resume` URL a satellite login arrived with: the API sent the
 // browser to `/login?resume=…`, Google sends it back to `/auth/callback` without our query.
-// Unlike the PKCE material it survives a failed exchange (see `clearLoginResume`): the callback
+// Unlike the PKCE material it survives a failed exchange (see `clearLoginReturn`): the callback
 // page needs it to send the user back to `/login?resume=…` rather than to a plain login.
 const RESUME_KEY = "etic_admin_login_resume";
+// And for the SPA page to come back to (`/login?next=…`, e.g. after a session expired on it).
+const NEXT_KEY = "etic_admin_login_next";
 
 export function getRedirectUri(): string {
   return `${window.location.origin}/auth/callback`;
@@ -32,6 +34,7 @@ export function getRedirectUri(): string {
 export async function startGoogleLogin(
   rememberMe = false,
   resume: string | null = null,
+  next: string | null = null,
 ): Promise<void> {
   if (!GOOGLE_CLIENT_ID) {
     throw new Error(
@@ -46,6 +49,8 @@ export async function startGoogleLogin(
   sessionStorage.setItem(REMEMBER_KEY, rememberMe ? "1" : "0");
   if (resume) sessionStorage.setItem(RESUME_KEY, resume);
   else sessionStorage.removeItem(RESUME_KEY);
+  if (next) sessionStorage.setItem(NEXT_KEY, next);
+  else sessionStorage.removeItem(NEXT_KEY);
 
   const params = new URLSearchParams({
     client_id: GOOGLE_CLIENT_ID,
@@ -68,6 +73,8 @@ export interface CompletedLogin {
   rememberMe: boolean;
   /** SSO authorization URL to navigate back to (already validated by the login page), if any. */
   resume: string | null;
+  /** SPA page to come back to (raw, to be re-validated), if any. */
+  next: string | null;
 }
 
 /** The SSO `resume` URL the current login started with, if any — raw, to be re-validated. */
@@ -75,9 +82,15 @@ export function peekLoginResume(): string | null {
   return sessionStorage.getItem(RESUME_KEY);
 }
 
-/** Forget the `resume` once the login has succeeded (or the user has given up on it). */
-export function clearLoginResume(): void {
+/** The SPA page the current login started from, if any — raw, to be re-validated. */
+export function peekLoginNext(): string | null {
+  return sessionStorage.getItem(NEXT_KEY);
+}
+
+/** Forget where the login was headed (`resume` and `next`) once it has succeeded — or been given up on. */
+export function clearLoginReturn(): void {
   sessionStorage.removeItem(RESUME_KEY);
+  sessionStorage.removeItem(NEXT_KEY);
 }
 
 /**
@@ -92,6 +105,7 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
   const verifier = sessionStorage.getItem(VERIFIER_KEY);
   const rememberMe = sessionStorage.getItem(REMEMBER_KEY) === "1";
   const resume = peekLoginResume();
+  const next = peekLoginNext();
   sessionStorage.removeItem(STATE_KEY);
   sessionStorage.removeItem(VERIFIER_KEY);
   sessionStorage.removeItem(REMEMBER_KEY);
@@ -115,5 +129,5 @@ export async function completeGoogleLogin(code: string, state: string): Promise<
     },
     { credentials: "include" },
   );
-  return { token: access_token, rememberMe, resume };
+  return { token: access_token, rememberMe, resume, next };
 }

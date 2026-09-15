@@ -399,10 +399,12 @@ def media_backups_inventory(db: Session, cat: Catalogue) -> dict[str, Any]:
         return info
 
     archives = cat.for_target(MEDIA_TARGET)
+    # Les manifestes en UN lot : la page affiche le nombre de fichiers de chaque archive, et
+    # les lire un par un ferait attendre autant d'allers-retours qu'il y a d'archives.
+    manifests = backup_storage.read_manifests(archives)
     rows = []
     for a in archives:
-        manifest = backup_storage.read_manifest(a) if a.complete else {}
-        count = manifest.get("file_count", "")
+        count = manifests[a.name].get("file_count", "")
         rows.append(
             {
                 "name": a.name,

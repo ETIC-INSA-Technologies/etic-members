@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import {
-  clearLoginResume,
+  clearLoginReturn,
   completeGoogleLogin,
+  peekLoginNext,
   peekLoginResume,
   startGoogleLogin,
 } from "./googleAuth";
@@ -51,13 +52,13 @@ describe("googleAuth — resume SSO", () => {
     expect(assign).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/accounts\.google\.com\//));
 
     const completed = await completeGoogleLogin("code", "state-1");
-    expect(completed).toEqual({ token: "tok", rememberMe: true, resume: RESUME });
+    expect(completed).toEqual({ token: "tok", rememberMe: true, resume: RESUME, next: null });
     // Le matériel PKCE est consommé, le resume non : un échec après l'échange doit encore
     // pouvoir renvoyer au login *avec* lui.
     expect(sessionStorage.getItem("etic_admin_pkce_state")).toBeNull();
     expect(peekLoginResume()).toBe(RESUME);
 
-    clearLoginResume();
+    clearLoginReturn();
     expect(peekLoginResume()).toBeNull();
   });
 
@@ -69,7 +70,20 @@ describe("googleAuth — resume SSO", () => {
       token: "tok",
       rememberMe: false,
       resume: null,
+      next: null,
     });
+  });
+
+  it("fait traverser la redirection à la page d'origine, effacée avec le resume", async () => {
+    await startGoogleLogin(false, null, "/members/12");
+    expect((await completeGoogleLogin("code", "state-1")).next).toBe("/members/12");
+    expect(peekLoginNext()).toBe("/members/12");
+    clearLoginReturn();
+    expect(peekLoginNext()).toBeNull();
+
+    sessionStorage.setItem("etic_admin_login_next", "/members/12");
+    await startGoogleLogin(false, null);
+    expect(peekLoginNext()).toBeNull();
   });
 
   it("échange le code avec les cookies, pour recevoir celui du SSO", async () => {

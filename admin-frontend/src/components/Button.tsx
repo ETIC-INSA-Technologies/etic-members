@@ -1,10 +1,11 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ButtonVariant = "default" | "primary" | "danger";
+export type ButtonVariant = "default" | "primary" | "danger" | "ghost";
 export type ButtonSize = "md" | "sm";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** Visual intent. `default` is the neutral/secondary button. */
+  /** Visual intent. `default` is the neutral/secondary button; `ghost` has no chrome at rest
+   * (icon actions repeated down a table). */
   variant?: ButtonVariant;
   /** `md` matches the standard toolbar/header button; `sm` is the compact table variant. */
   size?: ButtonSize;
@@ -15,6 +16,7 @@ const VARIANT_CLASS: Record<ButtonVariant, string> = {
   default: "",
   primary: "btn-primary",
   danger: "btn-danger",
+  ghost: "btn-ghost",
 };
 
 /**

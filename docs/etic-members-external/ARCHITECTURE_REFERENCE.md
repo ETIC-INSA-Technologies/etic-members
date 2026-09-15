@@ -222,7 +222,9 @@ l'état final.
 - **Session partagée entre onglets** (`tokenStorage`) : `sessionStorage` par défaut,
   `localStorage` si « Rester connecté », plus un handshake inter-onglets qui évite un flash de
   l'écran de login. À l'expiration, la page **reste montée** et un dialogue propose de se
-  reconnecter dans un nouvel onglet — démonter la page perdrait le travail non enregistré.
+  reconnecter **dans le même onglet** (`/login?next=<page>`, retour sur la page après le login
+  Google ; `next` n'accepte qu'un chemin interne) ou, pour garder une saisie non enregistrée,
+  dans un nouvel onglet dont la session reprend d'elle-même dans celui-ci.
 - Configuration à l'exécution : `window.__ENV__` écrit par l'entrypoint nginx au démarrage du
   conteneur, avec repli sur les `VITE_*` de build. La **même image** sert dev/staging/prod.
 
