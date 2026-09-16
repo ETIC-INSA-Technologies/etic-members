@@ -74,9 +74,15 @@ export function LoginPage() {
   return (
     <div className="login-screen">
       <div className="login-card">
-        <img className="brand-logo login-logo" src={logoUrl} alt="" width={40} height={40} />
-        <h1>ETIC Members</h1>
-        <p className="subtitle">Interface d'administration</p>
+        {/* Le logo est large (202×109) : en bandeau au-dessus du titre il laissait une bande
+            vide à sa droite. En haut à droite, il équilibre le bloc de titre. */}
+        <div className="login-head">
+          <div>
+            <h1>ETIC Members</h1>
+            <p className="subtitle">Interface d'administration</p>
+          </div>
+          <img className="brand-logo login-logo" src={logoUrl} alt="" width={59} height={32} />
+        </div>
 
         <ErrorBanner error={error ?? urlError} />
 

@@ -205,7 +205,7 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
 }
 
 .login-logo {
-  margin-bottom: 16px;
+  flex-shrink: 0;
 }
 
 .sidebar-nav {
@@ -609,6 +609,36 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
+}
+
+/* Nom et rôle à droite de la photo : la colonne de gauche est étroite, l'espace
+   laissé libre par l'avatar est le seul endroit où ils tiennent sans repousser la fiche. */
+.identity-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.identity-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.identity-name strong {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.identity-name > span {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.identity-status {
+  margin-top: 4px;
 }
 
 .identity-summary .text-muted {
@@ -1831,6 +1861,15 @@ tr.is-clickable:hover {
   max-width: 400px;
 }
 
+/* Titre à gauche, logo à droite : la marge basse de la paire vit ici, pas sur le sous-titre. */
+.login-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
 .login-card h1 {
   font-size: var(--text-xl);
   font-weight: 600;
@@ -1841,7 +1880,7 @@ tr.is-clickable:hover {
 .login-card p.subtitle {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
-  margin: 0 0 24px;
+  margin: 0;
 }
 
 .divider {
@@ -2359,9 +2398,11 @@ tr.is-clickable:hover {
   min-height: var(--control-height);
 }
 
-/* Uniform control sizes so numeric/CRON/date inputs line up across sections. */
+/* Uniform control sizes so numeric/CRON/date inputs line up across sections.
+   Une boîte de 120 px pour un nombre à un chiffre se lit comme un champ à remplir :
+   la largeur suit ce qu'on y écrit. */
 .input-count {
-  width: 120px;
+  width: 88px;
 }
 
 .input-cron {
@@ -2374,7 +2415,7 @@ tr.is-clickable:hover {
 }
 
 .input-size {
-  width: 120px;
+  width: 88px;
 }
 
 /* Numeric settings are plain text boxes (see SettingsPage): nothing can nudge a value,
@@ -2405,11 +2446,18 @@ tr.is-clickable:hover {
   color: var(--color-text-muted);
 }
 
-/* CRON cadence presets: a wrapping row of small toggle buttons above the input. */
-.cron-presets {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+/* Expression CRON repliée sous les préréglages (voir CronField) : le dépliant se range
+   sous le contrôle segmenté, sans la marge d'un champ à part entière. */
+.settings-form .field > .form-more {
+  margin-top: 10px;
+}
+
+.settings-form .field > .form-more > summary {
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.settings-form .field > .form-more[open] > summary {
   margin-bottom: 8px;
 }
 
@@ -2427,12 +2475,27 @@ tr.is-clickable:hover {
   padding: 14px 0;
   border-top: 1px solid var(--color-border);
   background: var(--color-bg);
+  /* Le formulaire passe dessous quand on fait défiler : sans cette ombre, le bouton a
+     l'air posé au hasard sur une carte. */
+  box-shadow: 0 -8px 16px -12px rgb(0 0 0 / 35%);
+}
+
+/* Occupe la gauche de la barre, comme « Enregistré » après coup. */
+.form-actions-hint {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.form-actions-bar > .form-actions-hint,
+.form-actions-bar > .settings-saved {
+  margin-right: auto;
 }
 
 /* "✓ Enregistré" confirmation shown next to the save button. */
 .settings-saved {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   font-size: var(--text-sm);
   font-weight: 500;
   color: var(--color-success);
@@ -3856,6 +3919,15 @@ a.mobile-topbar-brand:focus-visible {
 
 .app-shell.is-mobile .settings-grid {
   grid-template-columns: 1fr;
+}
+
+/* Le formulaire est plus long qu'un écran de téléphone : la barre collante passe
+   au-dessus des cartes. Bord à bord, elle se lit comme une barre d'outils et non
+   comme un bouton posé sur une carte (les 28 px annulés sont ceux de `.page`). */
+.app-shell.is-mobile .form-actions-bar {
+  margin-left: -28px;
+  margin-right: -28px;
+  padding: 12px 28px;
 }
 
 .app-shell.is-mobile td.col-description {

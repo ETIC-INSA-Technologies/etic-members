@@ -5,8 +5,8 @@ import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import type { AppSettingsValues } from "../../types/api";
 import { PageHeader } from "../../components/PageHeader";
 import { SectionCard } from "../../components/SectionCard";
-import { SegmentedControl } from "../../components/SegmentedControl";
 import { Field } from "../../components/Field";
+import { CronField } from "./CronField";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -15,12 +15,8 @@ import { formatBytes } from "../server/format";
 import { CheckIcon } from "../../components/Icons";
 import { SkeletonCard } from "../../components/Skeleton";
 
-// Common cadence presets offered next to the free CRON field.
-const CRON_PRESETS: { label: string; value: string }[] = [
-  { label: "Quotidien", value: "0 3 * * *" },
-  { label: "Hebdomadaire", value: "0 3 * * 0" },
-  { label: "Mensuel", value: "0 3 1 * *" },
-];
+const PAGE_SUBTITLE =
+  "Appliqués sans redémarrage. Les valeurs par défaut sont celles de la configuration du serveur.";
 
 const MONTHS = [
   "janvier", "février", "mars", "avril", "mai", "juin",
@@ -103,7 +99,7 @@ function sizeError(raw: string): string | undefined {
   const value = raw.trim();
   if (value === "") return "Valeur requise.";
   if (!DECIMAL_RE.test(value)) return "Entrez un nombre (ex. 5 ou 5,5).";
-  if (mbToBytes(parseDecimal(value)) < MIN_SIZE_BYTES) return "La taille minimale est 1 Kio.";
+  if (mbToBytes(parseDecimal(value)) < MIN_SIZE_BYTES) return "La taille minimale est 1 Ko.";
   return undefined;
 }
 
@@ -153,13 +149,14 @@ function validateDrafts(drafts: Drafts, month: number): Errors {
   return errors;
 }
 
-/** "Défaut : <value>" hint line, with the value emphasised in monospace. */
+/**
+ * Ligne d'aide « Défaut : <valeur> ».
+ *
+ * Seule aide d'un champ dont le libellé se suffit : répéter « Nombre de dumps à
+ * conserver » sous « Copies conservées » n'apprenait rien et allongeait la page.
+ */
 function DefaultHint({ children }: { children: ReactNode }) {
-  return (
-    <>
-      Défaut&nbsp;: <span className="mono">{children}</span>
-    </>
-  );
+  return <>Défaut&nbsp;: {children}</>;
 }
 
 /** A field's help line: the validation error when there is one, the hint otherwise. */
@@ -266,7 +263,7 @@ function SettingsPageContent() {
   if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data) {
     return (
       <div className="page settings-form">
-        <PageHeader title="Paramètres" subtitle="Réglages conservés en base et appliqués sans redémarrage ; les valeurs par défaut viennent du .env." />
+        <PageHeader title="Paramètres" subtitle={PAGE_SUBTITLE} />
         {settingsQuery.isError ? (
           <ErrorBanner error={settingsQuery.error} />
         ) : (
@@ -331,15 +328,17 @@ function SettingsPageContent() {
 
   return (
     <form className="page settings-form" onSubmit={handleSubmit}>
-      <PageHeader
-        title="Paramètres"
-        subtitle="Réglages conservés en base et appliqués sans redémarrage ; les valeurs par défaut viennent du .env."
-      />
+      <PageHeader title="Paramètres" subtitle={PAGE_SUBTITLE} />
 
       {updateMutation.isError ? <ErrorBanner error={updateMutation.error} /> : null}
 
       <div className="settings-grid">
-        <SectionCard title="Sauvegardes — Base de données">
+        <SectionCard title="Sauvegardes de la base de données">
+          {/* Les deux cartes de sauvegarde ont chacune leur ligne d'introduction : sans
+              elle, leurs champs ne seraient plus à la même hauteur dans la grille. */}
+          <p className="card-lede text-muted">
+            Toutes les données de l'application (comptes, droits, mandats, journal…).
+          </p>
           <div className="field-row">
             <CronField
               idPrefix="db-cron"
@@ -348,11 +347,10 @@ function SettingsPageContent() {
               onChange={(v) => set("db_backup_cron", v)}
             />
             <Field
-              label="Sauvegardes conservées"
+              label="Copies conservées"
               htmlFor="db-max"
               help={
                 <FieldHelp error={errors.db_backup_max_count}>
-                  Nombre de dumps à conserver.{" "}
                   <DefaultHint>{defaults.db_backup_max_count}</DefaultHint>
                 </FieldHelp>
               }
@@ -368,7 +366,8 @@ function SettingsPageContent() {
           </div>
         </SectionCard>
 
-        <SectionCard title="Sauvegardes — Médias (photos & PDF d'adhésion)">
+        <SectionCard title="Sauvegardes des médias">
+          <p className="card-lede text-muted">Photos de profil et bulletins d'adhésion.</p>
           <div className="field-row">
             <CronField
               idPrefix="media-cron"
@@ -377,11 +376,10 @@ function SettingsPageContent() {
               onChange={(v) => set("media_backup_cron", v)}
             />
             <Field
-              label="Sauvegardes conservées"
+              label="Copies conservées"
               htmlFor="media-max"
               help={
                 <FieldHelp error={errors.media_backup_max_count}>
-                  Nombre de snapshots à conserver.{" "}
                   <DefaultHint>{defaults.media_backup_max_count}</DefaultHint>
                 </FieldHelp>
               }
@@ -403,7 +401,6 @@ function SettingsPageContent() {
               label="Date de changement de mandat"
               help={
                 <FieldHelp error={errors.changeover_day}>
-                  Jour marquant la séparation entre deux mandats.{" "}
                   <DefaultHint>{formatMmddLabel(defaults.mandate_changeover)}</DefaultHint>
                 </FieldHelp>
               }
@@ -441,7 +438,7 @@ function SettingsPageContent() {
               htmlFor="mandate-start-year"
               help={
                 <FieldHelp error={errors.mandate_start_year}>
-                  Première année proposée dans le menu « année de mandat » (ex. 2010 pour{" "}
+                  Première année proposée dans les menus « année de mandat » (ex. 2010 pour{" "}
                   <span className="mono">2010-2011</span>).{" "}
                   <DefaultHint>{defaults.mandate_start_year}</DefaultHint>
                 </FieldHelp>
@@ -458,12 +455,11 @@ function SettingsPageContent() {
           </div>
         </SectionCard>
 
-        <SectionCard title="Fichiers — Taille maximale des envois">
+        <SectionCard title="Taille maximale des envois">
           <div className="field-row">
             <SizeField
               id="max-photo"
               label="Photo de profil"
-              help="Taille maximale d'une photo de profil."
               value={drafts.max_photo_size_bytes}
               error={errors.max_photo_size_bytes}
               defaultValue={defaults.max_photo_size_bytes}
@@ -472,7 +468,6 @@ function SettingsPageContent() {
             <SizeField
               id="max-form"
               label="Bulletin d'adhésion (PDF)"
-              help="Taille maximale d'un bulletin d'adhésion."
               value={drafts.max_membership_form_size_bytes}
               error={errors.max_membership_form_size_bytes}
               defaultValue={defaults.max_membership_form_size_bytes}
@@ -482,7 +477,7 @@ function SettingsPageContent() {
           <SizeField
             id="max-body"
             label="Plafond global d'une requête"
-            help="S'applique à tout corps de requête, avant même la vérification par fichier : il doit donc rester supérieur ou égal aux deux plafonds ci-dessus."
+            help="S'applique avant la vérification par fichier : il doit rester supérieur ou égal aux deux plafonds ci-dessus."
             value={drafts.max_request_body_bytes}
             error={errors.max_request_body_bytes}
             defaultValue={defaults.max_request_body_bytes}
@@ -492,6 +487,9 @@ function SettingsPageContent() {
       </div>
 
       <div className="form-actions-bar">
+        {/* La barre est collée en bas d'un formulaire plus haut que l'écran : elle dit
+            pourquoi « Enregistrer » est actif, au lieu de flotter seule sur le contenu. */}
+        {dirty ? <span className="form-actions-hint">Modifications non enregistrées</span> : null}
         {saved && !dirty ? <span className="settings-saved">
             <CheckIcon size={14} />
             Enregistré
@@ -521,7 +519,8 @@ function SettingsPageContent() {
 interface SizeFieldProps {
   id: string;
   label: string;
-  help: string;
+  /** Omis quand le libellé se suffit : seul « Défaut : … » reste alors sous le champ. */
+  help?: string;
   value: string; // draft, in MiB
   error?: string;
   defaultValue: number; // bytes
@@ -535,7 +534,8 @@ function SizeField({ id, label, help, value, error, defaultValue, onChange }: Si
       htmlFor={id}
       help={
         <FieldHelp error={error}>
-          {help} <DefaultHint>{formatBytes(defaultValue)}</DefaultHint>
+          {help ? `${help} ` : null}
+          <DefaultHint>{formatBytes(defaultValue)}</DefaultHint>
         </FieldHelp>
       }
     >
@@ -554,40 +554,3 @@ function SizeField({ id, label, help, value, error, defaultValue, onChange }: Si
   );
 }
 
-interface CronFieldProps {
-  idPrefix: string;
-  value: string;
-  defaultValue: string;
-  onChange: (value: string) => void;
-}
-
-function CronField({ idPrefix, value, defaultValue, onChange }: CronFieldProps) {
-  return (
-    <Field
-      label="Cadence"
-      htmlFor={`${idPrefix}-input`}
-      help={
-        <>
-          Expression CRON (avancé), interprétée en UTC. Prise en compte au prochain cycle du
-          service de sauvegarde. <DefaultHint>{defaultValue}</DefaultHint>
-        </>
-      }
-    >
-      <div className="cron-presets">
-        <SegmentedControl
-          ariaLabel="Cadence prédéfinie"
-          value={CRON_PRESETS.find((preset) => preset.value === value.trim())?.value ?? null}
-          options={CRON_PRESETS}
-          onChange={onChange}
-        />
-      </div>
-      <input
-        id={`${idPrefix}-input`}
-        className="input-cron mono"
-        placeholder="0 3 * * 0"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </Field>
-  );
-}

@@ -23,6 +23,8 @@ import { MemberGroupsModal } from "./MemberGroupsModal";
 import { MandateTimeline } from "./MandateTimeline";
 import { ACCOUNT_TYPE_LABELS, GENDER_LABELS } from "../../types/api";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
+import { useMandateYears } from "../../hooks/useMandate";
+import { getCurrentMandateYear } from "../../utils/mandateYear";
 import { formatDate, formatDateTimeLong } from "../../utils/date";
 import { isBootstrapSub } from "../../utils/googleSub";
 import { formatPhoneDisplay } from "../../utils/phone";
@@ -42,6 +44,9 @@ function MemberDetailPageContent() {
   const queryClient = useQueryClient();
   const memberQuery = useMember(id);
   const { hasPermission } = useAuth();
+  // Le poste en cours affiché sous le nom suit l'année de mandat calculée par le serveur,
+  // comme la frise (`MandateTimeline`) — même clé de cache, donc pas de requête en plus.
+  const currentMandateYear = useMandateYears().data?.current ?? getCurrentMandateYear();
 
   const [showEdit, setShowEdit] = useState(false);
   const [showGroups, setShowGroups] = useState(false);
@@ -172,6 +177,15 @@ function MemberDetailPageContent() {
   const directGroups = member.groups.filter((code) => !inheritedCodes.has(code));
 
   const canManage = hasPermission("eticmembers.members.manage");
+  const displayName = memberDisplayName(member);
+  // Un compte fonctionnel porte un rôle saisi ; une personne, le(s) poste(s) qu'elle occupe
+  // cette année (un seul par année de mandat, cf. MandateTimeline).
+  const roleLabel = isFunctional
+    ? (member.role ?? "")
+    : member.mandates
+        .filter((m) => m.mandate_year === currentMandateYear)
+        .map((m) => m.position)
+        .join(", ");
 
   return (
     <div className="page">
@@ -181,7 +195,7 @@ function MemberDetailPageContent() {
             ? { label: "Comptes fonctionnels", to: "/functional-accounts" }
             : { label: "Comptes membres", to: "/members" }
         }
-        title={memberDisplayName(member)}
+        title={displayName}
         badges={member.is_superadmin ? <SuperadminBadge /> : null}
         actions={
           canManage ? (
@@ -208,27 +222,34 @@ function MemberDetailPageContent() {
           <div className="card">
             <div className="card-body">
               <div className="identity-summary">
-                <AvatarEditor
-                  src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
-                  initials={memberInitials(member)}
-                  refreshKey={photoVersion}
-                  canEdit={canManage}
-                  uploading={uploadPhotoMutation.isPending}
-                  deleting={deletePhotoMutation.isPending}
-                  onSelect={(file) => uploadPhotoMutation.mutate(file)}
-                  onDelete={() => setConfirmAction("deletePhoto")}
-                  editLabel="Modifier la photo de profil"
-                  deleteLabel="Supprimer la photo de profil"
-                />
-                <div>
-                  <StatusBadge status={member.status} />
-                  <div className="text-muted" style={{ marginTop: 6 }}>
-                    {member.email}
+                <div className="identity-head">
+                  <AvatarEditor
+                    src={member.profile_picture_url ? `/members/${member.id}/photo` : null}
+                    initials={memberInitials(member)}
+                    refreshKey={photoVersion}
+                    canEdit={canManage}
+                    uploading={uploadPhotoMutation.isPending}
+                    deleting={deletePhotoMutation.isPending}
+                    onSelect={(file) => uploadPhotoMutation.mutate(file)}
+                    onDelete={() => setConfirmAction("deletePhoto")}
+                    editLabel="Modifier la photo de profil"
+                    deleteLabel="Supprimer la photo de profil"
+                  />
+                  <div className="identity-name">
+                    <strong>{displayName}</strong>
+                    {/* Omis quand il redit le nom : un compte fonctionnel est justement
+                        nommé par son rôle. */}
+                    {roleLabel && roleLabel !== displayName ? <span>{roleLabel}</span> : null}
+                    <div className="identity-status">
+                      <StatusBadge status={member.status} />
+                    </div>
                   </div>
-                  {isFunctional ? (
-                    <div style={{ marginTop: 4 }}>Rôle : {member.role || "—"}</div>
-                  ) : null}
                 </div>
+                {/* Sans prénom ni nom, `memberDisplayName` retombe sur l'e-mail : ne pas
+                    l'afficher deux fois. */}
+                {displayName === member.email ? null : (
+                  <div className="text-muted">{member.email}</div>
+                )}
               </div>
 
               {uploadPhotoMutation.isError ? (
@@ -295,7 +316,7 @@ function MemberDetailPageContent() {
             <SectionCard title="Historique des mandats">
               <MandateTimeline
                 memberId={member.id}
-                memberLabel={`${memberDisplayName(member)} (${member.email})`}
+                memberLabel={`${displayName} (${member.email})`}
                 mandates={member.mandates}
               />
             </SectionCard>
@@ -449,7 +470,7 @@ function MemberDetailPageContent() {
       {confirmAction === "deletePhoto" ? (
         <ConfirmDialog
           title="Supprimer la photo de profil"
-          message={`Supprimer la photo de profil de ${memberDisplayName(member)} ?`}
+          message={`Supprimer la photo de profil de ${displayName} ?`}
           confirmLabel="Supprimer"
           error={deletePhotoMutation.error}
           busy={deletePhotoMutation.isPending}
@@ -464,7 +485,7 @@ function MemberDetailPageContent() {
       {confirmAction === "disable" ? (
         <ConfirmDialog
           title="Désactiver le membre"
-          message={`Désactiver ${memberDisplayName(member)} ? Ce compte perdra l'accès aux applications satellites.`}
+          message={`Désactiver ${displayName} ? Ce compte perdra l'accès aux applications satellites.`}
           confirmLabel="Désactiver"
           error={disableMutation.error}
           busy={disableMutation.isPending}
@@ -481,7 +502,7 @@ function MemberDetailPageContent() {
           title="Supprimer le membre"
           message={
             <>
-              Supprimer définitivement {memberDisplayName(member)} ?<br />
+              Supprimer définitivement {displayName} ?<br />
               Cette action est irréversible : le membre et son historique (mandats, groupes,
               codes de connexion) seront supprimés de la base de données.
             </>
