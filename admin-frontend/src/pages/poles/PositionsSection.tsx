@@ -22,6 +22,7 @@ import { useColumnPrefs } from "../../hooks/useColumnPrefs";
 import { usePagination } from "../../hooks/usePagination";
 import { useAuth } from "../../auth/AuthContext";
 import { usePoles } from "../../hooks/usePoles";
+import { useGroups } from "../../hooks/useGroups";
 import { toSnakeCode } from "../../utils/slug";
 import { formatDateTime } from "../../utils/date";
 import { positionCategoryLabel } from "../../types/api";
@@ -60,6 +61,7 @@ const DEFAULT_VISIBLE = ["pole", "category", "is_board", "groups", "actions"];
 export function PositionsSection() {
   const positionsQuery = usePositions();
   const polesQuery = usePoles();
+  const groupsQuery = useGroups();
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
   const canManage = hasPermission("eticmembers.org.manage");
@@ -84,6 +86,11 @@ export function PositionsSection() {
     [polesQuery.data],
   );
   const poleLabel = (code: string) => poleNameByCode.get(code) ?? code;
+  // Same for the mandatory groups: the position carries codes, the chips show names.
+  const groupNameByCode = useMemo(
+    () => new Map((groupsQuery.data?.items ?? []).map((g) => [g.code, g.name])),
+    [groupsQuery.data],
+  );
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Position | null>(null);
@@ -175,25 +182,30 @@ export function PositionsSection() {
   function renderCell(key: string, p: Position): ReactNode {
     switch (key) {
       case "pole":
-        return <td key={key}>{poleLabel(p.pole)}</td>;
-      case "category":
-        return <td key={key}>{positionCategoryLabel(p.category)}</td>;
-      case "is_board":
         return (
-          <td key={key}>
-            <BoardBadge isBoard={p.is_board} />
+          <td key={key} data-label="Pôle">
+            {poleLabel(p.pole)}
           </td>
         );
+      case "category":
+        return (
+          <td key={key} data-label="Catégorie">
+            {positionCategoryLabel(p.category)}
+          </td>
+        );
+      case "is_board":
+        // Only board positions are tagged: a grey « CA » on every other row read as noise.
+        return <td key={key}>{p.is_board ? <BoardBadge isBoard /> : null}</td>;
       case "groups":
         return (
-          <td key={key}>
+          <td key={key} data-label="Groupes obligatoires">
             <div className="chip-list">
               {p.groups.length === 0 ? (
                 <span className="text-muted">—</span>
               ) : (
                 p.groups.map((code) => (
-                  <span className="chip" key={code}>
-                    {code}
+                  <span className="chip" key={code} title={code}>
+                    {groupNameByCode.get(code) ?? code}
                   </span>
                 ))
               )}
@@ -201,9 +213,17 @@ export function PositionsSection() {
           </td>
         );
       case "created_at":
-        return <td key={key}>{formatDateTime(p.created_at)}</td>;
+        return (
+          <td key={key} data-label="Créé le">
+            {formatDateTime(p.created_at)}
+          </td>
+        );
       case "updated_at":
-        return <td key={key}>{formatDateTime(p.updated_at)}</td>;
+        return (
+          <td key={key} data-label="Modifié le">
+            {formatDateTime(p.updated_at)}
+          </td>
+        );
       case "actions":
         return (
           <RowActions key={key}>
@@ -299,7 +319,7 @@ export function PositionsSection() {
               <EmptyState title="Aucun poste pour ces critères." />
             ) : (
               <div className="table-wrap">
-                <table>
+                <table className="table-cards">
                   <thead>
                     <tr>
                       <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
@@ -350,14 +370,16 @@ export function PositionsSection() {
               </div>
             )}
 
-            <div className="card-controls">
-              <Pagination
-                total={filtered.length}
-                limit={pageSize}
-                offset={offset}
-                onOffsetChange={setOffset}
-              />
-            </div>
+            {filtered.length > pageSize ? (
+              <div className="card-controls">
+                <Pagination
+                  total={filtered.length}
+                  limit={pageSize}
+                  offset={offset}
+                  onOffsetChange={setOffset}
+                />
+              </div>
+            ) : null}
           </>
         )}
       </QueryBoundary>

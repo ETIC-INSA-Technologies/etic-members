@@ -1303,6 +1303,14 @@ tbody tr:hover {
   background: var(--color-neutral-bg);
 }
 
+/* Les puces et badges neutres ont le même fond que la ligne survolée : sans ce relais, ils
+   se fondaient dans la ligne et perdaient leur forme au survol. */
+tbody tr:hover .chip,
+tbody tr:hover .badge[class="badge"] {
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
 /* Rows that navigate/act on click. */
 .clickable-row {
   cursor: pointer;
@@ -1689,6 +1697,14 @@ th.col-code,
 td.col-code {
   width: 1%;
   white-space: nowrap;
+}
+
+/* Colonne de décompte (ex. nombre de postes d'un pôle) : largeur naturelle, chiffres alignés. */
+th.col-num,
+td.col-num {
+  width: 1%;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 td.col-description {
@@ -4214,7 +4230,8 @@ a.mobile-topbar-brand:focus-visible {
   align-self: start;
 }
 
-.app-shell.is-mobile .table-cards td.col-code {
+.app-shell.is-mobile .table-cards td.col-code,
+.app-shell.is-mobile .table-cards td.col-num {
   width: auto;
 }
 
