@@ -9,6 +9,7 @@ import { RequirePermission } from "../../components/RequirePermission";
 import { useExpandedRow } from "../../hooks/useExpandedRow";
 import { formatTimestamp } from "../../utils/date";
 import { auditActionLabel } from "../../utils/auditActions";
+import { ChevronIcon } from "../../components/Icons";
 
 export function LogsPage() {
   return (
@@ -92,7 +93,7 @@ function LogsPageContent() {
         <QueryBoundary query={logsQuery} empty="Aucun événement pour ces critères.">
           {(data) => (
             <div className="table-wrap">
-              <table className="table-cards">
+              <table className="table-cards logs-table">
                 <thead>
                   <tr>
                     <th>Date</th>
@@ -102,10 +103,21 @@ function LogsPageContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((log) => (
+                  {data.items.map((log) => {
+                    const isExpanded = expanded === log.id;
+                    return (
                   <Fragment key={log.id}>
-                    <tr className="clickable-row" onClick={(e) => toggleRow(e, log.id)}>
-                      <td>{formatTimestamp(log.created_at)}</td>
+                    <tr
+                      className={`clickable-row${isExpanded ? " is-expanded" : ""}`}
+                      aria-expanded={isExpanded}
+                      onClick={(e) => toggleRow(e, log.id)}
+                    >
+                      <td>
+                        <span className="row-expand-toggle">
+                          <ChevronIcon size={14} className="row-expand-chevron" />
+                          {formatTimestamp(log.created_at)}
+                        </span>
+                      </td>
                       <td data-label="Acteur">{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
                       <td data-label="Action">
                         {auditActionLabel(log.action)}
@@ -113,8 +125,8 @@ function LogsPageContent() {
                       </td>
                       <td data-label="Ressource">{log.resource_label ?? log.resource_type}</td>
                     </tr>
-                    {expanded === log.id ? (
-                      <tr>
+                    {isExpanded ? (
+                      <tr className="row-detail">
                         <td colSpan={4}>
                           <div className="field-row">
                             <div className="field" style={{ flex: 1 }}>
@@ -143,7 +155,8 @@ function LogsPageContent() {
                       </tr>
                     ) : null}
                   </Fragment>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

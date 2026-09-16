@@ -22,6 +22,17 @@ describe("DetailHeader", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Ada Lovelace" })).toBeInTheDocument();
   });
 
+  it("en mode compact, ne titre la page qu'une fois, dans le fil d'Ariane", () => {
+    renderHeader({ compact: true, actions: <button>Modifier</button> });
+    const crumb = screen.getByRole("navigation", { name: "Fil d'Ariane" });
+    const heading = screen.getByRole("heading", { level: 1, name: "Ada Lovelace" });
+    expect(crumb).toContainElement(heading);
+    expect(screen.getAllByText("Ada Lovelace")).toHaveLength(1);
+    // Les actions passent sur la ligne du fil d'Ariane, hors du bloc titre supprimé.
+    expect(screen.getByRole("button", { name: "Modifier" })).toBeInTheDocument();
+    expect(document.querySelector(".page-header")).toBeNull();
+  });
+
   it("n'affiche pas « Plus d'actions » sans action à y ranger", () => {
     renderHeader();
     expect(screen.queryByRole("button", { name: "Plus d'actions" })).not.toBeInTheDocument();

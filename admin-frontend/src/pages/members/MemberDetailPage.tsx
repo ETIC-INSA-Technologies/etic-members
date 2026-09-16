@@ -197,6 +197,8 @@ function MemberDetailPageContent() {
         }
         title={displayName}
         badges={member.is_superadmin ? <SuperadminBadge /> : null}
+        // La carte d'identité, juste dessous, redit déjà le nom.
+        compact
         actions={
           canManage ? (
             <>

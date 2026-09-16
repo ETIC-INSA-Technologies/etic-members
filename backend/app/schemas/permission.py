@@ -7,6 +7,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import DESCRIPTION_MAX_LENGTH
+
 # "{app}.ressource.action" convention (cahier §8.4, §14.2) : le premier segment est le
 # code de l'application propriétaire (ex. "eticmembers.members.read", "eticdocs.read").
 # Le préfixe est validé contre les applications déclarées dans services/permissions.py.
@@ -18,7 +20,7 @@ class PermissionCreate(BaseModel):
 
     code: str = Field(..., min_length=3, max_length=100, pattern=CODE_PATTERN)
     name: str = Field(..., min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
     scope: str | None = Field(None, max_length=100)
 
 
@@ -30,7 +32,7 @@ class PermissionUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(None, min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
     scope: str | None = Field(None, max_length=100)
     is_system: bool | None = None
 

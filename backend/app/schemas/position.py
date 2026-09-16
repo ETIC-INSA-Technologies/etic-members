@@ -9,6 +9,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.constants import MANDATE_TYPE_LABELS
+from app.schemas.common import DESCRIPTION_MAX_LENGTH
 
 _CODE_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -48,7 +49,7 @@ class PositionListResponse(BaseModel):
 class PositionCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=100)
     name: str = Field(..., min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
     category: str = Field(..., min_length=1, max_length=50)
     pole: str = Field(..., min_length=1, max_length=100)
     groups: list[str] = Field(default_factory=list)
@@ -74,7 +75,7 @@ class PositionUpdate(BaseModel):
     replaces the full set of mandatory groups."""
 
     name: str = Field(..., min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
     category: str = Field(..., min_length=1, max_length=50)
     pole: str = Field(..., min_length=1, max_length=100)
     groups: list[str] = Field(default_factory=list)

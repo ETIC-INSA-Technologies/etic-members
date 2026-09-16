@@ -7,7 +7,7 @@ import uuid
 from datetime import date, datetime
 
 import phonenumbers
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import get_settings
 from app.models.member import MEMBER_ACCOUNT_TYPES, MEMBER_GENDERS, MEMBER_STATUSES
@@ -210,18 +210,18 @@ class MemberCreate(BaseModel):
     # Optional: when omitted, the member is created with a placeholder google_sub and its
     # real Google sub is completed on first login, matching on the verified email (see
     # app.services.members.create_member and app.auth.deps._try_bootstrap_relink).
-    google_sub: str | None = None
-    email: str
+    google_sub: str | None = Field(None, max_length=255)
+    email: str = Field(..., max_length=320)
     gender: str | None = None
-    first_name: str | None = None
-    last_name: str | None = None
+    first_name: str | None = Field(None, max_length=255)
+    last_name: str | None = Field(None, max_length=255)
     phone: str | None = None
     birth_date: date | None = None
-    role: str | None = None
+    role: str | None = Field(None, max_length=255)
     status: str | None = None
     account_type: str | None = None
     hubspot_id: str | None = None
-    slack_id: str | None = None
+    slack_id: str | None = Field(None, max_length=64)
     notes: str | None = None
 
     @field_validator("email")
@@ -277,17 +277,17 @@ class MemberUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    email: str | None = None
+    email: str | None = Field(None, max_length=320)
     gender: str | None = None
-    first_name: str | None = None
-    last_name: str | None = None
+    first_name: str | None = Field(None, max_length=255)
+    last_name: str | None = Field(None, max_length=255)
     phone: str | None = None
     birth_date: date | None = None
-    role: str | None = None
+    role: str | None = Field(None, max_length=255)
     status: str | None = None
     account_type: str | None = None
     hubspot_id: str | None = None
-    slack_id: str | None = None
+    slack_id: str | None = Field(None, max_length=64)
     notes: str | None = None
 
     @field_validator("email")
@@ -347,7 +347,7 @@ class MemberDisableResponse(BaseModel):
 
 
 class GroupAssignRequest(BaseModel):
-    group_code: str
+    group_code: str = Field(..., max_length=100)
 
 
 class GroupAssignResponse(BaseModel):

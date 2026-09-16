@@ -395,6 +395,36 @@ function SettingsPageContent() {
           </div>
         </SectionCard>
 
+        <SectionCard title="Taille maximale des envois">
+          <div className="field-row">
+            <SizeField
+              id="max-photo"
+              label="Photo de profil"
+              value={drafts.max_photo_size_bytes}
+              error={errors.max_photo_size_bytes}
+              defaultValue={defaults.max_photo_size_bytes}
+              onChange={(raw) => setDraft("max_photo_size_bytes", raw)}
+            />
+            <SizeField
+              id="max-form"
+              label="Bulletin d'adhésion (PDF)"
+              value={drafts.max_membership_form_size_bytes}
+              error={errors.max_membership_form_size_bytes}
+              defaultValue={defaults.max_membership_form_size_bytes}
+              onChange={(raw) => setDraft("max_membership_form_size_bytes", raw)}
+            />
+          </div>
+          <SizeField
+            id="max-body"
+            label="Plafond global d'une requête"
+            help="S'applique avant la vérification par fichier : il doit rester supérieur ou égal aux deux plafonds ci-dessus."
+            value={drafts.max_request_body_bytes}
+            error={errors.max_request_body_bytes}
+            defaultValue={defaults.max_request_body_bytes}
+            onChange={(raw) => setDraft("max_request_body_bytes", raw)}
+          />
+        </SectionCard>
+
         <SectionCard title="Mandat">
           <div className="field-row">
             <Field
@@ -453,36 +483,6 @@ function SettingsPageContent() {
               />
             </Field>
           </div>
-        </SectionCard>
-
-        <SectionCard title="Taille maximale des envois">
-          <div className="field-row">
-            <SizeField
-              id="max-photo"
-              label="Photo de profil"
-              value={drafts.max_photo_size_bytes}
-              error={errors.max_photo_size_bytes}
-              defaultValue={defaults.max_photo_size_bytes}
-              onChange={(raw) => setDraft("max_photo_size_bytes", raw)}
-            />
-            <SizeField
-              id="max-form"
-              label="Bulletin d'adhésion (PDF)"
-              value={drafts.max_membership_form_size_bytes}
-              error={errors.max_membership_form_size_bytes}
-              defaultValue={defaults.max_membership_form_size_bytes}
-              onChange={(raw) => setDraft("max_membership_form_size_bytes", raw)}
-            />
-          </div>
-          <SizeField
-            id="max-body"
-            label="Plafond global d'une requête"
-            help="S'applique avant la vérification par fichier : il doit rester supérieur ou égal aux deux plafonds ci-dessus."
-            value={drafts.max_request_body_bytes}
-            error={errors.max_request_body_bytes}
-            defaultValue={defaults.max_request_body_bytes}
-            onChange={(raw) => setDraft("max_request_body_bytes", raw)}
-          />
         </SectionCard>
       </div>
 

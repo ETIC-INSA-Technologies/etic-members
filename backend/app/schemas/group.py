@@ -7,6 +7,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import DESCRIPTION_MAX_LENGTH
+
 # snake_case, must start with a letter (cahier §13.2: "préférer le snake_case").
 CODE_PATTERN = r"^[a-z][a-z0-9_]*$"
 
@@ -16,7 +18,7 @@ class GroupCreate(BaseModel):
 
     code: str = Field(..., min_length=2, max_length=100, pattern=CODE_PATTERN)
     name: str = Field(..., min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
 
 
 class GroupUpdate(BaseModel):
@@ -32,7 +34,7 @@ class GroupUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(None, min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
     is_system: bool | None = None
 
 

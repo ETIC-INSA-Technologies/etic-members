@@ -313,7 +313,7 @@ export function MemberListView({
         <QueryBoundary query={membersQuery} empty="Aucun compte ne correspond à ces critères.">
           {(data) => (
             <div className="table-wrap">
-              <table className="table-cards">
+              <table>
                 <thead>
                   <tr>
                     <SortableHeader
@@ -344,7 +344,7 @@ export function MemberListView({
                         {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}
                       </td>
                       {activeColumns.map((c) => (
-                        <td key={c.key} data-label={c.label}>
+                        <td key={c.key}>
                           {c.render(m)}
                         </td>
                       ))}

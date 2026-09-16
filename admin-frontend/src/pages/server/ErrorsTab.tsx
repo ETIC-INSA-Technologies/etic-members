@@ -205,10 +205,15 @@ export function ErrorsTab() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((evt) => (
+                  {data.items.map((evt) => {
+                    const isExpanded = expanded === evt.id;
+                    return (
                   <Fragment key={evt.id}>
                     <tr
-                      className={`clickable-row${isSelected(evt) ? " is-selected" : ""}`}
+                      className={`clickable-row${isSelected(evt) ? " is-selected" : ""}${
+                        isExpanded ? " is-expanded" : ""
+                      }`}
+                      aria-expanded={isExpanded}
                       onClick={(e) => toggleRow(e, evt.id)}
                     >
                       <td className="col-checkbox">
@@ -257,8 +262,8 @@ export function ErrorsTab() {
                         </Button>
                       </RowActions>
                     </tr>
-                    {expanded === evt.id ? (
-                      <tr>
+                    {isExpanded ? (
+                      <tr className="row-detail">
                         <td colSpan={7}>
                           {evt.path ? (
                             <p className="help-text">
@@ -296,7 +301,8 @@ export function ErrorsTab() {
                       </tr>
                     ) : null}
                   </Fragment>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

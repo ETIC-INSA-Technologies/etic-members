@@ -7,6 +7,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.common import DESCRIPTION_MAX_LENGTH
+
 CODE_PATTERN = r"^[a-z][a-z0-9_]*$"
 
 
@@ -15,7 +17,7 @@ class ApplicationCreate(BaseModel):
 
     code: str = Field(..., min_length=2, max_length=100, pattern=CODE_PATTERN)
     name: str = Field(..., min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
     base_url: str | None = Field(None, max_length=2048)
     # SSO: whether the app may send users through /authorize, and the exact callback
     # URIs the codes may be sent to (validated in services/applications.py).
@@ -27,7 +29,7 @@ class ApplicationUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(None, min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
     base_url: str | None = Field(None, max_length=2048)
     is_active: bool | None = None
     sso_enabled: bool | None = None

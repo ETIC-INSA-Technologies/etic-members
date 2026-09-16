@@ -330,7 +330,9 @@ bucket) dès qu'un PostgreSQL est joignable (`PGHOST`).
   to cut **every** satellite SSO session: `python scripts/revoke_sso_sessions.py --yes`
   (from `backend/`, inside the api container). A satellite's application secret is rotated
   from the admin with a 24 h overlap (`APPLICATION_SECRET_OVERLAP_SECONDS`).
-- TLS, HSTS and HTTP→HTTPS redirect are handled by Dokploy's Traefik; the app also sets
+- TLS and HTTP→HTTPS redirect are handled by Dokploy's Traefik, which does **not** send HSTS:
+  `Strict-Transport-Security: max-age=31536000` is set by the API (production only) and by the
+  admin nginx. The app also sets
   `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, a CSP and
   `Cache-Control: no-store` on every response — except photo and membership-form downloads,
   served `private, no-cache` (browser copy revalidated by ETag, `304` when unchanged).

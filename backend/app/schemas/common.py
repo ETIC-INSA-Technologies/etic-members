@@ -8,6 +8,10 @@ from pydantic import BaseModel
 
 T = TypeVar("T")
 
+# Plafond des descriptions libres (groupes, permissions, pôles, postes, applications) : colonnes
+# TEXT, donc seul le schéma les borne — sans lui, un corps de 8 Mo passait en base.
+DESCRIPTION_MAX_LENGTH = 2000
+
 
 class ErrorDetail(BaseModel):
     code: str

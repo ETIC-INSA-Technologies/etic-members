@@ -30,7 +30,7 @@ from app.services import app_settings
 
 logger = get_logger("app.main")
 
-# Security headers applied to every response (reverse proxy handles TLS/HSTS in prod).
+# Security headers applied to every response (reverse proxy handles TLS in prod).
 #
 # La CSP d'une API : rien ne doit jamais être chargé ni exécuté depuis une de ses réponses.
 # ``default-src 'none'`` couvre tout d'un coup ; les trois autres directives ferment ce qu'il
@@ -54,6 +54,14 @@ _SECURITY_HEADERS = {
     # en ``private, no-cache`` revalidé par ETag.
     "Cache-Control": "no-store",
 }
+
+# HSTS : le Traefik de Dokploy redirige HTTP -> HTTPS mais n'envoie PAS cet en-tête (constaté en
+# production le 2026-09-16) — sans lui, la première requête d'un navigateur peut partir en clair,
+# jeton compris. Posé seulement en production, et pas selon ``request.url.scheme`` : derrière le
+# proxy, uvicorn voit ``http`` tant que FORWARDED_ALLOW_IPS ne couvre pas Traefik. Un navigateur
+# ignore l'en-tête reçu en HTTP, donc aucun risque à le poser sans condition de schéma. Ni
+# ``includeSubDomains`` ni ``preload`` : ils engagent d'autres hôtes que celui-ci.
+_HSTS = "max-age=31536000"
 
 # Seules pages HTML servies par l'API : Swagger/ReDoc chargent leurs scripts et styles
 # depuis un CDN, donc ``default-src 'none'`` les afficherait vides. Elles sont désactivées
@@ -152,6 +160,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             if key == "Content-Security-Policy" and request.url.path in _CSP_EXEMPT_PATHS:
                 continue
             response.headers.setdefault(key, value)
+        if settings.is_production:
+            response.headers.setdefault("Strict-Transport-Security", _HSTS)
         return response
 
 

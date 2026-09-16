@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import uuid
 
+import pytest
+
 from app.core.db import SessionLocal
 from app.models import Group, GroupPermission, Mandate, Member, MemberGroup, Permission
 from app.services.mandates import current_mandate_year
@@ -885,6 +887,24 @@ def test_update_member_notes_too_long(client, make_member, grant_permission):
     resp = client.patch(
         f"/api/v1/members/{target.id}",
         json={"notes": "x" * 801},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("field", "length"), [("first_name", 256), ("last_name", 256), ("role", 256), ("slack_id", 65)]
+)
+def test_update_member_text_over_column_width_is_422(
+    client, make_member, grant_permission, field, length
+):
+    """Column widths are enforced by the schema: over them, PostgreSQL would raise a 500."""
+    admin = _admin(make_member, grant_permission)
+    target = make_member()
+
+    resp = client.patch(
+        f"/api/v1/members/{target.id}",
+        json={field: "x" * length},
         headers=auth_headers(admin.google_sub, admin.email),
     )
     assert resp.status_code == 422

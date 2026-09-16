@@ -24,6 +24,15 @@ def test_no_response_is_cacheable(client):
     assert client.get("/api/v1/me").headers["cache-control"] == "no-store"  # even a 401
 
 
+def test_hsts_is_sent_in_production_only(client, monkeypatch):
+    """The Dokploy proxy does not send HSTS: the API must, but only in production."""
+    from app.core.config import settings
+
+    assert "strict-transport-security" not in client.get("/health").headers
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    assert client.get("/health").headers["strict-transport-security"] == "max-age=31536000"
+
+
 def test_docs_are_still_served_with_no_store(client):
     """The header is added with ``setdefault``: it must not break the Swagger pages, which
     are the only responses with their own CSP exemption."""

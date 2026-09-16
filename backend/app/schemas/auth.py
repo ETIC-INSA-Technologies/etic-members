@@ -12,9 +12,9 @@ class GoogleTokenRequest(BaseModel):
     and added during the exchange with Google (see api/v1/auth.py).
     """
 
-    code: str = Field(min_length=1)
-    code_verifier: str = Field(min_length=1)
-    redirect_uri: str = Field(min_length=1)
+    code: str = Field(min_length=1, max_length=2048)
+    code_verifier: str = Field(min_length=1, max_length=128)
+    redirect_uri: str = Field(min_length=1, max_length=2048)
     # "Rester connecté" — stretches the session from SESSION_TOKEN_TTL_SECONDS to
     # SESSION_REMEMBER_ME_TTL_SECONDS. The client only picks between the two durations;
     # the server owns their values.

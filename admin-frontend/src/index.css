@@ -565,6 +565,29 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
   margin-top: 2px;
 }
 
+/* Fiche dont la première carte redit le nom : le fil d'Ariane porte le titre, actions à droite. */
+.detail-header-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+/* `auto` et non `0` : sur un écran étroit, les actions passent à la ligne au lieu de laisser
+   le fil d'Ariane déborder sous elles. */
+.detail-header-compact .breadcrumb {
+  margin-bottom: 0;
+  flex: 1 1 auto;
+}
+
+/* Titre de la page, à la taille du fil d'Ariane qui le porte. */
+.detail-header-compact .breadcrumb h1 {
+  font: inherit;
+  margin: 0;
+}
+
 /* « Plus d'actions »: its panel drops under the button, aligned on its right edge. */
 .overflow-menu {
   position: relative;
@@ -1286,6 +1309,65 @@ tbody tr:hover {
 
 .clickable-row.is-selected {
   background: var(--color-primary-bg, var(--color-neutral-bg));
+}
+
+/* Ligne dépliée et son panneau de détail (`.row-detail`, le <tr> qui suit). Sans cela, le
+   panneau reprend le fond, la bordure et le survol d'une ligne de données : il se lit comme
+   une entrée voisine, pas comme le dépliage de celle du dessus. Les deux partagent donc un
+   fond teinté, aucune bordure entre eux et un filet vertical continu à gauche, qui court de
+   la ligne cliquée jusqu'au bas du panneau. `is-expanded` est distinct de `is-selected` :
+   celui-ci marque la sélection groupée (cases à cocher), un tout autre état. */
+.clickable-row.is-expanded > td,
+.row-detail > td {
+  background: var(--color-neutral-bg);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.clickable-row.is-expanded > td:not(:first-child),
+.row-detail > td:not(:first-child) {
+  box-shadow: none;
+}
+
+.clickable-row.is-expanded > td {
+  border-bottom: 0;
+}
+
+/* Une ligne à la fois cochée et dépliée garde la teinte de la sélection : sans cela le fond
+   du dépliage, posé sur les cellules, recouvrirait celui de `.is-selected`, posé sur la ligne. */
+.clickable-row.is-selected.is-expanded > td {
+  background: var(--color-primary-bg, var(--color-neutral-bg));
+}
+
+.row-detail > td {
+  padding-left: 28px;
+}
+
+/* Le panneau n'est pas cliquable : ni curseur ni survol de ligne. */
+tbody tr.row-detail:hover > td {
+  background: var(--color-neutral-bg);
+}
+
+.row-detail {
+  cursor: default;
+}
+
+/* Chevron d'affordance en tête de ligne : il pointe vers la droite, et vers le bas une fois
+   la ligne dépliée. */
+.row-expand-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.row-expand-chevron {
+  color: var(--color-text-muted);
+  flex: none;
+  transition: transform 120ms ease-out;
+}
+
+.clickable-row.is-expanded .row-expand-chevron {
+  transform: rotate(90deg);
+  color: var(--color-primary);
 }
 
 /* Compact leading column holding a row-selection checkbox. */
@@ -2317,6 +2399,35 @@ tr.is-clickable:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Journal d'audit : une liste qu'on parcourt, pas qu'on lit ligne à ligne. Les lignes sont
+   donc resserrées pour qu'il en tienne le plus possible à l'écran — moitié moins de marge
+   verticale, et le code technique de l'action à la suite de son libellé plutôt qu'en dessous
+   (la deuxième ligne coûtait à elle seule la moitié de la hauteur d'une ligne). Réglage
+   propre à cette table : ailleurs les lignes portent des boutons et des cases à cocher, qui
+   ont besoin de leur hauteur. La vue mobile en cartes n'est pas touchée, ses règles
+   `.app-shell.is-mobile .table-cards` étant plus spécifiques. */
+.logs-table th,
+.logs-table td {
+  padding: 5px 12px;
+}
+
+.logs-table .cell-sub {
+  display: inline;
+  margin-left: 8px;
+}
+
+/* Le détail reste dense lui aussi : un JSON volumineux défile dans son cadre au lieu de
+   pousser les lignes suivantes hors de l'écran. */
+.logs-table .row-detail pre {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+}
+
+.logs-table .row-detail .help-text {
+  margin: 2px 0 0;
 }
 
 .section-title {
@@ -3875,6 +3986,25 @@ a.mobile-topbar-brand:focus-visible {
   font-size: var(--text-xs);
   font-weight: 400;
   color: var(--color-text-muted);
+}
+
+/* Ligne dépliée en vue cartes : chaque cellule étant un bloc, teinter les cellules donnerait
+   des bandes séparées par des blancs. C'est donc la carte entière — la ligne — qui porte le
+   fond et le filet, et les cellules redeviennent transparentes. */
+.app-shell.is-mobile .table-cards .clickable-row.is-expanded,
+.app-shell.is-mobile .table-cards .row-detail {
+  background: var(--color-neutral-bg);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.app-shell.is-mobile .table-cards .clickable-row.is-expanded {
+  border-bottom: 0;
+}
+
+.app-shell.is-mobile .table-cards .clickable-row.is-expanded > td,
+.app-shell.is-mobile .table-cards .row-detail > td {
+  background: transparent;
+  box-shadow: none;
 }
 
 .app-shell.is-mobile .table-cards td.row-actions {

@@ -7,6 +7,8 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.common import DESCRIPTION_MAX_LENGTH
+
 _CODE_RE = re.compile(r"^[a-z0-9_]+$")
 
 
@@ -27,7 +29,7 @@ class PoleListResponse(BaseModel):
 class PoleCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=100)
     name: str = Field(..., min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)
 
     @field_validator("code")
     @classmethod
@@ -44,4 +46,4 @@ class PoleUpdate(BaseModel):
     """Only the label (``name``) and description can be edited; ``code`` is immutable."""
 
     name: str = Field(..., min_length=1, max_length=255)
-    description: str | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX_LENGTH)

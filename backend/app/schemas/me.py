@@ -82,12 +82,12 @@ class MeUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     gender: str | None = None
-    first_name: str | None = None
-    last_name: str | None = None
+    first_name: str | None = Field(None, max_length=255)
+    last_name: str | None = Field(None, max_length=255)
     phone: str | None = None
     birth_date: date | None = None
     # Functional accounts only — their display label.
-    role: str | None = None
+    role: str | None = Field(None, max_length=255)
     # Common to both account types (unlike the fields above).
     notes: str | None = None
 

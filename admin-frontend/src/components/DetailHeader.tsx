@@ -16,6 +16,11 @@ interface DetailHeaderProps {
   actions?: ReactNode;
   /** Rare or destructive actions, behind « Plus d'actions ». */
   overflow?: OverflowItem[];
+  /**
+   * For a record whose first card already repeats its name: the breadcrumb carries the title
+   * alone, actions on the same line, and no heading block underneath. Needs `parent`.
+   */
+  compact?: boolean;
 }
 
 /**
@@ -23,7 +28,38 @@ interface DetailHeaderProps {
  * replaces the framed « Retour » button: it says where the record lives and leads back to that
  * list whatever the browser history holds.
  */
-export function DetailHeader({ parent, title, badges, meta, actions, overflow = [] }: DetailHeaderProps) {
+export function DetailHeader({
+  parent,
+  title,
+  badges,
+  meta,
+  actions,
+  overflow = [],
+  compact = false,
+}: DetailHeaderProps) {
+  const headerActions =
+    actions || overflow.length > 0 ? (
+      <div className="header-actions">
+        {actions}
+        <OverflowMenu items={overflow} />
+      </div>
+    ) : null;
+
+  // The last crumb is the page's heading here: dropping the <h1> would leave the page without one.
+  if (compact && parent) {
+    return (
+      <div className="detail-header detail-header-compact">
+        <nav aria-label="Fil d'Ariane" className="breadcrumb">
+          <Link to={parent.to}>{parent.label}</Link>
+          <ChevronIcon size={14} />
+          <h1 aria-current="page">{title}</h1>
+          {badges}
+        </nav>
+        {headerActions}
+      </div>
+    );
+  }
+
   return (
     <div className="detail-header">
       {parent ? (
@@ -41,12 +77,7 @@ export function DetailHeader({ parent, title, badges, meta, actions, overflow = 
           </div>
           {meta ? <p>{meta}</p> : null}
         </div>
-        {actions || overflow.length > 0 ? (
-          <div className="header-actions">
-            {actions}
-            <OverflowMenu items={overflow} />
-          </div>
-        ) : null}
+        {headerActions}
       </div>
     </div>
   );

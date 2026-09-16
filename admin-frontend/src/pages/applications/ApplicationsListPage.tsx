@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { MouseEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApplications } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
@@ -97,10 +97,7 @@ function ApplicationsListPageContent() {
                     const previousDeadline = previousSecretDeadline(a);
                     return (
                       <tr key={a.id} className="clickable-row" onClick={(e) => openApplication(e, a)}>
-                        <td>
-                          {/* The link is the visible cue that the row opens the application. */}
-                          <Link to={`/applications/${a.id}`}>{a.name}</Link>
-                        </td>
+                        <td>{a.name}</td>
                         <td className="mono col-code">{a.code}</td>
                         <td className="text-muted col-url" title={a.base_url || undefined}>
                           {a.base_url || "—"}
