@@ -117,12 +117,6 @@ function isStatusFilter(value: unknown): value is MemberStatus | "" {
   return typeof value === "string" && (STATUS_FILTERS as string[]).includes(value);
 }
 
-/** « Alice, Bob et Carol », or « Alice, Bob, Carol et 4 autres » past four names. */
-function formatNameList(names: string[]): string {
-  const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} autres`] : names;
-  return new Intl.ListFormat("fr", { type: "conjunction" }).format(shown);
-}
-
 function availableKeysFor(accountType: AccountType): Set<string> {
   if (accountType === "functional") {
     return new Set(ALL_KEYS.filter((k) => !FUNCTIONAL_HIDDEN_KEYS.has(k)));
@@ -262,6 +256,11 @@ export function MemberListView({
       queryClient.invalidateQueries({ queryKey: ["members"] });
     },
   });
+
+  function closeBulkDelete() {
+    setConfirmBulkDelete(false);
+    bulkDeleteMutation.reset();
+  }
 
   const createMutation = useMutation({
     mutationFn: membersApi.create,
@@ -470,32 +469,57 @@ export function MemberListView({
         </BulkActionBar>
       ) : null}
 
-      {confirmBulkDelete && selectedMembers.length > 0 ? (
+      {confirmBulkDelete && selectedMembers.length === 1 ? (
         <ConfirmDialog
-          title={`Supprimer ${selectedMembers.length} ${nouns(selectedMembers.length)} ?`}
+          title={`Supprimer le ${noun}`}
           message={
             <>
-              Supprimer définitivement{" "}
-              <strong>{formatNameList(selectedMembers.map(memberDisplayName))}</strong> ?<br />
-              Cette action est irréversible :{" "}
-              {selectedMembers.length > 1
-                ? "ces comptes et leur historique (mandats, groupes, codes de connexion) seront supprimés"
-                : "ce compte et son historique (mandats, groupes, codes de connexion) seront supprimés"}{" "}
-              de la base de données.
+              Supprimer définitivement <strong>{memberDisplayName(selectedMembers[0])}</strong> ?
+              <br />
+              Cette action est irréversible : ce compte et son historique (mandats, groupes, codes
+              de connexion) seront supprimés de la base de données.
             </>
           }
-          confirmLabel={
-            selectedMembers.length > 1
-              ? `Supprimer les ${selectedMembers.length} ${nouns(selectedMembers.length)}`
-              : `Supprimer le ${noun}`
+          confirmLabel="Supprimer"
+          error={bulkDeleteMutation.error}
+          busy={bulkDeleteMutation.isPending}
+          onConfirm={() => bulkDeleteMutation.mutate([selectedMembers[0].id])}
+          onCancel={closeBulkDelete}
+        />
+      ) : null}
+
+      {/* Several at once: the strongest gate in the app. The dialog never states how many
+          accounts are selected — the user must type that number from what they selected (the
+          bar, the list below), so a mis-click on « Tout sélectionner » cannot go through on
+          reflex. */}
+      {confirmBulkDelete && selectedMembers.length > 1 ? (
+        <ConfirmDialog
+          title={`Supprimer plusieurs ${noun}s`}
+          message={
+            <>
+              Supprimer définitivement les {noun}s suivants ?<br />
+              Cette action est irréversible : ces comptes et leur historique (mandats, groupes,
+              codes de connexion) seront supprimés de la base de données.
+            </>
           }
+          details={
+            <ul className="confirm-item-list" aria-label={`${noun}s à supprimer`}>
+              {selectedMembers.map((m) => (
+                <li key={m.id}>{memberDisplayName(m)}</li>
+              ))}
+            </ul>
+          }
+          typedConfirmation={{
+            expected: String(selectedMembers.length),
+            label: `Pour confirmer, saisissez en chiffres le nombre de ${noun}s à supprimer`,
+            mismatchMessage: `Ce n'est pas le nombre de ${noun}s sélectionnés.`,
+            numeric: true,
+          }}
+          confirmLabel="Supprimer définitivement"
           error={bulkDeleteMutation.error}
           busy={bulkDeleteMutation.isPending}
           onConfirm={() => bulkDeleteMutation.mutate(selectedMembers.map((m) => m.id))}
-          onCancel={() => {
-            setConfirmBulkDelete(false);
-            bulkDeleteMutation.reset();
-          }}
+          onCancel={closeBulkDelete}
         />
       ) : null}
 

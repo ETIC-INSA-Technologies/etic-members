@@ -1397,17 +1397,107 @@ tbody tr.row-detail:hover > td {
   cursor: pointer;
 }
 
+/* Case dessinée plutôt que native : la case du navigateur impose son propre fond (blanc en
+   clair, gris plein en sombre) qui tranche sur la table. Ici, fond transparent et simple filet
+   au repos ; la couleur primaire n'apparaît qu'une fois cochée. La coche et le tiret sont des
+   SVG en masque, peints en `currentColor` : ils suivent le contraste primaire des deux thèmes. */
 .selection-checkbox input {
-  width: 15px;
-  height: 15px;
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  min-height: 0;
   margin: 0;
-  accent-color: var(--color-primary);
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--color-text-muted) 55%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-primary-contrast);
   cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+
+.selection-checkbox:hover input:not(:disabled),
+.selection-checkbox input:focus-visible {
+  border-color: var(--color-text-muted);
+}
+
+.selection-checkbox input:checked,
+.selection-checkbox input:indeterminate {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.selection-checkbox input:checked::after,
+.selection-checkbox input:indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.75 6.25 5 8.5l4.25-5' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 100% no-repeat;
+}
+
+.selection-checkbox input:indeterminate::after {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+.selection-checkbox input:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.selection-checkbox input:disabled {
+  opacity: 0.4;
 }
 
 .selection-checkbox:has(input:disabled),
 .selection-checkbox input:disabled {
   cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-checkbox input {
+    transition: none;
+  }
+}
+
+/* Liste des éléments visés par une confirmation (<ConfirmDialog details>) : bornée en hauteur,
+   elle défile plutôt que d'allonger la boîte au-delà de l'écran. */
+.confirm-item-list {
+  max-height: 168px;
+  overflow-y: auto;
+  margin: 12px 0 0;
+  padding: 6px 12px;
+  list-style: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-neutral-bg);
+  font-size: var(--text-sm);
+  user-select: text;
+}
+
+.confirm-item-list li {
+  padding: 3px 0;
+}
+
+/* Saisie de confirmation (<ConfirmDialog typedConfirmation>) : séparée du message par un filet,
+   c'est le dernier geste avant l'action. */
+.typed-confirmation {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.typed-confirmation input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.typed-confirmation input[aria-invalid="true"]:focus-visible {
+  outline-color: var(--color-danger);
 }
 
 /* Barre d'actions groupées (<BulkActionBar>). Le dock, en fin de page, est collé au bas de la
