@@ -27,12 +27,13 @@ AUTHZ_READ = "eticmembers.authz.read"
 
 # Plafonds = mesure + 1 de marge. Mesuré (SQLite, scénario ci-dessus) : introspection 3
 # (applications, members, permissions), superadmin 4 (+ l'ensemble visible), /ext/me 6
-# (+ groupes effectifs, groupes, mandats⋈postes⋈pôles), authz 5 (+ scopes de l'app, dédup
-# du journal). Avant la P2 de l'audit SSO : 8, 8, 16 et 11.
+# (+ groupes effectifs, groupes, mandats⋈postes⋈pôles), authz 4 (+ scopes de l'app ; la trace
+# du journal est plafonnée en mémoire, sans lecture de `logs`). Avant la P2 de l'audit SSO :
+# 8, 8, 16 et 11.
 INTROSPECT_BUDGET = 4
 INTROSPECT_SUPERADMIN_BUDGET = 5
 EXT_ME_BUDGET = 7
-AUTHZ_BUDGET = 6
+AUTHZ_BUDGET = 5
 
 
 pytestmark = pytest.mark.usefixtures("sso_secrets")

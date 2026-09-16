@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "../../auth/AuthContext";
 import { useMembers } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
@@ -17,13 +18,18 @@ import { QueryBoundary } from "../../components/QueryBoundary";
 import { Pagination } from "../../components/Pagination";
 import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
+import { useRowSelection } from "../../hooks/useRowSelection";
 import { useColumnPrefs } from "../../hooks/useColumnPrefs";
 import { usePersistedState } from "../../hooks/usePersistedState";
 import { ColumnPicker } from "../../components/ColumnPicker";
 import { SortableHeader } from "../../components/SortableHeader";
 import { NO_AUTOFILL } from "../../utils/noAutofill";
 import { PermissionGate } from "../../components/PermissionGate";
-import { PlusIcon } from "../../components/Icons";
+import { PlusIcon, TrashIcon } from "../../components/Icons";
+import { BulkActionBar } from "../../components/BulkActionBar";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { RowCheckbox } from "../../components/RowCheckbox";
+import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
 import { MemberFormModal } from "./MemberFormModal";
 import { GENDER_LABELS } from "../../types/api";
 import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
@@ -111,6 +117,12 @@ function isStatusFilter(value: unknown): value is MemberStatus | "" {
   return typeof value === "string" && (STATUS_FILTERS as string[]).includes(value);
 }
 
+/** « Alice, Bob et Carol », or « Alice, Bob, Carol et 4 autres » past four names. */
+function formatNameList(names: string[]): string {
+  const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} autres`] : names;
+  return new Intl.ListFormat("fr", { type: "conjunction" }).format(shown);
+}
+
 function availableKeysFor(accountType: AccountType): Set<string> {
   if (accountType === "functional") {
     return new Set(ALL_KEYS.filter((k) => !FUNCTIONAL_HIDDEN_KEYS.has(k)));
@@ -155,7 +167,13 @@ export function MemberListView({
     dir: "desc",
   });
   const [showCreate, setShowCreate] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const navigate = useNavigate();
+  const { me, hasPermission } = useAuth();
+  // Bulk actions are all "manage" ones: a read-only viewer gets no checkbox column at all.
+  const canManage = hasPermission("eticmembers.members.manage");
+  const { count, isSelected, toggle, setPageSelection, clear, selectionState, filterSelected } =
+    useRowSelection<Member>((m) => m.id);
 
   function openMember(e: MouseEvent<HTMLTableRowElement>, id: string) {
     if (!isRowActivation(e)) return;
@@ -176,7 +194,7 @@ export function MemberListView({
   const groupsQuery = useGroups();
   const queryClient = useQueryClient();
   // Per account type, so each tab keeps its own layout.
-  const { prefs, toggle, reorder } = useColumnPrefs(
+  const { prefs, toggle: toggleColumn, reorder } = useColumnPrefs(
     `member-columns:${accountType}`,
     ALL_KEYS,
     DEFAULT_VISIBLE,
@@ -206,6 +224,43 @@ export function MemberListView({
     sort_dir: sort.dir,
     limit: pageSize,
     offset,
+  });
+
+  // Selection is scoped to the rows on screen (server-side paging): any change of filter, sort
+  // or page makes it stale, so drop it.
+  useEffect(() => {
+    clear();
+  }, [clear, accountType, debouncedSearch, status, group, sort, offset, pageSize]);
+
+  const noun = isFunctional ? "compte" : "membre";
+  const nouns = (n: number) => `${noun}${n > 1 ? "s" : ""}`;
+
+  /** Why a row cannot be picked for deletion — mirrors the server's refusals, which stay the
+   * authority (a member holding the critical permission without `*` is not flagged here). */
+  function selectionBlocker(m: Member): string | null {
+    if (m.id === me?.member_id) {
+      return "Votre propre compte ne peut pas faire partie d'une suppression groupée.";
+    }
+    if (m.is_superadmin && !hasPermission("eticmembers.critical.manage")) {
+      return "Supprimer un superadministrateur requiert la permission critique.";
+    }
+    return null;
+  }
+
+  const pageItems = membersQuery.data?.items ?? [];
+  const selectable = pageItems.filter((m) => selectionBlocker(m) === null);
+  const selectedMembers = filterSelected(pageItems);
+  const { allSelected, someSelected } = selectionState(selectable);
+
+  const bulkDeleteMutation = useMutation({
+    mutationFn: (ids: string[]) => membersApi.bulkRemove(ids),
+    onSuccess: (_result, ids) => {
+      setConfirmBulkDelete(false);
+      clear();
+      // The whole page is gone: step back rather than land on an empty page past the end.
+      if (offset > 0 && ids.length >= pageItems.length) setOffset(Math.max(0, offset - pageSize));
+      queryClient.invalidateQueries({ queryKey: ["members"] });
+    },
   });
 
   const createMutation = useMutation({
@@ -304,7 +359,7 @@ export function MemberListView({
             order={pickerOrder}
             visible={pickerVisible}
             labelOf={(key) => COLUMN_BY_KEY.get(key)?.label}
-            onToggle={toggle}
+            onToggle={toggleColumn}
             onReorder={reorder}
           />
         </PaginatedListControls>
@@ -316,6 +371,17 @@ export function MemberListView({
               <table>
                 <thead>
                   <tr>
+                    {canManage ? (
+                      <th className="col-checkbox">
+                        <SelectAllCheckbox
+                          checked={allSelected}
+                          indeterminate={someSelected && !allSelected}
+                          disabled={selectable.length === 0}
+                          onChange={(checked) => setPageSelection(selectable, checked)}
+                          ariaLabel={`Sélectionner tous les ${noun}s de la page`}
+                        />
+                      </th>
+                    ) : null}
                     <SortableHeader
                       label={primaryLabel}
                       sortKey={primarySortKey}
@@ -338,8 +404,26 @@ export function MemberListView({
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((m) => (
-                    <tr key={m.id} className="clickable-row" onClick={(e) => openMember(e, m.id)}>
+                  {data.items.map((m) => {
+                    const selected = isSelected(m);
+                    const blocker = selectionBlocker(m);
+                    return (
+                    <tr
+                      key={m.id}
+                      className={`clickable-row${selected ? " is-selected" : ""}`}
+                      onClick={(e) => openMember(e, m.id)}
+                    >
+                      {canManage ? (
+                        <td className="col-checkbox">
+                          <RowCheckbox
+                            checked={selected}
+                            onToggle={(extend) => toggle(m, extend ? selectable : undefined)}
+                            label={`Sélectionner ${memberDisplayName(m)}`}
+                            disabled={blocker !== null}
+                            disabledReason={blocker ?? undefined}
+                          />
+                        </td>
+                      ) : null}
                       <td>
                         {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}
                       </td>
@@ -349,7 +433,8 @@ export function MemberListView({
                         </td>
                       ))}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -363,6 +448,54 @@ export function MemberListView({
           limit={pageSize}
           offset={offset}
           onOffsetChange={setOffset}
+        />
+      ) : null}
+
+      {canManage ? (
+        <BulkActionBar
+          count={count}
+          onClear={clear}
+          label={`${nouns(count)} sélectionné${count > 1 ? "s" : ""}`}
+        >
+          <Button
+            className="btn-icon"
+            variant="danger"
+            size="sm"
+            disabled={bulkDeleteMutation.isPending}
+            onClick={() => setConfirmBulkDelete(true)}
+          >
+            <TrashIcon size={14} />
+            Supprimer la sélection
+          </Button>
+        </BulkActionBar>
+      ) : null}
+
+      {confirmBulkDelete && selectedMembers.length > 0 ? (
+        <ConfirmDialog
+          title={`Supprimer ${selectedMembers.length} ${nouns(selectedMembers.length)} ?`}
+          message={
+            <>
+              Supprimer définitivement{" "}
+              <strong>{formatNameList(selectedMembers.map(memberDisplayName))}</strong> ?<br />
+              Cette action est irréversible :{" "}
+              {selectedMembers.length > 1
+                ? "ces comptes et leur historique (mandats, groupes, codes de connexion) seront supprimés"
+                : "ce compte et son historique (mandats, groupes, codes de connexion) seront supprimés"}{" "}
+              de la base de données.
+            </>
+          }
+          confirmLabel={
+            selectedMembers.length > 1
+              ? `Supprimer les ${selectedMembers.length} ${nouns(selectedMembers.length)}`
+              : `Supprimer le ${noun}`
+          }
+          error={bulkDeleteMutation.error}
+          busy={bulkDeleteMutation.isPending}
+          onConfirm={() => bulkDeleteMutation.mutate(selectedMembers.map((m) => m.id))}
+          onCancel={() => {
+            setConfirmBulkDelete(false);
+            bulkDeleteMutation.reset();
+          }}
         />
       ) : null}
 

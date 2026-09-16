@@ -282,7 +282,7 @@ Prefixes: `/auth`, `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/app
 - **Auth dependency**: `current: Member = Depends(get_current_member)` — resolves and validates the authenticated active member (401 if no/invalid token, 403 if disabled, 404 if Google account not linked to a member).
 - **Permission guard**: `Depends(require_permission("eticmembers.members.manage"))` — FastAPI dependency that 403s with the standard envelope if the current member lacks the permission. Use it in the `dependencies=[...]` list of each protected route. A denial is journalised (`authz.denied`) only for *attempted actions* — `POST`/`PUT`/`PATCH`/`DELETE` — and only once per actor/permission per window: a member who lacks a section's read permission is denied on every page load and refetch of the admin UI, which would otherwise flood the journal.
 - **Satellite caller**: `app: Application | None = Depends(get_calling_application)` — identifies a satellite app on backend-to-backend calls (secret/JWT). Revoked/unknown app => 401/403. On the external API (`api/ext/`), use the stricter `auth/ext_deps.py` dependencies instead: `require_application` (headers mandatory) and `get_ext_member` (app credentials + per-app user token, see §13).
-- **Audit**: `audit.record(db, actor_member_id=..., action="member.created", resource_type="member", resource_id=..., old_value=..., new_value=..., request=request)`. Redacts secrets/tokens; append-only. Call it for every sensitive mutation (see cahier §19.1 for the full list of actions). For *read-type* events a client repeats on its own (opening a document, a denied page it keeps polling), use `audit.record_deduped(...)`, which collapses identical entries from the same actor within `audit.DEDUP_WINDOW` and returns `None` when it skipped one. Never dedup a mutation: each one must be traceable individually.
+- **Audit**: `audit.record(db, actor_member_id=..., action="member.created", resource_type="member", resource_id=..., old_value=..., new_value=..., request=request)`. Redacts secrets/tokens; append-only. Call it for every sensitive mutation (see cahier §19.1 for the full list of actions). For *read-type* events a client repeats on its own (opening a document, a denied page it keeps polling), use `audit.record_deduped(...)`, which collapses identical entries from the same actor within `audit.DEDUP_WINDOW` and returns `None` when it skipped one — it SELECTs the 10 latest rows sharing (actor, action, resource), so it only fits low-cardinality payloads. For hot satellite paths (authz, directory, token refresh, previous secret) use `audit.record_throttled(throttle_key=..., window=...)`: exact key, process memory, no read of `logs`, stamped at commit (default window `audit.THROTTLE_WINDOW`, 24 h). Never dedup a mutation: each one must be traceable individually.
 - **DB session**: `db: Session = Depends(get_db)`.
 - **Effective permissions**: `rbac.effective_permissions(db, member_id) -> set[str]`.
 
@@ -542,7 +542,10 @@ fonction est d'obtenir un nouveau jeton d'accès sans repasser par le navigateur
   aussi les sessions satellites, sans mécanisme nouveau. S'y ajoutent : famille expirée
   ou révoquée, jeton d'une autre application, SSO désactivé sur l'app, membre `disabled`.
   Tout échec est le même `invalid_grant` (raison dans `sso.refresh_failed`).
-- **Audit** : `sso.token_refreshed` (dédupliqué par famille, 30 min),
+- **Audit** : une connexion = une ligne `sso.token_issued` (à l'échange ; porte `redirect_uri` et
+  l'usage de PKCE — l'émission du code n'est pas journalisée), `sso.token_refreshed` (une
+  trace par application et membre par 24 h, `audit.record_throttled` : un rafraîchissement a
+  lieu à chaque durée de vie du jeton d'accès),
   `sso.refresh_reuse_detected` (toujours écrit : c'est un incident), `sso.token_revoked`,
   `sso.refresh_failed` et `sso.token_exchange_failed` (dédupliqués 2 min par application,
   raison et famille : un satellite qui rejoue un jeton mort en boucle laisse une trace datée,
@@ -657,8 +660,8 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   l'accès et reste réversible. `DELETE /api/v1/applications/{id}` supprime tout
   (scopes, codes et jetons SSO, permissions du préfixe et leurs liens aux groupes) sauf le
   journal d'audit, voir `DATABASE.md` §2.10.
-- **Traçabilité & débit** : une trace d'audit **dédupliquée** par app/endpoint/jeu de
-  champs (`directory.read`, acteur = application), pas une ligne par requête ; rate
+- **Traçabilité & débit** : une trace d'audit par app/endpoint/jeu de champs par 24 h
+  (`directory.read`, acteur = application, `audit.record_throttled`), pas une ligne par requête ; rate
   limiting en mémoire sur les trois chemins fixes (main.py).
 
 **Droits d'un membre sans jeton utilisateur** — `GET /api/ext/v1/authz/permissions?member_id=`
@@ -683,7 +686,8 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   indexe ses règles par chemin exact ; un segment variable ne serait pas couvrable (lacune
   assumée pour `/directory/members/{id}` et `/me`). Cette route étant appelée à chaque rendu
   de carte, elle doit porter une règle — d'où la forme retenue.
-- **Traçabilité** : trace `authz.read` dédupliquée par (application, membre) ; le payload
+- **Traçabilité** : trace `authz.read` une fois par (application, membre) par 24 h
+  (`audit.record_throttled`, sans lecture de `logs` sur ce chemin chaud) ; le payload
   garde le `member_id` — borné par le nombre de membres, et seule forme qui répond le jour
   où l'on demande *de qui* un satellite a lu les droits.
 

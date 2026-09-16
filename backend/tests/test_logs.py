@@ -172,3 +172,27 @@ def test_audit_record_redacts_cookie_and_secret_hash(db):
     assert stored.new_value["cookie"] == "[REDACTED]"
     assert stored.new_value["secret_hash"] == "[REDACTED]"
     assert stored.new_value["first_name"] == "Alice"
+
+
+def test_access_log_drops_successful_satellite_calls_only():
+    """Satellite traffic (introspection, authz, directory) and health probes would flood
+    `docker logs`: their successes are dropped, their errors and every other route kept."""
+    import logging
+
+    from app.core.logging import QuietSatelliteAccessFilter
+
+    quiet = QuietSatelliteAccessFilter()
+
+    def line(path: str, status: int) -> logging.LogRecord:
+        return logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 0,
+            '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:5", "POST", path, "1.1", status), None,
+        )
+
+    assert not quiet.filter(line("/api/ext/v1/sso/introspect", 200))
+    assert not quiet.filter(line("/api/ext/v1/authz/permissions?member_id=x", 200))
+    assert not quiet.filter(line("/api/v1/health", 200))
+    assert quiet.filter(line("/api/ext/v1/sso/token", 400))
+    assert quiet.filter(line("/api/ext/v1/directory/members", 429))
+    assert quiet.filter(line("/api/v1/members", 200))
+    assert quiet.filter(line("/api/v1/auth/sso/authorize", 302))

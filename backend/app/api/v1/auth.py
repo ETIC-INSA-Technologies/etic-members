@@ -321,6 +321,5 @@ def sso_authorize_redirect(
         redirect_uri=redirect_uri,
         state=state,
         code_challenge=code_challenge,
-        request=request,
     )
     return RedirectResponse(redirect_url, status_code=302)

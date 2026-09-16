@@ -21,12 +21,11 @@ import { DetailItem } from "../../components/DetailItem";
 import { MemberFormModal } from "./MemberFormModal";
 import { MemberGroupsModal } from "./MemberGroupsModal";
 import { MandateTimeline } from "./MandateTimeline";
-import { ACCOUNT_TYPE_LABELS, GENDER_LABELS } from "../../types/api";
+import { GENDER_LABELS } from "../../types/api";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
 import { useMandateYears } from "../../hooks/useMandate";
 import { getCurrentMandateYear } from "../../utils/mandateYear";
 import { formatDate, formatDateTimeLong } from "../../utils/date";
-import { isBootstrapSub } from "../../utils/googleSub";
 import { formatPhoneDisplay } from "../../utils/phone";
 import { SkeletonPage } from "../../components/Skeleton";
 
@@ -242,16 +241,16 @@ function MemberDetailPageContent() {
                     {/* Omis quand il redit le nom : un compte fonctionnel est justement
                         nommé par son rôle. */}
                     {roleLabel && roleLabel !== displayName ? <span>{roleLabel}</span> : null}
+                    {/* Sans prénom ni nom, `memberDisplayName` retombe sur l'e-mail : ne pas
+                        l'afficher deux fois. */}
+                    {displayName === member.email ? null : (
+                      <span className="identity-email">{member.email}</span>
+                    )}
                     <div className="identity-status">
                       <StatusBadge status={member.status} />
                     </div>
                   </div>
                 </div>
-                {/* Sans prénom ni nom, `memberDisplayName` retombe sur l'e-mail : ne pas
-                    l'afficher deux fois. */}
-                {displayName === member.email ? null : (
-                  <div className="text-muted">{member.email}</div>
-                )}
               </div>
 
               {uploadPhotoMutation.isError ? (
@@ -282,22 +281,39 @@ function MemberDetailPageContent() {
                     </DetailItem>
                   </>
                 ) : null}
-                <DetailItem label="Type de compte">{ACCOUNT_TYPE_LABELS[member.account_type]}</DetailItem>
                 <DetailItem label="Adresse e-mail">
                   {member.email_verified ? "Vérifiée" : "Non vérifiée"}
-                </DetailItem>
-                <DetailItem label="Compte Google">
-                  {isBootstrapSub(member.google_sub) ? (
-                    <span className="text-muted">Non lié (première connexion attendue)</span>
-                  ) : (
-                    <span className="mono" style={{ overflowWrap: "anywhere" }}>
-                      {member.google_sub}
-                    </span>
-                  )}
                 </DetailItem>
               </div>
             </div>
           </div>
+
+          {!isFunctional ? (
+            <PermissionGate permission="eticmembers.members.manage">
+              <SectionCard title="Bulletin d'adhésion (PDF)">
+                <div className="file-upload-row">
+                  <FileUploadButton
+                    accept="application/pdf"
+                    busy={uploadFormMutation.isPending}
+                    onSelect={(file) => uploadFormMutation.mutate(file)}
+                  >
+                    {member.membership_form_url ? "Remplacer le document" : "Transmettre un document"}
+                  </FileUploadButton>
+                  {member.membership_form_url ? (
+                    // Deux actions côte à côte : elles se lisent comme une paire, pas comme un
+                    // bouton flanqué d'un lien de prose.
+                    <Button className="btn-icon" onClick={openMembershipForm}>
+                      <FileIcon size={14} />
+                      Voir le document actuel
+                    </Button>
+                  ) : (
+                    <span className="text-muted">Aucun bulletin transmis.</span>
+                  )}
+                </div>
+                {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
+              </SectionCard>
+            </PermissionGate>
+          ) : null}
 
           <SectionCard title="Activité du compte">
             <div className="detail-list" style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}>
@@ -388,31 +404,6 @@ function MemberDetailPageContent() {
                   {member.slack_id ? <span className="mono">{member.slack_id}</span> : null}
                 </DetailItem>
               </div>
-              <PermissionGate permission="eticmembers.members.manage">
-                <div className="field" style={{ marginTop: 20 }}>
-                  <label>Bulletin d'adhésion (PDF)</label>
-                  <div className="file-upload-row">
-                    <FileUploadButton
-                      accept="application/pdf"
-                      busy={uploadFormMutation.isPending}
-                      onSelect={(file) => uploadFormMutation.mutate(file)}
-                    >
-                      {member.membership_form_url ? "Remplacer le document" : "Transmettre un document"}
-                    </FileUploadButton>
-                    {member.membership_form_url ? (
-                      // Deux actions côte à côte : elles se lisent comme une paire, pas comme un
-                      // bouton flanqué d'un lien de prose.
-                      <Button className="btn-icon" onClick={openMembershipForm}>
-                        <FileIcon size={14} />
-                        Voir le document actuel
-                      </Button>
-                    ) : (
-                      <span className="text-muted">Aucun bulletin transmis.</span>
-                    )}
-                  </div>
-                  {uploadFormMutation.isError ? <ErrorBanner error={uploadFormMutation.error} /> : null}
-                </div>
-              </PermissionGate>
             </SectionCard>
           ) : null}
 

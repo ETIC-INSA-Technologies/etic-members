@@ -1,5 +1,6 @@
 import { api } from "./client";
 import type {
+  MemberBulkDeleteResponse,
   MemberCreateRequest,
   MemberDetail,
   MemberDisableResponse,
@@ -40,6 +41,9 @@ export const membersApi = {
   disable: (id: string) => api.post<MemberDisableResponse>(`/members/${id}/disable`),
   /** Permanent, cascading delete server-side (cahier §12.5) — irreversible. */
   remove: (id: string) => api.delete<void>(`/members/${id}`),
+  /** Same permanent delete for several members, all or nothing: one refusal (protected
+   * member, last superadmin, own account) aborts the whole batch server-side. */
+  bulkRemove: (ids: string[]) => api.post<MemberBulkDeleteResponse>("/members/delete", { ids }),
   assignGroup: (memberId: string, groupCode: string) =>
     api.post<MemberGroupAssignResponse>(`/members/${memberId}/groups`, { group_code: groupCode }),
   removeGroup: (memberId: string, groupCode: string) =>

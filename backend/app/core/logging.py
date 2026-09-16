@@ -94,6 +94,28 @@ class RedactionFilter(logging.Filter):
         return True
 
 
+# Machine-to-machine traffic that satellites generate continuously (introspection on every
+# user request, rights reads on every CRM card render, directory syncs) and the health
+# probe: one uvicorn access line per call would bury everything else in `docker logs`.
+# Only their SUCCESSES are dropped — a 4xx/5xx (bad secret, rate limit, crash) still
+# prints — and the audit journal keeps its own bounded trace of who read what.
+_QUIET_ACCESS_PREFIXES = ("/api/ext/v1/", "/api/v1/health")
+
+
+class QuietSatelliteAccessFilter(logging.Filter):
+    """Drop uvicorn access lines of successful satellite / health calls."""
+
+    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003
+        # uvicorn.access args: (client_addr, method, full_path, http_version, status_code).
+        args = record.args
+        if not isinstance(args, tuple) or len(args) != 5:
+            return True
+        path, status = args[2], args[4]
+        if not isinstance(path, str) or not isinstance(status, int):
+            return True
+        return not (status < 400 and path.startswith(_QUIET_ACCESS_PREFIXES))
+
+
 def configure_logging() -> None:
     # stderr, PAS stdout : `app.maintenance.schedule` est un CLI dont les scripts shell
     # capturent la sortie standard (`MAX_COUNT="$($SCHEDULE get …)"`, `RUN_ID="$($SCHEDULE
@@ -111,7 +133,10 @@ def configure_logging() -> None:
     root.setLevel(level)
 
     # Tame noisy third-party loggers a little.
-    logging.getLogger("uvicorn.access").setLevel(max(level, logging.INFO))
+    access = logging.getLogger("uvicorn.access")
+    access.setLevel(max(level, logging.INFO))
+    if not any(isinstance(f, QuietSatelliteAccessFilter) for f in access.filters):
+        access.addFilter(QuietSatelliteAccessFilter())
 
 
 def get_logger(name: str) -> logging.Logger:

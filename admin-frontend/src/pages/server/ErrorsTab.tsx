@@ -8,6 +8,8 @@ import { Button } from "../../components/Button";
 import { CopyButton } from "../../components/CopyButton";
 import { RowActions } from "../../components/RowActions";
 import { BulkActionBar } from "../../components/BulkActionBar";
+import { CheckIcon } from "../../components/Icons";
+import { RowCheckbox } from "../../components/RowCheckbox";
 import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { QueryBoundary } from "../../components/QueryBoundary";
@@ -160,26 +162,6 @@ export function ErrorsTab() {
         filters={filters}
       />
 
-      <BulkActionBar
-        count={count}
-        onClear={clear}
-        label={
-          <>
-            <strong>{count}</strong> ligne{count > 1 ? "s" : ""} sélectionnée
-            {count > 1 ? "s" : ""}
-          </>
-        }
-      >
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={bulkResolveMutation.isPending}
-          onClick={() => bulkResolveMutation.mutate([...selectedKeys])}
-        >
-          Résoudre la sélection
-        </Button>
-      </BulkActionBar>
-
       <div className="card">
         <QueryBoundary query={eventsQuery} empty="Aucune erreur pour ces critères.">
           {(data) => {
@@ -194,6 +176,7 @@ export function ErrorsTab() {
                         checked={allSelected}
                         indeterminate={someSelected && !allSelected}
                         onChange={(checked) => setPageSelection(data.items, checked)}
+                        ariaLabel="Sélectionner toutes les erreurs de la page"
                       />
                     </th>
                     <th>Date</th>
@@ -217,15 +200,10 @@ export function ErrorsTab() {
                       onClick={(e) => toggleRow(e, evt.id)}
                     >
                       <td className="col-checkbox">
-                        <label className="sr-only" htmlFor={`select-evt-${evt.id}`}>
-                          Sélectionner cette ligne
-                        </label>
-                        <input
-                          id={`select-evt-${evt.id}`}
-                          type="checkbox"
-                          name="select-row"
+                        <RowCheckbox
                           checked={isSelected(evt)}
-                          onChange={() => toggle(evt)}
+                          onToggle={(extend) => toggle(evt, extend ? data.items : undefined)}
+                          label="Sélectionner cette erreur"
                         />
                       </td>
                       <td>{formatTimestamp(evt.created_at)}</td>
@@ -319,6 +297,23 @@ export function ErrorsTab() {
           onOffsetChange={setOffset}
         />
       ) : null}
+
+      <BulkActionBar
+        count={count}
+        onClear={clear}
+        label={count > 1 ? "erreurs sélectionnées" : "erreur sélectionnée"}
+      >
+        <Button
+          className="btn-icon"
+          variant="primary"
+          size="sm"
+          disabled={bulkResolveMutation.isPending}
+          onClick={() => bulkResolveMutation.mutate([...selectedKeys])}
+        >
+          <CheckIcon size={14} />
+          Résoudre la sélection
+        </Button>
+      </BulkActionBar>
     </>
   );
 }

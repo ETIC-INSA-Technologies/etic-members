@@ -147,7 +147,9 @@ def verify_app_token(token: str, expected_app_code: str, settings: Settings) -> 
             },
         )
     except JWTError as exc:
-        logger.warning("App token verification failed: %s", exc)
+        # Debug, not warning: an expired or stale token is routine for a satellite, and the
+        # introspection already leaves a (deduplicated) ``sso.introspection_failed`` row.
+        logger.debug("App token verification failed: %s", exc)
         raise AppTokenError("Jeton applicatif invalide ou expiré.") from exc
 
     if "sub" not in claims:

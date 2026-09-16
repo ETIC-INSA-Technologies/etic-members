@@ -345,13 +345,14 @@ def record_directory_read(
     fields: Sequence[str],
     request: Request | None,
 ) -> None:
-    """One deduplicated trace per app/endpoint/field set — never one row per HTTP call.
+    """One trace per app/endpoint/field set per day — never one row per HTTP call.
 
     The journal keeps "this app reads the directory with these fields", not a request
-    rate; the payload stays small and stable (no filters) so the dedup window bites.
+    rate; the payload stays small and stable (no filters) so the throttle key bites.
     """
-    audit.record_deduped(
+    audit.record_throttled(
         db,
+        throttle_key=("directory.read", app.id, endpoint, tuple(sorted(fields))),
         actor_member_id=None,
         application_id=app.id,
         action="directory.read",

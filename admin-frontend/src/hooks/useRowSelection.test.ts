@@ -115,4 +115,34 @@ describe("useRowSelection", () => {
 
     expect(result.current.isSelected(rows[0])).toBe(true);
   });
+
+  it("shift-toggle extends from the anchor to the clicked row", () => {
+    const { result } = render();
+    const five: Row[] = [...rows, { id: "d", name: "Dave" }, { id: "e", name: "Eve" }];
+
+    act(() => result.current.toggle(five[1]));
+    act(() => result.current.toggle(five[3], five));
+    expect(result.current.filterSelected(five).map((r) => r.id)).toEqual(["b", "c", "d"]);
+
+    // Upwards too, and the range takes the clicked row's new state: here, unchecked.
+    act(() => result.current.toggle(five[2]));
+    act(() => result.current.toggle(five[0], five));
+    // Anchor "c" was just unchecked; clicking "a" (unselected) checks a..c.
+    expect(result.current.filterSelected(five).map((r) => r.id)).toEqual(["a", "b", "c", "d"]);
+
+    act(() => result.current.toggle(five[3], five));
+    // Anchor is now "a"; "d" is selected so the range a..d gets unchecked.
+    expect(result.current.filterSelected(five).map((r) => r.id)).toEqual([]);
+  });
+
+  it("shift-toggle without an anchor on screen is a plain toggle", () => {
+    const { result } = render();
+    act(() => result.current.toggle(rows[2], rows));
+    expect(result.current.filterSelected(rows)).toEqual([rows[2]]);
+
+    // `clear` forgets the anchor as well.
+    act(() => result.current.clear());
+    act(() => result.current.toggle(rows[0], rows));
+    expect(result.current.filterSelected(rows)).toEqual([rows[0]]);
+  });
 });

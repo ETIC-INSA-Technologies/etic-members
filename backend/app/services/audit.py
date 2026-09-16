@@ -3,12 +3,14 @@ a delete/update path via the API."""
 
 from __future__ import annotations
 
+import time
 import uuid
+from collections.abc import Hashable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.core.logging import redact_structure
@@ -19,6 +21,17 @@ from app.models import Log
 # drops the repeats for this long: enough to collapse a browsing session, short enough that a
 # recurring behaviour still leaves a dated trail.
 DEDUP_WINDOW = timedelta(minutes=30)
+
+# Routine traces of satellite traffic (rights reads, directory reads, token refreshes) are
+# written at most once per key and per ``THROTTLE_WINDOW``: the journal keeps « this app
+# used this member's session / read this today », not a request rate.
+THROTTLE_WINDOW = timedelta(hours=24)
+
+# throttle key -> ``time.monotonic()`` of the last row COMMITTED for it by THIS process.
+# Beyond this many keys, expired ones are swept on the next write (bounded by members x
+# applications in practice, the sweep only guards against an unexpected key explosion).
+_throttled_at: dict[Hashable, float] = {}
+_THROTTLE_SWEEP_THRESHOLD = 10_000
 
 
 def _client_ip(request: Request | None) -> str | None:
@@ -110,3 +123,61 @@ def record_deduped(
         request=request,
         application_id=application_id,
     )
+
+
+def record_throttled(
+    db: Session,
+    *,
+    throttle_key: Hashable,
+    window: timedelta = THROTTLE_WINDOW,
+    actor_member_id: uuid.UUID | None,
+    action: str,
+    resource_type: str,
+    resource_id: uuid.UUID | None = None,
+    new_value: dict[str, Any] | None = None,
+    request: Request | None = None,
+    application_id: uuid.UUID | None = None,
+) -> Log | None:
+    """Insert an audit entry unless this process already committed one for ``throttle_key``
+    within ``window``; returns ``None`` when throttled.
+
+    For the hot satellite paths (authz, directory, refresh) where :func:`record_deduped`
+    does not fit: it SELECTs ``logs`` on every call and only compares the payload of the
+    last 10 matching rows, so once more than 10 members (or token families) share the same
+    SQL key within the window it stops collapsing anything. Here the key is exact and
+    nothing is read. Per process and lost on restart: at worst one more row, never one
+    fewer. ``throttle_key`` must identify the trace completely (action included).
+
+    Stamped once the row is COMMITTED: a request that fails later rolls its row back, and
+    stamping up front would silence the trace for a whole window without a single row.
+    """
+    now = time.monotonic()
+    seconds = window.total_seconds()
+    last = _throttled_at.get(throttle_key)
+    if last is not None and now - last < seconds:
+        return None
+
+    if len(_throttled_at) > _THROTTLE_SWEEP_THRESHOLD:
+        for key, stamped in list(_throttled_at.items()):
+            if now - stamped >= seconds:
+                _throttled_at.pop(key, None)
+
+    def _stamp(_session: Session) -> None:
+        _throttled_at[throttle_key] = time.monotonic()
+
+    event.listen(db, "after_commit", _stamp, once=True)
+    return record(
+        db,
+        actor_member_id=actor_member_id,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        new_value=new_value,
+        request=request,
+        application_id=application_id,
+    )
+
+
+def reset_throttle() -> None:
+    """Forget every throttle stamp (tests: the state is process-global)."""
+    _throttled_at.clear()

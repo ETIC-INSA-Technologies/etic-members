@@ -19,10 +19,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import time
-import uuid
+from datetime import timedelta
 
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -35,16 +34,11 @@ APP_SECRET_HEADER = "X-Application-Secret"
 
 # One audit row per hour and per application while the previous secret is still in use:
 # enough to see that the switch-over has not happened, without one row per API call.
-PREVIOUS_SECRET_AUDIT_WINDOW_SECONDS = 3600.0
-
-# application id -> ``time.monotonic()`` of the last ``application.previous_secret_used`` row
-# written by THIS process. An in-memory throttle rather than ``audit.record_deduped``: the
-# latter reads ``logs`` to find a recent duplicate, i.e. one extra SELECT on every satellite
-# call for the whole overlap window (24 h) — on the hottest paths (introspection, authz).
-# Per process: with several workers, at worst one row per worker per hour, which is still
-# the signal the admin needs (« the old secret is still in use »). Lost on restart: then one
-# more row, never one fewer.
-_previous_secret_audited_at: dict[uuid.UUID, float] = {}
+# Throttled in memory (``audit.record_throttled``), not ``record_deduped``: the latter reads
+# ``logs`` on every satellite call for the whole overlap window (24 h) — on the hottest
+# paths (introspection, authz). Per process: with several workers, at worst one row per
+# worker per hour, which is still the signal the admin needs.
+PREVIOUS_SECRET_AUDIT_WINDOW = timedelta(hours=1)
 
 
 def hash_secret(secret: str) -> str:
@@ -62,21 +56,12 @@ def _previous_secret_matches(app: Application, presented_hash: str) -> bool:
 
 
 def _audit_previous_secret_use(db: Session, app: Application) -> None:
-    """``application.previous_secret_used``, throttled in memory (see
-    ``_previous_secret_audited_at``): no read of ``logs`` on the request path."""
-    last = _previous_secret_audited_at.get(app.id)
-    if last is not None and time.monotonic() - last < PREVIOUS_SECRET_AUDIT_WINDOW_SECONDS:
-        return
-    app_id = app.id
-
-    def _stamp(_session: Session) -> None:
-        _previous_secret_audited_at[app_id] = time.monotonic()
-
-    # Stamped once the row is COMMITTED: a request that fails later rolls the row back, and
-    # stamping up front would then silence the signal for an hour without a single row.
-    event.listen(db, "after_commit", _stamp, once=True)
-    audit.record(
+    """``application.previous_secret_used``, throttled in memory: no read of ``logs`` on
+    the request path."""
+    audit.record_throttled(
         db,
+        throttle_key=("application.previous_secret_used", app.id),
+        window=PREVIOUS_SECRET_AUDIT_WINDOW,
         actor_member_id=None,
         action="application.previous_secret_used",
         resource_type="application",

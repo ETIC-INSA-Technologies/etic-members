@@ -16,6 +16,7 @@ import { Modal } from "../../components/Modal";
 import { ListControls } from "../../components/ListControls";
 import { RowActions } from "../../components/RowActions";
 import { BulkActionBar } from "../../components/BulkActionBar";
+import { RowCheckbox } from "../../components/RowCheckbox";
 import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
 import { SortableHeader } from "../../components/SortableHeader";
 import { Pagination } from "../../components/Pagination";
@@ -311,31 +312,6 @@ export function StorageTab() {
         }
       />
 
-      <BulkActionBar
-        count={count}
-        onClear={clear}
-        label={
-          <>
-            <strong>{count}</strong> fichier{count > 1 ? "s" : ""} sélectionné
-            {count > 1 ? "s" : ""}
-          </>
-        }
-      >
-        {/* Keeps its label, unlike the per-row buttons: this one acts on a selection whose
-            size the wording carries, and an unlabelled bin in a toolbar would not say what
-            it deletes. */}
-        <Button
-          className="btn-icon"
-          variant="danger"
-          size="sm"
-          disabled={bulkDeleteMutation.isPending}
-          onClick={() => setConfirmBulk(true)}
-        >
-          <TrashIcon size={14} />
-          Supprimer la sélection
-        </Button>
-      </BulkActionBar>
-
       <div className="card">
         {files.length === 0 ? (
           <EmptyState title="Aucun fichier pour ces critères." />
@@ -350,6 +326,7 @@ export function StorageTab() {
                       indeterminate={someSelected && !allSelected}
                       disabled={pageDeletable.length === 0}
                       onChange={(checked) => setPageSelection(pageDeletable, checked)}
+                      ariaLabel="Sélectionner tous les fichiers supprimables de la page"
                     />
                   </th>
                   <SortableHeader label="Type" sortKey="kind" sort={sort} onSort={sortBy} />
@@ -394,21 +371,11 @@ export function StorageTab() {
                   >
                     <td className="col-checkbox">
                       {selectable ? (
-                        <>
-                          <label
-                            className="sr-only"
-                            htmlFor={`select-file-${f.kind}-${f.member_id ?? f.filename}`}
-                          >
-                            Sélectionner ce fichier
-                          </label>
-                          <input
-                            id={`select-file-${f.kind}-${f.member_id ?? f.filename}`}
-                            type="checkbox"
-                            name="select-row"
-                            checked={selected}
-                            onChange={() => toggle(f)}
-                          />
-                        </>
+                        <RowCheckbox
+                          checked={selected}
+                          onToggle={(extend) => toggle(f, extend ? pageDeletable : undefined)}
+                          label={`Sélectionner ${f.filename}`}
+                        />
                       ) : null}
                     </td>
                     <td>
@@ -460,6 +427,26 @@ export function StorageTab() {
       <p className="page-footnote">
         répertoire : <span className="mono">{data.directory}</span>
       </p>
+
+      <BulkActionBar
+        count={count}
+        onClear={clear}
+        label={count > 1 ? "fichiers sélectionnés" : "fichier sélectionné"}
+      >
+        {/* Keeps its label, unlike the per-row buttons: this one acts on a selection whose
+            size the wording carries, and an unlabelled bin in a toolbar would not say what
+            it deletes. */}
+        <Button
+          className="btn-icon"
+          variant="danger"
+          size="sm"
+          disabled={bulkDeleteMutation.isPending}
+          onClick={() => setConfirmBulk(true)}
+        >
+          <TrashIcon size={14} />
+          Supprimer la sélection
+        </Button>
+      </BulkActionBar>
 
       {preview ? (
         <StoragePreviewModal file={preview} onClose={() => setPreview(null)} />

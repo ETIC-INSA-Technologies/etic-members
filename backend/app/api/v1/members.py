@@ -20,6 +20,8 @@ from app.schemas.member import (
     GroupRemoveResponse,
     InheritedGroupBrief,
     MandateBrief,
+    MemberBulkDeleteIn,
+    MemberBulkDeleteOut,
     MemberCreate,
     MemberDetail,
     MemberDisableResponse,
@@ -227,6 +229,21 @@ def delete_member(
 ) -> None:
     member = members_service.get_member_or_404(db, member_id)
     members_service.delete_member(db, member=member, actor=current, request=request)
+
+
+@router.post("/delete", response_model=MemberBulkDeleteOut)
+def bulk_delete_members(
+    payload: MemberBulkDeleteIn,
+    request: Request,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberBulkDeleteOut:
+    """Permanently delete several members at once — all or nothing (see
+    :func:`members_service.delete_members`)."""
+    deleted = members_service.delete_members(
+        db, member_ids=payload.ids, actor=current, request=request
+    )
+    return MemberBulkDeleteOut(deleted=deleted)
 
 
 @router.post("/{member_id}/disable", response_model=MemberDisableResponse)

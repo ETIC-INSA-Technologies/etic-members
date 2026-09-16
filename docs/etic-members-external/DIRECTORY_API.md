@@ -179,5 +179,5 @@ Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details
 - **Demandez le minimum de champs** via `fields=` (moins de données, moins de scope requis).
 - **Mettez en cache** côté satellite ce qui change rarement (dirigeants, référentiels).
 - Ces lectures sont **rate-limitées** et **journalisées** dans l'audit d'ETIC Members (une
-  trace par application, endpoint et jeu de champs) : évitez les boucles serrées.
+  trace par jour par application, endpoint et jeu de champs) : évitez les boucles serrées.
 

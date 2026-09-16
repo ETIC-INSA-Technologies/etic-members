@@ -685,8 +685,8 @@ scope, ou révoquée), `404` (`member_id` inconnu), `422` (`member_id` absent ou
 
 **Cache et débit.** La route est prévue pour être appelée souvent (un rendu de carte = un
 appel) et porte une limite de débit propre ; un cache court côté satellite (30–60 s, comme
-pour l'introspection) reste la bonne pratique. Chaque lecture est journalisée dans l'audit
-d'ETIC Members, dédoublonnée par (application, membre).
+pour l'introspection) reste la bonne pratique. Les lectures sont tracées dans l'audit
+d'ETIC Members, une fois par jour par (application, membre).
 
 **Ce que cette route ne fait pas** : elle **n'authentifie personne**. Elle répond « voici les
 droits de ce membre », pas « ce membre est bien celui qui vous parle ». L'identité de
@@ -830,10 +830,10 @@ category, is_board}, pole {code, name} }`.
 | Membre désactivé sur `/authz/permissions` | `200`, `permissions: []` | afficher « compte désactivé » |
 
 Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`
-(sauf l'introspection et la révocation, toujours `200`). Chaque émission de code, chaque
-jeton délivré, chaque révocation et chaque rejeu détecté sont journalisés dans l'audit
-d'ETIC Members avec l'application concernée. Les rafraîchissements réussis sont dédupliqués
-par famille (une trace par 30 min), et les échecs d'échange et de rafraîchissement par
+(sauf l'introspection et la révocation, toujours `200`). Chaque connexion (jeton délivré
+à l'échange du code), chaque révocation et chaque rejeu détecté sont journalisés dans l'audit
+d'ETIC Members avec l'application concernée. Les rafraîchissements réussis laissent une trace
+par (application, membre) par jour, et les échecs d'échange et de rafraîchissement par
 (application, raison) sur 2 min : un satellite qui rejoue un jeton mort en boucle laisse une
 trace datée, pas une ligne par tentative.
 

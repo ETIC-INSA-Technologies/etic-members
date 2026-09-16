@@ -576,14 +576,17 @@ doit survivre à la suppression de la ressource.
 Exemples d'`action` : `member.created`, `member.updated`, `member.disabled`,
 `member.deleted`, `group.created`, `member_group.added`, `permission.created`,
 `group_permission.added`, `mandate.created`, `position.created`, `pole.deleted`,
-`authz.denied`, `sso.code_issued`, `sso.token_issued`, `sso.token_exchange_failed`,
+`authz.denied`, `authz.read`, `directory.read`, `sso.token_issued`, `sso.token_exchange_failed`,
 `sso.token_refreshed`, `sso.refresh_failed`, `sso.refresh_reuse_detected`,
 `sso.token_revoked`, `sso.all_tokens_revoked`, `sso.introspection_failed`,
 `application.secret_rotated`, `application.previous_secret_used`,
 `application.previous_secret_revoked`. Les échecs d'échange et de
-rafraîchissement sont dédupliqués (2 min par application, raison et famille), les lectures
-répétitives (introspection échouée, rafraîchissement réussi, usage de l'ancien secret) aussi ;
-les mutations et les incidents (`sso.refresh_reuse_detected`) jamais.
+rafraîchissement sont dédupliqués (2 min par application, raison et famille), l'introspection
+échouée aussi ; le trafic satellite routinier est plafonné en mémoire (`authz.read`,
+`directory.read`, `sso.token_refreshed` : une trace par jour par clé ;
+`application.previous_secret_used` : une par heure) ; les mutations et les incidents
+(`sso.refresh_reuse_detected`) jamais. `sso.code_issued` n'est plus écrit (lignes
+historiques seulement) : une connexion satellite = une ligne `sso.token_issued`.
 
 > La table s'appelle `logs` (renommée depuis `audit_logs` par la migration
 > `0004_rename_audit_logs_to_logs`). Le chemin réseau reste `/api/v1/audit-logs` pour que les

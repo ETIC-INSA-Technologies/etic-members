@@ -346,6 +346,20 @@ class MemberDisableResponse(BaseModel):
     disabled_at: datetime | None = None
 
 
+class MemberBulkDeleteIn(BaseModel):
+    """``POST /members/delete``: permanently delete several members in one transaction.
+
+    Capped well above the largest list page (the admin only ever selects rows on screen)."""
+
+    ids: list[uuid.UUID] = Field(..., min_length=1, max_length=500)
+
+
+class MemberBulkDeleteOut(BaseModel):
+    """How many of the requested members were deleted (ids already gone are skipped)."""
+
+    deleted: int
+
+
 class GroupAssignRequest(BaseModel):
     group_code: str = Field(..., max_length=100)
 

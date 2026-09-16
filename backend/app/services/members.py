@@ -772,6 +772,35 @@ def delete_member(db: Session, *, member: Member, actor: Member, request=None) -
     db.flush()
 
 
+def delete_members(
+    db: Session, *, member_ids: list[uuid.UUID], actor: Member, request=None
+) -> int:
+    """Suppression groupée : :func:`delete_member` appliquée à chaque id, dans la transaction
+    unique de la requête — tout ou rien. Un refus sur un seul membre (membre protégé, dernier
+    superadministrateur) fait échouer le lot entier et rien n'est supprimé : pour un geste
+    irréversible, une suppression partielle serait plus difficile à rattraper qu'un refus net.
+
+    Les ids introuvables (sélection périmée, membre déjà supprimé ailleurs) sont ignorés.
+    Retourne le nombre de membres effectivement supprimés."""
+    unique_ids = list(dict.fromkeys(member_ids))
+    # Refusé explicitement, pas seulement masqué côté admin : supprimer son propre compte en
+    # plein lot couperait la session au milieu du geste, et les entrées de journal suivantes
+    # référenceraient un acteur déjà supprimé.
+    if actor.id in unique_ids:
+        raise conflict(
+            "Vous ne pouvez pas supprimer votre propre compte dans une suppression groupée.",
+            reason="self_delete",
+        )
+    deleted = 0
+    for member_id in unique_ids:
+        member = db.get(Member, member_id)
+        if member is None:
+            continue
+        delete_member(db, member=member, actor=actor, request=request)
+        deleted += 1
+    return deleted
+
+
 def assign_group(
     db: Session,
     *,

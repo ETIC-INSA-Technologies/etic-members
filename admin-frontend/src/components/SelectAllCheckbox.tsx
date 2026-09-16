@@ -1,5 +1,3 @@
-import { useId } from "react";
-
 interface SelectAllCheckboxProps {
   checked: boolean;
   /** Visually shows the "partial" dash when some — but not all — rows are selected. */
@@ -10,8 +8,10 @@ interface SelectAllCheckboxProps {
 }
 
 /**
- * Header "select all rows" checkbox. Wraps the one fiddly bit — `indeterminate`
- * can only be set imperatively on the DOM node, not via a React prop.
+ * Header "select all rows" checkbox, the counterpart of `RowCheckbox` (same full-cell hit
+ * target). Wraps the one fiddly bit — `indeterminate` can only be set imperatively on the DOM
+ * node, not via a React prop (the browser then exposes the box as « mixed »). From the
+ * indeterminate state a click selects every row, as in mail clients.
  */
 export function SelectAllCheckbox({
   checked,
@@ -20,14 +20,9 @@ export function SelectAllCheckbox({
   onChange,
   ariaLabel = "Tout sélectionner",
 }: SelectAllCheckboxProps) {
-  const inputId = useId();
   return (
-    <>
-      <label className="sr-only" htmlFor={inputId}>
-        {ariaLabel}
-      </label>
+    <label className="selection-checkbox">
       <input
-        id={inputId}
         type="checkbox"
         name="select-all"
         checked={checked}
@@ -37,6 +32,7 @@ export function SelectAllCheckbox({
         }}
         onChange={(e) => onChange(e.target.checked)}
       />
-    </>
+      <span className="sr-only">{ariaLabel}</span>
+    </label>
   );
 }

@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import uuid
 
-from app.core.db import SessionLocal
+from sqlalchemy import event
+
+from app.core.db import SessionLocal, engine
 from app.models import Log
 from tests.conftest import app_headers, attach_app_permission, auth_headers
 
@@ -244,3 +246,38 @@ def test_reads_leave_one_deduplicated_trace_per_member(client, make_app, make_me
         assert all(log.actor_member_id is None for log in logs)
     finally:
         session.close()
+
+
+def test_trace_holds_beyond_ten_members_without_reading_the_journal(
+    client, make_app, make_member
+):
+    """Regression: the former SQL dedup only compared the 10 latest rows sharing
+    (application, action), so with more than 10 members browsing, every read wrote a row.
+    The throttle is keyed by member and never SELECTs ``logs``."""
+    app, secret = authz_app(make_app, AUTHZ_READ)
+    members = [make_member() for _ in range(12)]
+    headers = app_headers(app, secret)
+
+    statements: list[str] = []
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        for _ in range(3):
+            for member in members:
+                resp = client.get(URL, params={"member_id": str(member.id)}, headers=headers)
+                assert resp.status_code == 200
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    session = SessionLocal()
+    try:
+        assert session.query(Log).filter_by(action="authz.read").count() == 12
+    finally:
+        session.close()
+    log_reads = [
+        s for s in statements if s.lstrip().upper().startswith("SELECT") and "logs" in s.lower()
+    ]
+    assert log_reads == []

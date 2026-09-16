@@ -708,7 +708,6 @@ def test_concurrent_exchanges_of_one_code_have_exactly_one_winner(tmp_path, monk
         assert session.query(SsoRefreshToken).count() == 1  # one family, not two
         assert session.query(SsoAuthorizationCode).one().used_at is not None
     assert _journal(factory) == [
-        ("sso.code_issued", None),
         ("sso.token_issued", None),
         ("sso.token_exchange_failed", "code_unknown_or_reused"),
     ]
@@ -747,10 +746,30 @@ def test_concurrent_refreshes_of_one_token_yield_one_successor_and_the_same_resp
         assert family[0].replaced_by_id == family[1].id
         assert all(r.revoked_at is None for r in family)
     assert _journal(factory) == [
-        ("sso.code_issued", None),
         ("sso.token_issued", None),
         ("sso.token_refreshed", None),
     ]
+
+
+def test_routine_refreshes_leave_one_trace_per_member_per_day(client, make_member, make_app):
+    """A refresh happens every access-token lifetime: the journal keeps one
+    ``sso.token_refreshed`` per (application, member) per day, not one per hour."""
+    app, secret = make_app()
+    _member, tokens = login(client, make_member, app, secret)
+    for _ in range(3):
+        resp = refresh(client, app, secret, tokens["refresh_token"])
+        assert resp.status_code == 200, resp.text
+        tokens = resp.json()
+    assert audit_actions().count("sso.token_refreshed") == 1
+    # A login is a single row too, carrying what the code was issued for.
+    assert "sso.code_issued" not in audit_actions()
+    session = SessionLocal()
+    try:
+        issued = session.query(Log).filter_by(action="sso.token_issued").one()
+        assert issued.new_value["redirect_uri"] == REDIRECT
+        assert "pkce" in issued.new_value
+    finally:
+        session.close()
 
 
 # --- Operator command ---------------------------------------------------------------------
@@ -825,7 +844,6 @@ def test_no_secret_reaches_the_journal_over_a_whole_satellite_session(
     finally:
         session.close()
     assert {log.action for log in logs} >= {
-        "sso.code_issued",
         "sso.token_issued",
         "sso.token_refreshed",
         "sso.refresh_reuse_detected",

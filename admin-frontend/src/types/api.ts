@@ -256,6 +256,9 @@ export type MemberUpdateRequest = NarrowFields<
   { status?: MemberStatus | null; account_type?: AccountType | null; gender?: Gender | null }
 >;
 
+/** Suppression groupée de membres : nombre de comptes effectivement supprimés. */
+export type MemberBulkDeleteResponse = Res<Schemas["MemberBulkDeleteOut"]>;
+
 export type MemberDisableResponse = NarrowFields<
   Res<Schemas["MemberDisableResponse"]>,
   { status: MemberStatus }

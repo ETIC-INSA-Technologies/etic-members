@@ -173,7 +173,6 @@ def issue_authorization_code(
     redirect_uri: str,
     state: str,
     code_challenge: str | None = None,
-    request: Request | None = None,
 ) -> tuple[Application, str]:
     """Mint a one-time code for ``member`` towards ``app_code``; return ``(app, redirect_url)``.
 
@@ -182,6 +181,10 @@ def issue_authorization_code(
     by the endpoint) binds the code to the verifier the satellite will present at the
     exchange. The member's current ``token_version`` is frozen on the row: a logout before
     the exchange makes the code worthless.
+
+    Not audited: a login is one journal row, ``sso.token_issued`` at the exchange (it
+    carries the ``redirect_uri`` and PKCE use of the code); a code never redeemed expires
+    silently and a failed exchange writes ``sso.token_exchange_failed``.
     """
     app = validate_authorization_request(db, app_code=app_code, redirect_uri=redirect_uri)
 
@@ -198,20 +201,6 @@ def issue_authorization_code(
         )
     )
     db.flush()
-    audit.record(
-        db,
-        actor_member_id=member.id,
-        action="sso.code_issued",
-        resource_type="application",
-        resource_id=app.id,
-        application_id=app.id,
-        new_value={
-            "app_code": app.code,
-            "redirect_uri": redirect_uri,
-            "pkce": code_challenge is not None,
-        },
-        request=request,
-    )
 
     separator = "&" if "?" in redirect_uri else "?"
     return app, f"{redirect_uri}{separator}{urlencode({'code': code, 'state': state})}"
@@ -407,7 +396,11 @@ def exchange_code(
         resource_type="application",
         resource_id=app.id,
         application_id=app.id,
-        new_value={"family_id": str(refresh_row.family_id)},
+        new_value={
+            "family_id": str(refresh_row.family_id),
+            "redirect_uri": row.redirect_uri,
+            "pkce": row.code_challenge is not None,
+        },
         request=request,
     )
     return issued
@@ -633,8 +626,12 @@ def refresh_tokens(
         )
         row.replaced_by_id = successor.id
         db.flush()
-        audit.record_deduped(
+        # Routine (every access-token lifetime, i.e. hourly for an active session): one row
+        # per (application, member) per day says « still using the app », failures, replays
+        # and revocations are the events that are always written.
+        audit.record_throttled(
             db,
+            throttle_key=("sso.token_refreshed", app.id, member.id),
             actor_member_id=member.id,
             action="sso.token_refreshed",
             resource_type="application",

@@ -20,12 +20,30 @@ export function useRowSelection<T>(getKey: (item: T) => string) {
     [selectedKeys],
   );
 
-  const toggle = useCallback((item: T) => {
+  // Key of the last row toggled on its own: the anchor a shift-click extends from.
+  const anchorRef = useRef<string | null>(null);
+
+  /**
+   * Flip one row. Pass `rangeItems` (the rows on screen, in display order) for a shift-click:
+   * every row between the anchor — the last row toggled — and this one then takes this row's
+   * new state, as in a mail client. Without an anchor in `rangeItems`, it is a plain toggle.
+   */
+  const toggle = useCallback((item: T, rangeItems?: T[]) => {
+    const key = getKeyRef.current(item);
+    const anchor = anchorRef.current;
+    anchorRef.current = key;
     setSelectedKeys((prev) => {
       const next = new Set(prev);
-      const key = getKeyRef.current(item);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      const checked = !prev.has(key);
+      const keys = rangeItems?.map((i) => getKeyRef.current(i));
+      const from = anchor === null || !keys ? -1 : keys.indexOf(anchor);
+      const to = keys ? keys.indexOf(key) : -1;
+      const span =
+        from === -1 || to === -1 ? [key] : keys!.slice(Math.min(from, to), Math.max(from, to) + 1);
+      for (const k of span) {
+        if (checked) next.add(k);
+        else next.delete(k);
+      }
       return next;
     });
   }, []);
@@ -43,7 +61,11 @@ export function useRowSelection<T>(getKey: (item: T) => string) {
     });
   }, []);
 
-  const clear = useCallback(() => setSelectedKeys(new Set()), []);
+  const clear = useCallback(() => {
+    anchorRef.current = null;
+    // Same Set kept when already empty: no re-render for the filter/page resets that call this.
+    setSelectedKeys((prev) => (prev.size === 0 ? prev : new Set()));
+  }, []);
 
   /** All/some flags for a given set of rows, for the header checkbox state. */
   const selectionState = useCallback(

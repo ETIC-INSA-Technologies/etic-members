@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import event
 
-from app.auth import satellite
 from app.auth.satellite import verify_app_secret
 from app.core import clock
 from app.core.config import settings
@@ -27,15 +26,6 @@ from app.models import (
 from tests.conftest import audit_actions, auth_headers
 
 INVALID_CREDENTIALS = "Identifiants d'application invalides."
-
-
-@pytest.fixture(autouse=True)
-def _reset_previous_secret_throttle():
-    """The previous-secret audit throttle is process memory keyed by application id: clear
-    it so a test never inherits another's « already audited this hour »."""
-    satellite._previous_secret_audited_at.clear()
-    yield
-    satellite._previous_secret_audited_at.clear()
 
 
 def _verify(code: str, secret: str) -> str:

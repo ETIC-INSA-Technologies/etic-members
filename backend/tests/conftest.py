@@ -41,7 +41,7 @@ from app.models import (  # noqa: E402
     PositionGroup,
 )
 from app.models.position import compute_is_board  # noqa: E402
-from app.services import app_settings  # noqa: E402
+from app.services import app_settings, audit  # noqa: E402
 from app.services import sso as sso_service  # noqa: E402
 
 
@@ -76,6 +76,9 @@ def _clean_tables(app):
     # by the body-size middleware): drop it too, or an override written by one test
     # would leak into the next after its app_settings rows are gone.
     app_settings.invalidate_cache()
+    # Same for the audit throttle (``audit.record_throttled``): a stamp left by one test
+    # would silence a trace the next one expects.
+    audit.reset_throttle()
     # The app is session-scoped, so the rate limiter's sliding-window counters are the
     # one piece of per-app state that would leak between tests: clear them.
     stack = getattr(app, "middleware_stack", None)

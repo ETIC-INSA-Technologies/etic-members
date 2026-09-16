@@ -973,6 +973,74 @@ def test_delete_member_is_permanent(client, make_member, grant_permission):
     assert get_resp.status_code == 404
 
 
+def test_bulk_delete_members(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    a, b, kept = make_member(), make_member(), make_member()
+
+    # A stale id (already deleted elsewhere) and a duplicate are skipped, not failures.
+    resp = client.post(
+        "/api/v1/members/delete",
+        json={"ids": [str(a.id), str(b.id), str(a.id), str(uuid.uuid4())]},
+        headers=h,
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"deleted": 2}
+
+    for gone in (a, b):
+        assert client.get(f"/api/v1/members/{gone.id}", headers=h).status_code == 404
+    assert client.get(f"/api/v1/members/{kept.id}", headers=h).status_code == 200
+
+
+def test_bulk_delete_members_is_all_or_nothing(client, make_member, grant_permission):
+    """One refused member (here a protected superadmin) aborts the whole batch: nothing is
+    deleted, not even the members listed before it."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    plain = make_member()
+    protected = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+
+    resp = client.post(
+        "/api/v1/members/delete", json={"ids": [str(plain.id), str(protected.id)]}, headers=h
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "protected_member"
+    assert client.get(f"/api/v1/members/{plain.id}", headers=h).status_code == 200
+
+
+def test_bulk_delete_members_refuses_self(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    other = make_member()
+
+    resp = client.post(
+        "/api/v1/members/delete", json={"ids": [str(other.id), str(admin.id)]}, headers=h
+    )
+    assert resp.status_code == 409
+    assert resp.json()["error"]["details"]["reason"] == "self_delete"
+    assert client.get(f"/api/v1/members/{other.id}", headers=h).status_code == 200
+
+
+def test_bulk_delete_members_validation_and_permission(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    empty = client.post(
+        "/api/v1/members/delete",
+        json={"ids": []},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert empty.status_code == 422
+
+    grant_permission("reader_group", "eticmembers.members.read")
+    reader = make_member(groups=["reader_group"])
+    target = make_member()
+    denied = client.post(
+        "/api/v1/members/delete",
+        json={"ids": [str(target.id)]},
+        headers=auth_headers(reader.google_sub, reader.email),
+    )
+    assert denied.status_code == 403
+
+
 # --- group assignment ----------------------------------------------------------
 
 

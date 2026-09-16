@@ -77,17 +77,18 @@ def record_authz_read(
     member_id: uuid.UUID,
     request: Request | None,
 ) -> None:
-    """One deduplicated trace per (application, member) and dedup window.
+    """One trace per (application, member) per day (``audit.record_throttled``).
 
-    Same reasoning as ``directory.record_directory_read``: this route is called on every
-    card render, so one row per HTTP call would drown the journal. The payload keeps the
-    ``member_id`` deliberately — the alternative, an anonymous "this app read some rights"
-    line, is cheap but answers nothing on the day someone asks *whose* rights a satellite
-    looked up. Keeping it bounds the journal by the number of members, not by traffic, and
-    the member id is already the thing the satellite sent us.
+    This route is called on every card render, so one row per HTTP call would drown the
+    journal. The payload keeps the ``member_id`` deliberately — the alternative, an
+    anonymous "this app read some rights" line, is cheap but answers nothing on the day
+    someone asks *whose* rights a satellite looked up. Keeping it bounds the journal by the
+    number of members, not by traffic, and the member id is already the thing the
+    satellite sent us.
     """
-    audit.record_deduped(
+    audit.record_throttled(
         db,
+        throttle_key=("authz.read", app.id, member_id),
         actor_member_id=None,
         application_id=app.id,
         action="authz.read",

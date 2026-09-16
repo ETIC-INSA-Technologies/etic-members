@@ -160,7 +160,9 @@ def _decode_session_claims(token: str, settings: Settings) -> dict[str, Any]:
             },
         )
     except JWTError as exc:
-        logger.warning("Session token verification failed: %s", exc)
+        # Debug : une session expirée est l'ordinaire (cookie SSO présenté à /sso/authorize,
+        # onglet admin resté ouvert), l'appelant reçoit déjà un 401 explicite.
+        logger.debug("Session token verification failed: %s", exc)
         raise TokenVerificationError("Session invalide ou expirée.") from exc
 
 
