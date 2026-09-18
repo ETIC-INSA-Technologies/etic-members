@@ -477,9 +477,10 @@ def test_attach_and_detach_application_permission(client, make_member, grant_per
     )
     assert detach.status_code == 200
     assert detach.json()["removed"] is True
-    assert client.get(
-        f"/api/v1/applications/{created['id']}/permissions", headers=h
-    ).json()["items"] == []
+    assert (
+        client.get(f"/api/v1/applications/{created['id']}/permissions", headers=h).json()["items"]
+        == []
+    )
 
 
 def test_application_permissions_list_own_prefix_apart(client, make_member, grant_permission):
@@ -520,9 +521,10 @@ def test_attach_refuses_links_without_effect(client, make_member, grant_permissi
     )
     assert resp.status_code == 400
     assert resp.json()["error"]["code"] == "invalid_application_permission"
-    assert client.get(
-        f"/api/v1/applications/{created['id']}/permissions", headers=h
-    ).json()["items"] == []
+    assert (
+        client.get(f"/api/v1/applications/{created['id']}/permissions", headers=h).json()["items"]
+        == []
+    )
 
 
 def test_detach_critical_permission_requires_system_authority(
@@ -706,4 +708,3 @@ def test_own_prefix_is_not_a_like_pattern(client, make_member, grant_permission)
         assert session.query(Permission).filter_by(code="etic.read").count() == 1
     finally:
         session.close()
-

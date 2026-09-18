@@ -772,9 +772,7 @@ def delete_member(db: Session, *, member: Member, actor: Member, request=None) -
     db.flush()
 
 
-def delete_members(
-    db: Session, *, member_ids: list[uuid.UUID], actor: Member, request=None
-) -> int:
+def delete_members(db: Session, *, member_ids: list[uuid.UUID], actor: Member, request=None) -> int:
     """Suppression groupée : :func:`delete_member` appliquée à chaque id, dans la transaction
     unique de la requête — tout ou rien. Un refus sur un seul membre (membre protégé, dernier
     superadministrateur) fait échouer le lot entier et rien n'est supprimé : pour un geste

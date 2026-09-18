@@ -52,9 +52,7 @@ def test_rejects_wrong_secret(client, make_app, make_member):
 def test_requires_authz_scope(client, make_app, make_member):
     app, secret = make_app(code="eticdocs", sso_enabled=False)  # no scope attached
     member = make_member()
-    resp = client.get(
-        URL, params={"member_id": str(member.id)}, headers=app_headers(app, secret)
-    )
+    resp = client.get(URL, params={"member_id": str(member.id)}, headers=app_headers(app, secret))
     assert resp.status_code == 403
     assert resp.json()["error"]["details"]["required_permission"] == AUTHZ_READ
 
@@ -63,9 +61,7 @@ def test_directory_scope_does_not_grant_authz(client, make_app, make_member):
     """The two app scopes are distinct: reading the annuaire never reads rights."""
     app, secret = authz_app(make_app, "eticmembers.directory.read")
     member = make_member()
-    resp = client.get(
-        URL, params={"member_id": str(member.id)}, headers=app_headers(app, secret)
-    )
+    resp = client.get(URL, params={"member_id": str(member.id)}, headers=app_headers(app, secret))
     assert resp.status_code == 403
 
 
@@ -152,9 +148,7 @@ def test_superadmin_wildcard_is_expanded_never_exposed(
     assert "*" not in body["permissions"]
     assert "eticdocs.manage" in body["permissions"]
     # The wildcard expands to the app's perimeter only, never the whole permission table.
-    assert all(
-        code.startswith("eticdocs.") or code == AUTHZ_READ for code in body["permissions"]
-    )
+    assert all(code.startswith("eticdocs.") or code == AUTHZ_READ for code in body["permissions"])
 
 
 def test_member_without_groups_has_no_permissions(client, make_app, make_member):
@@ -198,9 +192,7 @@ def test_disabled_member_is_200_with_no_permissions(
     grant_permission("redacteurs", "eticdocs.manage")
     member = make_member(groups=["redacteurs"], status="disabled")
 
-    resp = client.get(
-        URL, params={"member_id": str(member.id)}, headers=app_headers(app, secret)
-    )
+    resp = client.get(URL, params={"member_id": str(member.id)}, headers=app_headers(app, secret))
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "disabled"
@@ -248,9 +240,7 @@ def test_reads_leave_one_deduplicated_trace_per_member(client, make_app, make_me
         session.close()
 
 
-def test_trace_holds_beyond_ten_members_without_reading_the_journal(
-    client, make_app, make_member
-):
+def test_trace_holds_beyond_ten_members_without_reading_the_journal(client, make_app, make_member):
     """Regression: the former SQL dedup only compared the 10 latest rows sharing
     (application, action), so with more than 10 members browsing, every read wrote a row.
     The throttle is keyed by member and never SELECTs ``logs``."""

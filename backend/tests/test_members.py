@@ -804,8 +804,7 @@ def test_theme_preference_rejects_unknown_values_and_fields(client, make_member)
     h = auth_headers(me.google_sub, me.email)
 
     assert (
-        client.patch("/api/v1/me/preferences", json={"theme": "blue"}, headers=h).status_code
-        == 422
+        client.patch("/api/v1/me/preferences", json={"theme": "blue"}, headers=h).status_code == 422
     )
     # extra="forbid": the endpoint is open to everyone, it must never become a way around the
     # permissions of PATCH /me.

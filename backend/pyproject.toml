@@ -15,6 +15,9 @@ dependencies = [
     # CVE-2024-33664 (déni de service par JWE forgé). C'est la bibliothèque qui vérifie TOUS
     # nos jetons — la borne basse est une garde de sécurité, pas une préférence de version.
     "python-jose[cryptography]>=3.4.0",
+    # Dépendance transitive de python-jose, bornée ici pour que la CI (résolution neuve) et un
+    # venv local ancien ne divergent pas : <50.0.0 porte PYSEC-2026-3552, bloquant en pip-audit.
+    "cryptography>=50.0.0",
     "httpx>=0.27",
     "python-multipart>=0.0.9",
     "phonenumbers>=8.13",
@@ -28,7 +31,10 @@ dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "pytest-xdist>=3.6",
-    "ruff>=0.4",
+    # Version EXACTE : le formateur change d'un mineur à l'autre, et la CI installe une
+    # résolution neuve. Une borne ouverte fait passer `ruff format --check` en local et
+    # échouer en CI. Monter la version = un commit dédié qui reformate tout le dépôt.
+    "ruff==0.16.8",
 ]
 
 [build-system]

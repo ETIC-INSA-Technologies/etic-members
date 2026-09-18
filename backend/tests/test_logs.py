@@ -185,8 +185,13 @@ def test_access_log_drops_successful_satellite_calls_only():
 
     def line(path: str, status: int) -> logging.LogRecord:
         return logging.LogRecord(
-            "uvicorn.access", logging.INFO, __file__, 0,
-            '%s - "%s %s HTTP/%s" %d', ("1.2.3.4:5", "POST", path, "1.1", status), None,
+            "uvicorn.access",
+            logging.INFO,
+            __file__,
+            0,
+            '%s - "%s %s HTTP/%s" %d',
+            ("1.2.3.4:5", "POST", path, "1.1", status),
+            None,
         )
 
     assert not quiet.filter(line("/api/ext/v1/sso/introspect", 200))

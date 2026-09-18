@@ -32,4 +32,3 @@ class SessionTokenResponse(BaseModel):
     token_type: str = "Bearer"
     #: Seconds until ``access_token`` expires.
     expires_in: int
-

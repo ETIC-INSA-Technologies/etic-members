@@ -27,9 +27,7 @@ def test_creates_superadmin_member_matching_the_mock_sub():
         assert member.status == "active"
         group = session.query(Group).filter_by(code=SUPERADMIN_GROUP_CODE).one()
         assert (
-            session.query(MemberGroup)
-            .filter_by(member_id=member.id, group_id=group.id)
-            .count()
+            session.query(MemberGroup).filter_by(member_id=member.id, group_id=group.id).count()
             == 1
         )
     finally:

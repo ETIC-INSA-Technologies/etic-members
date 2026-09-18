@@ -7,11 +7,17 @@ Gestion des membres et RBAC de l'association ETIC : API FastAPI (`backend/`) + a
 Backend (depuis `backend/`) :
 - En itération, lancer uniquement le(s) fichier(s) concerné(s) : `python -m pytest -q tests/test_members.py` (~2 s).
 - Suite complète en fin de tâche : `python -m pytest -q` (~8 s). `-n auto` (xdist) n'apporte plus rien, inutile.
-- Lint : `ruff check app tests`.
+- Lint : `ruff check app tests seeds` **et** `ruff format --check app tests seeds` (la CI bloque sur le format ;
+  `ruff format app tests seeds` pour corriger). ruff est épinglé en version exacte dans `pyproject.toml`.
 
 Frontend (depuis `admin-frontend/`) :
 - Tests : `npm test` (~3 s). Lint : `npm run lint`. Typecheck : `npx tsc -b`.
+- Si l'API backend a changé : `npm run gen:api` et committer `src/types/openapi.gen.ts`.
+- Si une dépendance a changé : `npm audit --audit-level=high` (bloquant en CI).
 - Après une modification importante visible de l'admin, vérifier le rendu avec le MCP Playwright. Les modifications mineures sont exemptées.
+
+Avant de pousser : `scripts/test-all.sh` rejoue tous les jobs de `.github/workflows/ci.yml` (format, contrat
+d'API, pip-audit, npm audit compris). Toute modification de la CI doit y être reportée.
 
 ### Se connecter dans Playwright (dev)
 
