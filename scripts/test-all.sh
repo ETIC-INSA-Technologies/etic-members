@@ -4,11 +4,9 @@
 # qu'un vert local est un vert en CI.
 #
 # Usage :
-#   scripts/test-all.sh              # tous les jobs
-#   scripts/test-all.sh backend      # ruff check + ruff format --check + pytest
-#   scripts/test-all.sh contract     # openapi.gen.ts à jour + tsc
-#   scripts/test-all.sh security     # pip-audit + npm audit
-#   scripts/test-all.sh frontend     # vitest + oxlint + tsc
+#   scripts/test-all.sh              # les deux jobs
+#   scripts/test-all.sh backend      # ruff check + format --check + pytest + pip-audit
+#   scripts/test-all.sh frontend     # oxlint + contrat d'API + tsc + vitest + build + npm audit
 #
 # Prérequis : venv Python (.venv à la racine ou backend/.venv, avec pip install -e ".[dev]")
 # et Node natif Linux via nvm (nvm install 24).
@@ -33,52 +31,36 @@ for venv in "$ROOT/.venv" "$ROOT/backend/.venv"; do
 done
 
 run_backend() {
-  echo "=== BACKEND : ruff check ==="
-  ( cd "$ROOT/backend" && ruff check app tests seeds )
-  echo "=== BACKEND : ruff format --check ==="
-  ( cd "$ROOT/backend" && ruff format --check app tests seeds )
-  echo "=== BACKEND : pytest ==="
-  ( cd "$ROOT/backend" && python -m pytest -q )
-}
-
-run_contract() {
-  echo "=== CONTRAT : openapi.gen.ts à jour ==="
-  ( cd "$ROOT/admin-frontend" && npm run gen:api >/dev/null )
-  if ! git -C "$ROOT" diff --exit-code -- admin-frontend/src/types/openapi.gen.ts; then
-    echo "openapi.gen.ts a changé : committez le fichier régénéré." >&2
-    exit 1
-  fi
-  echo "=== CONTRAT : tsc ==="
-  ( cd "$ROOT/admin-frontend" && npx tsc -b )
-}
-
-run_security() {
-  # Même ignore motivé que la CI (voir le commentaire du job `security`).
-  echo "=== SÉCURITÉ : pip-audit ==="
-  ( cd "$ROOT/backend" && python -m pip_audit --version >/dev/null 2>&1 \
-      || python -m pip install -q pip-audit )
-  ( cd "$ROOT/backend" && python -m pip_audit --skip-editable --progress-spinner off \
-      --ignore-vuln PYSEC-2026-1325 )
-  echo "=== SÉCURITÉ : npm audit ==="
-  ( cd "$ROOT/admin-frontend" && npm audit --audit-level=high )
+  cd "$ROOT/backend"
+  echo "=== BACKEND : ruff check ===";          ruff check app tests seeds
+  echo "=== BACKEND : ruff format --check ==="; ruff format --check app tests seeds
+  echo "=== BACKEND : pytest ===";              python -m pytest -q
+  # Même ignore motivé que la CI (voir le commentaire de l'étape pip-audit).
+  echo "=== BACKEND : pip-audit ==="
+  python -m pip_audit --version >/dev/null 2>&1 || python -m pip install -q pip-audit
+  python -m pip_audit --skip-editable --progress-spinner off --ignore-vuln PYSEC-2026-1325
 }
 
 run_frontend() {
-  echo "=== FRONTEND : vitest ==="
-  ( cd "$ROOT/admin-frontend" && npm test )
-  echo "=== FRONTEND : oxlint ==="
-  ( cd "$ROOT/admin-frontend" && npm run lint )
-  echo "=== FRONTEND : tsc ==="
-  ( cd "$ROOT/admin-frontend" && npx tsc -b )
+  cd "$ROOT/admin-frontend"
+  echo "=== FRONTEND : oxlint ===";            npm run lint
+  echo "=== FRONTEND : contrat d'API ==="
+  npm run gen:api >/dev/null
+  if ! git diff --exit-code -- src/types/openapi.gen.ts; then
+    echo "openapi.gen.ts a changé : committez le fichier régénéré." >&2
+    exit 1
+  fi
+  echo "=== FRONTEND : tsc ===";               npx tsc -b
+  echo "=== FRONTEND : vitest ===";            npm test
+  echo "=== FRONTEND : vite build ===";        npx vite build --logLevel warn
+  echo "=== FRONTEND : npm audit (prod) ===";  npm audit --omit=dev --audit-level=high
 }
 
 case "$TARGET" in
-  backend)  run_backend ;;
-  contract) run_contract ;;
-  security) run_security ;;
-  frontend) run_frontend ;;
-  all)      run_backend; run_contract; run_security; run_frontend ;;
-  *) echo "Cible inconnue : $TARGET (attendu : all | backend | contract | security | frontend)" >&2; exit 2 ;;
+  backend)  ( run_backend ) ;;
+  frontend) ( run_frontend ) ;;
+  all)      ( run_backend ); ( run_frontend ) ;;
+  *) echo "Cible inconnue : $TARGET (attendu : all | backend | frontend)" >&2; exit 2 ;;
 esac
 
 echo

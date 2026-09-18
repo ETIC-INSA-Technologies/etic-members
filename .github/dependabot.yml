@@ -1,7 +1,7 @@
 # Mises à jour de dépendances automatiques.
 #
-# Le job « security » de la CI (workflows/ci.yml) FAIT ÉCHOUER le build sur une vulnérabilité
-# connue. Sans Dependabot, ce job serait une alarme qu'on découvre au pire moment : le jour où
+# Les étapes pip-audit et npm audit de la CI (workflows/ci.yml) FONT ÉCHOUER le build sur une vulnérabilité
+# connue. Sans Dependabot, ce contrôle serait une alarme qu'on découvre au pire moment : le jour où
 # une CVE tombe sur une brique d'authentification, il bloquerait la première PR d'un
 # contributeur qui n'y est pour rien, et qui devrait alors faire la mise à jour lui-même.
 # Ici, Dependabot ouvre la PR de mise à jour de son côté : l'alarme et le correctif arrivent

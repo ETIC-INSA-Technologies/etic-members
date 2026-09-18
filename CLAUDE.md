@@ -13,7 +13,7 @@ Backend (depuis `backend/`) :
 Frontend (depuis `admin-frontend/`) :
 - Tests : `npm test` (~3 s). Lint : `npm run lint`. Typecheck : `npx tsc -b`.
 - Si l'API backend a changé : `npm run gen:api` et committer `src/types/openapi.gen.ts`.
-- Si une dépendance a changé : `npm audit --audit-level=high` (bloquant en CI).
+- Si une dépendance a changé : `npm audit --omit=dev --audit-level=high` (bloquant en CI).
 - Après une modification importante visible de l'admin, vérifier le rendu avec le MCP Playwright. Les modifications mineures sont exemptées.
 
 Avant de pousser : `scripts/test-all.sh` rejoue tous les jobs de `.github/workflows/ci.yml` (format, contrat

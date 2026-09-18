@@ -1,4 +1,20 @@
-# CI — lint + tests backend, lint + typecheck frontend.
+# CI — deux jobs, un par écosystème, en parallèle :
+#
+#   backend   ruff check · ruff format --check · pytest · pip-audit
+#   frontend  oxlint · contrat d'API (openapi.gen.ts à jour) · tsc · vitest · vite build · npm audit
+#
+# POURQUOI DEUX JOBS ET PAS UN PAR CONTRÔLE. Sur un dépôt privé, chaque job consomme le quota
+# de minutes GitHub Actions de l'organisation (partagé avec etic-docs), arrondi à la minute
+# supérieure, et chacun repaie l'installation complète des dépendances. Un job par écosystème
+# installe une seule fois ce dont il a besoin.
+#
+# Pour ne rien perdre en diagnostic, les contrôles d'un même job s'exécutent TOUS même si l'un
+# d'eux échoue (`if: !cancelled() && …install.outcome == 'success'`) : un seul run rouge liste
+# tous les problèmes, au lieu de les révéler un par un au fil des pushs.
+#
+# `scripts/test-all.sh` rejoue ces contrôles en local : toute modification ici doit y être
+# reportée.
+#
 # Les tests backend tournent sur SQLite en mémoire avec AUTH_MODE=mock (voir
 # backend/tests/conftest.py) : aucun service Postgres n'est nécessaire ici.
 name: CI
@@ -6,199 +22,153 @@ name: CI
 on:
   push:
     branches: [main]
+    # Un commit qui ne touche que de la documentation ne peut rien casser de ce qui est
+    # contrôlé ici. Filtre posé sur `push` seulement : sur une PR, un workflow sauté par
+    # filtre de chemin laisserait un « required status check » en attente pour toujours.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   pull_request:
+  # Bouton « Run workflow » dans l'onglet Actions : relancer à la demande, par exemple
+  # après la publication d'une CVE, sans pousser de commit.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   backend:
-    name: Backend (ruff + pytest)
+    name: Backend (ruff + pytest + pip-audit)
     runs-on: ubuntu-latest
+    # Un job bloqué consommerait le quota jusqu'au plafond par défaut de GitHub (6 h).
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
 
       - name: Install dependencies
-        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+        id: install
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]" pip-audit
 
       - name: Ruff lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: ruff check app tests seeds
 
       - name: Ruff format check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: ruff format --check app tests seeds
 
       - name: Pytest
-        # One worker per core. Tests are process-isolated (each worker builds its own
-        # in-memory SQLite schema), so -n only needs the runner's core count.
-        run: python -m pytest -q -n auto
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m pytest -q
 
-  # Garde de contrat d'API.
-  #
-  # `admin-frontend/src/types/api.ts` n'est plus qu'une façade : chacun de ses types
-  # dérive d'un schéma de `openapi.gen.ts`, lui-même généré depuis l'OpenAPI du backend.
-  # Ce job vérifie les deux moitiés de la promesse :
-  #
-  #   1. le fichier généré COMMITÉ correspond bien à l'OpenAPI du backend d'aujourd'hui
-  #      (`git diff --exit-code` après régénération) — sans ça, le généré pourrirait et
-  #      la protection disparaîtrait en silence ;
-  #   2. la façade et les pages compilent CONTRE ce contrat fraîchement régénéré
-  #      (`tsc -b`) — c'est là qu'un champ Pydantic renommé ou supprimé casse le build,
-  #      au lieu de devenir un `undefined` au runtime.
-  api-contract:
-    name: Contrat d'API (types générés à jour)
+      # Analyse de vulnérabilités des dépendances.
+      #
+      # POURQUOI. Le backend n'a pas de lockfile : `pip install -e .` résout les bornes du
+      # pyproject.toml au moment du build. Rien d'autre ne surveille ce qui entre réellement
+      # dans l'image, alors que toute la chaîne d'authentification repose sur `python-jose`
+      # (déjà porteur de CVE-2024-33663). Une CVE sur cette brique ne se signale par aucun
+      # symptôme : les tests passent et les jetons sont forgeables. Ce contrôle BLOQUE ; le
+      # remède est en général la PR que Dependabot (.github/dependabot.yml) a déjà ouverte.
+      #
+      # L'arbre audité est l'arbre RÉSOLU, transitives comprises (`ecdsa`, tiré par
+      # python-jose, n'apparaît dans aucun de nos fichiers). Il contient aussi les outils de
+      # dev (pytest, ruff) : un sur-ensemble de ce que le conteneur embarque.
+      #
+      # `--skip-editable` écarte le paquet `etic-members` lui-même (absent de PyPI) ; ses
+      # dépendances restent auditées. Pas de `--strict` : il échouerait justement sur ce saut.
+      #
+      # PYSEC-2026-1325 (`ecdsa`) est ÉCARTÉ, exception motivée :
+      #   * aucune version correctrice (l'amont déclare les canaux auxiliaires hors périmètre) ;
+      #   * non ATTEIGNABLE : jose résout toutes ses clés vers le backend `cryptography`
+      #     (`jose.backends.ECKey.__module__` vaut `cryptography_backend`), et nos vérificateurs
+      #     épinglent HS256 (session, jetons applicatifs) et RS256 (Google). Aucune opération
+      #     ECDSA n'est jamais effectuée.
+      # Le correctif durable est de quitter python-jose pour PyJWT (sans `ecdsa`). D'ici là,
+      # cette exception doit être RELUE à chaque changement d'algorithme de jeton : le jour où
+      # un ES256 apparaît dans un `algorithms=[…]`, elle devient fausse et doit sauter.
+      - name: pip-audit
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pip-audit --skip-editable --progress-spinner off --ignore-vuln PYSEC-2026-1325
+
+  frontend:
+    name: Frontend (oxlint + contrat d'API + tsc + vitest + build + npm audit)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: admin-frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      # Python n'est là que pour `npm run gen:api`, qui importe l'app FastAPI pour lui
+      # demander son OpenAPI (sans démarrer de serveur).
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: admin-frontend/package-lock.json
 
-      - name: Install backend (pour importer l'app et lui demander son OpenAPI)
-        working-directory: backend
-        run: pip install -e .
+      - name: Install dependencies
+        id: install
+        run: pip install -e ../backend && npm ci
 
-      - name: Install frontend dependencies
-        working-directory: admin-frontend
-        run: npm ci
+      - name: Lint (oxlint)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
 
-      - name: Regenerate the OpenAPI types
-        working-directory: admin-frontend
-        run: npm run gen:api
-
-      - name: openapi.gen.ts doit être à jour
+      # Garde de contrat d'API. `src/types/api.ts` n'est qu'une façade : chacun de ses types
+      # dérive de `openapi.gen.ts`, généré depuis l'OpenAPI du backend. On vérifie que le
+      # fichier COMMITÉ correspond à l'OpenAPI d'aujourd'hui — sans ça il pourrirait et la
+      # protection disparaîtrait en silence. Le typecheck qui suit tourne contre ce contrat
+      # fraîchement régénéré : c'est lui qui dit QUEL champ Pydantic renommé casse quelle page.
+      - name: Contrat d'API — openapi.gen.ts à jour
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
-          if ! git diff --exit-code -- admin-frontend/src/types/openapi.gen.ts; then
+          npm run gen:api
+          if ! git diff --exit-code -- src/types/openapi.gen.ts; then
             echo "::error::L'OpenAPI du backend a changé mais admin-frontend/src/types/openapi.gen.ts n'a pas suivi." \
                  "Lancez 'npm run gen:api' dans admin-frontend et committez le fichier régénéré."
             exit 1
           fi
 
-      - name: Typecheck contre le contrat régénéré
-        # Exécuté même si le fichier généré était périmé : c'est ce message-là qui dit
-        # QUEL champ a bougé.
-        if: ${{ !cancelled() }}
-        working-directory: admin-frontend
-        run: npx tsc -b
-
-  # Analyse de vulnérabilités des dépendances.
-  #
-  # POURQUOI CE JOB EXISTE. Le backend n'a pas de lockfile : `pip install -e .` résout les
-  # bornes du pyproject.toml au moment du build. C'est confortable — on reçoit les correctifs
-  # sans rien faire — mais ça veut aussi dire que RIEN ne surveillait ce qui entrait réellement
-  # dans l'image. Or la chaîne d'authentification entière (vérification des jetons Google, des
-  # jetons de session, des jetons applicatifs) repose sur `python-jose`, une bibliothèque qui a
-  # déjà porté une confusion d'algorithmes (CVE-2024-33663). Une CVE sur cette brique-là ne se
-  # signale par aucun symptôme : les tests passent, l'application marche, et les jetons sont
-  # forgeables. Il faut donc que quelque chose regarde à notre place, à chaque build.
-  #
-  # Ce job ÉCHOUE sur une vulnérabilité connue — il n'avertit pas, il bloque. Un scan qu'on
-  # peut ignorer n'est pas un scan, c'est un rapport que personne ne lit. Le remède, quand il
-  # se déclenche, est la PR que Dependabot (.github/dependabot.yml) aura généralement déjà
-  # ouverte.
-  security:
-    name: Vulnérabilités des dépendances (pip-audit + npm audit)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: admin-frontend/package-lock.json
-
-      # Audite l'arbre de dépendances RÉSOLU (ce que le conteneur embarquera vraiment),
-      # dépendances transitives comprises — et non la seule liste du pyproject.toml. C'est la
-      # distinction qui compte : `ecdsa`, tiré par python-jose, n'apparaît nulle part dans nos
-      # fichiers et fait pourtant partie de la surface d'attaque.
-      #
-      # `--skip-editable` écarte le paquet `etic-members` lui-même : installé en éditable, absent
-      # de PyPI, il est « introuvable » pour l'auditeur. Ses DÉPENDANCES restent auditées — c'est
-      # le seul paquet sauté, pas son arbre.
-      #
-      # Pas de `--strict` : cette option fait échouer le job dès qu'un paquet est SAUTÉ, ce qui
-      # est exactement ce que `--skip-editable` provoque volontairement (les deux s'excluent).
-      # Elle ne sert de toute façon pas notre besoin : pip-audit sort déjà en erreur quand il
-      # trouve une VULNÉRABILITÉ, et c'est là-dessus qu'on veut bloquer.
-      #
-      # PYSEC-2026-1325 (`ecdsa`) est ÉCARTÉ, et c'est une exception motivée — pas un tapis sous
-      # lequel on glisse la poussière :
-      #
-      #   * Elle n'a PAS de version correctrice. L'amont a déclaré les canaux auxiliaires hors
-      #     de son périmètre : attendre un correctif, c'est attendre indéfiniment.
-      #   * Elle n'est pas ATTEIGNABLE ici. `ecdsa` est une dépendance transitive obligatoire de
-      #     python-jose, mais jamais exécutée : jose résout toutes ses clés vers le backend
-      #     `cryptography` (vérifié : `jose.backends.ECKey.__module__` vaut
-      #     `cryptography_backend`), et nos trois vérificateurs épinglent leurs algorithmes à
-      #     HS256 (session, jetons applicatifs) et RS256 (Google). Aucune opération ECDSA n'est
-      #     jamais effectuée, donc aucun secret ne transite par le code vulnérable.
-      #
-      # Le correctif DURABLE n'est pas cette ligne : c'est de quitter python-jose pour PyJWT,
-      # qui ne dépend pas d'`ecdsa` du tout et qui est activement maintenu. Tant que cette
-      # migration n'est pas faite, cette exception doit être RELUE à chaque fois qu'on touche
-      # aux algorithmes de jetons — le jour où un ES256 apparaît dans un `algorithms=[…]`, elle
-      # devient fausse et doit sauter.
-      - name: pip-audit (backend)
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e . pip-audit
-          pip-audit --skip-editable --progress-spinner off \
-            --ignore-vuln PYSEC-2026-1325
-
-      # `--audit-level=high` : les avis « low »/« moderate » de npm portent en majorité sur des
-      # outils de build (jamais servis au navigateur) et feraient virer la CI au rouge en
-      # permanence — jusqu'à ce que plus personne ne la regarde. On bloque sur ce qui peut
-      # réellement atteindre un utilisateur.
-      - name: npm audit (frontend)
-        working-directory: admin-frontend
-        run: npm audit --audit-level=high
-
-  frontend:
-    name: Frontend (oxlint + tsc)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: admin-frontend
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: admin-frontend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint (oxlint)
-        run: npm run lint
-
       - name: Typecheck (tsc)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx tsc -b
+
+      - name: Tests (vitest)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+
+      # tsc ne voit pas ce que seul le bundler résout : import d'asset manquant, CSS invalide,
+      # plugin Vite en erreur. C'est ce build qui part en production.
+      - name: Build (vite)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vite build
+
+      # `--omit=dev` : on bloque sur ce qui est SERVI au navigateur (react, react-router,
+      # tanstack…). Les outils de build (vite, vitest, openapi-typescript…) ne quittent jamais
+      # le poste ou le runner ; leurs avis, majoritaires, faisaient virer la CI au rouge sans
+      # risque réel pour un utilisateur — jusqu'à ce que plus personne ne la regarde. Ils
+      # restent mis à jour chaque semaine par Dependabot.
+      - name: npm audit (dépendances de production)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit --omit=dev --audit-level=high
