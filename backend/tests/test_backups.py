@@ -139,7 +139,7 @@ def s3(monkeypatch, tmp_path):
         return fake
 
     monkeypatch.setattr(storage, "client", _build_client)
-    monkeypatch.setattr(system_service, "_last_health_check", 0.0)
+    monkeypatch.setattr(system_service, "_last_health_check", None)
     storage.invalidate_cache()
     fake.media_root = media_root  # type: ignore[attr-defined]
     fake.tmp = tmp_path  # type: ignore[attr-defined]
@@ -882,7 +882,7 @@ def test_unconfigured_storage_is_quiet_in_dev_but_an_incident_in_production(
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "BACKUP_S3_BUCKET", "")
-    monkeypatch.setattr(system_service, "_last_health_check", 0.0)
+    monkeypatch.setattr(system_service, "_last_health_check", None)
     h = _system_admin(make_member, grant_permission)
     body = client.get("/api/v1/system/backups", headers=h).json()
     assert body["storage"]["configured"] is False and body["database"]["available"] is False

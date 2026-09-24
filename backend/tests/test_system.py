@@ -656,7 +656,7 @@ def test_an_impossible_cron_is_an_alarm_not_an_unknown(
     from app.services import system as system_service
 
     # Le chien de garde est bridé à un passage/10 min : le réarmer pour ce test.
-    monkeypatch.setattr(system_service, "_last_health_check", 0.0)
+    monkeypatch.setattr(system_service, "_last_health_check", None)
 
     session = SessionLocal()
     session.add(AppSetting(key="db_backup_cron", value="0 0 30 2 *"))
@@ -685,6 +685,37 @@ def test_an_impossible_cron_is_an_alarm_not_an_unknown(
         "/api/v1/system/events", headers=h, params={"source": "backup", "resolved": "false"}
     ).json()["items"]
     assert any("0 0 30 2 *" in (e["detail"] or "") for e in events), events
+
+
+def test_the_watchdog_runs_on_a_freshly_booted_host(monkeypatch):
+    """Le tout premier contrôle ne doit pas être sauté sur une machine qui vient de démarrer.
+
+    ``time.monotonic()`` compte depuis le boot de l'hôte. Tant que le verrou anti-répétition
+    partait de ``0.0``, « jamais contrôlé » et « contrôlé au boot » étaient indistinguables :
+    pendant les dix premières minutes de vie de la machine, le chien de garde se taisait — et
+    les tests qui l'exercent échouaient sur un runner de CI fraîchement démarré tout en
+    passant sur un poste allumé depuis des heures.
+    """
+    from app.core.db import SessionLocal
+    from app.models import AppSetting
+    from app.services import app_settings
+    from app.services import system as system_service
+
+    monkeypatch.setattr("time.monotonic", lambda: 30.0)  # hôte démarré il y a 30 s
+    monkeypatch.setattr(system_service, "_last_health_check", None)
+
+    session = SessionLocal()
+    session.add(AppSetting(key="db_backup_cron", value="0 0 30 2 *"))
+    session.commit()
+    app_settings.invalidate_cache()
+
+    # force=False : c'est bien le verrou qu'on teste, pas le contournement du verrou.
+    emitted = system_service.check_backup_health(session)
+    assert any("impossible" in m for m in emitted), emitted
+
+    # Et il reste bridé ensuite : le second passage immédiat ne réécrit rien.
+    assert system_service.check_backup_health(session) == []
+    session.close()
 
 
 # --- T7 — un bulletin d'adhésion n'est pas une métrique système ----------------------

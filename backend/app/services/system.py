@@ -430,7 +430,11 @@ def media_backups_inventory(db: Session, cat: Catalogue) -> dict[str, Any]:
 # (toutes les 10 min) — la surveillance ne dépend donc pas de la survie de l'API, ni
 # l'inverse.
 _HEALTH_CHECK_MIN_INTERVAL = 600.0  # s — ne pas réécrire le même incident à chaque poll
-_last_health_check: float = 0.0
+# ``None`` = jamais contrôlé, et c'est le seul sentinelle correct : ``time.monotonic()``
+# compte depuis le DÉMARRAGE DE LA MACHINE. Un 0.0 initial voudrait donc dire « contrôlé à
+# l'instant du boot », ce qui SAUTE le premier contrôle pendant les dix premières minutes de
+# vie de l'hôte — exactement le moment où l'on veut savoir si les sauvegardes vont bien.
+_last_health_check: float | None = None
 
 
 def _has_open_backup_event(db: Session, message: str) -> bool:
@@ -460,7 +464,11 @@ def check_backup_health(db: Session, *, force: bool = False) -> list[str]:
     """
     global _last_health_check
     now = time.monotonic()
-    if not force and now - _last_health_check < _HEALTH_CHECK_MIN_INTERVAL:
+    if (
+        not force
+        and _last_health_check is not None
+        and now - _last_health_check < _HEALTH_CHECK_MIN_INTERVAL
+    ):
         return []
     _last_health_check = now
 
