@@ -7,6 +7,7 @@ import { Button } from "../../components/Button";
 import { DeleteButton } from "../../components/DeleteButton";
 import { PlusIcon } from "../../components/Icons";
 import { PermissionGate } from "../../components/PermissionGate";
+import { SectionCard } from "../../components/SectionCard";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { MandateFormModal } from "../mandate/MandateFormModal";
@@ -87,16 +88,19 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
   const takenYears = mandates.map((m) => m.mandate_year);
 
   return (
-    <div>
-      <PermissionGate permission="eticmembers.org.manage">
-        <div style={{ marginBottom: 12 }}>
+    // La frise porte sa carte : « Ajouter un mandat » se range alors dans l'en-tête, comme
+    // l'action des autres sections, au lieu de flotter au-dessus de la liste.
+    <SectionCard
+      title="Historique des mandats"
+      actions={
+        <PermissionGate permission="eticmembers.org.manage">
           <Button className="btn-icon" size="sm" onClick={() => setShowCreate(true)}>
             <PlusIcon />
             Ajouter un mandat
           </Button>
-        </div>
-      </PermissionGate>
-
+        </PermissionGate>
+      }
+    >
       {mandates.length === 0 ? (
         <p className="text-muted">Aucun mandat enregistré.</p>
       ) : (
@@ -186,6 +190,6 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
       ) : null}
 
       {createMutation.isError && !showCreate ? <ErrorBanner error={createMutation.error} /> : null}
-    </div>
+    </SectionCard>
   );
 }

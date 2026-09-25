@@ -2243,21 +2243,29 @@ tr.is-clickable:hover {
   color: var(--color-text-muted);
 }
 
+/* Les mandats se lisent comme une liste, pas comme une pile d'encadrés : une carte qui
+   contient des cadres qui contiennent des cadres, c'est ce qui donnait son aspect morcelé à
+   la fiche. Un filet entre deux années suffit à les séparer, et le badge « Année en cours »
+   suffit à marquer l'année courante. */
 .mandate-timeline {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
 .mandate-group {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
+  padding: 14px 0;
 }
 
-.mandate-group.current {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+.mandate-group:first-child {
+  padding-top: 0;
+}
+
+.mandate-group:last-child {
+  padding-bottom: 0;
+}
+
+.mandate-group + .mandate-group {
+  border-top: 1px solid var(--color-border);
 }
 
 .mandate-group-header {
@@ -2281,6 +2289,33 @@ tr.is-clickable:hover {
 
 .mandate-role span:first-child {
   color: var(--color-text);
+}
+
+/* Sous-partie d'une carte : deux contenus proches (les groupes et les droits qui en
+   découlent) tiennent dans une seule carte, séparés par un filet et un titre discret,
+   plutôt que dans deux cartes qui se suivent. */
+.subsection + .subsection {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.subsection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin-bottom: 12px;
+}
+
+.subsection-header h3 {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted);
 }
 
 .detail-grid {
