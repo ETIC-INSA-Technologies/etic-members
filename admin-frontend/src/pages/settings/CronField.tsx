@@ -3,15 +3,23 @@ import { Field } from "../../components/Field";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { ChevronIcon } from "../../components/Icons";
 
-/** Common cadence presets offered instead of the raw CRON expression. */
-const CRON_PRESETS: { label: string; value: string }[] = [
-  { label: "Quotidien", value: "0 3 * * *" },
-  { label: "Hebdomadaire", value: "0 3 * * 0" },
-  { label: "Mensuel", value: "0 3 1 * *" },
+/**
+ * Common cadence presets offered instead of the raw CRON expression, each with the moment
+ * it designates : « Quotidien » dit à quelle fréquence, pas quand — et c'est « quand » que
+ * l'on vient vérifier. La phrase remplace donc `0 3 * * 0` en tête du dépliant.
+ */
+const CRON_PRESETS: { label: string; value: string; plain: string }[] = [
+  { label: "Quotidien", value: "0 3 * * *", plain: "Tous les jours à 3 h (UTC)" },
+  { label: "Hebdomadaire", value: "0 3 * * 0", plain: "Tous les dimanches à 3 h (UTC)" },
+  { label: "Mensuel", value: "0 3 1 * *", plain: "Le 1er de chaque mois à 3 h (UTC)" },
 ];
 
 function cronPreset(value: string): string | null {
   return CRON_PRESETS.find((preset) => preset.value === value.trim())?.value ?? null;
+}
+
+function cronPlain(value: string): string | null {
+  return CRON_PRESETS.find((preset) => preset.value === value.trim())?.plain ?? null;
 }
 
 interface CronFieldProps {
@@ -47,7 +55,11 @@ export function CronField({ idPrefix, value, defaultValue, onChange }: CronField
       <details className="form-more" open={openAdvanced || undefined}>
         <summary>
           <ChevronIcon size={14} className="form-more-chevron" />
-          Expression CRON : <span className="mono">{value.trim() || "—"}</span>
+          {cronPlain(value) ?? (
+            <>
+              Expression CRON : <span className="mono">{value.trim() || "—"}</span>
+            </>
+          )}
         </summary>
         <label className="sr-only" htmlFor={`${idPrefix}-input`}>
           Expression CRON

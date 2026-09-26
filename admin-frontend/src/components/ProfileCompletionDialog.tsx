@@ -108,11 +108,14 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
       onClose={handleIgnore}
       footer={
         <>
-          <Button onClick={logout} disabled={busy}>
+          {/* Se déconnecter quitte la session : rangé à gauche, loin des deux boutons qui
+              répondent à l'invite, et sans le cadre qui en faisait leur égal. */}
+          <Button variant="ghost" onClick={logout} disabled={busy}>
             Se déconnecter
           </Button>
+          <span className="spacer" />
           <Button onClick={handleIgnore} disabled={busy}>
-            Ignorer
+            Plus tard
           </Button>
           <Button type="submit" form="profile-completion-form" variant="primary" disabled={busy}>
             {busy ? "Enregistrement…" : "Enregistrer"}
@@ -122,11 +125,12 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
     >
       <form id="profile-completion-form" onSubmit={handleSubmit}>
         <ErrorBanner error={save.error ?? uploadPhoto.error ?? deletePhoto.error} />
-        <p className="help-text" style={{ marginBottom: 16 }}>
-          Certaines informations de votre {isFunctional ? "compte" : "profil"} ne sont pas
-          renseignées. Merci de les compléter.
-        </p>
-
+        {isFunctional ? (
+          <p className="help-text completion-lede">
+            Ce compte apparaît dans l'annuaire sous son rôle. Vous pourrez le modifier ensuite
+            depuis votre profil.
+          </p>
+        ) : null}
         {isFunctional ? (
           <Field label="Rôle" htmlFor="completion-role" required help="Intitulé du poste rattaché à ce compte.">
             <input
@@ -139,8 +143,33 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
           </Field>
         ) : (
           <>
+            {/* La photo est facultative : à la fin du formulaire, ce grand rond pesait plus
+                lourd que les champs obligatoires qu'il suivait. En tête, à côté du mot
+                d'introduction, il se lit pour ce qu'il est — une invitation, pas une étape. */}
+            <div className="completion-head">
+              <AvatarEditor
+                src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
+                initials={meInitials(me)}
+                refreshKey={photoVersion}
+                canEdit
+                uploading={uploadPhoto.isPending}
+                deleting={deletePhoto.isPending}
+                onSelect={(file) => uploadPhoto.mutate(file)}
+                onDelete={() => deletePhoto.mutate()}
+                editLabel="Ajouter ma photo de profil"
+                deleteLabel="Supprimer ma photo de profil"
+              />
+              <div>
+                <p className="help-text">
+                  Ces informations alimentent l'annuaire de l'association. Vous pourrez les
+                  modifier ensuite depuis votre profil.
+                </p>
+                <p className="help-text">Photo facultative : cliquez sur l'avatar pour en ajouter une.</p>
+              </div>
+            </div>
+
             <div className="field-row">
-              <Field label="Civilité" htmlFor="completion-gender" required>
+              <Field label="Civilité" htmlFor="completion-gender" required className="field-narrow">
                 <select
                   id="completion-gender"
                   value={gender}
@@ -189,21 +218,6 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
                 />
               </Field>
             </div>
-
-            <Field label="Photo de profil" help="Optionnelle — cliquez sur l'avatar pour en ajouter une.">
-              <AvatarEditor
-                src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
-                initials={meInitials(me)}
-                refreshKey={photoVersion}
-                canEdit
-                uploading={uploadPhoto.isPending}
-                deleting={deletePhoto.isPending}
-                onSelect={(file) => uploadPhoto.mutate(file)}
-                onDelete={() => deletePhoto.mutate()}
-                editLabel="Ajouter ma photo de profil"
-                deleteLabel="Supprimer ma photo de profil"
-              />
-            </Field>
           </>
         )}
       </form>

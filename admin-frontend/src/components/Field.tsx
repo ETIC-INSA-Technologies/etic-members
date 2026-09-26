@@ -9,6 +9,8 @@ interface FieldProps {
   required?: boolean;
   /** Muted helper line rendered under the control. */
   help?: ReactNode;
+  /** Extra class on the field wrapper, e.g. `field-narrow` for a short control in a row. */
+  className?: string;
   children: ReactNode;
 }
 
@@ -17,9 +19,9 @@ interface FieldProps {
  * The single way to lay out a field so spacing, label styling and the required
  * mark stay uniform across every form.
  */
-export function Field({ label, htmlFor, required = false, help, children }: FieldProps) {
+export function Field({ label, htmlFor, required = false, help, className, children }: FieldProps) {
   return (
-    <div className="field">
+    <div className={className ? `field ${className}` : "field"}>
       <label htmlFor={htmlFor}>
         {label}
         {required ? <RequiredMark /> : null}
