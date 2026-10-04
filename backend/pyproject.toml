@@ -34,7 +34,7 @@ dev = [
     # Version EXACTE : le formateur change d'un mineur à l'autre, et la CI installe une
     # résolution neuve. Une borne ouverte fait passer `ruff format --check` en local et
     # échouer en CI. Monter la version = un commit dédié qui reformate tout le dépôt.
-    "ruff==0.16.9",
+    "ruff==0.16.10",
 ]
 
 [build-system]
