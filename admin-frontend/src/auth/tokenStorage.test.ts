@@ -21,7 +21,10 @@ function peerTab() {
   return { chan, received };
 }
 
-/** BroadcastChannel delivery is a queued task; let it drain. */
+/** BroadcastChannel delivery is a queued task with no ordering guarantee against timers: a
+ * single macrotask is usually enough, but not on a loaded CI runner. Positive assertions
+ * ("the message arrives") therefore poll with `vi.waitFor`; `flush` only serves negative ones
+ * ("nothing arrives"), where a late delivery can never make the test fail spuriously. */
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
@@ -43,8 +46,9 @@ describe("tokenStorage cross-tab", () => {
     expect(sessionStorage.getItem(KEY)).toBe("tok-1");
     expect(localStorage.getItem(KEY)).toBeNull();
 
-    await flush();
-    expect(peer.received).toContainEqual({ type: "token", token: "tok-1", persist: false });
+    await vi.waitFor(() =>
+      expect(peer.received).toContainEqual({ type: "token", token: "tok-1", persist: false }),
+    );
     peer.chan.close();
   });
 
@@ -55,8 +59,9 @@ describe("tokenStorage cross-tab", () => {
     expect(localStorage.getItem(KEY)).toBe("tok-remember");
     expect(sessionStorage.getItem(KEY)).toBeNull();
 
-    await flush();
-    expect(peer.received).toContainEqual({ type: "token", token: "tok-remember", persist: true });
+    await vi.waitFor(() =>
+      expect(peer.received).toContainEqual({ type: "token", token: "tok-remember", persist: true }),
+    );
     peer.chan.close();
   });
 
@@ -67,9 +72,8 @@ describe("tokenStorage cross-tab", () => {
     const peer = peerTab();
 
     peer.chan.postMessage({ type: "token", token: "from-peer", persist: false });
-    await flush();
 
-    expect(onToken).toHaveBeenCalledWith("from-peer");
+    await vi.waitFor(() => expect(onToken).toHaveBeenCalledWith("from-peer"));
     expect(getToken()).toBe("from-peer");
     expect(sessionStorage.getItem(KEY)).toBe("from-peer");
     expect(onLogout).not.toHaveBeenCalled();
@@ -82,9 +86,8 @@ describe("tokenStorage cross-tab", () => {
     const peer = peerTab();
 
     peer.chan.postMessage({ type: "token", token: "remembered", persist: true });
-    await flush();
 
-    expect(getToken()).toBe("remembered");
+    await vi.waitFor(() => expect(getToken()).toBe("remembered"));
     expect(localStorage.getItem(KEY)).toBe("remembered");
     expect(sessionStorage.getItem(KEY)).toBeNull();
     unsub();
@@ -99,9 +102,10 @@ describe("tokenStorage cross-tab", () => {
     const peer = peerTab();
 
     peer.chan.postMessage({ type: "request" });
-    await flush();
 
-    expect(peer.received).toContainEqual({ type: "token", token: "shared", persist: true });
+    await vi.waitFor(() =>
+      expect(peer.received).toContainEqual({ type: "token", token: "shared", persist: true }),
+    );
     unsub();
     peer.chan.close();
   });
@@ -125,9 +129,8 @@ describe("tokenStorage cross-tab", () => {
     const peer = peerTab();
 
     peer.chan.postMessage({ type: "logout" });
-    await flush();
 
-    expect(onLogout).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onLogout).toHaveBeenCalledTimes(1));
     expect(getToken()).toBeNull();
     unsub();
     peer.chan.close();
@@ -136,8 +139,7 @@ describe("tokenStorage cross-tab", () => {
   it("requestSessionFromPeers broadcasts a request", async () => {
     const peer = peerTab();
     requestSessionFromPeers();
-    await flush();
-    expect(peer.received).toContainEqual({ type: "request" });
+    await vi.waitFor(() => expect(peer.received).toContainEqual({ type: "request" }));
     peer.chan.close();
   });
 
@@ -145,9 +147,8 @@ describe("tokenStorage cross-tab", () => {
     setToken("tok-y");
     const peer = peerTab();
     broadcastLogout();
-    await flush();
     // broadcastLogout only signals peers; the local clear is the caller's job.
-    expect(peer.received).toContainEqual({ type: "logout" });
+    await vi.waitFor(() => expect(peer.received).toContainEqual({ type: "logout" }));
     peer.chan.close();
   });
 
