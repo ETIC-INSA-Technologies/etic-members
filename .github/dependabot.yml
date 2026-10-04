@@ -37,6 +37,12 @@ updates:
       frontend-mineur:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # @types/node doit suivre la version majeure de Node réellement exécutée (CI : setup-node 24,
+      # image Docker : node:22-alpine) : un typage en avance accepterait des API absentes à
+      # l'exécution. La majeure se monte à la main, avec le runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # Les actions GitHub sont du code exécuté avec les droits du dépôt : une action épinglée sur
   # une version obsolète (ou un tag mobile compromis) est une voie d'entrée dans la chaîne de
