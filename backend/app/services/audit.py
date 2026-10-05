@@ -141,7 +141,7 @@ def record_throttled(
     """Insert an audit entry unless this process already committed one for ``throttle_key``
     within ``window``; returns ``None`` when throttled.
 
-    For the hot satellite paths (authz, directory, refresh) where :func:`record_deduped`
+    For the hot satellite paths (directory, refresh) where :func:`record_deduped`
     does not fit: it SELECTs ``logs`` on every call and only compares the payload of the
     last 10 matching rows, so once more than 10 members (or token families) share the same
     SQL key within the window it stops collapsing anything. Here the key is exact and

@@ -646,14 +646,16 @@ def refresh_tokens(
     return _issued_tokens(member, app, successor, successor_plain)
 
 
-def revoke_refresh_token(
-    db: Session, app: Application, *, token: str, request: Request | None = None
-) -> None:
+def revoke_refresh_token(db: Session, app: Application, *, token: str) -> None:
     """``POST /sso/revoke`` (RFC 7009): revoke the family ``token`` belongs to.
 
     Always succeeds from the caller's point of view — unknown, foreign, expired or already
     revoked tokens are silently ignored (no validity oracle). Only a token issued to the
     calling application can revoke anything.
+
+    Not audited: a satellite logout is routine and tells nothing the journal needs. The
+    revocations that matter have their own rows (``sso.refresh_reuse_detected``,
+    ``sso.all_tokens_revoked``).
     """
     row = db.execute(
         select(SsoRefreshToken).where(
@@ -664,16 +666,6 @@ def revoke_refresh_token(
     if row is None or row.revoked_at is not None:
         return
     _revoke_family(db, row.family_id)
-    audit.record(
-        db,
-        actor_member_id=row.member_id,
-        action="sso.token_revoked",
-        resource_type="application",
-        resource_id=app.id,
-        application_id=app.id,
-        new_value={"family_id": str(row.family_id)},
-        request=request,
-    )
 
 
 # --- Housekeeping (operator / scheduled, never per request) ---------------------------

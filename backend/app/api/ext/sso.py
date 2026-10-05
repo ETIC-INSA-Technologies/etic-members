@@ -88,7 +88,6 @@ def token(
 @router.post("/revoke", status_code=status.HTTP_200_OK)
 def revoke(
     body: SsoRevokeRequest,
-    request: Request,
     db: Session = Depends(get_db),
     app: Application = Depends(require_application),
 ) -> Response:
@@ -96,7 +95,7 @@ def revoke(
     logout. Always ``200`` whatever the token's state (unknown, foreign, already revoked):
     the endpoint is not a validity oracle.
     """
-    sso_service.revoke_refresh_token(db, app, token=body.token, request=request)
+    sso_service.revoke_refresh_token(db, app, token=body.token)
     return Response(status_code=status.HTTP_200_OK)
 
 

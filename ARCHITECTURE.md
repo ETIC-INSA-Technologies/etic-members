@@ -546,10 +546,11 @@ fonction est d'obtenir un nouveau jeton d'accès sans repasser par le navigateur
   l'usage de PKCE — l'émission du code n'est pas journalisée), `sso.token_refreshed` (une
   trace par application et membre par 24 h, `audit.record_throttled` : un rafraîchissement a
   lieu à chaque durée de vie du jeton d'accès),
-  `sso.refresh_reuse_detected` (toujours écrit : c'est un incident), `sso.token_revoked`,
+  `sso.refresh_reuse_detected` (toujours écrit : c'est un incident),
   `sso.refresh_failed` et `sso.token_exchange_failed` (dédupliqués 2 min par application,
   raison et famille : un satellite qui rejoue un jeton mort en boucle laisse une trace datée,
-  pas une ligne par tentative), `sso.all_tokens_revoked` (commande opérateur, sans acteur).
+  pas une ligne par tentative), `sso.all_tokens_revoked` (commande opérateur, sans acteur). La déconnexion satellite
+  (`POST /sso/revoke`) n'est pas journalisée : routine, sans information utile.
   Débit : `/sso/token` et `/sso/revoke` plafonnés à 30/min par IP, 200 global (main.py).
 - **Ménage** : `sso.purge_stale` (codes expirés depuis plus d'une heure, familles expirées,
   lignes révoquées depuis plus longtemps que la grâce) tourne dans le **balayage horaire**
@@ -686,10 +687,8 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   indexe ses règles par chemin exact ; un segment variable ne serait pas couvrable (lacune
   assumée pour `/directory/members/{id}` et `/me`). Cette route étant appelée à chaque rendu
   de carte, elle doit porter une règle — d'où la forme retenue.
-- **Traçabilité** : trace `authz.read` une fois par (application, membre) par 24 h
-  (`audit.record_throttled`, sans lecture de `logs` sur ce chemin chaud) ; le payload
-  garde le `member_id` — borné par le nombre de membres, et seule forme qui répond le jour
-  où l'on demande *de qui* un satellite a lu les droits.
+- **Traçabilité** : les lectures ne sont pas journalisées — une lecture ne modifie rien, et
+  le droit de lire est le scope rattaché à l'application (`application_permission.added`).
 
 **Liage HubSpot au nom du membre** — `PATCH /api/ext/v1/me {hubspot_id}` (`api/ext/me.py`,
 `services/members.link_hubspot_id`), scope `eticmembers.directory.link` **et** jeton

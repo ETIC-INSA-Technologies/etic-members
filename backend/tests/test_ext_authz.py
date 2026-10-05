@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import event
-
-from app.core.db import SessionLocal, engine
+from app.core.db import SessionLocal
 from app.models import Log
 from tests.conftest import app_headers, attach_app_permission, auth_headers
 
@@ -219,55 +217,15 @@ def test_alumni_status_is_reported_with_their_permissions(
 # --- Audit -----------------------------------------------------------------------
 
 
-def test_reads_leave_one_deduplicated_trace_per_member(client, make_app, make_member):
+def test_reads_are_not_journaled(client, make_app, make_member):
     app, secret = authz_app(make_app, AUTHZ_READ)
-    first = make_member()
-    second = make_member()
-    headers = app_headers(app, secret)
+    member = make_member()
 
-    client.get(URL, params={"member_id": str(first.id)}, headers=headers)
-    client.get(URL, params={"member_id": str(first.id)}, headers=headers)
-    client.get(URL, params={"member_id": str(second.id)}, headers=headers)
+    resp = client.get(URL, params={"member_id": str(member.id)}, headers=app_headers(app, secret))
+    assert resp.status_code == 200
 
     session = SessionLocal()
     try:
-        logs = session.query(Log).filter_by(action="authz.read").all()
-        assert len(logs) == 2  # one per (app, member), not one per HTTP call
-        assert {log.new_value["member_id"] for log in logs} == {str(first.id), str(second.id)}
-        assert all(log.application_id == app.id for log in logs)
-        assert all(log.actor_member_id is None for log in logs)
+        assert session.query(Log).count() == 0
     finally:
         session.close()
-
-
-def test_trace_holds_beyond_ten_members_without_reading_the_journal(client, make_app, make_member):
-    """Regression: the former SQL dedup only compared the 10 latest rows sharing
-    (application, action), so with more than 10 members browsing, every read wrote a row.
-    The throttle is keyed by member and never SELECTs ``logs``."""
-    app, secret = authz_app(make_app, AUTHZ_READ)
-    members = [make_member() for _ in range(12)]
-    headers = app_headers(app, secret)
-
-    statements: list[str] = []
-
-    def _record(conn, cursor, statement, parameters, context, executemany):
-        statements.append(statement)
-
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
-        for _ in range(3):
-            for member in members:
-                resp = client.get(URL, params={"member_id": str(member.id)}, headers=headers)
-                assert resp.status_code == 200
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
-
-    session = SessionLocal()
-    try:
-        assert session.query(Log).filter_by(action="authz.read").count() == 12
-    finally:
-        session.close()
-    log_reads = [
-        s for s in statements if s.lstrip().upper().startswith("SELECT") and "logs" in s.lower()
-    ]
-    assert log_reads == []

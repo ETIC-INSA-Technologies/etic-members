@@ -1491,6 +1491,9 @@ export interface paths {
          *     Called on every card render, this route cannot afford that gap.
          *
          *     A ``disabled`` member is a 200 with no permissions, not a 403 (see the schema).
+         *
+         *     Not audited: a read changes nothing, and the application's right to read is the scope
+         *     an administrator attached to it — that attachment is what the journal records.
          */
         get: operations["get_authz_permissions_api_ext_v1_authz_permissions_get"];
         put?: never;

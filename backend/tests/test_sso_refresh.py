@@ -341,7 +341,7 @@ def test_revoke_is_always_200_and_kills_the_family(client, make_member, make_app
     assert revoke(client, app, secret, second["refresh_token"]).status_code == 200
     assert revoke(client, app, secret, second["refresh_token"]).status_code == 200  # again
     assert all(r.revoked_at is not None for r in rows())
-    assert audit_actions().count("sso.token_revoked") == 1
+    assert "sso.token_revoked" not in audit_actions()  # a logout is not journaled
 
     _assert_invalid_grant(refresh(client, app, secret, second["refresh_token"]))
 
@@ -847,7 +847,6 @@ def test_no_secret_reaches_the_journal_over_a_whole_satellite_session(
         "sso.token_issued",
         "sso.token_refreshed",
         "sso.refresh_reuse_detected",
-        "sso.token_revoked",
         "sso.introspection_failed",
         "sso.token_exchange_failed",
     }
