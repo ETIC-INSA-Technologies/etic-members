@@ -589,7 +589,7 @@ rafraîchissement sont dédupliqués (2 min par application, raison et famille),
 historiques seulement) : une connexion satellite = une ligne `sso.token_issued`. Ne sont pas
 journalisées : la déconnexion satellite (`POST /sso/revoke`) et la lecture des droits
 (`GET /authz/permissions`) — les anciennes lignes `sso.token_revoked` et `authz.read` ont été
-supprimées par la migration `0035_drop_routine_satellite_traces`.
+supprimées par la migration `0035_drop_satellite_traces`.
 
 > La table s'appelle `logs` (renommée depuis `audit_logs` par la migration
 > `0004_rename_audit_logs_to_logs`). Le chemin réseau reste `/api/v1/audit-logs` pour que les

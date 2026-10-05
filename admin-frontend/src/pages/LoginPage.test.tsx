@@ -200,6 +200,23 @@ describe("LoginPage — états", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("rend les contrôles au retour arrière depuis Google (bfcache)", async () => {
+    vi.mocked(startGoogleLogin).mockReturnValue(new Promise(() => {})); // la page part vers Google
+    renderAt("/login");
+    const googleButton = screen.getByRole("button", { name: /Se connecter avec Google/ });
+    fireEvent.click(googleButton);
+    expect(googleButton).toBeDisabled();
+    expect(screen.getByLabelText("Rester connecté")).toBeDisabled();
+
+    const pageshow = new Event("pageshow");
+    Object.defineProperty(pageshow, "persisted", { value: true });
+    act(() => {
+      window.dispatchEvent(pageshow);
+    });
+    expect(googleButton).toBeEnabled();
+    expect(screen.getByLabelText("Rester connecté")).toBeEnabled();
+  });
+
   it("affiche l'erreur du départ vers Google et rend le bouton", async () => {
     vi.mocked(startGoogleLogin).mockRejectedValue(new Error("VITE_GOOGLE_CLIENT_ID n'est pas configuré."));
     renderAt("/login");

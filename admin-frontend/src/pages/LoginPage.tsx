@@ -47,6 +47,16 @@ export function LoginPage() {
     continueAfterLogin(resume, navigate, { next }).catch((err) => setError(err));
   }, [isAuthenticated, urlError, resume, next, navigate, claimNavigation]);
 
+  // Un retour arrière depuis Google restaure la page du bfcache telle qu'on l'a quittée, `busy`
+  // compris : sans ce réarmement, bouton Google et case « Rester connecté » resteraient figés.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setBusy(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
   async function handleGoogleLogin() {
     setError(null);
     setBusy(true);

@@ -12,7 +12,7 @@ vise que le runtime (``eticmembers_app``) et ne la bloque pas.
 
 Irréversible : le downgrade ne recrée rien (les lignes sont perdues).
 
-Revision ID: 0035_drop_routine_satellite_traces
+Revision ID: 0035_drop_satellite_traces
 Revises: 0034_member_theme
 Create Date: 2026-10-05 00:00:00.000000
 """
@@ -25,7 +25,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0035_drop_routine_satellite_traces"
+revision: str = "0035_drop_satellite_traces"
 down_revision: str | Sequence[str] | None = "0034_member_theme"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

@@ -10,8 +10,11 @@ not import anything from `../backend`.
 - React 19 + TypeScript, Vite build.
 - React Router (client-side routing, incl. the OAuth callback route).
 - TanStack Query (data fetching/caching/mutations against the API).
-- Plain CSS (`src/index.css`), no UI framework dependency — kept small and
-  maintainable for a student association.
+- Styling: plain CSS in `src/index.css` (design tokens as CSS variables on
+  `:root`, light/dark themes, `.is-mobile` overrides). This is the current
+  state, not a constraint: adopting a well-established library or tool
+  (Tailwind, a component library, etc.) is welcome when it is the better fit
+  for the task — propose it with the trade-offs rather than ruling it out.
 - No secrets in code: the only build-time values are `VITE_*` public config
   (API base URL, OAuth client ID), never a client secret.
 
