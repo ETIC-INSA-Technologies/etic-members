@@ -3243,6 +3243,8 @@ export interface components {
             unchanged: number;
             /** Skipped */
             skipped: number;
+            /** Mandates Created */
+            mandates_created: number;
             /** Skipped Rows */
             skipped_rows: components["schemas"]["SkippedRowOut"][];
         };
@@ -3270,11 +3272,17 @@ export interface components {
             values?: {
                 [key: string]: string | null;
             };
+            /** Position Id */
+            position_id?: string | null;
+            /** Position Name */
+            position_name?: string | null;
             /**
              * Expected Action
              * @enum {string}
              */
             expected_action: "create" | "update" | "unchanged" | "skip" | "none";
+            /** Expected Mandate Action */
+            expected_mandate_action?: ("create" | "unchanged") | null;
         };
         /** MemberImportCounts */
         MemberImportCounts: {
@@ -3292,6 +3300,8 @@ export interface components {
             invalid: number;
             /** Duplicates */
             duplicates: number;
+            /** Mandates To Create */
+            mandates_to_create: number;
         };
         /** MemberImportDraftOut */
         MemberImportDraftOut: {
@@ -3377,6 +3387,8 @@ export interface components {
             can_commit: boolean;
             /** Filled Fields */
             filled_fields: string[];
+            /** Mandate Year */
+            mandate_year: string;
         };
         /**
          * MemberImportRowIn
@@ -3396,6 +3408,10 @@ export interface components {
             values?: {
                 [key: string]: string | null;
             };
+            /** Position Id */
+            position_id?: string | null;
+            /** Position Name */
+            position_name?: string | null;
         };
         /** MemberImportRowOut */
         MemberImportRowOut: {
@@ -3427,6 +3443,16 @@ export interface components {
              * @default []
              */
             conflicts: components["schemas"]["FieldConflict"][];
+            /** Position Id */
+            position_id?: string | null;
+            /** Position */
+            position?: string | null;
+            /** Current Position */
+            current_position?: string | null;
+            /** Position Error */
+            position_error?: string | null;
+            /** Mandate Action */
+            mandate_action?: ("create" | "unchanged") | null;
         };
         /**
          * MemberImportSchemaResponse
@@ -3440,6 +3466,7 @@ export interface components {
         MemberImportSchemaResponse: {
             /** Fields */
             fields: components["schemas"]["MemberImportFieldSpec"][];
+            position_column: components["schemas"]["MemberImportFieldSpec"];
             /** Max Rows */
             max_rows: number;
             /** Sample Headers */

@@ -3872,6 +3872,19 @@ td.num {
   color: var(--color-text-muted);
 }
 
+/* Room for a position's full name (« Chargé Commercial ») rather than a truncated one. */
+.import-table .import-col-position select {
+  min-width: 13rem;
+}
+
+/* The mandate year under « Poste d'affectation »: the year the mandates will be created on. */
+.import-th-note {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
 .import-actions {
   display: flex;
   gap: 4px;

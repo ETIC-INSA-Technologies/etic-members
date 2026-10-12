@@ -8,8 +8,12 @@ export function useCurrentOfficers() {
   });
 }
 
-export function useMandateYears() {
-  return useQuery({ queryKey: ["mandate-years"], queryFn: () => mandateApi.mandateYears() });
+export function useMandateYears(enabled = true) {
+  return useQuery({
+    queryKey: ["mandate-years"],
+    queryFn: () => mandateApi.mandateYears(),
+    enabled,
+  });
 }
 
 export function useMandatesByYear(mandateYear: string | null) {

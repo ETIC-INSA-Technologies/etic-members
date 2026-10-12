@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Iterable
 
 from fastapi import Request
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import MANDATE_TYPE_LABELS
 from app.core.errors import AppError, conflict, forbidden, not_found
@@ -32,6 +33,33 @@ _CODE_RE = re.compile(r"^[a-z0-9_]+$")
 
 def list_positions(db: Session) -> list[Position]:
     return list(db.execute(select(Position).order_by(Position.name)).scalars().all())
+
+
+def load_by_ids(db: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, Position]:
+    """Les postes désignés en une requête, avec ce que l'écriture d'un mandat lit derrière.
+
+    L'eager-loading n'est pas une micro-optimisation : ``create_mandate`` lit
+    ``position.groups`` (garde RBAC, et ses permissions) et ``position.pole`` (entrée
+    d'audit) pour *chaque* mandat écrit — sans cela, deux allers-retours de plus par ligne.
+    Partagé par la passation et l'import de membres, qui écrivent leurs mandats par le même
+    ``create_mandate`` et dépendent donc exactement des mêmes relations.
+    """
+    wanted = set(ids)
+    if not wanted:
+        return {}
+    rows = (
+        db.execute(
+            select(Position)
+            .where(Position.id.in_(wanted))
+            .options(
+                selectinload(Position.pole),
+                selectinload(Position.groups).selectinload(Group.permissions),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {position.id: position for position in rows}
 
 
 def _validate_category(category: str) -> str:

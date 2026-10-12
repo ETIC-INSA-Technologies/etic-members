@@ -18,7 +18,7 @@ Key design notes:
   year ``YYYY-(YYYY+1)`` starts on the changeover day of year ``YYYY``. Example with the
   default: mandate 2026-2027 starts on 2026-04-01, preceded by mandate 2025-2026.
 * A mandate is an RBAC edge: holding a position grants its groups. Every mutation therefore
-  goes through :func:`_guard_position_holding`, which applies the same anti-escalation
+  goes through :func:`guard_position_holding`, which applies the same anti-escalation
   invariants as the direct member↔group assignment (cahier §18.3).
 """
 
@@ -84,7 +84,7 @@ def _resolve_position(db: Session, position_id: uuid.UUID) -> Position:
     return position
 
 
-def _guard_position_holding(
+def guard_position_holding(
     db: Session,
     *,
     actor_member_id: uuid.UUID,
@@ -348,7 +348,7 @@ def _member_year_conflict(
     return db.execute(stmt.options(selectinload(Mandate.position)).limit(1)).scalar_one_or_none()
 
 
-def _member_year_conflict_error(existing: Mandate, mandate_year: str) -> AppError:
+def member_year_conflict_error(existing: Mandate, mandate_year: str) -> AppError:
     return conflict(
         f"Ce membre occupe déjà le poste « {existing.position.name} » pour l'année de mandat "
         f"{mandate_year} : un membre ne peut occuper qu'un seul poste par année.",
@@ -395,7 +395,7 @@ def create_mandate(
             reason="functional_account",
         )
 
-    _guard_position_holding(
+    guard_position_holding(
         db, actor_member_id=actor_member_id, member_id=member_id, position=position, granting=True
     )
 
@@ -403,7 +403,7 @@ def create_mandate(
     # (same member, position and year) that §15.3 calls out.
     existing = _member_year_conflict(db, member_id=member_id, mandate_year=mandate_year)
     if existing is not None:
-        raise _member_year_conflict_error(existing, mandate_year)
+        raise member_year_conflict_error(existing, mandate_year)
 
     # Enforce a single holder per mandate year for officer roles (cahier §8.7, §22.6).
     if enforce_officer_unicity and _officer_conflict(
@@ -470,7 +470,7 @@ def update_mandate(
 
     # Both sides of the move: the position being vacated, then the one being taken.
     for touched, granting in ((mandate.position, False), (position, True)):
-        _guard_position_holding(
+        guard_position_holding(
             db,
             actor_member_id=actor_member_id,
             member_id=mandate.member_id,
@@ -492,7 +492,7 @@ def update_mandate(
         db, member_id=mandate.member_id, mandate_year=mandate_year, exclude_id=mandate_id
     )
     if existing is not None:
-        raise _member_year_conflict_error(existing, mandate_year)
+        raise member_year_conflict_error(existing, mandate_year)
 
     if enforce_officer_unicity and _officer_conflict(
         db, category=position.category, mandate_year=mandate_year, exclude_id=mandate_id
@@ -543,7 +543,7 @@ def delete_mandate(
     if mandate is None:
         raise not_found("Mandat introuvable.", mandate_id=str(mandate_id))
 
-    _guard_position_holding(
+    guard_position_holding(
         db,
         actor_member_id=actor_member_id,
         member_id=mandate.member_id,

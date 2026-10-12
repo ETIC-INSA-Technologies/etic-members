@@ -295,6 +295,7 @@ def remove_group(
 @router.get("/import/schema", response_model=MemberImportSchemaResponse)
 def get_import_schema(
     current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
 ) -> MemberImportSchemaResponse:
     """The importable fields and their rules, plus both sample files' content.
 
@@ -303,11 +304,13 @@ def get_import_schema(
     """
     return MemberImportSchemaResponse(
         fields=member_import_service.FIELD_SPECS,
+        position_column=member_import_service.POSITION_COLUMN,
         max_rows=member_import_service.MAX_IMPORT_ROWS,
         sample_headers=member_import_service.GOOGLE_TEMPLATE_HEADERS,
         sample_rows=member_import_service.SAMPLE_ROWS,
         etic_sample_headers=member_import_service.ETIC_SAMPLE_HEADERS,
-        etic_sample_rows=member_import_service.ETIC_SAMPLE_ROWS,
+        # Its « Poste » cells name a real position, read from the database.
+        etic_sample_rows=member_import_service.etic_sample_rows(db, actor=current),
     )
 
 
@@ -394,6 +397,13 @@ def _import_plan_response(plan) -> MemberImportPreviewResponse:
                 FieldConflict(field=field, current=current_value, incoming=incoming)
                 for field, current_value, incoming in member_import_service.field_conflicts(row)
             ],
+            position_id=row.position_id,
+            position=row.position.name if row.position is not None else None,
+            position_error=row.position_error,
+            current_position=(
+                row.current_mandate.position.name if row.current_mandate is not None else None
+            ),
+            mandate_action=row.mandate_action,
         )
         for row in plan.rows
     ]
@@ -405,6 +415,7 @@ def _import_plan_response(plan) -> MemberImportPreviewResponse:
         skipped=sum(1 for r in rows if r.action == "skip"),
         invalid=sum(1 for r in rows if r.action == "none"),
         duplicates=sum(1 for r in plan.rows if r.is_duplicate),
+        mandates_to_create=sum(1 for r in rows if r.mandate_action == "create"),
     )
     return MemberImportPreviewResponse(
         rows=rows,
@@ -412,6 +423,7 @@ def _import_plan_response(plan) -> MemberImportPreviewResponse:
         errors=plan.errors,
         can_commit=plan.can_commit,
         filled_fields=plan.filled_fields,
+        mandate_year=plan.mandate_year,
     )
 
 
@@ -423,7 +435,7 @@ def validate_import(
 ) -> MemberImportPreviewResponse:
     """Authoritative validation of the whole table: field formats, DB limits, duplicates
     inside the file and conflicts with existing members. Writes nothing."""
-    return _import_plan_response(member_import_service.preview(db, body))
+    return _import_plan_response(member_import_service.preview(db, body, actor=current))
 
 
 @router.post("/import/commit", response_model=MemberImportCommitResponse)

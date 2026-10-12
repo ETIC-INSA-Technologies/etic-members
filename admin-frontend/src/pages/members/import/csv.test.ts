@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canonicalValue, mapColumns, normaliseHeader, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
-import { duplicateKeys, duplicateSignature, rowSignature, validateRow } from "./validate";
+import { canonicalValue, mapColumns, normaliseHeader, parseCsv, readCsvFile, resolvePositionCell, rowValues, toCsv } from "./csv";
+import { duplicateKeys, duplicatedEmails, rowSignature, validateRow } from "./validate";
 import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
 
 /** The subset of the served schema these tests exercise (same shape as /members/import/schema). */
@@ -203,6 +203,8 @@ describe("duplicateKeys", () => {
     key,
     mode,
     values: { email },
+    position_id: null,
+    position_name: null,
   });
 
   it("flags every row sharing an e-mail, case-insensitively", () => {
@@ -224,7 +226,7 @@ describe("duplicateKeys", () => {
 });
 
 /**
- * These two signatures decide how much of a server verdict survives an edit. Get them wrong in one
+ * These two checks decide how much of a server verdict survives an edit. Get them wrong in one
  * direction and the table keeps showing a verdict that no longer applies (it would announce
  * « Mise à jour de Camille Durand » for an address since retyped); get them wrong in the other and
  * every line loses its verdict on every keystroke, which is what used to make the whole table
@@ -235,7 +237,8 @@ describe("verdict freshness signatures", () => {
     key: string,
     values: Record<string, string | null>,
     mode: MemberImportRowIn["mode"] = "import",
-  ) => ({ key, mode, values });
+    position_id: string | null = null,
+  ): MemberImportRowIn => ({ key, mode, values, position_id, position_name: null });
 
   it("rowSignature changes when the line's own content changes", () => {
     const before = row("a", { email: "c@etic-insa.com", phone: "0612345678" });
@@ -247,35 +250,43 @@ describe("verdict freshness signatures", () => {
     expect(rowSignature(before)).not.toBe(rowSignature(edited));
     // Ignoring a line changes what the server would say about it.
     expect(rowSignature(before)).not.toBe(rowSignature(ignored));
+    // So does choosing a position: the member may already hold another one this year.
+    const placed = row("a", { email: "c@etic-insa.com", phone: "0612345678" }, "import", "p-1");
+    expect(rowSignature(before)).not.toBe(rowSignature(placed));
   });
 
-  it("duplicateSignature only tracks the e-mails that sit on more than one line", () => {
+  it("duplicatedEmails only tracks the e-mails that sit on more than one line", () => {
     const rows = [
       row("a", { email: "a@etic-insa.com", first_name: "Camille" }),
       row("b", { email: "b@etic-insa.com" }),
     ];
     // Nothing here is duplicated, so nothing about these lines constrains the others: renaming,
     // ignoring or even deleting a line that duplicates nobody must leave every verdict standing.
-    expect(duplicateSignature(rows)).toBe("");
+    expect(duplicatedEmails(rows).size).toBe(0);
     expect(
-      duplicateSignature([row("a", { email: "a@etic-insa.com", first_name: "Camille-Rose" })]),
-    ).toBe("");
-    expect(duplicateSignature([row("a", { email: "a@etic-insa.com" }, "skip")])).toBe("");
+      duplicatedEmails([row("a", { email: "a@etic-insa.com", first_name: "Camille-Rose" })]).size,
+    ).toBe(0);
+    expect(duplicatedEmails([row("a", { email: "a@etic-insa.com" }, "skip")]).size).toBe(0);
   });
 
-  it("a duplicate appearing or disappearing does change it", () => {
-    const one = [row("a", { email: "dup@etic-insa.com" })];
+  it("a duplicate appearing or disappearing changes it for that e-mail only", () => {
+    const other = row("c", { email: "other@etic-insa.com" });
+    const one = [row("a", { email: "dup@etic-insa.com" }), other];
     const two = [...one, row("b", { email: "DUP@etic-insa.com" })];
 
     // Line "a" is untouched, yet it has just become a duplicate: its verdict cannot be kept.
     expect(rowSignature(one[0])).toBe(rowSignature(two[0]));
-    expect(duplicateSignature(one)).not.toBe(duplicateSignature(two));
+    expect(duplicatedEmails(one).has("dup@etic-insa.com")).toBe(false);
     // Case-insensitive, exactly like the server's own duplicate hunt.
-    expect(duplicateSignature(two)).toBe("dup@etic-insa.com");
+    expect(duplicatedEmails(two)).toEqual(new Set(["dup@etic-insa.com"]));
 
-    // And ignoring one of the two resolves the duplicate, which again concerns both lines.
-    const resolved = [one[0], row("b", { email: "DUP@etic-insa.com" }, "skip")];
-    expect(duplicateSignature(resolved)).toBe("");
+    // Ignoring one of the two resolves the duplicate, which concerns both lines — and only them:
+    // "other" reads the same answer before and after, so its verdict stands.
+    const resolved = [...one, row("b", { email: "DUP@etic-insa.com" }, "skip")];
+    expect(duplicatedEmails(resolved).size).toBe(0);
+    expect(duplicatedEmails(two).has("other@etic-insa.com")).toBe(
+      duplicatedEmails(resolved).has("other@etic-insa.com"),
+    );
   });
 });
 
@@ -297,5 +308,53 @@ describe("readCsvFile", () => {
     const text = await readCsvFile(file);
     expect(text).toBe("Prénom;Noé");
     expect(text).not.toContain("\uFFFD");
+  });
+});
+
+describe("resolvePositionCell", () => {
+  const positions = [
+    { id: "p-si", name: "Membre SI", is_board: false },
+    { id: "p-m1", name: "Membre", is_board: false },
+    { id: "p-m2", name: "Membre", is_board: false },
+    { id: "p-pres", name: "Président", is_board: true },
+    { id: "p-tres-ca", name: "Trésorerie", is_board: true },
+    { id: "p-tres", name: "Trésorerie", is_board: false },
+  ];
+
+  it("matches the exact name only, trimmed", () => {
+    expect(resolvePositionCell("  Membre SI ", positions)).toEqual({
+      position_id: "p-si",
+      position_name: null,
+    });
+    // Not the exact name: left to the server, which says why — never guessed.
+    expect(resolvePositionCell("membre si", positions)).toEqual({
+      position_id: null,
+      position_name: "membre si",
+    });
+  });
+
+  it("keeps an ambiguous name as a name", () => {
+    expect(resolvePositionCell("Membre", positions)).toEqual({
+      position_id: null,
+      position_name: "Membre",
+    });
+  });
+
+  it("never resolves a board position, and counts board seats for ambiguity like the server", () => {
+    // The server refuses it with its own reason: left as a name.
+    expect(resolvePositionCell("Président", positions)).toEqual({
+      position_id: null,
+      position_name: "Président",
+    });
+    // One board seat and one ordinary position share the name: ambiguous, as server-side.
+    expect(resolvePositionCell("Trésorerie", positions)).toEqual({
+      position_id: null,
+      position_name: "Trésorerie",
+    });
+  });
+
+  it("an empty cell is the neutral choice", () => {
+    expect(resolvePositionCell(null, positions)).toEqual({ position_id: null, position_name: null });
+    expect(resolvePositionCell("  ", positions)).toEqual({ position_id: null, position_name: null });
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+import { useOutsideDismiss } from "./useOutsideDismiss";
 
 interface UseMenuKeyboardOptions {
   /** Index of the item focused when the menu opens (the checked option, say). */
@@ -27,22 +28,10 @@ export function useMenuKeyboard({ initialIndex = 0, floating = false, onDismiss 
   const itemRefs = useRef<(HTMLElement | null)[]>([]);
   const menuId = useId();
 
-  const dismissRef = useRef(onDismiss);
-  useEffect(() => {
-    dismissRef.current = onDismiss;
+  useOutsideDismiss(rootRef, open || floating, () => {
+    setOpen(false);
+    onDismiss?.();
   });
-
-  const listening = open || floating;
-  useEffect(() => {
-    if (!listening) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current?.contains(event.target as Node)) return;
-      setOpen(false);
-      dismissRef.current?.();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [listening]);
 
   useEffect(() => {
     if (open) itemRefs.current[initialIndex]?.focus();

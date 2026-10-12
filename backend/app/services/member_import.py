@@ -21,6 +21,16 @@ mandate-handover utility:
   What the file does *not* carry it does not touch: an empty cell means "not provided",
   never "erase". Nothing is written blind — the preview lists every value that would change
   (:func:`field_conflicts`), member by member, before the commit.
+* **A position is chosen in the table, or named by the file.** Each row may carry the position
+  (« poste d'affectation ») the member takes on the *current* mandate year — any position
+  outside the board, which the import never hands out — picked in the table's menu or given by
+  the ETIC-only « Poste » column, resolved here by the position's *exact* name. The commit
+  creates the mandate through ``services.mandates.create_mandate``, so the same rules hold as on
+  the Mandats page: one position per member and per year (a matched member already holding
+  *another* position this year blocks the row — the neutral choice leaves their mandates alone),
+  and the anti-escalation guards, checked here in the plan so the table shows them before the
+  commit. Handing out a position is managing the organisation: it requires
+  ``eticmembers.org.manage`` on top of the import's own permission, as the handover does.
 * **All or nothing.** The commit runs in the request transaction, so a failure anywhere
   (a race creating the same e-mail, a DB constraint…) rolls the whole import back.
 
@@ -42,7 +52,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, conflict
-from app.models import Member, MemberImportDraft
+from app.models import Mandate, Member, MemberImportDraft, Position
 from app.models.member import MEMBER_GENDERS, MEMBER_STATUSES
 from app.schemas.member import (
     GENDER_ALIASES,
@@ -55,12 +65,18 @@ from app.schemas.member import (
     validate_status,
 )
 from app.schemas.member_import import MemberImportFieldSpec
-from app.services import audit, drafts
+from app.services import audit, drafts, rbac
+from app.services import directory as directory_service
+from app.services import mandates as mandates_service
 from app.services import members as members_service
+from app.services import positions as positions_service
 
 # Cap on a single import. Comfortably above a recruitment wave (a few dozen), low enough
 # that the whole plan stays one snappy request.
 MAX_IMPORT_ROWS = 500
+
+# Handing out a position is managing the organisation (POST /mandate/mandates requires it).
+POSITION_PERMISSION = "eticmembers.org.manage"
 
 # Every column of ``members`` that an import must NOT be able to set, and why. Together with
 # ``FIELD_SPECS`` below it partitions the table: each column is either importable or listed
@@ -194,6 +210,23 @@ FIELD_SPECS: list[MemberImportFieldSpec] = [
     ),
 ]
 
+# The « Poste » column of the ETIC format. Not a member field — it is not in ``FIELD_SPECS``,
+# which partitions the ``members`` columns: its cell fills the row's position (a mandate on the
+# current year), resolved by the position's *exact* name. Served with the fields so the browser
+# maps it like any other column.
+POSITION_COLUMN = MemberImportFieldSpec(
+    key="position",
+    label="Poste",
+    required=False,
+    kind="text",
+    max_length=255,
+    help=(
+        "Colonne propre à ETIC Members. Nom exact d'un poste hors CA : crée un mandat sur "
+        "l'année de mandat en cours."
+    ),
+    csv_headers=["Poste"],
+)
+
 IMPORT_FIELDS: tuple[str, ...] = tuple(spec.key for spec in FIELD_SPECS)
 _SPEC_BY_KEY: dict[str, MemberImportFieldSpec] = {spec.key: spec for spec in FIELD_SPECS}
 
@@ -257,10 +290,11 @@ SAMPLE_ROWS: list[list[str]] = [
     _sample_row("Inès", "Bernard", "ines.bernard@etic-insa.com", "", "Membre", "ETIC"),
 ]
 
-# The Google template can't express a birth date, a status or the external ids, so a second
-# sample exists for ETIC Members only, covering every importable field. Its headers are the
-# fields' own labels — each one an accepted header (asserted by tests/test_member_import.py).
-ETIC_SAMPLE_HEADERS: list[str] = [spec.label for spec in FIELD_SPECS]
+# The Google template can't express a birth date, a status, the external ids or a position, so
+# a second sample exists for ETIC Members only, covering every importable column. Its headers
+# are the columns' own labels — each one an accepted header (asserted by
+# tests/test_member_import.py).
+ETIC_SAMPLE_HEADERS: list[str] = [spec.label for spec in FIELD_SPECS] + [POSITION_COLUMN.label]
 
 ETIC_SAMPLE_ROWS: list[list[str]] = [
     # A complete member.
@@ -300,6 +334,46 @@ ETIC_SAMPLE_ROWS: list[list[str]] = [
         "",
     ],
 ]
+
+
+def etic_sample_rows(db: Session, *, actor: Member) -> list[list[str]]:
+    """``ETIC_SAMPLE_ROWS`` plus their « Poste » cell.
+
+    The sample is meant to import as-is *by whoever downloads it*, so the cell names a real
+    position (no hard-coded name is guaranteed to exist) only when it would be accepted: the
+    actor may hand positions out, the name designates exactly one position — two « Membre »
+    in two poles would make it ambiguous, hence refused — and that position grants nothing the
+    actor could not hand out (the anti-escalation guard). Otherwise the cells stay empty (neutral);
+    the column itself is always there, it documents the format.
+    """
+    name = ""
+    if rbac.has_permission(db, actor.id, POSITION_PERMISSION):
+        # Uniqueness is counted over *every* position (a board one may share the name); the
+        # candidates are the non-board ones, by name.
+        rows = db.execute(
+            select(Position.id, Position.name, Position.is_board).order_by(Position.name)
+        ).all()
+        counts = Counter(row.name for row in rows)
+        candidates = [r.id for r in rows if not r.is_board and counts[r.name] == 1]
+        positions = positions_service.load_by_ids(db, candidates)
+        for position_id in candidates:
+            try:
+                # The same guard the import applies to a member it creates (somebody else by
+                # construction): a position granting rights the actor lacks would be refused.
+                mandates_service.guard_position_holding(
+                    db,
+                    actor_member_id=actor.id,
+                    member_id=None,  # type: ignore[arg-type]
+                    position=positions[position_id],
+                    granting=True,
+                )
+            except AppError:
+                continue
+            name = positions[position_id].name
+            break
+    # The recruits get the position; the re-imported alumnus does not.
+    cells = [name, name, ""]
+    return [[*row, cell] for row, cell in zip(ETIC_SAMPLE_ROWS, cells, strict=True)]
 
 
 def get_draft(db: Session) -> MemberImportDraft | None:
@@ -362,10 +436,28 @@ class _PlanRow:
     changes: dict[str, str | None] = field(default_factory=dict)
     # This row's e-mail appears on another (non-skipped) row of the same file.
     is_duplicate: bool = False
+    # The position chosen for the row (``position_id``), resolved — ``None`` if unknown.
+    position_id: uuid.UUID | None = None
+    # The file's « Poste » cell, when the row carries a name rather than an id, and how many
+    # positions bear exactly that name (only one designates a position).
+    position_name: str | None = None
+    position_name_matches: int = 0
+    position: Position | None = None
+    # Why that position cannot be handed out — blocking, like a field error, mais tenu à part :
+    # ``field_errors`` ne porte que des colonnes de fiche (``FIELD_SPECS``).
+    position_error: str | None = None
+    # The mandate the matched member already holds on the current mandate year, if any.
+    current_mandate: Mandate | None = None
+    # What the commit does about the chosen position — set by _build_plan, and only for a
+    # position that passed its checks on a valid row (never when the actor may not hand
+    # positions out: announcing a mandate nobody vetted would describe nothing real):
+    #   create    — a mandate is created on the current mandate year
+    #   unchanged — the member already holds that very position this year
+    mandate_action: str | None = None
 
     @property
     def is_valid(self) -> bool:
-        return not self.field_errors and not self.errors
+        return not self.field_errors and not self.errors and self.position_error is None
 
     @property
     def action(self) -> str:
@@ -378,13 +470,15 @@ class _PlanRow:
             return "none"
         if self.existing is None:
             return "create"
-        return "update" if self.changes else "unchanged"
+        return "update" if self.changes or self.mandate_action == "create" else "unchanged"
 
 
 @dataclass
 class _Plan:
     rows: list[_PlanRow]
     errors: list[str]  # global blocking errors
+    # The mandate year the chosen positions are taken on.
+    mandate_year: str
 
     @property
     def can_commit(self) -> bool:
@@ -502,7 +596,77 @@ def _member_value(member: Member, key: str) -> str | None:
     return value.isoformat() if isinstance(value, date) else str(value)
 
 
-def _build_plan(db: Session, payload: Any) -> _Plan:
+def _position_ids_by_name(db: Session, names: set[str]) -> dict[str, list[uuid.UUID]]:
+    """The id of every position carrying each given *exact* name — board ones included, so a
+    « Poste » cell naming the president is refused for what it is rather than reported unknown.
+    Ids only: the resolved positions are loaded once, with the others (positions.load_by_ids)."""
+    if not names:
+        return {}
+    by_name: dict[str, list[uuid.UUID]] = {}
+    for position_id, name in db.execute(
+        select(Position.id, Position.name).where(Position.name.in_(names))
+    ):
+        by_name.setdefault(name, []).append(position_id)
+    return by_name
+
+
+def _position_error(
+    db: Session,
+    *,
+    actor: Member,
+    row: _PlanRow,
+    mandate_year: str,
+) -> str | None:
+    """Why the row's chosen position cannot be handed out — ``None`` when it can.
+
+    The same rules ``create_mandate`` enforces at commit time, collected rather than raised so
+    the table shows them: a commit that fails on them would roll the whole import back with a
+    single message naming nobody.
+    """
+    position = row.position
+    if row.position_id is None and row.position_name is not None:
+        if row.position_name_matches > 1:
+            return (
+                f"Plusieurs postes s'appellent « {row.position_name} » : choisissez le bon dans "
+                "le menu."
+            )
+        return (
+            f"« {row.position_name} » ne correspond à aucun poste : la colonne « Poste » doit "
+            "porter le nom exact d'un poste (page Pôles et postes). Choisissez-le dans le menu "
+            "ou « — »."
+        )
+    if position is None:
+        return "Poste inconnu : il a peut-être été supprimé. Choisissez-en un autre ou « — »."
+    if position.is_board:
+        return (
+            "Poste du conseil d'administration : il ne s'attribue pas par un import (page "
+            "Mandats ou passation)."
+        )
+    mandate = row.current_mandate
+    if mandate is not None and mandate.position_id != position.id:
+        # Le conflit est énoncé par `mandates`, qui le lèvera au commit : une seule rédaction
+        # de la règle, suivie de la seule chose que l'import ajoute — comment s'en sortir.
+        conflict = mandates_service.member_year_conflict_error(mandate, mandate_year)
+        return f"{conflict.message} Choisissez « — » pour ne rien modifier."
+    if mandate is not None:
+        return None  # already holds it: nothing will be written, nothing to guard
+    # A member the import creates is somebody else by construction: ``None`` never equals the
+    # actor, so the guard applies its « nobody hands out what they do not hold » branch.
+    target_id: Any = row.existing.id if row.existing is not None else None
+    try:
+        mandates_service.guard_position_holding(
+            db,
+            actor_member_id=actor.id,
+            member_id=target_id,
+            position=position,
+            granting=True,
+        )
+    except AppError as exc:
+        return exc.message
+    return None
+
+
+def _build_plan(db: Session, payload: Any, *, actor: Member) -> _Plan:
     """Resolve an import request against the live database.
 
     Every row is re-validated and re-matched against today's members, so a preparation
@@ -511,13 +675,15 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
     """
     errors: list[str] = []
     rows_in = list(payload.rows)
+    # The live reader, not the cached one: the commit must land on the year an admin just set.
+    mandate_year = mandates_service.current_mandate_year(db)
 
     if len(rows_in) > MAX_IMPORT_ROWS:
         errors.append(
             f"{len(rows_in)} lignes : l'import est limité à {MAX_IMPORT_ROWS} membres à la fois. "
             "Découpez le fichier."
         )
-        return _Plan([], errors)
+        return _Plan([], errors, mandate_year)
 
     plan_rows: list[_PlanRow] = []
     for row_in in rows_in:
@@ -530,6 +696,9 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
                 # A skipped row is left out of the import, so it can never block it: its
                 # errors are irrelevant and are not even reported.
                 field_errors={} if row_in.mode == "skip" else field_errors,
+                position_id=row_in.position_id,
+                # An id, when there is one, is what the admin chose in the menu: it wins.
+                position_name=None if row_in.position_id else _clean(row_in.position_name),
             )
         )
 
@@ -566,6 +735,31 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
             if key != "email" and value is not None and value != _member_value(member, key)
         }
 
+    # What the matched members hold this year — for every matched row, ignored ones included, so
+    # the table can say « actuellement : … » whatever the admin chooses.
+    current = directory_service.mandates_by_member(
+        db, [row.existing.id for row in plan_rows if row.existing is not None], mandate_year
+    )
+    # A « Poste » cell is resolved by the position's exact name, and only an unambiguous one: the
+    # file names a function, it must designate exactly one position.
+    by_name = _position_ids_by_name(
+        db, {row.position_name for row in plan_rows if row.position_name}
+    )
+    for row in plan_rows:
+        if row.position_name is not None:
+            matches = by_name.get(row.position_name, [])
+            row.position_name_matches = len(matches)
+            if len(matches) == 1:
+                row.position_id = matches[0]
+    positions = positions_service.load_by_ids(
+        db, (row.position_id for row in plan_rows if row.position_id)
+    )
+    for row in plan_rows:
+        if row.existing is not None:
+            row.current_mandate = current.get(row.existing.id)
+        if row.position_id is not None:
+            row.position = positions.get(row.position_id)
+
     for row in considered:
         # The one match the import cannot honour: a functional account is a role mailbox, and
         # this utility only ever deals with persons. Refuse the line rather than convert it.
@@ -575,16 +769,58 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
                 "peut pas le modifier. Ignorez la ligne, ou corrigez l'adresse."
             )
 
+    with_position = [
+        row for row in considered if row.position_id is not None or row.position_name is not None
+    ]
+    if with_position and not rbac.has_permission(db, actor.id, POSITION_PERMISSION):
+        # One global error rather than one per row: it is the admin, not the lines, that lacks
+        # something. Choosing « — » everywhere lifts it.
+        errors.append(
+            f"Attribuer un poste nécessite la permission {POSITION_PERMISSION} : remettez les "
+            "postes sur « — », ou demandez à un administrateur qui la détient."
+        )
+    else:
+        # Le verdict ne dépend que du poste choisi et de l'état du mandat courant, jamais du
+        # reste de la ligne : sans ce mémo, les trois lectures RBAC de l'acteur étaient
+        # refaites pour chacune des lignes (1 500 requêtes identiques pour 500 lignes).
+        verdicts: dict[tuple[uuid.UUID, uuid.UUID | None, bool], str | None] = {}
+        for row in with_position:
+            # A functional account already carries its blocking error: no second one.
+            if row.existing is not None and row.existing.is_functional:
+                continue
+            if row.position_id is None:
+                # Nom non résolu : le message cite ce que la ligne a écrit, il ne se partage
+                # donc pas — et cette branche ne lit rien en base.
+                message = _position_error(db, actor=actor, row=row, mandate_year=mandate_year)
+            else:
+                # La cible compte dans la clé : l'anti-escalade ne dit pas la même chose quand
+                # l'acteur s'attribue le poste à lui-même.
+                key = (
+                    row.position_id,
+                    row.current_mandate.id if row.current_mandate is not None else None,
+                    row.existing is not None and row.existing.id == actor.id,
+                )
+                if key not in verdicts:
+                    verdicts[key] = _position_error(
+                        db, actor=actor, row=row, mandate_year=mandate_year
+                    )
+                message = verdicts[key]
+            if message is not None:
+                row.position_error = message
+            elif row.is_valid:
+                # Another position this year is a blocking error (above): only the same is left.
+                row.mandate_action = "unchanged" if row.current_mandate is not None else "create"
+
     if not considered:
         errors.append(
             "Aucune ligne à importer : toutes les lignes sont ignorées ou le fichier est vide."
         )
 
-    return _Plan(plan_rows, errors)
+    return _Plan(plan_rows, errors, mandate_year)
 
 
-def preview(db: Session, payload: Any) -> _Plan:
-    return _build_plan(db, payload)
+def preview(db: Session, payload: Any, *, actor: Member) -> _Plan:
+    return _build_plan(db, payload, actor=actor)
 
 
 def field_conflicts(row: _PlanRow) -> list[tuple[str, str | None, str | None]]:
@@ -621,9 +857,12 @@ def _diverged_rows(plan: _Plan, payload: Any) -> list[dict[str, str | None]]:
             "email": row.values.get("email"),
             "expected": row_in.expected_action,
             "actual": row.action,
+            "expected_mandate": row_in.expected_mandate_action,
+            "actual_mandate": row.mandate_action,
         }
         for row, row_in in zip(plan.rows, payload.rows, strict=True)
-        if row_in.expected_action != row.action
+        if (row_in.expected_action, row_in.expected_mandate_action)
+        != (row.action, row.mandate_action)
     ]
 
 
@@ -645,10 +884,16 @@ def commit(
     carries the action the admin confirmed, and the commit refuses to execute anything else
     (see :func:`_diverged_rows`).
     """
-    plan = _build_plan(db, payload)
+    plan = _build_plan(db, payload, actor=actor)
     if not plan.can_commit:
         details = plan.errors + [
-            err for row in plan.rows for err in [*row.errors, *row.field_errors.values()]
+            err
+            for row in plan.rows
+            for err in [
+                *row.errors,
+                *row.field_errors.values(),
+                *filter(None, [row.position_error]),
+            ]
         ]
         raise conflict(
             "L'import contient des erreurs bloquantes : corrigez-les avant d'enregistrer.",
@@ -666,7 +911,7 @@ def commit(
             {"rows": diverged},
         )
 
-    created = updated = unchanged = 0
+    created = updated = unchanged = mandates_created = 0
     skipped_rows: list[dict[str, str | None]] = []
     # The members this batch actually wrote. Each one also gets its own ``member.created`` /
     # ``member.updated`` entry (the services record those), but nothing would tie them back to
@@ -709,30 +954,47 @@ def commit(
                 request=request,
             )
             created += 1
-            touched.append({"action": "created", "id": str(member.id), "email": member.email})
+            entry = {"action": "created", "id": str(member.id), "email": member.email}
         elif row.action == "update":
             # ``row.existing`` was read from this very session by ``_build_plan``: it is the
             # live instance, no need to fetch it again.
             member = row.existing
             assert member is not None  # noqa: S101 — an "update" action implies a match
-            members_service.update_member(
+            # A row may update nothing but the mandate: no empty member update then.
+            if row.changes:
+                members_service.update_member(
+                    db,
+                    member=member,
+                    data=MemberUpdate(**row.changes),  # type: ignore[arg-type]
+                    actor=actor,
+                    request=request,
+                )
+            updated += 1
+            entry = {
+                "action": "updated",
+                "id": str(member.id),
+                "email": member.email,
+                # The fields this import actually rewrote on an existing member — the one
+                # thing the per-member entry cannot say was *the file's* doing.
+                "fields": ", ".join(sorted(row.changes)),
+            }
+        else:
+            continue
+
+        if row.mandate_action == "create":
+            assert row.position is not None  # noqa: S101 — implied by mandate_action
+            # Same path as the Mandats page: same guards, same « mandate.created » entry.
+            mandates_service.create_mandate(
                 db,
-                member=member,
-                data=MemberUpdate(**row.changes),  # type: ignore[arg-type]
-                actor=actor,
+                actor_member_id=actor.id,
+                member_id=member.id,
+                position_id=row.position.id,
+                mandate_year=plan.mandate_year,
                 request=request,
             )
-            updated += 1
-            touched.append(
-                {
-                    "action": "updated",
-                    "id": str(member.id),
-                    "email": member.email,
-                    # The fields this import actually rewrote on an existing member — the one
-                    # thing the per-member entry cannot say was *the file's* doing.
-                    "fields": ", ".join(sorted(row.changes)),
-                }
-            )
+            mandates_created += 1
+            entry["position"] = row.position.name
+        touched.append(entry)
 
     # The committed draft is kept (flagged) so reopening the utility can say the import was
     # already carried through — but its payload, a copy of every recruit's personal data, is
@@ -752,6 +1014,7 @@ def commit(
         "updated": updated,
         "unchanged": unchanged,
         "skipped": sum(1 for row in plan.rows if row.action == "skip"),
+        "mandates_created": mandates_created,
         "skipped_rows": skipped_rows,
     }
     audit.record(
@@ -764,6 +1027,8 @@ def commit(
             "updated": updated,
             "unchanged": unchanged,
             "skipped": summary["skipped"],
+            "mandates_created": mandates_created,
+            "mandate_year": plan.mandate_year,
             "file_name": file_name,
             "members": touched,
         },

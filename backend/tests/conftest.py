@@ -295,8 +295,8 @@ def make_app():
     return _make
 
 
-SSO_INTERNAL_SECRET = "unit-test-internal-secret"
-SSO_SESSION_SECRET = "unit-test-session-secret"
+SSO_INTERNAL_SECRET = "unit-test-internal-secret-0123456789abcdef"
+SSO_SESSION_SECRET = "unit-test-session-secret-0123456789abcdef"
 
 
 @pytest.fixture()

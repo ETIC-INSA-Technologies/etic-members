@@ -65,14 +65,21 @@ export function validateRow(
  * a line about to update Camille Durand goes back to announcing « Création » until the next
  * answer lands. It also re-renders all five hundred lines, twice per burst of typing.
  *
- * One thing the server says *does* depend on the other lines: whether an e-mail appears twice in
- * the file. Hence two signatures — a line's verdict is still good when its own content is
- * unchanged *and* the file's set of duplicated e-mails is unchanged.
+ * One thing the server says *does* depend on the other lines: whether the line's e-mail appears
+ * twice in the file. Hence two checks — a line's verdict is still good when its own content is
+ * unchanged *and* its e-mail is duplicated now exactly when it was at the time of the verdict.
  */
 
 /** Identifies one line's content: what the server's row-local verdict was computed from. */
 export function rowSignature(row: MemberImportRowIn): string {
-  return JSON.stringify([row.mode, row.values]);
+  // The position is part of the line's content: changing it changes the verdict (a member who
+  // already holds another position this year, a position since deleted…).
+  return JSON.stringify([row.mode, row.values, row.position_id ?? null, row.position_name ?? null]);
+}
+
+/** The e-mail as the duplicate hunt compares it (the server's `_row_email`, trimmed as well). */
+export function emailKey(row: MemberImportRowIn): string {
+  return (row.values.email ?? "").trim().toLowerCase();
 }
 
 /** The lines each (non-skipped, non-empty) e-mail sits on — the basis of the duplicate hunt. */
@@ -80,7 +87,7 @@ function rowKeysByEmail(rows: MemberImportRowIn[]): Map<string, string[]> {
   const byEmail = new Map<string, string[]>();
   for (const row of rows) {
     if (row.mode === "skip") continue;
-    const email = (row.values.email ?? "").trim().toLowerCase();
+    const email = emailKey(row);
     if (!email) continue;
     byEmail.set(email, [...(byEmail.get(email) ?? []), row.key]);
   }
@@ -88,22 +95,20 @@ function rowKeysByEmail(rows: MemberImportRowIn[]): Map<string, string[]> {
 }
 
 /**
- * Identifies the *cross-line* part of the verdict, and nothing else: the set of e-mails that sit
- * on more than one line.
+ * The *cross-line* part of the verdict, and nothing else: the e-mails that sit on more than one
+ * (non-skipped) line.
  *
- * The one thing the server says about a line that depends on the *other* lines is whether its
- * address is duplicated in the file. So this — not the whole file's content, not even the whole
- * list of e-mails — is what must be unchanged for a line's verdict to survive an edit made
- * somewhere else. Signing the list of e-mails *and modes* instead, as a first version did, meant
- * that merely ignoring one line dropped the verdict of all five hundred, when ignoring a line
- * that duplicates nobody changes nothing for anybody.
+ * Compared e-mail by e-mail, not as a whole: ignoring one of two lines that share an address
+ * resolves that duplicate, which concerns those two lines and no other. Signing the whole set —
+ * as a previous version did — dropped the verdict of all five hundred lines at the very moment
+ * the admin was fixing duplicates one « Ignorer » at a time.
  */
-export function duplicateSignature(rows: MemberImportRowIn[]): string {
-  const duplicated: string[] = [];
+export function duplicatedEmails(rows: MemberImportRowIn[]): Set<string> {
+  const duplicated = new Set<string>();
   for (const [email, keys] of rowKeysByEmail(rows)) {
-    if (keys.length > 1) duplicated.push(email);
+    if (keys.length > 1) duplicated.add(email);
   }
-  return duplicated.sort().join("|");
+  return duplicated;
 }
 
 /** Keys of the rows whose e-mail appears on another non-skipped row of the same file. */

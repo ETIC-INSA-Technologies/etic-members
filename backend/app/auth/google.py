@@ -23,8 +23,7 @@ import time
 from dataclasses import dataclass
 
 import httpx
-from jose import jwt
-from jose.exceptions import JWTError
+import jwt
 
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -84,35 +83,38 @@ def verify_google_id_token(token: str, settings: Settings) -> GoogleIdentity:
 
     try:
         header = jwt.get_unverified_header(token)
-    except JWTError as exc:
+    except jwt.PyJWTError as exc:
         # Opaque access tokens (not JWTs) land here -> ambiguous/unexpected token type.
         logger.warning("Rejected non-JWT / malformed token: %s", exc)
         raise TokenVerificationError("Type de token inattendu.") from exc
 
     kid = header.get("kid")
-    key = next((k for k in _get_jwks() if k.get("kid") == kid), None)
-    if key is None:
+    jwk = next((k for k in _get_jwks() if k.get("kid") == kid), None)
+    if jwk is None:
         raise TokenVerificationError("Clé de signature inconnue.")
 
     try:
+        # The JWK becomes an RSA *public key object*: PyJWT then refuses to use it for anything
+        # but the RSA algorithms, on top of ``algorithms`` being pinned to RS256.
+        key = jwt.PyJWK(jwk, algorithm="RS256").key
         claims = jwt.decode(
             token,
             key,
             algorithms=["RS256"],
             audience=settings.GOOGLE_CLIENT_ID,
             options={
-                "require_exp": True,
-                "require_iat": True,
-                "verify_aud": True,
-                "verify_iss": False,  # multiple valid issuers; checked manually below
-                # Google ID tokens carry an at_hash (binds the id_token to an access
-                # token). We only consume the id_token, so we don't hold the access
-                # token to compare — disable the check instead of letting python-jose
-                # reject the token ("No access_token provided to compare against at_hash").
-                "verify_at_hash": False,
+                "require": ["exp", "iat", "aud"],
+                # Multiple valid issuers; checked manually below.
+                "verify_iss": False,
+                # Google's clock may run slightly ahead of ours: an ``iat`` a second in the
+                # future must not fail a login (python-jose never checked it either). ``exp``
+                # stays strictly verified.
+                "verify_iat": False,
             },
         )
-    except JWTError as exc:
+        # No at_hash check: PyJWT does not verify it, and we only consume the id_token (we
+        # do not hold the access token it would bind to).
+    except jwt.PyJWTError as exc:
         logger.warning("Google token verification failed: %s", exc)
         raise TokenVerificationError("Token invalide ou expiré.") from exc
 

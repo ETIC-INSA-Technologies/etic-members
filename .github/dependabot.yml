@@ -9,7 +9,7 @@
 version: 2
 
 updates:
-  # Backend Python (fastapi, sqlalchemy, python-jose…). `directory` pointe le répertoire du
+  # Backend Python (fastapi, sqlalchemy, PyJWT…). `directory` pointe le répertoire du
   # pyproject.toml, pas la racine du dépôt.
   - package-ecosystem: pip
     directory: /backend

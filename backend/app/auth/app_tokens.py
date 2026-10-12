@@ -33,8 +33,7 @@ import time
 import uuid
 from typing import Any
 
-from jose import jwt
-from jose.exceptions import JWTError
+import jwt
 
 from app.core.config import PLACEHOLDER_SECRETS, Settings
 from app.core.logging import get_logger
@@ -139,14 +138,9 @@ def verify_app_token(token: str, expected_app_code: str, settings: Settings) -> 
             algorithms=[ALGORITHM],
             audience=expected_app_code,
             issuer=ISSUER,
-            options={
-                "require_exp": True,
-                "require_iat": True,
-                "verify_aud": True,
-                "verify_iss": True,
-            },
+            options={"require": ["exp", "iat", "aud", "iss"]},
         )
-    except JWTError as exc:
+    except jwt.PyJWTError as exc:
         # Debug, not warning: an expired or stale token is routine for a satellite, and the
         # introspection already leaves a (deduplicated) ``sso.introspection_failed`` row.
         logger.debug("App token verification failed: %s", exc)

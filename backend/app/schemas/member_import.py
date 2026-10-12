@@ -28,6 +28,9 @@ MemberImportMode = Literal["import", "skip"]
 #   none      — the row carries a blocking error and would not be written
 MemberImportAction = Literal["create", "update", "unchanged", "skip", "none"]
 
+# What the commit does about a row's position (see ``MemberImportRowOut.mandate_action``).
+MemberImportMandateAction = Literal["create", "unchanged"]
+
 
 class MemberImportFieldSpec(BaseModel):
     """One ETIC Members field an imported row may fill."""
@@ -62,6 +65,9 @@ class MemberImportSchemaResponse(BaseModel):
     """
 
     fields: list[MemberImportFieldSpec]
+    # The « Poste » column: not a member field (it fills the row's position, which creates a
+    # mandate), but mapped from the CSV like one. Its cell must carry a position's exact name.
+    position_column: MemberImportFieldSpec
     max_rows: int
     sample_headers: list[str]
     sample_rows: list[list[str]]
@@ -126,6 +132,18 @@ class MemberImportRowIn(BaseModel):
     key: str = Field(..., max_length=64)
     mode: MemberImportMode = "import"
     values: dict[str, str | None] = Field(default_factory=dict)
+    # The position (« poste d'affectation ») the member takes on the current mandate year —
+    # chosen in the table's menu, or resolved from the file's « Poste » cell. ``None`` (and no
+    # ``position_name``) is the neutral choice: no mandate is created or touched. Not a
+    # ``values`` entry: those are member columns (FIELD_SPECS).
+    position_id: uuid.UUID | None = None
+    # The « Poste » cell of the file, when the browser could not turn it into a position id
+    # (no position by that exact name among those it may offer, or the list not loadable). The
+    # server resolves it — exact name — or reports why not. Ignored when ``position_id`` is set.
+    # The bound is structural only, well above ``positions.name`` (255): a longer cell is a
+    # real error of *that* line (« ne correspond à aucun poste »), not a malformed request that
+    # would leave the whole table without a verdict.
+    position_name: str | None = Field(None, max_length=2000)
 
 
 class MemberImportPlanRequest(BaseModel):
@@ -148,6 +166,9 @@ class MemberImportCommitRowIn(MemberImportRowIn):
     """
 
     expected_action: MemberImportAction
+    # Likewise for the mandate: a mandate deleted in the meantime would otherwise turn a confirmed
+    # « déjà à ce poste » into a mandate creation nobody was shown.
+    expected_mandate_action: MemberImportMandateAction | None = None
 
 
 class MemberImportCommitRequest(MemberImportPlanRequest):
@@ -186,6 +207,22 @@ class MemberImportRowOut(BaseModel):
     errors: list[str]
     existing: ExistingMemberBrief | None = None
     conflicts: list[FieldConflict] = []
+    # L'identifiant du poste retenu — y compris quand la ligne portait un *nom* que le serveur
+    # a résolu : le commit renvoie cet id, pour confirmer un poste et non un nom à rechercher
+    # une seconde fois (voir `expected_action`).
+    position_id: uuid.UUID | None = None
+    # Name of the chosen position (``None`` when none is chosen, or when it no longer exists).
+    position: str | None = None
+    # Name of the position the matched member already holds on the current mandate year.
+    current_position: str | None = None
+    # Why the chosen position cannot be handed out — ``None`` when it can. Hors ``field_errors``,
+    # qui ne porte que des colonnes de fiche (``FIELD_SPECS``).
+    position_error: str | None = None
+    # What the commit does about the chosen position:
+    #   create    — a mandate is created on the current mandate year
+    #   unchanged — the member already holds that very position this year
+    # ``None`` when no position is chosen, or when the row would not be written.
+    mandate_action: MemberImportMandateAction | None = None
 
 
 class MemberImportCounts(BaseModel):
@@ -198,6 +235,8 @@ class MemberImportCounts(BaseModel):
     invalid: int
     # Rows whose e-mail appears more than once in the file.
     duplicates: int
+    # Mandates the commit will create (rows carrying a position their member does not hold yet).
+    mandates_to_create: int
 
 
 class MemberImportPreviewResponse(BaseModel):
@@ -207,6 +246,8 @@ class MemberImportPreviewResponse(BaseModel):
     can_commit: bool
     # ETIC fields the import will actually fill (at least one row carries a value).
     filled_fields: list[str]
+    # The mandate year the chosen positions are taken on (the current one).
+    mandate_year: str
 
 
 #: Why a row was left out. A *code*, not a sentence: the final report groups the rows by reason
@@ -225,5 +266,6 @@ class MemberImportCommitResponse(BaseModel):
     updated: int
     unchanged: int
     skipped: int
+    mandates_created: int
     # The lines left out, for the final report ("les lignes qui n'ont pas été importées").
     skipped_rows: list[SkippedRowOut]

@@ -89,6 +89,11 @@ export function MemberImportDoneDialog({ result, onClose }: MemberImportDoneDial
           Le compte Google des membres créés sera lié automatiquement à leur première connexion.
         </p>
       ) : null}
+      {result.mandates_created > 0 ? (
+        <p className="import-recap-lead">
+          {result.mandates_created} mandat(s) créé(s) sur l'année de mandat en cours.
+        </p>
+      ) : null}
 
       {groups.map(([reason, rows]) => (
         <details key={reason} className="import-recap-group">

@@ -78,30 +78,24 @@ jobs:
       #
       # POURQUOI. Le backend n'a pas de lockfile : `pip install -e .` résout les bornes du
       # pyproject.toml au moment du build. Rien d'autre ne surveille ce qui entre réellement
-      # dans l'image, alors que toute la chaîne d'authentification repose sur `python-jose`
-      # (déjà porteur de CVE-2024-33663). Une CVE sur cette brique ne se signale par aucun
+      # dans l'image, alors que toute la chaîne d'authentification repose sur `PyJWT` (qui a
+      # remplacé python-jose, abandonné sur une CVE sans correctif). Une CVE sur cette brique
+      # ne se signale par aucun
       # symptôme : les tests passent et les jetons sont forgeables. Ce contrôle BLOQUE ; le
       # remède est en général la PR que Dependabot (.github/dependabot.yml) a déjà ouverte.
       #
-      # L'arbre audité est l'arbre RÉSOLU, transitives comprises (`ecdsa`, tiré par
-      # python-jose, n'apparaît dans aucun de nos fichiers). Il contient aussi les outils de
+      # L'arbre audité est l'arbre RÉSOLU, transitives comprises (`urllib3`, tiré par boto3,
+      # n'est borné dans le pyproject que pour cette raison). Il contient aussi les outils de
       # dev (pytest, ruff) : un sur-ensemble de ce que le conteneur embarque.
       #
       # `--skip-editable` écarte le paquet `etic-members` lui-même (absent de PyPI) ; ses
       # dépendances restent auditées. Pas de `--strict` : il échouerait justement sur ce saut.
       #
-      # PYSEC-2026-1325 (`ecdsa`) est ÉCARTÉ, exception motivée :
-      #   * aucune version correctrice (l'amont déclare les canaux auxiliaires hors périmètre) ;
-      #   * non ATTEIGNABLE : jose résout toutes ses clés vers le backend `cryptography`
-      #     (`jose.backends.ECKey.__module__` vaut `cryptography_backend`), et nos vérificateurs
-      #     épinglent HS256 (session, jetons applicatifs) et RS256 (Google). Aucune opération
-      #     ECDSA n'est jamais effectuée.
-      # Le correctif durable est de quitter python-jose pour PyJWT (sans `ecdsa`). D'ici là,
-      # cette exception doit être RELUE à chaque changement d'algorithme de jeton : le jour où
-      # un ES256 apparaît dans un `algorithms=[…]`, elle devient fausse et doit sauter.
+      # Aucune vulnérabilité n'est écartée : l'exception `ecdsa` (PYSEC-2026-1325) est tombée
+      # avec python-jose, la seule dépendance qui la tirait.
       - name: pip-audit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pip-audit --skip-editable --progress-spinner off --ignore-vuln PYSEC-2026-1325
+        run: pip-audit --skip-editable --progress-spinner off
 
   frontend:
     name: Frontend (oxlint + contrat d'API + tsc + vitest + build + npm audit)

@@ -35,10 +35,10 @@ run_backend() {
   echo "=== BACKEND : ruff check ===";          ruff check app tests seeds
   echo "=== BACKEND : ruff format --check ==="; ruff format --check app tests seeds
   echo "=== BACKEND : pytest ===";              python -m pytest -q
-  # Même ignore motivé que la CI (voir le commentaire de l'étape pip-audit).
+  # Mêmes options que la CI (voir le commentaire de l'étape pip-audit) : rien n'est écarté.
   echo "=== BACKEND : pip-audit ==="
   python -m pip_audit --version >/dev/null 2>&1 || python -m pip install -q pip-audit
-  python -m pip_audit --skip-editable --progress-spinner off --ignore-vuln PYSEC-2026-1325
+  python -m pip_audit --skip-editable --progress-spinner off
 }
 
 run_frontend() {

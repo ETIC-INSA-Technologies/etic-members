@@ -14,8 +14,7 @@ never handed to another verifier, and its signature then has to hold up.
 
 from __future__ import annotations
 
-from jose import jwt
-from jose.exceptions import JWTError
+import jwt
 
 from app.auth.google import (
     GoogleIdentity,
@@ -44,8 +43,8 @@ def token_expiry(token: str, settings: Settings) -> int | None:
     Never use it to decide validity.
     """
     try:
-        claims = jwt.get_unverified_claims(token)
-    except (JWTError, AttributeError, ValueError):
+        claims = jwt.decode(token, options={"verify_signature": False})
+    except (jwt.PyJWTError, AttributeError, ValueError):
         claims = None
     if claims is None and settings.mock_auth_enabled:
         try:

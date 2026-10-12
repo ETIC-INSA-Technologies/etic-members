@@ -12,8 +12,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
+import jwt
 import pytest
-from jose import jwt
 
 from app.auth import app_tokens
 from app.auth.google import TokenVerificationError
@@ -118,7 +118,7 @@ def test_full_flow_authorize_token_introspect_me(client, make_member, make_app, 
     assert token_body["member"]["email"] == member.email
     token = token_body["access_token"]
 
-    claims = jwt.get_unverified_claims(token)
+    claims = jwt.decode(token, options={"verify_signature": False})
     assert claims["iss"] == "etic-members-sso"
     assert claims["aud"] == "cave"
     assert claims["sub"] == str(member.id)
@@ -229,7 +229,7 @@ def test_display_name_on_every_sso_surface(client, make_member, make_app, kwargs
 
     token = token_body["access_token"]
     # Claim OIDC ``name`` : un satellite qui décode le jeton a le même libellé.
-    assert jwt.get_unverified_claims(token)["name"] == expected
+    assert jwt.decode(token, options={"verify_signature": False})["name"] == expected
 
     data = introspect(client, app, secret, token).json()
     assert data["display_name"] == expected

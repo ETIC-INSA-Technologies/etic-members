@@ -41,8 +41,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from jose import jwt
-from jose.exceptions import JWTError
+import jwt
 from sqlalchemy.orm import Session
 
 from app.auth.google import GoogleIdentity, TokenVerificationError, identity_from_claims
@@ -90,9 +89,10 @@ def is_session_token(token: str) -> bool:
     access token, a mock payload) lands here as False.
     """
     try:
-        return jwt.get_unverified_claims(token).get("iss") == ISSUER
-    except (JWTError, AttributeError, ValueError):
+        claims = jwt.decode(token, options={"verify_signature": False})
+    except (jwt.PyJWTError, AttributeError, ValueError):
         return False
+    return claims.get("iss") == ISSUER
 
 
 def mint_session_token(
@@ -152,14 +152,11 @@ def _decode_session_claims(token: str, settings: Settings) -> dict[str, Any]:
             algorithms=[ALGORITHM],
             audience=AUDIENCE,
             issuer=ISSUER,
-            options={
-                "require_exp": True,
-                "require_iat": True,
-                "verify_aud": True,
-                "verify_iss": True,
-            },
+            # PyJWT vérifie déjà signature, exp, iat, aud et iss dès qu'ils sont demandés ;
+            # ``require`` refuse en plus un jeton qui omettrait exp ou iat.
+            options={"require": ["exp", "iat", "aud", "iss"]},
         )
-    except JWTError as exc:
+    except jwt.PyJWTError as exc:
         # Debug : une session expirée est l'ordinaire (cookie SSO présenté à /sso/authorize,
         # onglet admin resté ouvert), l'appelant reçoit déjà un 401 explicite.
         logger.debug("Session token verification failed: %s", exc)

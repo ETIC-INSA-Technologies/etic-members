@@ -29,7 +29,7 @@ les *consomme* par HTTP, elle ne les réimplémente ni ne les recopie en base.
 |---|---|
 | Backend | Python 3.12, **FastAPI**, **SQLAlchemy 2.x** (`Mapped`/`mapped_column`), **Alembic**, **Pydantic v2** + `pydantic-settings` |
 | Base | PostgreSQL 18 (`psycopg` v3) — instance mutualisée **ETIC Data**, externe au compose ; SQLite en mémoire pour les tests |
-| Jetons | `python-jose[cryptography]` ≥ 3.4.0 (borne basse = garde de sécurité, cf. CVE-2024-33663) |
+| Jetons | `PyJWT[crypto]` ≥ 2.10.1 (borne basse = garde de sécurité ; remplace python-jose depuis 2026-10, cf. CVE-2026-85394 sans correctif) |
 | Frontend | **React 19 + TypeScript + Vite**, `react-router-dom` v7 (data router), **TanStack Query v5** |
 | Outillage front | `vitest`, `oxlint`, `tsc -b`, `openapi-typescript` |
 | Outillage back | `pytest` (+ `pytest-xdist`), `ruff` (lint + format, ligne à 100) |
@@ -314,13 +314,17 @@ Backend :
 
 Frontend : `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
 
-CI (GitHub Actions), quatre jobs qui **bloquent** :
-1. `ruff check` + `ruff format --check` + `pytest -n auto` ;
-2. **contrat d'API** : régénération de `openapi.gen.ts` + `git diff --exit-code` + `tsc -b` ;
-3. **vulnérabilités** : `pip-audit` sur l'arbre résolu (le backend n'a pas de lockfile) +
-   `npm audit --audit-level=high`. Un scan qu'on peut ignorer n'est pas un scan ; toute
-   exception est documentée en commentaire avec sa justification d'atteignabilité ;
-4. `oxlint` + `tsc -b`.
+CI (GitHub Actions), deux jobs — un par écosystème, pour n'installer les dépendances qu'une
+fois — dont chaque contrôle **bloque** (et s'exécute même si un précédent a échoué) :
+1. **backend** : `ruff check` + `ruff format --check` + `pytest` + **`pip-audit`** sur l'arbre
+   résolu (le backend n'a pas de lockfile) ;
+2. **frontend** : `oxlint` + **contrat d'API** (régénération de `openapi.gen.ts` +
+   `git diff --exit-code`) + `tsc -b` + `vitest` + `vite build` + `npm audit --omit=dev
+   --audit-level=high`.
+
+Un scan qu'on peut ignorer n'est pas un scan : toute exception est documentée en commentaire
+avec sa justification d'atteignabilité (aucune à ce jour). `scripts/test-all.sh` rejoue les
+deux jobs en local.
 
 Dependabot est branché sur les deux écosystèmes.
 

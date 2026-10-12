@@ -148,6 +148,9 @@ export function MemberImportSummaryDialog({
         {writes === 0
           ? "Aucune ligne à écrire : rien ne sera modifié."
           : `${writes} ligne(s) seront écrites en base. Les autres sont laissées telles quelles.`}
+        {plan.counts.mandates_to_create > 0
+          ? ` ${plan.counts.mandates_to_create} mandat(s) seront créés sur l'année ${plan.mandate_year}.`
+          : ""}
         {plan.counts.duplicates > 0
           ? ` ${plan.counts.duplicates} doublon(s) d'adresse e-mail dans le fichier.`
           : ""}
@@ -170,6 +173,8 @@ export function MemberImportSummaryDialog({
                   ...Object.entries(row.field_errors).map(
                     ([field, message]) => `${labelOf(field)} : ${message}`,
                   ),
+                  // Le poste n'est pas une colonne de fiche : il porte son propre message.
+                  ...(row.position_error ? [`Poste d'affectation : ${row.position_error}`] : []),
                 ].join(" · ")}
               </li>
             ))}
@@ -198,6 +203,11 @@ export function MemberImportSummaryDialog({
           {created.map((row) => (
             <li key={row.key}>
               <RowIdentity name={memberLabel(row)} email={row.values.email} />
+              {row.mandate_action === "create" ? (
+                <Badge variant="neutral" title={`Mandat ${plan.mandate_year}`}>
+                  {row.position}
+                </Badge>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -229,6 +239,16 @@ export function MemberImportSummaryDialog({
                     </dd>
                   </div>
                 ))}
+                {row.mandate_action === "create" ? (
+                  <div>
+                    <dt>Poste {plan.mandate_year}</dt>
+                    <dd>
+                      <span className="import-recap-before">—</span>
+                      <ArrowRightIcon size={12} />
+                      <span className="import-recap-after">{row.position}</span>
+                    </dd>
+                  </div>
+                ) : null}
               </dl>
             </li>
           ))}

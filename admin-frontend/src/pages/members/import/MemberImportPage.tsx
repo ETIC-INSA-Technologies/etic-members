@@ -1,10 +1,13 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../../api/client";
 import { membersApi } from "../../../api/members";
 import { useMemberImportDraft, useMemberImportSchema } from "../../../hooks/useMemberImport";
+import { positionsQueryOptions, usePositions } from "../../../hooks/usePositions";
+import { usePoles } from "../../../hooks/usePoles";
+import { useMandateYears } from "../../../hooks/useMandate";
 import { useColumnPrefs } from "../../../hooks/useColumnPrefs";
 import { useDebouncedValue } from "../../../hooks/useDebouncedValue";
 import { useDraftUtility } from "../../../hooks/useDraftUtility";
@@ -21,8 +24,16 @@ import { PageHeader } from "../../../components/PageHeader";
 import { QueryBoundary } from "../../../components/QueryBoundary";
 import { RequiredMark } from "../../../components/RequiredMark";
 import { NO_AUTOFILL } from "../../../utils/noAutofill";
-import { MAX_FILE_BYTES, mapColumns, parseCsv, readCsvFile, rowValues, toCsv } from "./csv";
-import { duplicateKeys, duplicateSignature, rowSignature, validateRow } from "./validate";
+import {
+  MAX_FILE_BYTES,
+  mapColumns,
+  parseCsv,
+  readCsvFile,
+  resolvePositionCell,
+  rowValues,
+  toCsv,
+} from "./csv";
+import { duplicateKeys, duplicatedEmails, emailKey, rowSignature, validateRow } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
 import { MemberImportDoneDialog } from "./MemberImportDoneDialog";
 import { displayValue, displayValueOrEmpty } from "./fieldValue";
@@ -39,6 +50,7 @@ import type {
   MemberImportRowIn,
   MemberImportRowOut,
   MemberImportSchemaResponse,
+  Position,
 } from "../../../types/api";
 
 /**
@@ -79,10 +91,75 @@ const STATE_BADGE_LABEL: Record<RowState, string> = {
  */
 const FILTER_STATES: RowState[] = ["ready", "update", "duplicate", "invalid", "skipped"];
 
+/** The assignable positions grouped by pole: the dropdown reads « pôle → poste ». */
+interface PositionGroup {
+  pole: string;
+  poleName: string;
+  positions: Position[];
+}
+
+/** Les postes qu'un import peut attribuer : tous sauf ceux du conseil d'administration, qui
+ * passent par la page Mandats ou la passation (le serveur les refuse aussi). */
+function assignablePositions(positions: Position[]): Position[] {
+  return positions.filter((position) => !position.is_board);
+}
+
+function groupByPole(positions: Position[], poleNameByCode: Map<string, string>): PositionGroup[] {
+  const groups = new Map<string, PositionGroup>();
+  for (const position of positions) {
+    const group = groups.get(position.pole) ?? {
+      pole: position.pole,
+      poleName: poleNameByCode.get(position.pole) ?? position.pole,
+      positions: [],
+    };
+    group.positions.push(position);
+    groups.set(position.pole, group);
+  }
+  // `GET /positions` ne trie que par nom : l'ordre « pôle puis poste » se fait ici, sinon les
+  // groupes se rangeaient derrière le premier poste de chaque pôle par ordre alphabétique — et
+  // se redistribuaient au moindre renommage.
+  const collator = new Intl.Collator("fr", { sensitivity: "base" });
+  for (const group of groups.values()) {
+    group.positions.sort((a, b) => collator.compare(a.name, b.name));
+  }
+  return [...groups.values()].sort((a, b) => collator.compare(a.poleName, b.poleName));
+}
+
 let rowSeq = 0;
 function nextRowKey(): string {
   rowSeq += 1;
   return `row-${Date.now().toString(36)}-${rowSeq}`;
+}
+
+/** The plan request as the page builds it: the generated type leaves `rows` optional. */
+type PlanRequest = MemberImportPlanRequest & { rows: MemberImportRowIn[] };
+
+/** A server verdict, together with what it was computed from — see `serverRow` in the page. */
+interface Verdict {
+  rows: Map<string, MemberImportRowOut>;
+  /** `rowSignature` of each line as sent. */
+  signatures: Map<string, string>;
+  /** The e-mails duplicated in the file as sent. */
+  duplicated: Set<string>;
+}
+
+/**
+ * `previous` lends its row objects to the lines whose verdict did not change: the memoised rows
+ * compare `server` by identity, so a fresh copy of an identical verdict would re-render all five
+ * hundred of them each time an answer lands — for the one line that was actually edited.
+ */
+function toVerdict(
+  sent: MemberImportRowIn[],
+  plan: MemberImportPreviewResponse,
+  previous: Verdict | null,
+): Verdict {
+  return {
+    rows: new Map(
+      plan.rows.map((row) => [row.key, replaceEqualDeep(previous?.rows.get(row.key), row)]),
+    ),
+    signatures: new Map(sent.map((row) => [row.key, rowSignature(row)])),
+    duplicated: duplicatedEmails(sent),
+  };
 }
 
 export function MemberImportPage() {
@@ -113,9 +190,26 @@ function MemberImportLoader() {
 function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
   const draftQuery = useMemberImportDraft();
+  // Handing out a position is managing the organisation (`org.manage`, which the server checks
+  // at plan and commit time); the column also reads the positions and poles (`org.read`).
+  const canAssignPositions =
+    hasPermission("eticmembers.org.read") && hasPermission("eticmembers.org.manage");
+  const positionsQuery = usePositions(canAssignPositions);
+  const polesQuery = usePoles(canAssignPositions);
+  const mandateYear = useMandateYears(canAssignPositions).data?.current;
   const fields = schema.fields;
   const fieldByKey = useMemo(() => new Map(fields.map((f) => [f.key, f])), [fields]);
+  // Every column the file may carry: the member fields, plus « Poste » — mapped like a field, but
+  // feeding the row's position rather than a member value.
+  const csvColumns = useMemo(
+    () => [...fields, schema.position_column],
+    [fields, schema.position_column],
+  );
+  // Key of the « Poste » column in the mapping, as the server names it.
+  const positionKey = schema.position_column.key;
+  const columnByKey = useMemo(() => new Map(csvColumns.map((c) => [c.key, c])), [csvColumns]);
 
   const [rows, setRows] = useState<MemberImportRowIn[]>([]);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -123,6 +217,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const [mappedColumns, setMappedColumns] = useState<Record<string, string>>({});
   const [ignoredColumns, setIgnoredColumns] = useState<string[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
+  // The file carries a « Poste » column this admin may not apply (see `handleFile`).
+  const [positionColumnIgnored, setPositionColumnIgnored] = useState(false);
 
   const filledByFile = useMemo(() => new Set(Object.values(mappedColumns)), [mappedColumns]);
   const missingFields = useMemo(
@@ -142,6 +238,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
         // carries those modes: they are now derived, so anything but « ignorer » imports.
         mode: row.mode === "skip" ? "skip" : "import",
         values: row.values ?? {},
+        // A draft saved before the « poste d'affectation » column existed has none: neutral.
+        position_id: row.position_id ?? null,
+        position_name: row.position_name ?? null,
       })),
     );
     setFileName(stored.file_name);
@@ -154,6 +253,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     setFileName(null);
     setMappedColumns({});
     setIgnoredColumns([]);
+    setPositionColumnIgnored(false);
   }, []);
 
   const draft = useDraftUtility<MemberImportDraft, MemberImportDraftPayload>({
@@ -229,7 +329,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       return;
     }
 
-    const mapping = mapColumns(headers, fields);
+    // Without the right to hand positions out, the « Poste » column is not read at all: every
+    // filled cell would otherwise block the whole import (server-side), and only setting each
+    // line back to « — » by hand would lift it. It is listed with the ignored columns instead.
+    const mapping = mapColumns(headers, canAssignPositions ? csvColumns : fields);
     if (!mapping.recognised.some((c) => c.field === "email")) {
       setFileError(
         "Aucune colonne d'adresse e-mail reconnue. L'e-mail identifie chaque membre : la colonne " +
@@ -238,29 +341,53 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       return;
     }
 
+    // The « Poste » cells are matched against the positions, by exact name. Whatever does not
+    // match — or everything, when the list cannot be read — travels as a name the server
+    // resolves or refuses with a reason, shown under the menu.
+    let positions: Position[] = [];
+    if (canAssignPositions && mapping.recognised.some((c) => c.field === positionKey)) {
+      try {
+        // The cache the column's own `usePositions` already filled: no second round trip.
+        const loaded = await queryClient.ensureQueryData(positionsQueryOptions);
+        positions = loaded.items;
+      } catch {
+        // The server resolves the names on its own: nothing is lost, only the instant match.
+      }
+    }
+
     setRows(
-      dataRows.map((cells) => ({
-        key: nextRowKey(),
-        mode: "import" as const,
-        values: rowValues(cells, mapping, fields),
-      })),
+      dataRows.map((cells) => {
+        const { [positionKey]: positionCell, ...values } = rowValues(cells, mapping, csvColumns);
+        return {
+          key: nextRowKey(),
+          mode: "import" as const,
+          values,
+          // No « Poste » column (or an empty cell): « — », the neutral choice.
+          ...resolvePositionCell(positionCell, positions),
+        };
+      }),
     );
     setFileName(file.name);
     setMappedColumns(
       Object.fromEntries(mapping.recognised.map((column) => [column.header, column.field])),
     );
     setIgnoredColumns(mapping.ignored);
+    setPositionColumnIgnored(
+      !canAssignPositions && mapColumns(headers, [schema.position_column]).recognised.length > 0,
+    );
     // Show every column the file fills, so nothing imported stays out of sight. De-duplicated:
     // several columns may feed one field (Mobile + Work Phone), and toggling a key twice hides it.
+    // « Poste » has its own fixed column, outside the picker.
     for (const key of new Set(mapping.recognised.map((column) => column.field))) {
-      if (key !== "email" && !prefs.visible.includes(key)) toggle(key);
+      if (fieldByKey.has(key) && key !== "email" && !prefs.visible.includes(key)) toggle(key);
     }
   }
 
   /**
    * Two models on purpose: the Google one is its bulk-upload template verbatim, so one file both
    * creates the Google accounts and imports here — but it has no column for a birth date, a status
-   * or the external ids. The ETIC one covers every importable field, and is for us only.
+   * the external ids or a position. The ETIC one covers every importable column, and is for us
+   * only.
    */
   function downloadSample(kind: "google" | "etic") {
     const google = kind === "google";
@@ -296,6 +423,27 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     setRows((prev) => prev.map((row) => (row.key === key ? { ...row, mode } : row)));
   }, []);
 
+  const setPosition = useCallback((key: string, positionId: string) => {
+    setRows((prev) =>
+      prev.map((row) =>
+        // The menu has the last word: whatever the file's cell said is dropped with the choice.
+        row.key === key ? { ...row, position_id: positionId || null, position_name: null } : row,
+      ),
+    );
+  }, []);
+
+  // Shown to whoever may hand positions out — and to anybody else as soon as a line carries one
+  // (a draft resumed from another admin), so the server's refusal points at a visible cell that
+  // can be set back to « — ». Memoised: a prop of every memoised row.
+  const positionGroups = useMemo(() => {
+    const poleNameByCode = new Map((polesQuery.data?.items ?? []).map((p) => [p.code, p.name]));
+    return groupByPole(assignablePositions(positionsQuery.data?.items ?? []), poleNameByCode);
+  }, [positionsQuery.data, polesQuery.data]);
+  const positionColumn =
+    canAssignPositions || rows.some((row) => row.position_id || row.position_name)
+      ? positionGroups
+      : null;
+
   const removeRow = useCallback((key: string) => {
     setRows((prev) => prev.filter((row) => row.key !== key));
   }, []);
@@ -315,7 +463,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   // `file_name` travels with the rows: the commit audits the file the members actually came
   // from, which the stored draft cannot be trusted to still be holding.
-  const planRequest: MemberImportPlanRequest = useMemo(
+  const planRequest: PlanRequest = useMemo(
     () => ({ rows, file_name: fileName }),
     [rows, fileName],
   );
@@ -334,21 +482,46 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
    * En `useMutation`, une réponse tardive écrasait la récente et la page ne s'en remettait
    * jamais : « Vérification… » à demeure, et un tableau qui annonçait « Création » sur des
    * lignes qui allaient en réalité mettre à jour un membre existant.
+   *
+   * Le verdict mis en cache embarque les signatures des lignes **qu'il décrit** (voir
+   * `toVerdict`) : c'est ce qui permet de garder le précédent affiché pendant que le suivant est
+   * en route (`placeholderData`) sans qu'il parle à tort des lignes modifiées entre-temps.
    */
+  // The last verdict built, whichever request it answered: only lends identities (`toVerdict`),
+  // so a late answer landing here does no harm. Written outside render, by the fetches.
+  const lastVerdict = useRef<Verdict | null>(null);
+  const buildVerdict = useCallback(
+    (sent: MemberImportRowIn[], plan: MemberImportPreviewResponse) => {
+      lastVerdict.current = toVerdict(sent, plan, lastVerdict.current);
+      return lastVerdict.current;
+    },
+    [],
+  );
+
   const validationQuery = useQuery({
     queryKey: ["member-import-validate", debouncedRowsJson],
-    queryFn: () =>
-      membersApi.validateImport({ rows: JSON.parse(debouncedRowsJson) as MemberImportRowIn[] }),
+    queryFn: async () => {
+      const sent = JSON.parse(debouncedRowsJson) as MemberImportRowIn[];
+      return buildVerdict(sent, await membersApi.validateImport({ rows: sent }));
+    },
     // Sur la valeur débouncée, pas sur `rows` : sinon la toute première fenêtre de debounce
     // enverrait une validation du tableau vide, celui d'avant la lecture du fichier.
     enabled: initialized && debouncedRowsJson !== "[]",
     // Le contenu des lignes est la clé : une réponse ne peut pas se périmer sans changer de clé.
     staleTime: Infinity,
+    // Sans cela, chaque nouvelle clé (un clic sur « Ignorer », une frappe) repartait d'un verdict
+    // vide : les cinq cents lignes repassaient à « Vérification… » le temps de l'aller-retour,
+    // puis se re-rendaient toutes à la réponse — la page semblait se recharger à chaque clic.
+    placeholderData: (previous) => previous,
   });
 
   // « Vérification… » : une réponse est en route, ou la dernière ne porte pas sur le tableau
   // affiché. C'est un état de la *page*, pas des lignes — voir juste en dessous.
-  const isStale = hasRows && (debouncedRowsJson !== rowsJson || validationQuery.data === undefined);
+  const isStale =
+    hasRows &&
+    (debouncedRowsJson !== rowsJson ||
+      validationQuery.data === undefined ||
+      validationQuery.isFetching);
 
   /**
    * Le verdict est périmé **ligne par ligne**, pas en bloc.
@@ -357,29 +530,22 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
    * 700 ms du debounce : chaque ligne « Mise à jour » repassait à « Création », le membre existant
    * qu'elle complète disparaissait, et les 500 lignes se re-rendaient deux fois par salve de
    * frappe. Or ce que le serveur dit d'une ligne ne dépend que d'elle — sauf les doublons, qui
-   * dépendent des e-mails et des modes du fichier. D'où les deux signatures (voir `validate.ts`) :
-   * corriger un téléphone ne périme que cette ligne-là.
+   * dépendent des e-mails et des modes du fichier. D'où les deux contrôles (voir `validate.ts`) :
+   * corriger un téléphone ou ignorer une ligne ne périme que cette ligne-là (et, si elle était en
+   * doublon, celles qui partagent son adresse).
    */
-  const validated = useMemo(() => {
-    const plan = validationQuery.data;
-    if (plan === undefined) return null;
-    const sent = JSON.parse(debouncedRowsJson) as MemberImportRowIn[];
-    return {
-      rows: new Map(plan.rows.map((row) => [row.key, row])),
-      signatures: new Map(sent.map((row) => [row.key, rowSignature(row)])),
-      duplicates: duplicateSignature(sent),
-    };
-  }, [validationQuery.data, debouncedRowsJson]);
-
-  const currentDuplicateSignature = useMemo(() => duplicateSignature(rows), [rows]);
+  const validated = validationQuery.data ?? null;
+  const currentDuplicated = useMemo(() => duplicatedEmails(rows), [rows]);
 
   const serverRow = useCallback(
     (row: MemberImportRowIn): MemberImportRowOut | undefined => {
-      if (validated === null || validated.duplicates !== currentDuplicateSignature) return undefined;
+      if (validated === null) return undefined;
       if (validated.signatures.get(row.key) !== rowSignature(row)) return undefined;
+      const email = emailKey(row);
+      if (validated.duplicated.has(email) !== currentDuplicated.has(email)) return undefined;
       return validated.rows.get(row.key);
     },
-    [validated, currentDuplicateSignature],
+    [validated, currentDuplicated],
   );
 
   function rowState(row: MemberImportRowIn): RowState {
@@ -392,7 +558,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     // whether the address is already in base, and answering « Création » before it has spoken is
     // the one thing this state exists to avoid.
     if (!server) return "pending";
-    if (Object.keys(server.field_errors).length > 0 || server.errors.length > 0) return "invalid";
+    if (
+      Object.keys(server.field_errors).length > 0 ||
+      server.errors.length > 0 ||
+      server.position_error
+    )
+      return "invalid";
     // The server matched the e-mail against the database: it, not the admin, decides.
     return server.existing ? "update" : "ready";
   }
@@ -442,13 +613,13 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // The « Enregistrer » button revalidates against the live database, then shows the recap:
   // what is confirmed is exactly the plan the commit will re-run.
   const previewMutation = useMutation({
-    mutationFn: (request: MemberImportPlanRequest) => membersApi.validateImport(request),
+    mutationFn: (request: PlanRequest) => membersApi.validateImport(request),
     onSuccess: (data, variables) => {
       // Le récapitulatif et le tableau parlent alors des mêmes lignes : on alimente le cache de
       // la validation avec cette réponse fraîche, plutôt que de la laisser refaire un tour.
       queryClient.setQueryData(
         ["member-import-validate", JSON.stringify(variables.rows)],
-        data,
+        buildVerdict(variables.rows, data),
       );
       setSummaryPlan(data);
     },
@@ -527,13 +698,21 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       />
 
       {fileError ? <div className="alert alert-error">{fileError}</div> : null}
+      {positionColumnIgnored ? (
+        <div className="alert alert-info">
+          La colonne « Poste » du fichier est ignorée : attribuer un poste nécessite les
+          permissions eticmembers.org.read et eticmembers.org.manage. Les membres seront importés
+          sans poste.
+        </div>
+      ) : null}
       {previewMutation.error ? <ErrorBanner error={previewMutation.error} /> : null}
+      {positionsQuery.error ? <ErrorBanner error={positionsQuery.error} /> : null}
       {/* Échec d'autosauvegarde et conflit d'écriture : rendus par l'utilitaire de brouillon. */}
       {draft.banners}
 
       {!hasRows ? (
         <div className="card">
-          <DropZone onFile={handleFile} onDownloadSample={downloadSample} fields={fields} />
+          <DropZone onFile={handleFile} onDownloadSample={downloadSample} fields={csvColumns} />
         </div>
       ) : (
         <div className="card">
@@ -558,7 +737,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
             mappedColumns={mappedColumns}
             ignoredColumns={ignoredColumns}
             missingFields={missingFields}
-            fieldByKey={fieldByKey}
+            fieldByKey={columnByKey}
           />
 
           {validationMessage ? (
@@ -611,6 +790,17 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                       {field.required ? <RequiredMark /> : null}
                     </th>
                   ))}
+                  {positionColumn ? (
+                    <th
+                      title={
+                        "Crée un mandat sur l'année de mandat en cours avec le poste choisi. " +
+                        "« — » ne crée ni ne modifie aucun mandat. Les postes du CA ne sont pas proposés."
+                      }
+                    >
+                      Poste d'affectation
+                      {mandateYear ? <span className="import-th-note">{mandateYear}</span> : null}
+                    </th>
+                  ) : null}
                   {/* Pinned to the right edge: with a wide file the actions would otherwise sit
                       past the end of a long horizontal scroll, out of reach of the line you are
                       looking at. */}
@@ -626,15 +816,20 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                     server={serverRow(row)}
                     fields={fields}
                     visibleFields={visibleFields}
+                    positionGroups={positionColumn}
                     onValue={setValue}
                     onMode={setMode}
+                    onPosition={setPosition}
                     onRemove={removeRow}
                   />
                 ))}
 
                 {visibleRows.length === 0 ? (
                   <tr>
-                    <td colSpan={3 + visibleFields.length} className="text-muted">
+                    <td
+                      colSpan={3 + visibleFields.length + (positionColumn ? 1 : 0)}
+                      className="text-muted"
+                    >
                       Aucune ligne ne correspond aux filtres.
                     </td>
                   </tr>
@@ -672,7 +867,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                 key: row.key,
                 mode: row.mode,
                 values: row.values,
+                // The id the server resolved — from the menu or from the file's « Poste » cell:
+                // what was confirmed is a position, not a name to look up again.
+                position_id: row.position_id,
+                position_name: null,
                 expected_action: row.action,
+                expected_mandate_action: row.mandate_action,
               })),
               file_name: fileName,
             })
@@ -755,8 +955,10 @@ const ImportRow = memo(function ImportRow({
   server,
   fields,
   visibleFields,
+  positionGroups,
   onValue,
   onMode,
+  onPosition,
   onRemove,
 }: {
   row: MemberImportRowIn;
@@ -764,14 +966,18 @@ const ImportRow = memo(function ImportRow({
   server: MemberImportRowOut | undefined;
   fields: MemberImportFieldSpec[];
   visibleFields: MemberImportFieldSpec[];
+  /** `null` hides the « poste d'affectation » column. */
+  positionGroups: PositionGroup[] | null;
   onValue: (key: string, field: string, value: string) => void;
   onMode: (key: string, mode: MemberImportMode) => void;
+  onPosition: (key: string, positionId: string) => void;
   onRemove: (key: string) => void;
 }) {
   const errors: Record<string, string> = {
     ...(row.mode === "skip" ? {} : validateRow(row.values, fields)),
     ...(server?.field_errors ?? {}),
   };
+  const positionError = server?.position_error ?? null;
   const skipped = row.mode === "skip";
 
   return (
@@ -830,6 +1036,28 @@ const ImportRow = memo(function ImportRow({
             ))}
         </td>
       ))}
+
+      {positionGroups ? (
+        <td className={`import-col-position${positionError ? " is-invalid" : ""}`}>
+          <PositionSelect
+            value={row.position_id ?? ""}
+            fileName={row.position_name ?? null}
+            groups={positionGroups}
+            knownName={server?.position ?? null}
+            disabled={skipped}
+            onChange={(value) => onPosition(row.key, value)}
+          />
+          {positionError ? <p className="import-cell-error">{positionError}</p> : null}
+          {/* What the member holds this year — the error above already names it. */}
+          {server?.current_position && !positionError ? (
+            <p className="import-row-messages">
+              {server.mandate_action === "unchanged"
+                ? "Déjà à ce poste cette année"
+                : `Actuellement : ${server.current_position}`}
+            </p>
+          ) : null}
+        </td>
+      ) : null}
 
       <td className="import-sticky import-col-actions">
         <div className="import-actions">
@@ -907,6 +1135,61 @@ function CellInput({
       onChange={(e) => onChange(e.target.value)}
       {...NO_AUTOFILL}
     />
+  );
+}
+
+/** Option value standing for the file's unmatched « Poste » cell (never a position id). */
+const FILE_CELL_VALUE = "__file__";
+
+/**
+ * The « poste d'affectation » of one line: « — » (neutral, no mandate touched) or a position,
+ * grouped by pole. A value no option carries — a position deleted since the draft was saved, or
+ * the list not loaded — keeps an option of its own, named by the server when it can, rather than
+ * blanking the select into a « — » it does not hold (same reasoning as `CellInput`).
+ */
+function PositionSelect({
+  value,
+  fileName,
+  groups,
+  knownName,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  /** The file's « Poste » cell, when it matched no position the menu offers. */
+  fileName: string | null;
+  groups: PositionGroup[];
+  knownName: string | null;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  // A cell that matched nothing is shown as written — never as « — », which would claim the line
+  // creates no mandate while the server is about to resolve, or refuse, that name.
+  const selected = value === "" && fileName !== null ? FILE_CELL_VALUE : value;
+  const unknown =
+    value !== "" && !groups.some((group) => group.positions.some((p) => p.id === value));
+  return (
+    <select
+      aria-label="Poste d'affectation"
+      value={selected}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value === FILE_CELL_VALUE ? "" : e.target.value)}
+    >
+      <option value="">—</option>
+      {selected === FILE_CELL_VALUE ? (
+        <option value={FILE_CELL_VALUE}>{knownName ?? `« ${fileName} »`}</option>
+      ) : null}
+      {unknown ? <option value={value}>{knownName ?? "Poste inconnu"}</option> : null}
+      {groups.map((group) => (
+        <optgroup key={group.pole} label={group.poleName}>
+          {group.positions.map((position) => (
+            <option key={position.id} value={position.id}>
+              {position.name}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
   );
 }
 
@@ -1075,7 +1358,9 @@ function DropZone({
           <p className="help-text">
             <strong>Exemple ETIC Members</strong> : une colonne par champ ci-dessus, avec des
             en-têtes explicites. C'est le seul modèle qui couvre tout — la date de naissance, le
-            statut et les identifiants HubSpot / Slack n'existent pas chez Google.
+            statut, les identifiants HubSpot / Slack et le poste n'existent pas chez Google. La
+            colonne « Poste » attend le nom exact d'un poste hors CA (page Pôles et postes) : elle
+            pré-remplit le poste d'affectation de la ligne.
           </p>
           <p className="help-text">
             <strong>Exemple Google Workspace</strong> : le modèle de l'import en masse, à la colonne

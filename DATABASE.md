@@ -669,12 +669,17 @@ navigateur. Mêmes règles que `handover_drafts` : **un seul brouillon à la foi
 **brouillon achevé en lecture seule** (409 `draft_completed`).
 
 - `payload` (JSONB) : état opaque de l'UI (lignes du tableau telles qu'éditées, décision
-  par ligne — créer / mettre à jour / ignorer —, colonnes reconnues et ignorées du fichier).
+  par ligne — importer / ignorer —, poste d'affectation par ligne (`position_id`, ou
+  `position_name` : cellule « Poste » du CSV pas encore résolue),
+  colonnes reconnues et ignorées du fichier).
   La validation stricte n'a lieu qu'à la validation/l'enregistrement
   (`app.services.member_import`).
 - **Aucun membre n'existe tant que l'import n'est pas confirmé** : le brouillon ne touche
   jamais la table `members`. La création se fait via `services.members.create_member` /
   `update_member`, dans la transaction de la requête (tout ou rien).
+- **Poste d'affectation** : une ligne peut porter un poste hors CA ; la confirmation crée alors
+  un mandat (`mandates`) sur l'année de mandat en cours via `services.mandates.create_mandate`,
+  dans la même transaction. Exige aussi `eticmembers.org.manage`.
 - `completed_at` : posé quand l'import a été enregistré ; le brouillon est conservé pour
   proposer « reprendre » ou « repartir de zéro » à la réouverture. Le `payload` est alors
   **purgé** : il contient une copie des données personnelles des recrues (nom, e-mail,
@@ -682,7 +687,9 @@ navigateur. Mêmes règles que `handover_drafts` : **un seul brouillon à la foi
   membres créés dans leur propre table. La purge n'est définitive que parce qu'un brouillon
   achevé est en lecture seule (voir `handover_drafts`).
 - La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
-  (`member.import_committed`, plus un `member.created` / `member.updated` par membre) et
+  (`member.import_committed` — il nomme chaque membre écrit, le poste attribué, le nombre de
+  mandats créés et l'année de mandat —, plus un `member.created` / `member.updated` par membre
+  et un `mandate.created` par poste attribué) et
   l'annulation (`member.import_cancelled`) le sont.
 
 ### 2.18 `backup_runs` — historique des sauvegardes (forcées et planifiées)

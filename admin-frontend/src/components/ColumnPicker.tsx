@@ -1,6 +1,7 @@
-import { useState } from "react";
-import type { DragEvent } from "react";
+import { useRef, useState } from "react";
+import type { DragEvent, KeyboardEvent } from "react";
 import type { DropPlace } from "../hooks/useColumnPrefs";
+import { useOutsideDismiss } from "../hooks/useOutsideDismiss";
 
 interface ColumnPickerProps {
   /** Column keys in their current display order. */
@@ -25,10 +26,27 @@ function placeFor(e: DragEvent<HTMLElement>): DropPlace {
  *
  * While dragging, an insertion line is drawn on the edge the column would land on, rather
  * than highlighting the whole hovered row — which left "above or below?" ambiguous.
+ *
+ * Le panneau se referme comme les menus de l'application : un appui en dehors ou Échap,
+ * sans obliger à retrouver le bouton « Colonnes ». Cocher une colonne, en revanche, le
+ * laisse ouvert — on en règle rarement une seule.
  */
 export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: ColumnPickerProps) {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [over, setOver] = useState<{ key: string; place: DropPlace } | null>(null);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
+
+  useOutsideDismiss(rootRef, open, () => setOpen(false));
+
+  function onKeyDown(e: KeyboardEvent<HTMLElement>) {
+    if (e.key !== "Escape" || !open) return;
+    // Arrêtée ici : sur mobile, Échap refermerait aussi le tiroir de navigation (Layout).
+    e.stopPropagation();
+    setOpen(false);
+    summaryRef.current?.focus();
+  }
 
   /**
    * The insertion line for `key`, or null. Hidden when the drop would be a no-op — the two
@@ -51,8 +69,28 @@ export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: C
   }
 
   return (
-    <details className="column-picker">
-      <summary className="btn">Colonnes{visible.length ? ` (${visible.length})` : ""}</summary>
+    <details
+      ref={rootRef}
+      className="column-picker"
+      open={open}
+      onKeyDown={onKeyDown}
+      // Le navigateur peut aussi basculer le panneau de lui-même (recherche dans la page qui
+      // déplie un `details`) : l'état suit, sinon Échap et le clic extérieur cesseraient de
+      // le refermer et le prochain clic sur « Colonnes » ne ferait que rattraper l'état.
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      {/* L'ouverture est pilotée par l'état, pas par le comportement natif du `summary` :
+          c'est le même état qui referme le panneau sur un appui en dehors ou sur Échap. */}
+      <summary
+        ref={summaryRef}
+        className="btn"
+        onClick={(e) => {
+          e.preventDefault();
+          setOpen((wasOpen) => !wasOpen);
+        }}
+      >
+        Colonnes{visible.length ? ` (${visible.length})` : ""}
+      </summary>
       <div className="column-picker-panel">
         <p className="column-picker-hint">Glissez pour réordonner, cochez pour afficher.</p>
         {order.map((key) => {

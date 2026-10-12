@@ -6,10 +6,11 @@ import base64
 import json
 import time
 
+import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from jose import jwk, jwt
+from jwt.algorithms import RSAAlgorithm
 
 from app.api.v1 import auth as auth_api
 from app.auth import google
@@ -32,7 +33,7 @@ from app.core.config import (
 )
 from app.core.db import SessionLocal
 from app.models import Member
-from tests.conftest import auth_headers, mock_token
+from tests.conftest import SSO_SESSION_SECRET, auth_headers, mock_token
 
 # --------------------------------------------------------------------------- #
 # Mock-auth path (via HTTP), the mode used for local dev & the rest of tests.  #
@@ -189,7 +190,9 @@ def rsa_keypair():
 def _inject_jwks(rsa_keypair):
     """Load the test public key into the Google JWKS cache so no network call happens."""
     _, public_pem = rsa_keypair
-    jwk_dict = jwk.construct(public_pem, "RS256").to_dict()
+    public_key = serialization.load_pem_public_key(public_pem.encode())
+    jwk_dict = RSAAlgorithm.to_jwk(public_key, as_dict=True)
+    jwk_dict["alg"] = "RS256"
     jwk_dict["kid"] = "testkid"
     google._jwks_cache["keys"] = [jwk_dict]
     google._jwks_cache["fetched_at"] = time.time()
@@ -271,7 +274,8 @@ def test_google_wrong_issuer_refused(rsa_keypair):
 # ETIC session tokens: the credential the frontend carries after login.        #
 # --------------------------------------------------------------------------- #
 
-SESSION_SECRET = "unit-test-session-secret"
+# The suite-wide session key (conftest), not a second copy of it.
+SESSION_SECRET = SSO_SESSION_SECRET
 
 
 @pytest.fixture()
@@ -327,7 +331,7 @@ def test_session_token_signed_with_another_secret_refused(session_secret):
             "iat": int(time.time()),
             "exp": int(time.time()) + 3600,
         },
-        "not-the-real-secret",
+        "not-the-real-secret-0123456789abcdef",
         algorithm="HS256",
     )
     with pytest.raises(TokenVerificationError):
@@ -337,8 +341,7 @@ def test_session_token_signed_with_another_secret_refused(session_secret):
 def test_session_token_with_alg_none_refused(session_secret):
     """`alg: none` must never bypass the signature check.
 
-    Hand-assembled: python-jose refuses to *sign* with `none`, but an attacker crafts the
-    token by hand, so that is how we present it.
+    Hand-assembled, as an attacker would craft it — no library involved on their side.
     """
 
     def _segment(payload: dict) -> str:
@@ -426,7 +429,7 @@ def test_session_token_wins_dispatch_over_mock_mode(session_secret):
             "iat": int(time.time()),
             "exp": int(time.time()) + 3600,
         },
-        "wrong-secret",
+        "wrong-session-secret-0123456789abcdef",
         algorithm="HS256",
     )
     with pytest.raises(TokenVerificationError):
@@ -1025,7 +1028,7 @@ def _reload(member: Member) -> Member:
 
 def test_session_token_carries_the_member_token_version(session_secret):
     token, _ = mint_session_token(_identity(), settings, token_version=7)
-    assert jwt.get_unverified_claims(token)["tv"] == 7
+    assert jwt.decode(token, options={"verify_signature": False})["tv"] == 7
 
 
 def test_check_token_version_accepts_the_current_generation(session_secret):
@@ -1098,7 +1101,7 @@ def test_login_mints_a_token_carrying_the_stored_version(client, google_login, m
         session.close()
 
     token = _login(client, remember_me=False).json()["access_token"]
-    assert jwt.get_unverified_claims(token)["tv"] == 2
+    assert jwt.decode(token, options={"verify_signature": False})["tv"] == 2
     check_token_version(token, _reload(member).token_version, settings)  # ne lève pas
 
 

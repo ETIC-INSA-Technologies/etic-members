@@ -26,7 +26,13 @@ from app.core.db import SessionLocal
 from app.core.errors import AppError
 from app.models import Application, Base, Log, Member, SsoAuthorizationCode, SsoRefreshToken
 from app.services import sso as sso_service
-from tests.conftest import REDIRECT, app_headers, audit_actions, auth_headers
+from tests.conftest import (
+    REDIRECT,
+    SSO_INTERNAL_SECRET,
+    app_headers,
+    audit_actions,
+    auth_headers,
+)
 from tests.test_sso import assert_journal_holds_none_of, introspect, obtain_code, redeem
 
 pytestmark = pytest.mark.usefixtures("sso_secrets")
@@ -325,7 +331,7 @@ def test_refresh_without_internal_secret_is_server_misconfigured(
     assert resp.json()["error"]["code"] == "server_misconfigured"
     assert _refresh_failures() == []
     # Nothing was consumed nor revoked: the token still works once the key is back.
-    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "unit-test-internal-secret")
+    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", SSO_INTERNAL_SECRET)
     assert refresh(client, app, secret, first["refresh_token"]).status_code == 200
 
 
@@ -572,7 +578,7 @@ def test_placeholder_internal_secret_is_refused_by_mint_exchange_refresh_and_int
         assert resp.json()["error"]["code"] == "server_misconfigured"
     assert not {a for a in audit_actions() if a.endswith("_failed")}
 
-    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", "unit-test-internal-secret")
+    monkeypatch.setattr(settings, "INTERNAL_JWT_SECRET", SSO_INTERNAL_SECRET)
     assert redeem(client, app, secret, code).status_code == 200
     assert refresh(client, app, secret, first["refresh_token"]).status_code == 200
     assert introspect(client, app, secret, first["access_token"]).json()["active"] is True
@@ -741,9 +747,13 @@ def test_concurrent_refreshes_of_one_token_yield_one_successor_and_the_same_resp
     assert a.refresh_token == b.refresh_token
     assert a.refresh_token != first.refresh_token
     with factory() as session:
-        family = session.query(SsoRefreshToken).order_by(SsoRefreshToken.issued_at).all()
+        family = session.query(SsoRefreshToken).all()
         assert len(family) == 2  # predecessor + ONE successor
-        assert family[0].replaced_by_id == family[1].id
+        # Not ordered by ``issued_at``: both rows routinely share the same timestamp, and the
+        # tie then came back in either order — the test failed one run in ten or so.
+        (predecessor,) = [r for r in family if r.replaced_by_id is not None]
+        (successor,) = [r for r in family if r is not predecessor]
+        assert predecessor.replaced_by_id == successor.id
         assert all(r.revoked_at is None for r in family)
     assert _journal(factory) == [
         ("sso.token_issued", None),

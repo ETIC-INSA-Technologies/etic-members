@@ -11,14 +11,19 @@ dependencies = [
     "psycopg[binary]>=3.1",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
-    # >=3.4.0, pas >=3.3 : la 3.3.0 porte CVE-2024-33663 (confusion d'algorithmes) et
-    # CVE-2024-33664 (déni de service par JWE forgé). C'est la bibliothèque qui vérifie TOUS
-    # nos jetons — la borne basse est une garde de sécurité, pas une préférence de version.
-    "python-jose[cryptography]>=3.4.0",
-    # Dépendance transitive de python-jose, bornée ici pour que la CI (résolution neuve) et un
-    # venv local ancien ne divergent pas : <50.0.0 porte PYSEC-2026-3552, bloquant en pip-audit.
+    # Remplace python-jose (2026-10), qui n'a corrigé ni CVE-2026-85394 (clé publique acceptée
+    # comme secret HMAC) ni n'a jamais quitté `ecdsa` (PYSEC-2026-1325, sans correctif).
+    # >=2.10.1 : 2.10.0 porte CVE-2024-53861 (comparaison partielle de l'émetteur), < 2.4.0
+    # CVE-2022-29217 (confusion d'algorithmes). C'est la bibliothèque qui vérifie TOUS nos
+    # jetons — la borne basse est une garde de sécurité, pas une préférence de version.
+    "PyJWT[crypto]>=2.10.1",
+    # Tirée par PyJWT[crypto] (RS256 des jetons Google), bornée ici pour que la CI (résolution
+    # neuve) et un venv local ancien ne divergent pas : <50.0.0 porte PYSEC-2026-3552.
     "cryptography>=50.0.0",
     "httpx>=0.27",
+    # Dépendance transitive (boto3/botocore, requests), bornée ici pour la même raison que
+    # cryptography : <2.8.0 porte PYSEC-2026-4175/4176/4177, bloquants en pip-audit.
+    "urllib3>=2.8.0",
     "python-multipart>=0.0.9",
     "phonenumbers>=8.13",
     # Copie hors site des sauvegardes (Object Storage S3 d'OVH) : utilisée par les services

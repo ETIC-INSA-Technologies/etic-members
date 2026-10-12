@@ -38,6 +38,7 @@ from app.models.member import MEMBER_STATUSES
 from app.services import audit, drafts, rbac
 from app.services import mandates as mandates_service
 from app.services import members as members_service
+from app.services import positions as positions_service
 
 HANDOVER_DECISIONS = ("keep", "change", "leave")
 
@@ -132,28 +133,6 @@ class _Plan:
         return not self.errors and not any(item.errors for item in self.items)
 
 
-def _load_positions(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, Position]:
-    """The referenced positions in one query, groups and pole included.
-
-    Eager-loading is not a micro-optimisation here: ``create_mandate`` / ``update_mandate``
-    read ``position.groups`` (the RBAC guard) and ``position.pole`` (the audit entry) for
-    *every* mandate they write, so a lazily-loaded position costs two extra round trips per
-    member of the board.
-    """
-    if not ids:
-        return {}
-    rows = (
-        db.execute(
-            select(Position)
-            .where(Position.id.in_(set(ids)))
-            .options(selectinload(Position.groups), selectinload(Position.pole))
-        )
-        .scalars()
-        .all()
-    )
-    return {position.id: position for position in rows}
-
-
 def _load_members(db: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, Member]:
     """The members of the « ajouter un futur mandat » lines, in one query."""
     if not ids:
@@ -206,7 +185,7 @@ def _build_plan(db: Session, payload: Any) -> _Plan:
     # The positions come with their groups and pole — the RBAC guard of each mandate write
     # reads ``position.groups`` and the audit entry reads ``position.pole``, which would
     # otherwise lazy-load once per row *again* at commit time.
-    positions_by_id = _load_positions(
+    positions_by_id = positions_service.load_by_ids(
         db,
         [d.position_id for d in payload.decisions if d.position_id]
         + [a.position_id for a in payload.additions if a.position_id],
@@ -367,7 +346,9 @@ def commit(
     # Warm the positions the writes are about to read (the kept ones come from the current
     # mandates, whose ``groups`` the plan never had to look at): one query for the whole
     # board instead of ``position.groups`` + ``position.pole`` lazy-loading per member.
-    _load_positions(db, [item.position.id for item in plan.items if item.position is not None])
+    positions_service.load_by_ids(
+        db, [item.position.id for item in plan.items if item.position is not None]
+    )
 
     created = updated = skipped = 0
     # Retarget the target-year mandates already in base before creating the new ones: an

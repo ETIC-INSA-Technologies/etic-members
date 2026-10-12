@@ -8,17 +8,21 @@ neither duplicate a member nor erase a field the file leaves empty.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.core.db import SessionLocal
-from app.models import Log, Member, MemberImportDraft
+from app.models import Log, Mandate, Member, MemberImportDraft
 from app.schemas.member_import import HARD_ROW_CAP
+from app.services.mandates import current_mandate_year
 from app.services.member_import import (
     ETIC_SAMPLE_HEADERS,
     FIELD_SPECS,
     IMPORT_FIELDS,
     NON_IMPORTABLE_FIELDS,
+    POSITION_COLUMN,
 )
 from app.services.members import NON_CLEARABLE_FIELDS
 from tests.conftest import auth_headers
@@ -43,22 +47,31 @@ def _validate(client, admin, rows):
     return resp.json()
 
 
-def _commit(client, admin, rows, *, expected=None, file_name=None):
-    """Commit exactly as the real client does: validate, then send back the action announced
-    for each row (the commit refuses to execute a plan the admin did not confirm).
+def _commit(client, admin, rows, *, expected=None, expected_mandate=None, file_name=None):
+    """Commit exactly as the real client does: validate, then send back the action (and the
+    mandate action) announced for each row (the commit refuses to execute a plan the admin did
+    not confirm).
 
-    ``expected`` forces the confirmed actions — that is how a test replays a plan that has
-    since moved (see ``test_a_member_appearing_mid_flight_stops_the_commit``).
+    ``expected`` / ``expected_mandate`` force the confirmed actions — that is how a test replays
+    a plan that has since moved (see ``test_a_member_appearing_mid_flight_stops_the_commit``).
     """
     headers = auth_headers(admin.google_sub, admin.email)
+    preview = client.post("/api/v1/members/import/validate", json={"rows": rows}, headers=headers)
+    assert preview.status_code == 200, preview.text
+    announced = {row["key"]: row for row in preview.json()["rows"]}
     if expected is None:
-        preview = client.post(
-            "/api/v1/members/import/validate", json={"rows": rows}, headers=headers
-        )
-        assert preview.status_code == 200, preview.text
-        expected = {row["key"]: row["action"] for row in preview.json()["rows"]}
+        expected = {key: row["action"] for key, row in announced.items()}
+    if expected_mandate is None:
+        expected_mandate = {key: row["mandate_action"] for key, row in announced.items()}
     body: dict = {
-        "rows": [{**row, "expected_action": expected.get(row["key"], "none")} for row in rows]
+        "rows": [
+            {
+                **row,
+                "expected_action": expected.get(row["key"], "none"),
+                "expected_mandate_action": expected_mandate.get(row["key"]),
+            }
+            for row in rows
+        ]
     }
     if file_name is not None:
         body["file_name"] = file_name
@@ -228,8 +241,9 @@ def test_field_specs_mirror_the_column_widths():
 
 def test_the_etic_sample_stays_the_complete_one():
     """The ETIC sample must carry every importable field: it is the model an admin downloads
-    to fill in *all* the information about a member (cahier §17.4)."""
-    assert len(ETIC_SAMPLE_HEADERS) == len(IMPORT_FIELDS)
+    to fill in *all* the information about a member (cahier §17.4) — and the « Poste » column."""
+    assert ETIC_SAMPLE_HEADERS == [spec.label for spec in FIELD_SPECS] + [POSITION_COLUMN.label]
+    assert len(ETIC_SAMPLE_HEADERS) == len(IMPORT_FIELDS) + 1
 
 
 # --------------------------------------------------------------------------- #
@@ -274,19 +288,23 @@ def test_schema_exposes_fields_and_google_sample(client, make_member, grant_perm
     assert "birth_date" not in google_fields and "status" not in google_fields
 
 
-def test_etic_sample_covers_every_importable_field(client, make_member, grant_permission):
-    admin = _admin(make_member, grant_permission)
+def test_etic_sample_covers_every_importable_field(
+    client, make_member, grant_permission, make_position
+):
+    make_position(code="membre_si", name="Membre SI", category="member")
+    admin = _org_admin(make_member, grant_permission)
     resp = client.get(
         "/api/v1/members/import/schema", headers=auth_headers(admin.google_sub, admin.email)
     )
     body = resp.json()
     headers = body["etic_sample_headers"]
+    columns = [*body["fields"], body["position_column"]]
 
-    # One explicit column per importable field, and no column the mapping would not
-    # recognise: dropping this file back on the utility must map it onto itself.
-    assert headers == [f["label"] for f in body["fields"]]
-    for field in body["fields"]:
-        assert field["label"] in field["csv_headers"], field["key"]
+    # One explicit column per importable field plus « Poste », and no column the mapping would
+    # not recognise: dropping this file back on the utility must map it onto itself.
+    assert headers == [c["label"] for c in columns]
+    for column in columns:
+        assert column["label"] in column["csv_headers"], column["key"]
 
     rows = body["etic_sample_rows"]
     assert rows and all(len(row) == len(headers) for row in rows)
@@ -296,15 +314,24 @@ def test_etic_sample_covers_every_importable_field(client, make_member, grant_pe
     assert by_header["Date de naissance"] and by_header["Statut"]
     assert by_header["ID HubSpot"] and by_header["ID Slack"]
 
+    # The « Poste » cell names a real position, so the sample imports as-is.
+    assert by_header["Poste"] == "Membre SI"
+
     # And it must import: the rows are valid members.
     keys = [f["key"] for f in body["fields"]]
     plan = [
-        {"key": f"r{i}", "mode": "import", "values": dict(zip(keys, row, strict=True))}
+        {
+            "key": f"r{i}",
+            "mode": "import",
+            "values": dict(zip(keys, row[:-1], strict=True)),
+            "position_name": row[-1] or None,
+        }
         for i, row in enumerate(rows)
     ]
     preview = _validate(client, admin, plan)
     assert preview["can_commit"] is True, preview
     assert preview["counts"]["to_create"] == len(rows)
+    assert preview["counts"]["mandates_to_create"] == 2
 
 
 # --------------------------------------------------------------------------- #
@@ -410,6 +437,7 @@ def test_skipped_rows_never_block_the_import(client, make_member, grant_permissi
         "skipped": 1,
         "invalid": 0,
         "duplicates": 0,
+        "mandates_to_create": 0,
     }
 
 
@@ -761,6 +789,8 @@ def test_a_member_appearing_mid_flight_stops_the_commit(client, make_member, gra
             "email": "second@etic-insa.com",
             "expected": "create",
             "actual": "update",
+            "expected_mandate": None,
+            "actual_mandate": None,
         }
     ]
     # All-or-nothing: the row that did not move is not created either.
@@ -981,3 +1011,336 @@ def test_deleting_the_draft_is_audited(client, make_member, grant_permission):
     finally:
         session.close()
     assert "member.import_cancelled" in actions
+
+
+# --------------------------------------------------------------------------- #
+# Poste d'affectation (mandat sur l'année en cours)                            #
+# --------------------------------------------------------------------------- #
+
+
+def _org_admin(make_member, grant_permission):
+    """An importer who may also hand out positions (eticmembers.org.manage)."""
+    grant_permission("importer-org", "eticmembers.members.manage")
+    grant_permission("importer-org", "eticmembers.org.manage")
+    return make_member(
+        sub="admin-import-org", email="admin.org@etic-insa.com", groups=["importer-org"]
+    )
+
+
+def _with_position(row: dict, position) -> dict:
+    return {**row, "position_id": str(position.id)}
+
+
+def _current_year() -> str:
+    session = SessionLocal()
+    try:
+        return current_mandate_year(session)
+    finally:
+        session.close()
+
+
+def _mandates_of(email: str) -> list[tuple[str, str]]:
+    """``(position code, mandate year)`` of every mandate the member holds."""
+    session = SessionLocal()
+    try:
+        member = session.query(Member).filter_by(email=email).one()
+        return [(m.position.code, m.mandate_year) for m in member.mandates]
+    finally:
+        session.close()
+
+
+def _add_mandate(member_id, position_id, mandate_year: str) -> None:
+    session = SessionLocal()
+    try:
+        session.add(
+            Mandate(member_id=member_id, position_id=position_id, mandate_year=mandate_year)
+        )
+        session.commit()
+    finally:
+        session.close()
+
+
+def test_a_chosen_position_creates_a_mandate_on_the_current_year(
+    client, make_member, grant_permission, make_position
+):
+    position = make_position(code="membre_si", name="Membre SI", category="member")
+    admin = _org_admin(make_member, grant_permission)
+    rows = [
+        _with_position(_row("r1", "recrue@etic-insa.com", first_name="Ré"), position),
+        _row("r2", "neutre@etic-insa.com"),
+    ]
+
+    body = _validate(client, admin, rows)
+    by_key = {row["key"]: row for row in body["rows"]}
+    assert by_key["r1"]["action"] == "create"
+    assert by_key["r1"]["mandate_action"] == "create"
+    assert by_key["r1"]["position"] == "Membre SI"
+    assert by_key["r2"]["mandate_action"] is None
+    assert body["counts"]["mandates_to_create"] == 1
+    assert body["mandate_year"] == _current_year()
+
+    resp = _commit(client, admin, rows)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["mandates_created"] == 1
+    assert _mandates_of("recrue@etic-insa.com") == [("membre_si", _current_year())]
+    # « — » is neutral: no mandate for the line that chose nothing.
+    assert _mandates_of("neutre@etic-insa.com") == []
+
+
+def test_a_board_position_is_refused_even_if_sent_directly(
+    client, make_member, grant_permission, make_position
+):
+    board = make_position(code="administrateur", name="Administrateur", category="board")
+    admin = _org_admin(make_member, grant_permission)
+    rows = [_with_position(_row("r1", "recrue@etic-insa.com"), board)]
+
+    body = _validate(client, admin, rows)
+    assert body["rows"][0]["position_error"] is not None
+    assert body["can_commit"] is False
+    assert _commit(client, admin, rows).status_code == 409
+    assert _member("recrue@etic-insa.com") is None
+
+
+def test_an_unknown_position_blocks_the_row(client, make_member, grant_permission):
+    admin = _org_admin(make_member, grant_permission)
+    row = {**_row("r1", "recrue@etic-insa.com"), "position_id": str(uuid.uuid4())}
+    body = _validate(client, admin, [row])
+    assert body["rows"][0]["position_error"] is not None
+    assert body["can_commit"] is False
+
+
+def test_a_member_holding_another_position_this_year_blocks_the_row(
+    client, make_member, grant_permission, make_position
+):
+    held = make_position(code="membre_marketing", name="Membre Marketing", category="member")
+    other = make_position(code="membre_si", name="Membre SI", category="member")
+    admin = _org_admin(make_member, grant_permission)
+    member = make_member(sub="in-office", email="in.office@etic-insa.com")
+    _add_mandate(member.id, held.id, _current_year())
+
+    # Another position: blocking, and the message names the one already held.
+    body = _validate(client, admin, [_with_position(_row("r1", member.email), other)])
+    row = body["rows"][0]
+    assert "Membre Marketing" in row["position_error"]
+    assert row["current_position"] == "Membre Marketing"
+    assert body["can_commit"] is False
+
+    # The same position: nothing to write.
+    body = _validate(client, admin, [_with_position(_row("r1", member.email), held)])
+    assert body["rows"][0]["action"] == "unchanged"
+    assert body["rows"][0]["mandate_action"] == "unchanged"
+
+    # « — » leaves their mandate alone.
+    body = _validate(client, admin, [_row("r1", member.email)])
+    assert body["can_commit"] is True
+    assert body["rows"][0]["action"] == "unchanged"
+    assert body["rows"][0]["current_position"] == "Membre Marketing"
+
+
+def test_a_position_alone_makes_a_matched_member_an_update(
+    client, make_member, grant_permission, make_position
+):
+    position = make_position(code="membre_si", name="Membre SI", category="member")
+    admin = _org_admin(make_member, grant_permission)
+    member = make_member(sub="known", email="known@etic-insa.com")
+    rows = [_with_position(_row("r1", member.email), position)]
+
+    body = _validate(client, admin, rows)
+    assert body["rows"][0]["action"] == "update"
+    assert body["rows"][0]["conflicts"] == []
+
+    resp = _commit(client, admin, rows)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["updated"] == 1 and resp.json()["mandates_created"] == 1
+    assert _mandates_of(member.email) == [("membre_si", _current_year())]
+
+
+def test_handing_out_a_position_requires_org_manage(
+    client, make_member, grant_permission, make_position
+):
+    position = make_position(code="membre_si", name="Membre SI", category="member")
+    importer = _admin(make_member, grant_permission)
+    rows = [_with_position(_row("r1", "recrue@etic-insa.com"), position)]
+
+    body = _validate(client, importer, rows)
+    assert body["can_commit"] is False
+    assert any("eticmembers.org.manage" in error for error in body["errors"])
+    # Nothing vetted, nothing announced: no mandate counted for a position the actor may not give.
+    assert body["rows"][0]["mandate_action"] is None
+    assert body["counts"]["mandates_to_create"] == 0
+    assert _commit(client, importer, rows).status_code == 409
+    assert _member("recrue@etic-insa.com") is None
+
+    # A skipped line's position is irrelevant: it never blocks.
+    skipped = [{**rows[0], "mode": "skip"}, _row("r2", "autre@etic-insa.com")]
+    assert _validate(client, importer, skipped)["can_commit"] is True
+
+
+def test_a_position_granting_rights_the_importer_lacks_is_refused_in_the_table(
+    client, make_member, grant_permission, make_position
+):
+    grant_permission("powerful", "eticmembers.access.manage")
+    position = make_position(code="resp_dsi", name="Responsable DSI", groups=["powerful"])
+    admin = _org_admin(make_member, grant_permission)
+    rows = [_with_position(_row("r1", "recrue@etic-insa.com"), position)]
+
+    body = _validate(client, admin, rows)
+    assert body["rows"][0]["position_error"] is not None
+    assert body["can_commit"] is False
+
+
+def test_the_poste_column_is_resolved_by_the_exact_position_name(
+    client, make_member, grant_permission, make_position
+):
+    position = make_position(code="membre_si", name="Membre SI", category="member")
+    make_position(code="president", name="Président", category="president")
+    admin = _org_admin(make_member, grant_permission)
+
+    def named(key, email, name):
+        return {**_row(key, email), "position_name": name}
+
+    rows = [
+        named("exact", "a@etic-insa.com", "  Membre SI "),  # trimmed, nothing more
+        named("case", "b@etic-insa.com", "membre si"),  # not the exact name
+        named("unknown", "c@etic-insa.com", "Pôle SI"),
+        named("board", "d@etic-insa.com", "Président"),
+    ]
+    body = _validate(client, admin, rows)
+    by_key = {row["key"]: row for row in body["rows"]}
+
+    assert by_key["exact"]["position_id"] == str(position.id)
+    assert by_key["exact"]["mandate_action"] == "create"
+    assert "membre si" in by_key["case"]["position_error"]
+    assert "Pôle SI" in by_key["unknown"]["position_error"]
+    # A board position is refused for what it is, not reported unknown.
+    assert "conseil d'administration" in by_key["board"]["position_error"]
+    assert body["can_commit"] is False
+
+    # The id the menu chose always wins over the file's cell.
+    chosen = {**named("r1", "a@etic-insa.com", "Inconnu"), "position_id": str(position.id)}
+    assert _validate(client, admin, [chosen])["can_commit"] is True
+
+
+def test_two_positions_sharing_a_name_make_the_poste_cell_ambiguous(
+    client, make_member, grant_permission, make_position
+):
+    make_position(code="membre_si", name="Membre", category="member", pole="si")
+    make_position(code="membre_marketing", name="Membre", category="member", pole="marketing")
+    admin = _org_admin(make_member, grant_permission)
+    body = _validate(client, admin, [{**_row("r1", "a@etic-insa.com"), "position_name": "Membre"}])
+    assert "Plusieurs postes" in body["rows"][0]["position_error"]
+
+
+def test_a_poste_cell_requires_org_manage_too(client, make_member, grant_permission, make_position):
+    make_position(code="membre_si", name="Membre SI", category="member")
+    importer = _admin(make_member, grant_permission)
+    rows = [{**_row("r1", "a@etic-insa.com"), "position_name": "Membre SI"}]
+    body = _validate(client, importer, rows)
+    assert body["can_commit"] is False
+    assert any("eticmembers.org.manage" in error for error in body["errors"])
+
+
+def test_a_poste_cell_commits_a_mandate(client, make_member, grant_permission, make_position):
+    make_position(code="membre_si", name="Membre SI", category="member")
+    admin = _org_admin(make_member, grant_permission)
+    rows = [{**_row("r1", "recrue@etic-insa.com"), "position_name": "Membre SI"}]
+    resp = _commit(client, admin, rows)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["mandates_created"] == 1
+    assert _mandates_of("recrue@etic-insa.com") == [("membre_si", _current_year())]
+
+
+def _etic_sample_positions(client, admin) -> list[str]:
+    resp = client.get(
+        "/api/v1/members/import/schema", headers=auth_headers(admin.google_sub, admin.email)
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    column = body["etic_sample_headers"].index("Poste")
+    return [row[column] for row in body["etic_sample_rows"]]
+
+
+def test_the_etic_sample_names_a_position_only_for_who_may_hand_it_out(
+    client, make_member, grant_permission, make_position
+):
+    make_position(code="membre_si", name="Membre SI", category="member")
+    # Without org.manage the sample would be refused on re-import: the cells stay neutral, the
+    # column stays (it documents the format).
+    assert _etic_sample_positions(client, _admin(make_member, grant_permission)) == ["", "", ""]
+    assert _etic_sample_positions(client, _org_admin(make_member, grant_permission)) == [
+        "Membre SI",
+        "Membre SI",
+        "",
+    ]
+
+
+def test_the_etic_sample_never_names_an_ambiguous_position(
+    client, make_member, grant_permission, make_position
+):
+    # « Membre » exists in two poles (and sorts first): naming it would make the sample ambiguous.
+    make_position(code="membre_achats", name="Membre", category="member", pole="achats")
+    make_position(code="membre_zeta", name="Membre", category="member", pole="zeta")
+    make_position(code="charge_si", name="Chargé SI", category="member", pole="si")
+    admin = _org_admin(make_member, grant_permission)
+    assert _etic_sample_positions(client, admin) == ["Chargé SI", "Chargé SI", ""]
+
+
+def test_a_mandate_vanishing_mid_flight_stops_the_commit(
+    client, make_member, grant_permission, make_position
+):
+    held = make_position(code="membre_si", name="Membre SI", category="member")
+    admin = _org_admin(make_member, grant_permission)
+    member = make_member(sub="in-office", email="in.office@etic-insa.com")
+    _add_mandate(member.id, held.id, _current_year())
+    rows = [_with_position(_row("r1", member.email, first_name="Nouveau"), held)]
+
+    # Confirmed: an update of the first name, the member « déjà à ce poste ».
+    headers = auth_headers(admin.google_sub, admin.email)
+    preview = client.post("/api/v1/members/import/validate", json={"rows": rows}, headers=headers)
+    confirmed = preview.json()["rows"][0]
+    assert (confirmed["action"], confirmed["mandate_action"]) == ("update", "unchanged")
+
+    # The mandate is deleted elsewhere before the commit.
+    session = SessionLocal()
+    try:
+        session.query(Mandate).filter_by(member_id=member.id).delete()
+        session.commit()
+    finally:
+        session.close()
+
+    resp = _commit(
+        client,
+        admin,
+        rows,
+        expected={"r1": "update"},
+        expected_mandate={"r1": "unchanged"},
+    )
+    # Still an « update », but it would now create a mandate nobody was shown.
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"]["code"] == "plan_changed"
+    assert _mandates_of(member.email) == []
+
+
+def test_an_overlong_poste_cell_is_an_error_of_its_line_not_of_the_request(
+    client, make_member, grant_permission
+):
+    admin = _org_admin(make_member, grant_permission)
+    rows = [
+        {**_row("r1", "a@etic-insa.com"), "position_name": "x" * 300},
+        _row("r2", "b@etic-insa.com"),
+    ]
+    body = _validate(client, admin, rows)  # 200: the table still gets its verdict
+    by_key = {row["key"]: row for row in body["rows"]}
+    assert by_key["r1"]["position_error"] is not None
+    assert by_key["r2"]["position_error"] is None
+
+
+def test_the_etic_sample_never_names_a_position_the_actor_could_not_hand_out(
+    client, make_member, grant_permission, make_position
+):
+    # « Achats » sorts first, but grants a permission the downloading admin does not hold.
+    grant_permission("powerful", "eticmembers.access.manage")
+    make_position(code="resp_achats", name="Achats", category="member", groups=["powerful"])
+    make_position(code="membre_si", name="Membre SI", category="member")
+    admin = _org_admin(make_member, grant_permission)
+    assert _etic_sample_positions(client, admin) == ["Membre SI", "Membre SI", ""]
