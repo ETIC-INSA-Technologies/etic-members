@@ -300,21 +300,33 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   });
   const initialized = draft.initialized;
 
-  // The e-mail is the key of every line: it is always shown and never offered in the picker.
+  // Toutes les colonnes de fiche se règlent dans le sélecteur, e-mail compris. Il identifie la
+  // ligne, mais il n'est pas plus obligatoire que le nom, masquable de longue date : masquer une
+  // colonne requise, c'est accepter de lire « Invalide » sans voir la cellule en cause.
   // Le poste d'affectation n'y figure que pour qui peut en attribuer : proposer de masquer une
   // colonne que la page n'affichera pas de toute façon ne dirait rien de vrai.
-  const optionalKeys = useMemo(
-    () => [
-      ...fields.filter((f) => f.key !== "email").map((f) => f.key),
-      ...(canAssignPositions ? [POSITION_COLUMN_KEY] : []),
-    ],
-    [fields, canAssignPositions],
-  );
-  const { prefs, toggle, reorder } = useColumnPrefs("member-import-columns", optionalKeys, [
+  //
+  // Cet ordre est aussi l'ordre d'affichage par défaut, que le sélecteur réordonne ensuite : le
+  // poste se range entre le nom et le téléphone, là où on l'attribue en relisant les identités.
+  const optionalKeys = useMemo(() => {
+    const keys: string[] = [];
+    for (const field of fields) {
+      if (canAssignPositions && field.key === "phone") keys.push(POSITION_COLUMN_KEY);
+      keys.push(field.key);
+    }
+    if (canAssignPositions && !keys.includes(POSITION_COLUMN_KEY)) keys.push(POSITION_COLUMN_KEY);
+    return keys;
+  }, [fields, canAssignPositions]);
+  // Clé suffixée : les dispositions enregistrées sous l'ancienne rangeaient l'e-mail hors du
+  // sélecteur et le poste en bout de tableau. Les reprendre aurait collé l'e-mail tout à droite
+  // (une colonne inconnue y est ajoutée) et laissé le nouvel ordre par défaut sans effet pour
+  // quiconque a déjà ouvert la page.
+  const { prefs, toggle, reorder } = useColumnPrefs("member-import-columns-v2", optionalKeys, [
+    "email",
     "first_name",
     "last_name",
-    "phone",
     POSITION_COLUMN_KEY,
+    "phone",
   ]);
   async function handleFile(file: File) {
     setFileError(null);
@@ -932,10 +944,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                     </th>
                   ) : null}
                   <th>État</th>
-                  <th>
-                    E-mail
-                    <RequiredMark />
-                  </th>
                   {columns.map((column) =>
                     column.kind === "position" ? (
                       <th
@@ -983,7 +991,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
                 {visibleRows.length === 0 ? (
                   <tr>
-                    <td colSpan={3 + columns.length + (selectable ? 1 : 0)} className="text-muted">
+                    <td colSpan={2 + columns.length + (selectable ? 1 : 0)} className="text-muted">
                       Aucune ligne ne correspond aux filtres.
                     </td>
                   </tr>
@@ -1212,19 +1220,6 @@ const ImportRow = memo(function ImportRow({
         ))}
       </td>
 
-      <td className={errors.email ? "is-invalid" : undefined}>
-        <input
-          type="search"
-          inputMode="email"
-          aria-label="E-mail"
-          value={row.values.email ?? ""}
-          onChange={(e) => onValue(row.key, "email", e.target.value)}
-          disabled={skipped}
-          {...NO_AUTOFILL}
-        />
-        {errors.email ? <p className="import-cell-error">{errors.email}</p> : null}
-      </td>
-
       {columns.map((column) =>
         column.kind === "field" ? (
           <td key={column.key} className={errors[column.key] ? "is-invalid" : undefined}>
@@ -1338,6 +1333,8 @@ function CellInput({
   return (
     <input
       type={type}
+      // Sur mobile, le clavier de l'e-mail porte « @ » et « . » sans passer par les symboles.
+      inputMode={field.kind === "email" ? "email" : undefined}
       aria-label={field.label}
       value={value}
       disabled={disabled}
