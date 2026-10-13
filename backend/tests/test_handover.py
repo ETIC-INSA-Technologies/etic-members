@@ -438,6 +438,62 @@ def test_a_committed_draft_cannot_be_written_over(client, make_member, grant_per
         session.close()
 
 
+def test_dropping_the_receipt_of_a_committed_handover_is_not_an_annulation(
+    client, make_member, grant_permission
+):
+    """Même règle que pour l'import : un brouillon déjà mené à son terme n'est pas annulé quand
+    on le supprime. Le front efface ce reçu de lui-même passé quelques jours
+    (hooks/useDraftUtility.tsx) ; l'inscrire comme une annulation démentirait la passation qui,
+    elle, a bien eu lieu."""
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    ctx = _context(client, admin)
+
+    client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {}}, "version": 0},
+        headers=headers,
+    )
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={"target_year": ctx["next_year"], "decisions": [], "additions": []},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert client.delete("/api/v1/mandate/handover/draft", headers=headers).status_code == 204
+
+    session = SessionLocal()
+    try:
+        assert session.query(HandoverDraft).count() == 0
+        actions = [log.action for log in session.query(Log).all()]
+    finally:
+        session.close()
+    assert "mandate.handover_cancelled" not in actions
+    assert "mandate.handover_committed" in actions
+
+
+def test_cancelling_a_handover_in_preparation_is_audited(client, make_member, grant_permission):
+    """Le pendant : tant que la préparation n'est pas enregistrée, la supprimer détruit bien du
+    travail — c'est une annulation, et elle se lit au journal."""
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    ctx = _context(client, admin)
+
+    client.put(
+        "/api/v1/mandate/handover/draft",
+        json={"target_year": ctx["next_year"], "payload": {"decisions": {}}, "version": 0},
+        headers=headers,
+    )
+    assert client.delete("/api/v1/mandate/handover/draft", headers=headers).status_code == 204
+
+    session = SessionLocal()
+    try:
+        actions = [log.action for log in session.query(Log).all()]
+    finally:
+        session.close()
+    assert "mandate.handover_cancelled" in actions
+
+
 def test_commit_refuses_invalid_plan(client, make_member, grant_permission, make_position):
     admin = _admin(make_member, grant_permission)
     headers = auth_headers(admin.google_sub, admin.email)

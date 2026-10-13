@@ -23,10 +23,14 @@ interface TestPayload {
   text: string;
 }
 
-function renderUtility(save: (payload: TestPayload, version: number) => Promise<{ draft: TestDraft | null }>) {
+function renderUtility(
+  save: (payload: TestPayload, version: number) => Promise<{ draft: TestDraft | null }>,
+  stored: TestDraft | null = null,
+  remove: () => Promise<unknown> = async () => undefined,
+) {
   const draftQuery = {
-    data: { draft: null },
-    refetch: async () => ({ data: { draft: null } }),
+    data: { draft: stored },
+    refetch: async () => ({ data: { draft: stored } }),
   } as unknown as UseQueryResult<{ draft: TestDraft | null }>;
 
   function ImportPage() {
@@ -35,7 +39,7 @@ function renderUtility(save: (payload: TestPayload, version: number) => Promise<
       draftQuery,
       payload: text === "" ? null : { text },
       save,
-      remove: async () => undefined,
+      remove,
       applyDraft: () => undefined,
       resetState: () => setText(""),
       exitTo: "/members",
@@ -44,6 +48,8 @@ function renderUtility(save: (payload: TestPayload, version: number) => Promise<
     return (
       <div>
         {draft.banners}
+        {draft.resumePrompt ? <p>Reçu affiché</p> : null}
+        {draft.initialized ? <p>Page prête</p> : null}
         <input
           aria-label="ligne"
           value={text}
@@ -74,6 +80,66 @@ function renderUtility(save: (payload: TestPayload, version: number) => Promise<
 }
 
 afterEach(cleanup);
+
+/** Un brouillon mené à son terme il y a `days` jours. */
+function committedDraft(days: number): TestDraft {
+  return {
+    version: 3,
+    completed_at: new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString(),
+    updated_by_label: "Camille Durand",
+    payload: { text: "" },
+  };
+}
+
+describe("useDraftUtility — reçu d'un processus terminé", () => {
+  const save = vi.fn(async (_payload: TestPayload, version: number) => ({
+    draft: { version: version + 1, completed_at: null, updated_by_label: null } as TestDraft,
+  }));
+
+  it("montre encore le reçu d'un processus terminé il y a peu", async () => {
+    const remove = vi.fn(async () => undefined);
+    renderUtility(save, committedDraft(2), remove);
+
+    await waitFor(() => expect(screen.getByText("Reçu affiché")).toBeInTheDocument());
+    // Le lendemain d'un import, « il a bien eu lieu » est l'information qu'on vient chercher.
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("efface sans rien demander un reçu périmé, et ouvre la page", async () => {
+    const remove = vi.fn(async () => undefined);
+    renderUtility(save, committedDraft(30), remove);
+
+    await waitFor(() => expect(screen.getByText("Page prête")).toBeInTheDocument());
+    expect(remove).toHaveBeenCalled();
+    // Rien à reprendre, rien à perdre : pas de confirmation à cliquer un mois après coup.
+    expect(screen.queryByText("Reçu affiché")).not.toBeInTheDocument();
+  });
+
+  it("retombe sur le reçu quand l'effacement échoue", async () => {
+    const remove = vi.fn(async () => {
+      throw new Error("réseau injoignable");
+    });
+    renderUtility(save, committedDraft(30), remove);
+
+    // Mieux vaut un reçu de trop qu'une page qui ne s'ouvre jamais.
+    await waitFor(() => expect(screen.getByText("Reçu affiché")).toBeInTheDocument());
+  });
+
+  it("montre la reprise d'une préparation en cours, quel que soit son âge", async () => {
+    const remove = vi.fn(async () => undefined);
+    const inProgress: TestDraft = {
+      version: 3,
+      completed_at: null,
+      updated_by_label: "Camille Durand",
+      payload: { text: "camille@etic" },
+    };
+    renderUtility(save, inProgress, remove);
+
+    await waitFor(() => expect(screen.getByText("Reçu affiché")).toBeInTheDocument());
+    // Là, « repartir de zéro » détruirait du travail : rien ne s'efface tout seul.
+    expect(remove).not.toHaveBeenCalled();
+  });
+});
 
 describe("useDraftUtility — garde de navigation", () => {
   it("écrit le brouillon avant de laisser partir une navigation interne", async () => {

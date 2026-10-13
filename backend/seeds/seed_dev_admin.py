@@ -5,6 +5,10 @@ Idempotent, **refusé en production**. Crée (ou soigne) un membre dont le ``goo
 développeur » de l'admin (builds de dev uniquement, voir admin-frontend/src/auth/mockAuth.ts)
 forge un jeton mock portant le même ``sub`` : un clic connecte donc ce superadmin.
 
+Le profil est rempli (civilité, téléphone, date de naissance) pour que le dialogue
+« Complétez votre profil » ne s'ouvre pas à chaque connexion et ne bloque pas les parcours
+Playwright ; seuls les champs vides sont complétés, une valeur saisie à la main est gardée.
+
 Garantit d'abord le socle RBAC (groupe superadministrateur + wildcard) via ``seed_rbac``, donc
 fonctionne sur une base vierge sans lancer un seed séparé.
 
@@ -12,6 +16,8 @@ fonctionne sur une base vierge sans lancer un seed séparé.
 """
 
 from __future__ import annotations
+
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,6 +34,9 @@ logger = get_logger("seeds.dev_admin")
 # Doit rester synchronisé avec admin-frontend/src/auth/mockAuth.ts.
 DEV_ADMIN_SUB = "dev-admin"
 DEV_ADMIN_EMAIL = "dev-admin@etic-insa.com"
+
+# Champs exigés par ``services.members.is_profile_complete`` (prénom et nom posés à la création).
+_DEV_PROFILE = {"gender": "male", "phone": "0600000000", "birth_date": date(2000, 1, 1)}
 
 
 def seed_dev_admin(db: Session) -> Member:
@@ -53,6 +62,10 @@ def seed_dev_admin(db: Session) -> Member:
         db.add(member)
         db.flush()
         logger.info("Membre superadmin de dev créé : %s", DEV_ADMIN_EMAIL)
+
+    for field, value in _DEV_PROFILE.items():
+        if getattr(member, field) is None:
+            setattr(member, field, value)
 
     group = db.execute(select(Group).where(Group.code == SUPERADMIN_GROUP_CODE)).scalar_one()
     link = db.execute(

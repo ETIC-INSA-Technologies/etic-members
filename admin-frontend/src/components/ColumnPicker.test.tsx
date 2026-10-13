@@ -6,7 +6,7 @@ afterEach(cleanup);
 
 const LABELS: Record<string, string> = { email: "E-mail", phone: "Téléphone", status: "Statut" };
 
-function renderPicker(onToggle = vi.fn()) {
+function renderPicker(onToggle = vi.fn(), errorCounts?: Map<string, number>) {
   render(
     <div>
       <button type="button">Ailleurs</button>
@@ -16,6 +16,7 @@ function renderPicker(onToggle = vi.fn()) {
         labelOf={(key) => LABELS[key]}
         onToggle={onToggle}
         onReorder={vi.fn()}
+        errorCounts={errorCounts}
       />
     </div>,
   );
@@ -46,6 +47,33 @@ describe("ColumnPicker", () => {
 
     fireEvent.pointerDown(screen.getByText("Téléphone"));
     expect(panel().open).toBe(true);
+  });
+
+  it("signale sur le bouton les erreurs d'une colonne masquée", () => {
+    // « Statut » est masquée : ses deux lignes en erreur n'ont aucune cellule où s'afficher.
+    const { summary } = renderPicker(vi.fn(), new Map([["status", 2]]));
+
+    const flag = summary.querySelector(".badge-danger");
+    expect(flag).not.toBeNull();
+    // Une seule colonne concernée, quel que soit le nombre de lignes qu'elle met en défaut.
+    expect(flag?.textContent).toBe("1 colonne en erreur");
+    expect(flag?.getAttribute("title")).toContain("Statut");
+
+    fireEvent.click(summary);
+    expect(screen.getByText("Statut").closest(".column-picker-item")).toHaveClass("is-flagged");
+  });
+
+  it("ne signale rien quand la colonne en erreur est affichée", () => {
+    // « Téléphone » est visible : ses cellules portent déjà le message, le répéter ici
+    // ferait croire à un second problème.
+    const { summary } = renderPicker(vi.fn(), new Map([["phone", 3]]));
+
+    expect(summary.querySelector(".badge-danger")).toBeNull();
+
+    fireEvent.click(summary);
+    expect(screen.getByText("Téléphone").closest(".column-picker-item")).not.toHaveClass(
+      "is-flagged",
+    );
   });
 
   it("se referme avec Échap, et rend le focus au bouton", () => {

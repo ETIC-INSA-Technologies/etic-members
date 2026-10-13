@@ -23,7 +23,7 @@ they live here rather than being restated per utility:
   :func:`mark_completed`). A save must therefore never write over it: the autosave of an
   admin whose tab stayed open would otherwise resurrect the purged data — and reopen a draft
   the database considers done. Such a save is refused (``draft_completed``); the utility
-  offers to start a new process, which goes through :func:`delete_all`.
+  offers to start a new process, which goes through :func:`delete_single`.
 
 A draft model is any :class:`~app.models.base.Base` carrying ``payload``, ``updated_by``,
 ``completed_at``, ``version``, ``singleton`` and ``updated_at`` — plus whatever describes its
@@ -152,21 +152,31 @@ def save_single[DraftT: Draft](
     return draft
 
 
-def delete_all[DraftT: Draft](db: Session, model: type[DraftT]) -> list[DraftT]:
-    """Drop the stored draft(s) — « annuler le processus » / « repartir de zéro ».
+def delete_single[DraftT: Draft](db: Session, model: type[DraftT]) -> DraftT | None:
+    """Drop the stored draft — « annuler le processus » / « repartir de zéro ».
 
     The one way out of a completed draft: it is also how the utility starts over after a
     commit, since :func:`save_single` refuses to write on one.
 
-    Returns the deleted rows (empty when there was none) so the caller can audit the
-    cancellation with its own action name and the draft's own subject.
+    Returns **the cancellation**, for the caller to audit with its own action name and the
+    draft's own subject: the row when a preparation in progress was thrown away, ``None``
+    when there was nothing to drop — or only the receipt of a process already carried
+    through. Deleting a receipt cancels nothing: the operation happened, its own commit
+    audited it, and all that was dropped is a line saying so (its payload is purged, see
+    :func:`mark_completed`). Auditing that as a cancellation would deny the commit.
+
+    The rule lives here rather than in each utility for the reason the module exists: it is
+    the same on both sides, and the next utility inherits it instead of restating it.
     """
-    rows = list(db.execute(select(model)).scalars().all())
-    for row in rows:
-        db.delete(row)
-    if rows:
-        db.flush()
-    return rows
+    # « Un seul brouillon » is a database invariant (unique index on ``singleton``), so this
+    # deletes at most one row — the very one :func:`get_single` serves.
+    draft = get_single(db, model)
+    if draft is None:
+        return None
+    completed = draft.completed_at is not None
+    db.delete(draft)
+    db.flush()
+    return None if completed else draft
 
 
 def mark_completed[DraftT: Draft](

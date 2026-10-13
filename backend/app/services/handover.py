@@ -86,15 +86,19 @@ def delete_draft(
     actor_member_id: uuid.UUID,
     request: Request | None = None,
 ) -> None:
-    """Drop the stored draft (« annuler le processus » / « repartir de zéro »)."""
-    rows = drafts.delete_all(db, HandoverDraft)
-    if rows:
+    """Drop the stored draft (« annuler le processus » / « repartir de zéro »).
+
+    Supprimer le reçu d'une passation déjà enregistrée n'annule rien : `delete_single` ne rend
+    que les vraies annulations (règle commune, services/drafts.py).
+    """
+    cancelled = drafts.delete_single(db, HandoverDraft)
+    if cancelled is not None:
         audit.record(
             db,
             actor_member_id=actor_member_id,
             action="mandate.handover_cancelled",
             resource_type="handover",
-            new_value={"target_year": rows[0].target_year},
+            new_value={"target_year": cancelled.target_year},
             request=request,
         )
 

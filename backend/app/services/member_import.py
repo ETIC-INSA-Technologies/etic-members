@@ -417,15 +417,19 @@ def delete_draft(
     actor_member_id: uuid.UUID,
     request: Request | None = None,
 ) -> None:
-    """Drop the stored draft (« annuler l'import » / « repartir de zéro »)."""
-    rows = drafts.delete_all(db, MemberImportDraft)
-    if rows:
+    """Drop the stored draft (« annuler l'import » / « repartir de zéro »).
+
+    Supprimer le reçu d'un import déjà enregistré n'annule rien : `delete_single` ne rend donc
+    que les vraies annulations, et c'est tout ce que le journal retient.
+    """
+    cancelled = drafts.delete_single(db, MemberImportDraft)
+    if cancelled is not None:
         audit.record(
             db,
             actor_member_id=actor_member_id,
             action="member.import_cancelled",
             resource_type="member_import",
-            new_value={"file_name": rows[0].file_name},
+            new_value={"file_name": cancelled.file_name},
             request=request,
         )
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -24,6 +24,26 @@ import type { DraftConflictDetails } from "../types/api";
  * La page garde ce qui lui est propre : la forme du payload, la reprise dans son état local, et
  * le libellé de ses dialogues.
  */
+
+/**
+ * Au-delà de quoi le reçu d'un processus terminé ne s'affiche plus à l'ouverture.
+ *
+ * Un brouillon mené à son terme n'a plus rien à reprendre : il ne reste qu'un reçu (« cet
+ * import a été enregistré le … par … »). Utile le lendemain, il n'est plus qu'une confirmation
+ * à cliquer un mois après — pour tout le monde, puisque le brouillon est unique et partagé. Le
+ * reçu se périme donc, et le journal garde la trace de l'opération, lui, pour toujours.
+ */
+const COMPLETED_RECEIPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Un brouillon terminé dont le reçu ne vaut plus la peine d'être montré. */
+function isExpiredReceipt(draft: DraftLike): boolean {
+  if (draft.completed_at === null) return false;
+  // L'âge du reçu est celui de l'opération, pas de la dernière frappe : `updated_at` est
+  // l'horodatage de l'autosauvegarde, en retard sur le commit.
+  const completedAt = new Date(draft.completed_at).getTime();
+  if (Number.isNaN(completedAt)) return false;
+  return Date.now() - completedAt > COMPLETED_RECEIPT_MAX_AGE_MS;
+}
 
 /** Le minimum que la page doit connaître d'un brouillon pour que le hook fasse son travail. */
 export interface DraftLike {
@@ -84,6 +104,8 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
   const [initialized, setInitialized] = useState(false);
   const [resumePrompt, setResumePrompt] = useState<TDraft | null>(null);
   const [conflict, setConflict] = useState<ApiError | null>(null);
+  /** Une suppression de reçu périmé est en vol : l'effet ne doit pas en lancer une seconde. */
+  const discarding = useRef(false);
 
   const autosave = useDraftAutosave<TPayload>({
     // Rien n'est écrit avant que l'admin ait tranché sur le brouillon existant : la page vide
@@ -101,8 +123,34 @@ export function useDraftUtility<TDraft extends DraftLike, TPayload>({
   useEffect(() => {
     if (initialized || !ready || draftData === undefined) return;
     const draft = draftData.draft;
-    if (draft) setResumePrompt(draft);
-    else setInitialized(true);
+    if (!draft) {
+      setInitialized(true);
+      return;
+    }
+    if (!isExpiredReceipt(draft)) {
+      setResumePrompt(draft);
+      return;
+    }
+    // Reçu périmé : la page s'ouvre sur sa page blanche et le brouillon part avec — c'est
+    // exactement « repartir de zéro », sans rien à perdre (la charge utile d'un brouillon
+    // terminé est déjà purgée) ni rien à décider, donc sans le demander. Supprimer n'est pas
+    // annuler : le serveur ne journalise une annulation que sur une préparation en cours
+    // (services/drafts.delete_single).
+    //
+    // Le garde-fou vaut pour le mode strict comme pour un rafraîchissement de la requête
+    // pendant le DELETE : sans lui, l'effet repart et tire une seconde suppression.
+    //
+    // Si la suppression échoue, on retombe sur le dialogue : mieux vaut un reçu de trop qu'une
+    // page qui ne s'ouvre jamais.
+    if (discarding.current) return;
+    discarding.current = true;
+    restart.mutate(undefined, {
+      onError: () => {
+        discarding.current = false;
+        setResumePrompt(draft);
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialized, ready, draftData]);
 
   const resume = useCallback(

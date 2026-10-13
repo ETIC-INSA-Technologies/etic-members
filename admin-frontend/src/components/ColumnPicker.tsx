@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent } from "react";
 import type { DropPlace } from "../hooks/useColumnPrefs";
 import { useOutsideDismiss } from "../hooks/useOutsideDismiss";
+import { Badge } from "./Badge";
 
 interface ColumnPickerProps {
   /** Column keys in their current display order. */
@@ -12,6 +13,13 @@ interface ColumnPickerProps {
   labelOf: (key: string) => string | undefined;
   onToggle: (key: string) => void;
   onReorder: (fromKey: string, toKey: string, place: DropPlace) => void;
+  /**
+   * Lignes en erreur par colonne, quand la table en compte (les listes en lecture seule n'en
+   * passent pas). Une colonne *masquée* qui en porte est le seul cas où une erreur n'a nulle
+   * part où s'afficher : la ligne est rouge sans dire pourquoi. Le bouton et le panneau le
+   * disent à sa place ; une colonne affichée, elle, montre déjà ses erreurs dans ses cellules.
+   */
+  errorCounts?: Map<string, number>;
 }
 
 /** Which half of the hovered row the pointer is in — the drop lands on that side. */
@@ -31,7 +39,14 @@ function placeFor(e: DragEvent<HTMLElement>): DropPlace {
  * sans obliger à retrouver le bouton « Colonnes ». Cocher une colonne, en revanche, le
  * laisse ouvert — on en règle rarement une seule.
  */
-export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: ColumnPickerProps) {
+export function ColumnPicker({
+  order,
+  visible,
+  labelOf,
+  onToggle,
+  onReorder,
+  errorCounts,
+}: ColumnPickerProps) {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [over, setOver] = useState<{ key: string; place: DropPlace } | null>(null);
   const [open, setOpen] = useState(false);
@@ -68,6 +83,20 @@ export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: C
     setOver(null);
   }
 
+  /**
+   * Les colonnes **masquées** qui portent des erreurs, et le nombre de lignes concernées.
+   *
+   * Une colonne affichée n'y figure pas : ses cellules portent déjà le message, le répéter ici
+   * ferait croire à un second problème. Dérivé une fois par rendu — le bouton le résume, la
+   * liste en reprend le détail.
+   */
+  const flagged = new Map<string, number>();
+  for (const key of order) {
+    const count = visible.includes(key) ? 0 : (errorCounts?.get(key) ?? 0);
+    if (count > 0 && labelOf(key)) flagged.set(key, count);
+  }
+  const flaggedLabels = [...flagged.keys()].map(labelOf);
+
   return (
     <details
       ref={rootRef}
@@ -90,14 +119,26 @@ export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: C
         }}
       >
         Colonnes{visible.length ? ` (${visible.length})` : ""}
+        {/* Le compte seul (« Colonnes (3) · 1 ») se lirait comme un nombre de colonnes choisies :
+            l'étiquette dit en toutes lettres de quoi il s'agit, l'infobulle nomme lesquelles. */}
+        {flagged.size ? (
+          <Badge
+            variant="danger"
+            title={`Erreurs dans des colonnes masquées : ${flaggedLabels.join(", ")}. Affichez-les pour corriger les cellules.`}
+          >
+            {flagged.size} colonne{flagged.size > 1 ? "s" : ""} en erreur
+          </Badge>
+        ) : null}
       </summary>
       <div className="column-picker-panel">
         <p className="column-picker-hint">Glissez pour réordonner, cochez pour afficher.</p>
         {order.map((key) => {
           const label = labelOf(key);
           if (!label) return null;
+          const errorCount = flagged.get(key) ?? 0;
           const classes = [
             "column-picker-item",
+            errorCount > 0 ? "is-flagged" : "",
             dragKey === key ? "is-dragging" : "",
             showLineOn(key) === "before" ? "is-over-before" : "",
             showLineOn(key) === "after" ? "is-over-after" : "",
@@ -148,6 +189,14 @@ export function ColumnPicker({ order, visible, labelOf, onToggle, onReorder }: C
                 </label>
                 {label}
               </span>
+              {errorCount > 0 ? (
+                <Badge
+                  variant="danger"
+                  title={`${errorCount} ligne(s) en erreur sur cette colonne, invisible tant qu'elle est masquée.`}
+                >
+                  {errorCount}
+                </Badge>
+              ) : null}
             </div>
           );
         })}

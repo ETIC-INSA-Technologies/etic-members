@@ -1013,6 +1013,36 @@ def test_deleting_the_draft_is_audited(client, make_member, grant_permission):
     assert "member.import_cancelled" in actions
 
 
+def test_dropping_the_receipt_of_a_committed_import_is_not_an_annulation(
+    client, make_member, grant_permission
+):
+    """Supprimer un brouillon *terminé* n'annule rien : l'import a eu lieu, il est journalisé,
+    et ce qui reste n'est qu'un reçu. Le front l'efface de lui-même passé quelques jours
+    (hooks/useDraftUtility.tsx) — journaliser une annulation à chaque ouverture de page
+    raconterait l'inverse de ce qui s'est passé."""
+    admin = _admin(make_member, grant_permission)
+    headers = auth_headers(admin.google_sub, admin.email)
+    rows = _draft_rows()
+
+    client.put(
+        "/api/v1/members/import/draft",
+        json={"file_name": "recrutement.csv", "payload": {"rows": rows}, "version": 0},
+        headers=headers,
+    )
+    assert _commit(client, admin, rows).status_code == 200
+    assert client.delete("/api/v1/members/import/draft", headers=headers).status_code == 204
+    assert client.get("/api/v1/members/import/draft", headers=headers).json()["draft"] is None
+
+    session = SessionLocal()
+    try:
+        actions = [log.action for log in session.query(Log).all()]
+    finally:
+        session.close()
+    assert "member.import_cancelled" not in actions
+    # L'import, lui, reste au journal : c'est là que se lit « qui a importé quoi, et quand ».
+    assert "member.import_committed" in actions
+
+
 # --------------------------------------------------------------------------- #
 # Poste d'affectation (mandat sur l'année en cours)                            #
 # --------------------------------------------------------------------------- #

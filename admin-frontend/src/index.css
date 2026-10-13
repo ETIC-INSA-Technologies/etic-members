@@ -884,6 +884,13 @@ tbody tr .row-actions-inner > .btn-critical[aria-pressed="true"] {
   opacity: 0.5;
 }
 
+/* Colonne masquée dont des lignes portent une erreur : le tableau n'en montre rien — ni la
+   cellule, qui n'est pas rendue, ni la ligne, qui se contente d'être rouge. Le panneau est
+   alors le seul endroit qui peut désigner la colonne à rouvrir. */
+.column-picker-item.is-flagged {
+  background: var(--color-danger-bg);
+}
+
 /* Drop indicator: a line drawn on the edge the dragged column will land on, sitting in the
    2px gap between rows. Highlighting the hovered row instead left it ambiguous whether the
    column would end up above or below it. */

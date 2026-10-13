@@ -628,12 +628,27 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     [validated, currentDuplicated],
   );
 
+  /**
+   * Le verdict du serveur ligne par ligne, résolu **une fois** par salve.
+   *
+   * `serverRow` resérialise la ligne pour savoir si le verdict tient encore (`rowSignature`) :
+   * l'appeler depuis les états, depuis le décompte et depuis chaque ligne rendue, c'était trois
+   * `JSON.stringify` par ligne à chaque frappe — trois mille sur un fichier de mille lignes.
+   * Les valeurs restent celles de `validated.rows`, donc l'identité que `ImportRow` compare ne
+   * change pas : les lignes non touchées ne se re-rendent toujours pas.
+   */
+  const serverByKey = useMemo(() => {
+    const byKey = new Map<string, MemberImportRowOut | undefined>();
+    for (const row of rows) byKey.set(row.key, serverRow(row));
+    return byKey;
+  }, [rows, serverRow]);
+
   function rowState(row: MemberImportRowIn): RowState {
     if (row.mode === "skip") return "skipped";
     if (Object.keys(clientErrors.get(row.key) ?? {}).length > 0) return "invalid";
     if (duplicates.has(row.key)) return "duplicate";
 
-    const server = serverRow(row);
+    const server = serverByKey.get(row.key);
     // No verdict for this line yet: it cannot be announced as a creation — only the server knows
     // whether the address is already in base, and answering « Création » before it has spoken is
     // the one thing this state exists to avoid.
@@ -653,7 +668,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     for (const row of rows) map.set(row.key, rowState(row));
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, clientErrors, duplicates, serverRow]);
+  }, [rows, clientErrors, duplicates, serverByKey]);
 
   const counts = useMemo(() => {
     const tally = {
@@ -667,6 +682,34 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     for (const state of states.values()) tally[state] += 1;
     return tally;
   }, [states]);
+
+  /**
+   * Lignes en erreur par colonne de fiche — pour le sélecteur de colonnes, et lui seul.
+   *
+   * Une erreur ne s'affiche que dans la cellule qu'elle désigne : masquer sa colonne la rend
+   * muette, et la ligne est rouge sans dire pourquoi. Le sélecteur compte donc ce qu'il cache.
+   * Les lignes ignorées n'y comptent pas : elles ne sont pas importées, leurs valeurs ne
+   * bloquent rien (c'est déjà la règle de `clientErrors` et de `rowState`).
+   *
+   * Le refus d'un poste (`position_error`) n'y figure pas, et c'est voulu : sa colonne se
+   * réaffiche d'office dès qu'une ligne en porte un (`forcePositionColumn`), donc elle n'est
+   * jamais le cas que ce décompte existe pour rattraper.
+   */
+  const errorCountByColumn = useMemo(() => {
+    const byColumn = new Map<string, number>();
+    const count = (key: string) => byColumn.set(key, (byColumn.get(key) ?? 0) + 1);
+    for (const row of rows) {
+      if (row.mode === "skip") continue;
+      const client = clientErrors.get(row.key) ?? {};
+      for (const key of Object.keys(client)) count(key);
+      // Le serveur peut refuser un champ que le contrôle local accepte (un numéro que seule la
+      // normalisation E.164 sait rejeter) : compté aussi, mais une seule fois par ligne.
+      for (const key of Object.keys(serverByKey.get(row.key)?.field_errors ?? {})) {
+        if (!(key in client)) count(key);
+      }
+    }
+    return byColumn;
+  }, [rows, clientErrors, serverByKey]);
 
   const blocking = counts.duplicate + counts.invalid;
   // A line still being checked counts as importable: it is not *known* to be a problem, and the
@@ -926,6 +969,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
               }
               onToggle={toggle}
               onReorder={reorder}
+              errorCounts={errorCountByColumn}
             />
           </div>
 
@@ -976,7 +1020,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                     key={row.key}
                     row={row}
                     state={states.get(row.key) ?? "ready"}
-                    server={serverRow(row)}
+                    server={serverByKey.get(row.key)}
                     fields={fields}
                     columns={columns}
                     positionGroups={positionColumn}

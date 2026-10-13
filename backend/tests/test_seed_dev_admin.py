@@ -7,6 +7,7 @@ import pytest
 from app.core.constants import SUPERADMIN_GROUP_CODE
 from app.core.db import SessionLocal
 from app.models import Group, Member, MemberGroup
+from app.services.members import is_profile_complete
 from seeds.seed_dev_admin import DEV_ADMIN_SUB, seed_dev_admin
 
 
@@ -30,6 +31,16 @@ def test_creates_superadmin_member_matching_the_mock_sub():
             session.query(MemberGroup).filter_by(member_id=member.id, group_id=group.id).count()
             == 1
         )
+    finally:
+        session.close()
+
+
+def test_profile_is_complete_so_the_completion_prompt_stays_closed():
+    _run()
+    session = SessionLocal()
+    try:
+        member = session.query(Member).filter_by(google_sub=DEV_ADMIN_SUB).one()
+        assert is_profile_complete(member)
     finally:
         session.close()
 
