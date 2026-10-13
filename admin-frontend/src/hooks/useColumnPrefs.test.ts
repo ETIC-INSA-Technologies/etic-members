@@ -45,6 +45,21 @@ describe("useColumnPrefs", () => {
     expect(render().result.current.prefs.visible).toContain("phone");
   });
 
+  it("shows a column added after the prefs were saved, when it is visible by default", () => {
+    // Saved before « position » existed: the stored `visible` could not have hidden it.
+    localStorage.setItem(
+      "member-a:member-columns:person",
+      JSON.stringify({ order: ["email", "status"], visible: ["email"] }),
+    );
+    const { result } = renderHook(() =>
+      useColumnPrefs("member-columns:person", [...ALL_KEYS, "position"], [...DEFAULT_VISIBLE, "position"]),
+    );
+    expect(result.current.prefs.order).toEqual(["email", "status", "phone", "position"]);
+    // « status » stays hidden (a saved choice); « position » shows (new and visible by default);
+    // « phone » stays hidden (new, but hidden by default).
+    expect(result.current.prefs.visible).toEqual(["email", "position"]);
+  });
+
   describe("reorder", () => {
     // The picker draws the insertion line on one side of the hovered row, so the drop must
     // land exactly there — in both drag directions.

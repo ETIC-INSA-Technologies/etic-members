@@ -1619,6 +1619,21 @@ tbody tr.row-detail:hover > td {
   gap: 6px;
 }
 
+/* Un champ dans la barre d'action groupée (le poste à attribuer) : son libellé tient sur la
+   même ligne que le contrôle, la barre étant déjà une ligne. */
+.bulk-bar-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.bulk-bar-field select {
+  min-height: var(--control-height);
+  max-width: 14rem;
+}
+
 @keyframes bulk-bar-in {
   from {
     opacity: 0;
@@ -3848,7 +3863,9 @@ td.num {
   vertical-align: top;
 }
 
-.import-table input,
+/* Les champs de saisie occupent toute leur cellule — pas la case de sélection, qui garde la
+   taille des cases du reste de l'application (`.selection-checkbox`). */
+.import-table input:not([type="checkbox"]),
 .import-table select {
   width: 100%;
   min-width: 130px;
@@ -4523,6 +4540,9 @@ a.mobile-topbar-brand:focus-visible {
 .app-shell.is-mobile .bulk-bar-actions {
   order: 2;
   flex-basis: 100%;
+  /* Un champ dans la barre (le poste à attribuer) prend la ligne : le bouton passe dessous
+     au lieu de sortir de l'écran. */
+  flex-wrap: wrap;
 }
 
 .app-shell.is-mobile .bulk-bar-actions > .btn {
@@ -4531,4 +4551,13 @@ a.mobile-topbar-brand:focus-visible {
   padding-top: 8px;
   padding-bottom: 8px;
   white-space: nowrap;
+}
+
+.app-shell.is-mobile .bulk-bar-field {
+  flex: 1 1 100%;
+}
+
+.app-shell.is-mobile .bulk-bar-field select {
+  flex: 1;
+  max-width: none;
 }

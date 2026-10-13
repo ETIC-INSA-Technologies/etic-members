@@ -67,6 +67,17 @@ export function useRowSelection<T>(getKey: (item: T) => string) {
     setSelectedKeys((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
 
+  /** Drop from the selection every key not among `items` — rows deleted, or no longer
+   * selectable. Same Set kept when nothing goes: no re-render for the no-op case. */
+  const retain = useCallback((items: T[]) => {
+    setSelectedKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const kept = new Set(items.map((item) => getKeyRef.current(item)));
+      const next = new Set([...prev].filter((key) => kept.has(key)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, []);
+
   /** All/some flags for a given set of rows, for the header checkbox state. */
   const selectionState = useCallback(
     (items: T[]) => {
@@ -95,6 +106,7 @@ export function useRowSelection<T>(getKey: (item: T) => string) {
     toggle,
     setPageSelection,
     clear,
+    retain,
     selectionState,
     filterSelected,
   };

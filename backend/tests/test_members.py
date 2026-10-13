@@ -1610,3 +1610,51 @@ def test_hubspot_id_is_a_numeric_user_id(client, make_member, grant_permission):
     assert resp.status_code == 200 and resp.json()["hubspot_id"] == "42"
     resp = client.patch(f"/api/v1/members/{target.id}", json={"hubspot_id": "  "}, headers=h)
     assert resp.status_code == 200 and resp.json()["hubspot_id"] is None
+
+
+def test_writing_a_hubspot_id_requires_holding_the_members_rights(
+    client, make_member, grant_permission
+):
+    """ETIC Docs binds a HubSpot user to the member carrying its id, with that member's rights:
+    writing someone's ``hubspot_id`` hands their rights to whoever owns that HubSpot account —
+    the writer's own included. Same rule as the e-mail anchor: hold everything they hold."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    grant_permission("docs_admin", "eticdocs.manage")
+    privileged = make_member(groups=["docs_admin"], email="docs.admin@etic-insa.com")
+
+    resp = client.patch(
+        f"/api/v1/members/{privileged.id}", json={"hubspot_id": "83871199"}, headers=h
+    )
+    assert resp.status_code == 403
+    details = resp.json()["error"]["details"]
+    assert details["reason"] == "identity_anchor_escalation"
+    assert details["missing_permissions"] == ["eticdocs.manage"]
+    assert client.get(f"/api/v1/members/{privileged.id}", headers=h).json()["hubspot_id"] is None
+
+    # A member whose rights the actor already holds: allowed, as is the actor's own record.
+    ordinary = make_member(email="ordinary@etic-insa.com")
+    for target in (ordinary, admin):
+        resp = client.patch(
+            f"/api/v1/members/{target.id}",
+            json={"hubspot_id": str(70000 + len(target.email))},
+            headers=h,
+        )
+        assert resp.status_code == 200, resp.text
+
+    # Once the actor holds the permission, the same write goes through — and clearing it
+    # (which transfers nothing) never needed it.
+    grant_permission("admin_group", "eticdocs.manage")
+    assert (
+        client.patch(
+            f"/api/v1/members/{privileged.id}", json={"hubspot_id": "83871199"}, headers=h
+        ).status_code
+        == 200
+    )
+    grant_permission("docs_admin", "eticdocs.extra")
+    assert (
+        client.patch(
+            f"/api/v1/members/{privileged.id}", json={"hubspot_id": None}, headers=h
+        ).status_code
+        == 200
+    )

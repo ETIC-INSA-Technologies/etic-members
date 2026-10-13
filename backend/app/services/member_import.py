@@ -22,14 +22,14 @@ mandate-handover utility:
   never "erase". Nothing is written blind — the preview lists every value that would change
   (:func:`field_conflicts`), member by member, before the commit.
 * **A position is chosen in the table, or named by the file.** Each row may carry the position
-  (« poste d'affectation ») the member takes on the *current* mandate year — any position
-  outside the board, which the import never hands out — picked in the table's menu or given by
-  the ETIC-only « Poste » column, resolved here by the position's *exact* name. The commit
-  creates the mandate through ``services.mandates.create_mandate``, so the same rules hold as on
-  the Mandats page: one position per member and per year (a matched member already holding
-  *another* position this year blocks the row — the neutral choice leaves their mandates alone),
-  and the anti-escalation guards, checked here in the plan so the table shows them before the
-  commit. Handing out a position is managing the organisation: it requires
+  (« poste d'affectation ») the member takes on the *current* mandate year — any position, board
+  seats included — picked in the table's menu or given by the ETIC-only « Poste » column,
+  resolved here by the position's *exact* name. The commit creates the mandate through
+  ``services.mandates.create_mandate``, so the same rules hold as on the Mandats page: one
+  position per member and per year (a matched member already holding *another* position this
+  year blocks the row — the neutral choice leaves their mandates alone), one holder per officer
+  seat and per year, and the anti-escalation guards — all checked here in the plan so the table
+  shows them before the commit. Handing out a position is managing the organisation: it requires
   ``eticmembers.org.manage`` on top of the import's own permission, as the handover does.
 * **All or nothing.** The commit runs in the request transaction, so a failure anywhere
   (a race creating the same e-mail, a DB constraint…) rolls the whole import back.
@@ -51,6 +51,7 @@ from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.constants import MANDATE_TYPE_LABELS
 from app.core.errors import AppError, conflict
 from app.models import Mandate, Member, MemberImportDraft, Position
 from app.models.member import MEMBER_GENDERS, MEMBER_STATUSES
@@ -221,7 +222,7 @@ POSITION_COLUMN = MemberImportFieldSpec(
     kind="text",
     max_length=255,
     help=(
-        "Colonne propre à ETIC Members. Nom exact d'un poste hors CA : crée un mandat sur "
+        "Colonne propre à ETIC Members. Nom exact d'un poste : crée un mandat sur "
         "l'année de mandat en cours."
     ),
     csv_headers=["Poste"],
@@ -342,19 +343,24 @@ def etic_sample_rows(db: Session, *, actor: Member) -> list[list[str]]:
     The sample is meant to import as-is *by whoever downloads it*, so the cell names a real
     position (no hard-coded name is guaranteed to exist) only when it would be accepted: the
     actor may hand positions out, the name designates exactly one position — two « Membre »
-    in two poles would make it ambiguous, hence refused — and that position grants nothing the
-    actor could not hand out (the anti-escalation guard). Otherwise the cells stay empty (neutral);
+    in two poles would make it ambiguous, hence refused —, it is no officer seat (the sample
+    gives it to two recruits), and it grants nothing the actor could not hand out (the
+    anti-escalation guard). Otherwise the cells stay empty (neutral);
     the column itself is always there, it documents the format.
     """
     name = ""
     if rbac.has_permission(db, actor.id, POSITION_PERMISSION):
-        # Uniqueness is counted over *every* position (a board one may share the name); the
-        # candidates are the non-board ones, by name.
+        # Uniqueness is counted over *every* position; the candidates are taken by name, minus
+        # the officer seats — one holder per year, so two recruits sharing one is refused.
         rows = db.execute(
-            select(Position.id, Position.name, Position.is_board).order_by(Position.name)
+            select(Position.id, Position.name, Position.category).order_by(Position.name)
         ).all()
         counts = Counter(row.name for row in rows)
-        candidates = [r.id for r in rows if not r.is_board and counts[r.name] == 1]
+        candidates = [
+            r.id
+            for r in rows
+            if counts[r.name] == 1 and not mandates_service.is_officer_category(r.category)
+        ]
         positions = positions_service.load_by_ids(db, candidates)
         for position_id in candidates:
             try:
@@ -610,6 +616,75 @@ def _position_ids_by_name(db: Session, names: set[str]) -> dict[str, list[uuid.U
     return by_name
 
 
+def _check_update_authority(db: Session, *, actor: Member, row: _PlanRow) -> None:
+    """The guards ``update_member`` applies to the actor, run on the row before the commit does.
+
+    Without them a file touching a protected member, or writing a more privileged member's
+    HubSpot id, would pass the preview and fail the whole commit on one 403 naming no line —
+    the opposite of what the plan is for. Same functions as the commit, so the same verdict.
+    """
+    member = row.existing
+    assert member is not None  # noqa: S101 — only called on matched rows
+    try:
+        rbac.require_authority_over_member(db, actor, member, action="member.updated")
+    except AppError:
+        row.errors.append(
+            f"« {member.email} » détient des droits protégés (super-administrateur ou autorité "
+            "critique) : seule l'autorité d'administration système peut modifier sa fiche. "
+            "Ignorez la ligne."
+        )
+        return
+    if "hubspot_id" in row.changes:
+        try:
+            members_service.require_hubspot_id_authority(
+                db, actor=actor, member=member, new_hubspot_id=row.changes["hubspot_id"]
+            )
+        except AppError as exc:
+            row.field_errors["hubspot_id"] = exc.message
+
+
+def _check_officer_seats(db: Session, rows: list[_PlanRow], mandate_year: str) -> None:
+    """One holder per year for each officer seat (président, trésorier, secrétaire général).
+
+    ``create_mandate`` refuses a second holder, but at commit time — rolling the whole import
+    back on one line. So the plan checks it on the rows that would create such a mandate, both
+    against the seat's current holder and between the file's own lines (two « Président » in
+    one file: neither is kept, the admin chooses). Not part of :func:`_position_error`: the
+    verdict depends on the other lines, which its per-position memo cannot see.
+    """
+    claims: dict[str, list[_PlanRow]] = {}
+    for row in rows:
+        position = row.position
+        if (
+            row.mandate_action == "create"
+            and position is not None
+            and mandates_service.is_officer_category(position.category)
+        ):
+            claims.setdefault(position.category, []).append(row)
+    if not claims:
+        return
+    _year, holders = mandates_service.get_current_officers(db)
+    for category, claimants in claims.items():
+        label = MANDATE_TYPE_LABELS.get(category, category).lower()
+        holder = holders.get(category)
+        if holder is not None:
+            message = (
+                f"{holder[0].display_label} est déjà {label} pour l'année de mandat "
+                f"{mandate_year} : un seul titulaire par an. Changez-le depuis la page Mandats "
+                "ou la passation, ou choisissez « — »."
+            )
+        elif len(claimants) > 1:
+            message = (
+                f"{len(claimants)} lignes du fichier attribuent le poste de {label} : un seul "
+                "titulaire par an. N'en gardez qu'une (« — » sur les autres)."
+            )
+        else:
+            continue
+        for row in claimants:
+            row.position_error = message
+            row.mandate_action = None
+
+
 def _position_error(
     db: Session,
     *,
@@ -637,11 +712,6 @@ def _position_error(
         )
     if position is None:
         return "Poste inconnu : il a peut-être été supprimé. Choisissez-en un autre ou « — »."
-    if position.is_board:
-        return (
-            "Poste du conseil d'administration : il ne s'attribue pas par un import (page "
-            "Mandats ou passation)."
-        )
     mandate = row.current_mandate
     if mandate is not None and mandate.position_id != position.id:
         # Le conflit est énoncé par `mandates`, qui le lèvera au commit : une seule rédaction
@@ -768,6 +838,8 @@ def _build_plan(db: Session, payload: Any, *, actor: Member) -> _Plan:
                 f"« {row.existing.email} » est un compte fonctionnel : l'import de membres ne "
                 "peut pas le modifier. Ignorez la ligne, ou corrigez l'adresse."
             )
+        elif row.existing is not None and row.changes:
+            _check_update_authority(db, actor=actor, row=row)
 
     with_position = [
         row for row in considered if row.position_id is not None or row.position_name is not None
@@ -810,6 +882,7 @@ def _build_plan(db: Session, payload: Any, *, actor: Member) -> _Plan:
             elif row.is_valid:
                 # Another position this year is a blocking error (above): only the same is left.
                 row.mandate_action = "unchanged" if row.current_mandate is not None else "create"
+        _check_officer_seats(db, plan_rows, mandate_year)
 
     if not considered:
         errors.append(

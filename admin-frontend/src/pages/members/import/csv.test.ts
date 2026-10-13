@@ -340,11 +340,10 @@ describe("resolvePositionCell", () => {
     });
   });
 
-  it("never resolves a board position, and counts board seats for ambiguity like the server", () => {
-    // The server refuses it with its own reason: left as a name.
+  it("resolves a board seat like any position, and counts it for ambiguity", () => {
     expect(resolvePositionCell("Président", positions)).toEqual({
-      position_id: null,
-      position_name: "Président",
+      position_id: "p-pres",
+      position_name: null,
     });
     // One board seat and one ordinary position share the name: ambiguous, as server-side.
     expect(resolvePositionCell("Trésorerie", positions)).toEqual({

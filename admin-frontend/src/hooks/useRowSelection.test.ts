@@ -65,6 +65,18 @@ describe("useRowSelection", () => {
     });
   });
 
+  it("retain drops the keys of rows that are gone, and nothing else", () => {
+    const { result } = render();
+    act(() => result.current.setPageSelection(rows, true));
+    act(() => result.current.retain([rows[0], rows[2]]));
+    expect(result.current.filterSelected(rows)).toEqual([rows[0], rows[2]]);
+
+    // Nothing to drop: the very same Set, so no re-render.
+    const before = result.current.selectedKeys;
+    act(() => result.current.retain(rows));
+    expect(result.current.selectedKeys).toBe(before);
+  });
+
   it("an empty page is never 'all selected'", () => {
     const { result } = render();
     // Guards the `items.length > 0` clause: an empty table must not render a

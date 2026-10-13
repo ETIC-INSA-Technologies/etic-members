@@ -1087,7 +1087,7 @@ def test_a_chosen_position_creates_a_mandate_on_the_current_year(
     assert _mandates_of("neutre@etic-insa.com") == []
 
 
-def test_a_board_position_is_refused_even_if_sent_directly(
+def test_a_board_position_is_handed_out_like_any_other(
     client, make_member, grant_permission, make_position
 ):
     board = make_position(code="administrateur", name="Administrateur", category="board")
@@ -1095,10 +1095,48 @@ def test_a_board_position_is_refused_even_if_sent_directly(
     rows = [_with_position(_row("r1", "recrue@etic-insa.com"), board)]
 
     body = _validate(client, admin, rows)
-    assert body["rows"][0]["position_error"] is not None
+    assert body["rows"][0]["position_error"] is None
+    assert body["rows"][0]["mandate_action"] == "create"
+    resp = _commit(client, admin, rows)
+    assert resp.status_code == 200, resp.text
+    assert _mandates_of("recrue@etic-insa.com") == [("administrateur", _current_year())]
+
+
+def test_an_officer_seat_already_held_this_year_blocks_the_row(
+    client, make_member, grant_permission, make_position
+):
+    president = make_position(code="president", name="Président", category="president")
+    admin = _org_admin(make_member, grant_permission)
+    holder = make_member(sub="pres", email="pres@etic-insa.com", first_name="Ada")
+    _add_mandate(holder.id, president.id, _current_year())
+    rows = [_with_position(_row("r1", "recrue@etic-insa.com"), president)]
+
+    body = _validate(client, admin, rows)
+    # Refused in the table, naming the holder — not a commit rolled back on a 409.
+    assert "Ada" in body["rows"][0]["position_error"]
+    assert body["rows"][0]["mandate_action"] is None
     assert body["can_commit"] is False
     assert _commit(client, admin, rows).status_code == 409
     assert _member("recrue@etic-insa.com") is None
+
+
+def test_two_lines_claiming_one_officer_seat_are_both_refused(
+    client, make_member, grant_permission, make_position
+):
+    treasurer = make_position(code="tresorier", name="Trésorier", category="treasurer")
+    admin = _org_admin(make_member, grant_permission)
+    rows = [
+        _with_position(_row("r1", "a@etic-insa.com"), treasurer),
+        _with_position(_row("r2", "b@etic-insa.com"), treasurer),
+    ]
+    body = _validate(client, admin, rows)
+    assert all("2 lignes" in row["position_error"] for row in body["rows"])
+    assert body["can_commit"] is False
+
+    # One line kept: accepted.
+    body = _validate(client, admin, rows[:1])
+    assert body["can_commit"] is True
+    assert body["rows"][0]["mandate_action"] == "create"
 
 
 def test_an_unknown_position_blocks_the_row(client, make_member, grant_permission):
@@ -1212,8 +1250,8 @@ def test_the_poste_column_is_resolved_by_the_exact_position_name(
     assert by_key["exact"]["mandate_action"] == "create"
     assert "membre si" in by_key["case"]["position_error"]
     assert "Pôle SI" in by_key["unknown"]["position_error"]
-    # A board position is refused for what it is, not reported unknown.
-    assert "conseil d'administration" in by_key["board"]["position_error"]
+    # A board seat is resolved like any other position.
+    assert by_key["board"]["mandate_action"] == "create"
     assert body["can_commit"] is False
 
     # The id the menu chose always wins over the file's cell.
@@ -1344,3 +1382,44 @@ def test_the_etic_sample_never_names_a_position_the_actor_could_not_hand_out(
     make_position(code="membre_si", name="Membre SI", category="member")
     admin = _org_admin(make_member, grant_permission)
     assert _etic_sample_positions(client, admin) == ["Membre SI", "Membre SI", ""]
+
+
+def test_the_etic_sample_never_names_an_officer_seat(
+    client, make_member, grant_permission, make_position
+):
+    # « Président » sorts before « Responsable SI » but gives one seat to two recruits: refused.
+    make_position(code="president", name="Président", category="president")
+    make_position(code="resp_si", name="Responsable SI", category="board")
+    admin = _org_admin(make_member, grant_permission)
+    assert _etic_sample_positions(client, admin) == ["Responsable SI", "Responsable SI", ""]
+
+
+def test_the_plan_flags_a_hubspot_id_the_importer_may_not_write(
+    client, make_member, grant_permission
+):
+    # Refused on its line by /validate — not by a 403 rolling the whole commit back.
+    grant_permission("docs_admin", "eticdocs.manage")
+    privileged = make_member(groups=["docs_admin"], email="docs.admin@etic-insa.com")
+    admin = _admin(make_member, grant_permission)
+    rows = [
+        _row("r1", privileged.email, hubspot_id="83871199"),
+        _row("r2", "recrue@etic-insa.com", hubspot_id="83871200"),  # a new member holds nothing
+    ]
+    body = _validate(client, admin, rows)
+    by_key = {row["key"]: row for row in body["rows"]}
+    assert "hubspot_id" in by_key["r1"]["field_errors"]
+    assert by_key["r2"]["field_errors"] == {}
+    assert body["can_commit"] is False
+
+
+def test_the_plan_flags_a_protected_member_the_importer_may_not_edit(
+    client, make_member, grant_permission
+):
+    grant_permission("superadministrateur", "*")
+    superadmin = make_member(groups=["superadministrateur"], email="sa@etic-insa.com")
+    admin = _admin(make_member, grant_permission)
+    body = _validate(client, admin, [_row("r1", superadmin.email, phone="0612345678")])
+    assert any("droits protégés" in error for error in body["rows"][0]["errors"])
+    assert body["can_commit"] is False
+    # Nothing to change on them: nothing to refuse either.
+    assert _validate(client, admin, [_row("r1", superadmin.email)])["can_commit"] is True

@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,10 @@ import { Badge } from "../../../components/Badge";
 import { Button } from "../../../components/Button";
 import { DeleteButton } from "../../../components/DeleteButton";
 import { ColumnPicker } from "../../../components/ColumnPicker";
+import { BulkActionBar } from "../../../components/BulkActionBar";
+import { RowCheckbox } from "../../../components/RowCheckbox";
+import { SelectAllCheckbox } from "../../../components/SelectAllCheckbox";
+import { useRowSelection } from "../../../hooks/useRowSelection";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { ArrowRightIcon, DownloadIcon, FileIcon, UploadIcon } from "../../../components/Icons";
@@ -91,17 +95,25 @@ const STATE_BADGE_LABEL: Record<RowState, string> = {
  */
 const FILTER_STATES: RowState[] = ["ready", "update", "duplicate", "invalid", "skipped"];
 
+/** Clé et libellé de la colonne « poste d'affectation » dans le sélecteur de colonnes. Elle
+ * s'y range comme une colonne de fiche, mais ne porte pas une valeur du fichier : d'où la
+ * clé dédiée, distincte de celles de `FIELD_SPECS`. */
+const POSITION_COLUMN_KEY = "position";
+const POSITION_COLUMN_LABEL = "Poste d'affectation";
+
+/** Valeur sentinelle du sélecteur de la barre groupée : « retirer le poste des lignes ». */
+const CLEAR_POSITION_VALUE = "__clear__";
+
+/** Une colonne déplaçable du tableau : une colonne de fiche, ou le poste d'affectation. */
+type ImportColumn =
+  | { kind: "field"; key: string; field: MemberImportFieldSpec }
+  | { kind: "position"; key: typeof POSITION_COLUMN_KEY };
+
 /** The assignable positions grouped by pole: the dropdown reads « pôle → poste ». */
 interface PositionGroup {
   pole: string;
   poleName: string;
   positions: Position[];
-}
-
-/** Les postes qu'un import peut attribuer : tous sauf ceux du conseil d'administration, qui
- * passent par la page Mandats ou la passation (le serveur les refuse aussi). */
-function assignablePositions(positions: Position[]): Position[] {
-  return positions.filter((position) => !position.is_board);
 }
 
 function groupByPole(positions: Position[], poleNameByCode: Map<string, string>): PositionGroup[] {
@@ -230,23 +242,40 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // Rien n'est écrit avant qu'un fichier ait été lu — un tableau vide n'est pas un brouillon.
   const hasRows = rows.length > 0;
 
-  const applyDraft = useCallback((stored: MemberImportDraft) => {
-    setRows(
-      (stored.payload.rows ?? []).map((row) => ({
-        key: row.key || nextRowKey(),
-        // A draft saved back when the admin picked « créer » / « mettre à jour » by hand
-        // carries those modes: they are now derived, so anything but « ignorer » imports.
-        mode: row.mode === "skip" ? "skip" : "import",
-        values: row.values ?? {},
-        // A draft saved before the « poste d'affectation » column existed has none: neutral.
-        position_id: row.position_id ?? null,
-        position_name: row.position_name ?? null,
-      })),
-    );
-    setFileName(stored.file_name);
-    setMappedColumns(stored.payload.mapped_columns ?? {});
-    setIgnoredColumns(stored.payload.ignored_columns ?? []);
-  }, []);
+  // Sélection de lignes : elle n'existe que pour attribuer un poste à plusieurs lignes d'un
+  // coup, donc elle apparaît avec la colonne « poste d'affectation » et disparaît avec elle.
+  const {
+    count: selectedCount,
+    isSelected,
+    toggle: toggleSelected,
+    setPageSelection,
+    clear: clearSelection,
+    selectionState,
+    selectedKeys,
+    retain: retainSelection,
+  } = useRowSelection<MemberImportRowIn>((row) => row.key);
+
+  const applyDraft = useCallback(
+    (stored: MemberImportDraft) => {
+      setRows(
+        (stored.payload.rows ?? []).map((row) => ({
+          key: row.key || nextRowKey(),
+          // A draft saved back when the admin picked « créer » / « mettre à jour » by hand
+          // carries those modes: they are now derived, so anything but « ignorer » imports.
+          mode: row.mode === "skip" ? "skip" : "import",
+          values: row.values ?? {},
+          // A draft saved before the « poste d'affectation » column existed has none: neutral.
+          position_id: row.position_id ?? null,
+          position_name: row.position_name ?? null,
+        })),
+      );
+      setFileName(stored.file_name);
+      setMappedColumns(stored.payload.mapped_columns ?? {});
+      setIgnoredColumns(stored.payload.ignored_columns ?? []);
+      clearSelection();
+    },
+    [clearSelection],
+  );
 
   const resetState = useCallback(() => {
     setRows([]);
@@ -254,7 +283,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     setMappedColumns({});
     setIgnoredColumns([]);
     setPositionColumnIgnored(false);
-  }, []);
+    clearSelection();
+  }, [clearSelection]);
 
   const draft = useDraftUtility<MemberImportDraft, MemberImportDraftPayload>({
     draftQuery,
@@ -271,23 +301,21 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const initialized = draft.initialized;
 
   // The e-mail is the key of every line: it is always shown and never offered in the picker.
-  const optionalKeys = useMemo(() => fields.filter((f) => f.key !== "email").map((f) => f.key), [fields]);
+  // Le poste d'affectation n'y figure que pour qui peut en attribuer : proposer de masquer une
+  // colonne que la page n'affichera pas de toute façon ne dirait rien de vrai.
+  const optionalKeys = useMemo(
+    () => [
+      ...fields.filter((f) => f.key !== "email").map((f) => f.key),
+      ...(canAssignPositions ? [POSITION_COLUMN_KEY] : []),
+    ],
+    [fields, canAssignPositions],
+  );
   const { prefs, toggle, reorder } = useColumnPrefs("member-import-columns", optionalKeys, [
     "first_name",
     "last_name",
     "phone",
+    POSITION_COLUMN_KEY,
   ]);
-  // Memoised: it is a prop of every memoised row, so a fresh array each render would re-render
-  // all of them at every keystroke.
-  const visibleFields = useMemo(
-    () =>
-      prefs.order
-        .filter((key) => prefs.visible.includes(key))
-        .map((key) => fieldByKey.get(key))
-        .filter((f): f is MemberImportFieldSpec => f !== undefined),
-    [prefs.order, prefs.visible, fieldByKey],
-  );
-
   async function handleFile(file: File) {
     setFileError(null);
     // `accept` only constrains the file picker — a drag-and-drop bypasses it. Without this, a
@@ -377,9 +405,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     );
     // Show every column the file fills, so nothing imported stays out of sight. De-duplicated:
     // several columns may feed one field (Mobile + Work Phone), and toggling a key twice hides it.
-    // « Poste » has its own fixed column, outside the picker.
+    // « Poste » included when the picker offers it (`optionalKeys`): a file that names the
+    // positions brings their column back too.
     for (const key of new Set(mapping.recognised.map((column) => column.field))) {
-      if (fieldByKey.has(key) && key !== "email" && !prefs.visible.includes(key)) toggle(key);
+      if (optionalKeys.includes(key) && !prefs.visible.includes(key)) toggle(key);
     }
   }
 
@@ -399,9 +428,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = google
-      ? "modele-import-membres-google.csv"
-      : "modele-import-membres-etic.csv";
+    link.download = google ? "modele-import-membres-google.csv" : "modele-import-membres-etic.csv";
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -437,12 +464,17 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // can be set back to « — ». Memoised: a prop of every memoised row.
   const positionGroups = useMemo(() => {
     const poleNameByCode = new Map((polesQuery.data?.items ?? []).map((p) => [p.code, p.name]));
-    return groupByPole(assignablePositions(positionsQuery.data?.items ?? []), poleNameByCode);
+    return groupByPole(positionsQuery.data?.items ?? [], poleNameByCode);
   }, [positionsQuery.data, polesQuery.data]);
-  const positionColumn =
-    canAssignPositions || rows.some((row) => row.position_id || row.position_name)
-      ? positionGroups
-      : null;
+
+  const carriesPosition = useMemo(
+    () => rows.some((row) => row.position_id || row.position_name),
+    [rows],
+  );
+  const positionColumn = useMemo(
+    () => (canAssignPositions || carriesPosition ? positionGroups : null),
+    [canAssignPositions, carriesPosition, positionGroups],
+  );
 
   const removeRow = useCallback((key: string) => {
     setRows((prev) => prev.filter((row) => row.key !== key));
@@ -463,10 +495,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   // `file_name` travels with the rows: the commit audits the file the members actually came
   // from, which the stored draft cannot be trusted to still be holding.
-  const planRequest: PlanRequest = useMemo(
-    () => ({ rows, file_name: fileName }),
-    [rows, fileName],
-  );
+  const planRequest: PlanRequest = useMemo(() => ({ rows, file_name: fileName }), [rows, fileName]);
   // Mémoïsé : sans cela, taper un caractère dans le champ de recherche re-sérialisait les
   // cinq cents lignes du tableau, qui n'ont pourtant pas bougé.
   const rowsJson = useMemo(() => JSON.stringify(rows), [rows]);
@@ -537,6 +566,45 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   const validated = validationQuery.data ?? null;
   const currentDuplicated = useMemo(() => duplicatedEmails(rows), [rows]);
 
+  // L'ordre d'affichage des colonnes mobiles, poste d'affectation compris : il suit les
+  // préférences du sélecteur de colonnes.
+  //
+  // Masquer la colonne est un choix d'affichage, et il cède devant deux choses : un refus du
+  // serveur, qui doit rester lisible dans la cellule qu'il désigne (sinon la ligne est
+  // « Invalide » sans qu'on voie pourquoi), et un brouillon repris qui porte des postes alors
+  // que l'administrateur ne peut pas en attribuer — la colonne n'est alors pas dans son
+  // sélecteur, et c'est le seul endroit où il peut remettre « — ».
+  const hasPositionError = useMemo(() => {
+    if (validated === null) return false;
+    for (const row of validated.rows.values()) if (row.position_error) return true;
+    return false;
+  }, [validated]);
+  const forcePositionColumn = !canAssignPositions || hasPositionError;
+
+  const columns = useMemo<ImportColumn[]>(() => {
+    const ordered: ImportColumn[] = [];
+    for (const key of prefs.order) {
+      if (key === POSITION_COLUMN_KEY) {
+        // Forcée, elle reprend sa place enregistrée plutôt que de filer en bout de tableau.
+        if (positionColumn && (forcePositionColumn || prefs.visible.includes(key)))
+          ordered.push({ kind: "position", key: POSITION_COLUMN_KEY });
+        continue;
+      }
+      if (!prefs.visible.includes(key)) continue;
+      const field = fieldByKey.get(key);
+      if (field) ordered.push({ kind: "field", key, field });
+    }
+    // Hors du sélecteur (pas le droit d'attribuer) : elle n'a pas de place enregistrée.
+    if (
+      positionColumn &&
+      forcePositionColumn &&
+      !ordered.some((column) => column.kind === "position")
+    ) {
+      ordered.push({ kind: "position", key: POSITION_COLUMN_KEY });
+    }
+    return ordered;
+  }, [prefs.order, prefs.visible, fieldByKey, positionColumn, forcePositionColumn]);
+
   const serverRow = useCallback(
     (row: MemberImportRowIn): MemberImportRowOut | undefined => {
       if (validated === null) return undefined;
@@ -576,7 +644,14 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   }, [rows, clientErrors, duplicates, serverRow]);
 
   const counts = useMemo(() => {
-    const tally = { pending: 0, ready: 0, update: 0, duplicate: 0, invalid: 0, skipped: 0 };
+    const tally = {
+      pending: 0,
+      ready: 0,
+      update: 0,
+      duplicate: 0,
+      invalid: 0,
+      skipped: 0,
+    };
     for (const state of states.values()) tally[state] += 1;
     return tally;
   }, [states]);
@@ -603,6 +678,64 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       return haystack.includes(needle);
     });
   }, [rows, search, stateFilter, states]);
+
+  // The selection only exists to hand a position to many lines: it comes and goes with the
+  // « poste d'affectation » column *as displayed* — hidden in the picker, no checkboxes, or the
+  // admin would assign positions they cannot see.
+  const selectable = columns.some((column) => column.kind === "position");
+  // What a selection may hold: the displayed lines that are imported. An ignored line receives
+  // no position (its own menu is disabled), so it is not selectable either.
+  const selectableRows = useMemo(
+    () => visibleRows.filter((row) => row.mode !== "skip"),
+    [visibleRows],
+  );
+  const { allSelected, someSelected } = useMemo(
+    () => selectionState(selectableRows),
+    [selectionState, selectableRows],
+  );
+  // The selection never outlives what it designates: a deleted or newly ignored line leaves
+  // it, and it empties when the column goes away (the bar would otherwise act on lines that can
+  // no longer be unchecked).
+  useEffect(() => {
+    if (!selectable) clearSelection();
+    else retainSelection(rows.filter((row) => row.mode !== "skip"));
+  }, [selectable, rows, clearSelection, retainSelection]);
+  // Les lignes sélectionnables affichées au moment du clic : la portée d'un Maj+clic. Tenue
+  // dans une ref pour garder `onSelectRow` stable (prop des lignes mémoïsées), mise à jour
+  // après rendu — jamais pendant, un rendu abandonné y laisserait des lignes jamais affichées.
+  const selectableRowsRef = useRef(selectableRows);
+  useLayoutEffect(() => {
+    selectableRowsRef.current = selectableRows;
+  }, [selectableRows]);
+  const onSelectRow = useCallback(
+    (row: MemberImportRowIn, extendRange: boolean) =>
+      toggleSelected(row, extendRange ? selectableRowsRef.current : undefined),
+    [toggleSelected],
+  );
+  // "" = rien de choisi (bouton inactif) ; `CLEAR_POSITION_VALUE` = « retirer le poste ».
+  const [bulkPosition, setBulkPosition] = useState("");
+  // Une sélection vidée — par la barre, Échap, une attribution, un filtre — désarme aussi le
+  // choix : la sélection suivante repart de « Choisir un poste… », jamais d'un « retirer » armé.
+  useEffect(() => {
+    if (selectedCount === 0) setBulkPosition("");
+  }, [selectedCount]);
+
+  /** Attribue (ou retire, avec « — ») le poste choisi à toutes les lignes sélectionnées. */
+  const applyBulkPosition = useCallback(() => {
+    // The hook's own key set: a key no longer in the table is simply matched by no line.
+    const keys = selectedKeys;
+    if (keys.size === 0 || bulkPosition === "") return;
+    const positionId = bulkPosition === CLEAR_POSITION_VALUE ? null : bulkPosition;
+    setRows((prev) =>
+      prev.map((row) =>
+        keys.has(row.key) && row.mode !== "skip"
+          ? // Comme la cellule : le choix l'emporte sur ce que disait le fichier.
+            { ...row, position_id: positionId, position_name: null }
+          : row,
+      ),
+    );
+    clearSelection();
+  }, [bulkPosition, clearSelection, selectedKeys]);
 
   const [summaryPlan, setSummaryPlan] = useState<MemberImportPreviewResponse | null>(null);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
@@ -700,9 +833,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       {fileError ? <div className="alert alert-error">{fileError}</div> : null}
       {positionColumnIgnored ? (
         <div className="alert alert-info">
-          La colonne « Poste » du fichier est ignorée : attribuer un poste nécessite les
-          permissions eticmembers.org.read et eticmembers.org.manage. Les membres seront importés
-          sans poste.
+          La colonne « Poste » du fichier est ignorée : attribuer un poste nécessite les permissions
+          eticmembers.org.read et eticmembers.org.manage. Les membres seront importés sans poste.
         </div>
       ) : null}
       {previewMutation.error ? <ErrorBanner error={previewMutation.error} /> : null}
@@ -752,12 +884,20 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
               placeholder="Rechercher par nom ou e-mail…"
               aria-label="Rechercher par nom ou e-mail"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                // Ce que montrent les filtres change : la sélection, qui désignait ce qu'ils
+                // montraient, ne vaut plus (comme sur la liste des membres).
+                clearSelection();
+              }}
             />
             <select
               aria-label="Filtrer par état"
               value={stateFilter}
-              onChange={(e) => setStateFilter(e.target.value as "" | RowState)}
+              onChange={(e) => {
+                setStateFilter(e.target.value as "" | RowState);
+                clearSelection();
+              }}
             >
               <option value="">Tous les états ({rows.length})</option>
               {FILTER_STATES.map((state) => (
@@ -769,7 +909,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
             <ColumnPicker
               order={prefs.order}
               visible={prefs.visible}
-              labelOf={(key) => fieldByKey.get(key)?.label}
+              labelOf={(key) =>
+                key === POSITION_COLUMN_KEY ? POSITION_COLUMN_LABEL : fieldByKey.get(key)?.label
+              }
               onToggle={toggle}
               onReorder={reorder}
             />
@@ -779,28 +921,41 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
             <table className="import-table">
               <thead>
                 <tr>
+                  {selectable ? (
+                    <th className="col-checkbox">
+                      <SelectAllCheckbox
+                        checked={allSelected}
+                        indeterminate={someSelected && !allSelected}
+                        onChange={(checked) => setPageSelection(selectableRows, checked)}
+                        ariaLabel="Sélectionner toutes les lignes affichées"
+                      />
+                    </th>
+                  ) : null}
                   <th>État</th>
                   <th>
                     E-mail
                     <RequiredMark />
                   </th>
-                  {visibleFields.map((field) => (
-                    <th key={field.key} title={field.help ?? undefined}>
-                      {field.label}
-                      {field.required ? <RequiredMark /> : null}
-                    </th>
-                  ))}
-                  {positionColumn ? (
-                    <th
-                      title={
-                        "Crée un mandat sur l'année de mandat en cours avec le poste choisi. " +
-                        "« — » ne crée ni ne modifie aucun mandat. Les postes du CA ne sont pas proposés."
-                      }
-                    >
-                      Poste d'affectation
-                      {mandateYear ? <span className="import-th-note">{mandateYear}</span> : null}
-                    </th>
-                  ) : null}
+                  {columns.map((column) =>
+                    column.kind === "position" ? (
+                      <th
+                        key={column.key}
+                        title={
+                          "Crée un mandat sur l'année de mandat en cours avec le poste choisi. " +
+                          "« — » ne crée ni ne modifie aucun mandat. Un poste du bureau (président, " +
+                          "trésorier, secrétaire général) n'a qu'un titulaire par an."
+                        }
+                      >
+                        {POSITION_COLUMN_LABEL}
+                        {mandateYear ? <span className="import-th-note">{mandateYear}</span> : null}
+                      </th>
+                    ) : (
+                      <th key={column.key} title={column.field.help ?? undefined}>
+                        {column.field.label}
+                        {column.field.required ? <RequiredMark /> : null}
+                      </th>
+                    ),
+                  )}
                   {/* Pinned to the right edge: with a wide file the actions would otherwise sit
                       past the end of a long horizontal scroll, out of reach of the line you are
                       looking at. */}
@@ -815,8 +970,10 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
                     state={states.get(row.key) ?? "ready"}
                     server={serverRow(row)}
                     fields={fields}
-                    visibleFields={visibleFields}
+                    columns={columns}
                     positionGroups={positionColumn}
+                    selected={isSelected(row)}
+                    onSelect={selectable ? onSelectRow : undefined}
                     onValue={setValue}
                     onMode={setMode}
                     onPosition={setPosition}
@@ -826,10 +983,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
                 {visibleRows.length === 0 ? (
                   <tr>
-                    <td
-                      colSpan={3 + visibleFields.length + (positionColumn ? 1 : 0)}
-                      className="text-muted"
-                    >
+                    <td colSpan={3 + columns.length + (selectable ? 1 : 0)} className="text-muted">
                       Aucune ligne ne correspond aux filtres.
                     </td>
                   </tr>
@@ -837,6 +991,40 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
               </tbody>
             </table>
           </div>
+
+          {/* Attribuer un poste ligne à ligne est tenable à trois, pas à cinquante : on coche
+              (Maj+clic pour une plage, « tout sélectionner » pour ce que les filtres montrent)
+              et on attribue d'un geste. « — » retire le poste de la sélection. */}
+          <BulkActionBar
+            count={selectedCount}
+            onClear={clearSelection}
+            label={selectedCount > 1 ? "lignes sélectionnées" : "ligne sélectionnée"}
+          >
+            <label className="bulk-bar-field">
+              <span>Poste d'affectation</span>
+              <select
+                value={bulkPosition}
+                onChange={(e) => setBulkPosition(e.target.value)}
+                aria-label="Poste à attribuer à la sélection"
+              >
+                {/* Tant que rien n'est choisi, le bouton reste inactif : « retirer le poste »
+                    est une action à part entière, pas ce que fait un clic distrait. */}
+                <option value="">Choisir un poste…</option>
+                <option value={CLEAR_POSITION_VALUE}>— (retirer le poste)</option>
+                <PositionGroupOptions groups={positionColumn ?? []} />
+              </select>
+            </label>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={bulkPosition === ""}
+              onClick={applyBulkPosition}
+            >
+              {bulkPosition === CLEAR_POSITION_VALUE
+                ? "Retirer le poste"
+                : "Attribuer à la sélection"}
+            </Button>
+          </BulkActionBar>
         </div>
       )}
 
@@ -912,7 +1100,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
           busy={draft.restart.isPending}
           error={draft.restart.error}
           onConfirm={() =>
-            draft.restart.mutate(undefined, { onSuccess: () => navigate("/members") })
+            draft.restart.mutate(undefined, {
+              onSuccess: () => navigate("/members"),
+            })
           }
           onCancel={() => setConfirmCancel(false)}
         />
@@ -954,8 +1144,10 @@ const ImportRow = memo(function ImportRow({
   state,
   server,
   fields,
-  visibleFields,
+  columns,
   positionGroups,
+  selected,
+  onSelect,
   onValue,
   onMode,
   onPosition,
@@ -965,9 +1157,13 @@ const ImportRow = memo(function ImportRow({
   state: RowState;
   server: MemberImportRowOut | undefined;
   fields: MemberImportFieldSpec[];
-  visibleFields: MemberImportFieldSpec[];
+  /** Les colonnes mobiles, dans l'ordre choisi — poste d'affectation compris. */
+  columns: ImportColumn[];
   /** `null` hides the « poste d'affectation » column. */
   positionGroups: PositionGroup[] | null;
+  selected: boolean;
+  /** `undefined` : pas de colonne de sélection (elle suit celle du poste d'affectation). */
+  onSelect?: (row: MemberImportRowIn, extendRange: boolean) => void;
   onValue: (key: string, field: string, value: string) => void;
   onMode: (key: string, mode: MemberImportMode) => void;
   onPosition: (key: string, positionId: string) => void;
@@ -981,7 +1177,18 @@ const ImportRow = memo(function ImportRow({
   const skipped = row.mode === "skip";
 
   return (
-    <tr className={`import-row-${state}`}>
+    <tr className={`import-row-${state}${selected ? " is-selected" : ""}`}>
+      {onSelect ? (
+        <td className="col-checkbox">
+          <RowCheckbox
+            checked={selected}
+            onToggle={(extendRange) => onSelect(row, extendRange)}
+            label={`Sélectionner ${row.values.email || "cette ligne"}`}
+            disabled={skipped}
+            disabledReason="Ligne ignorée : elle ne reçoit pas de poste."
+          />
+        </td>
+      ) : null}
       <td className="import-col-state">
         <Badge variant={BADGE_VARIANT[state]} title={STATE_LABEL[state]}>
           {STATE_BADGE_LABEL[state]}
@@ -1018,46 +1225,49 @@ const ImportRow = memo(function ImportRow({
         {errors.email ? <p className="import-cell-error">{errors.email}</p> : null}
       </td>
 
-      {visibleFields.map((field) => (
-        <td key={field.key} className={errors[field.key] ? "is-invalid" : undefined}>
-          <CellInput
-            field={field}
-            value={row.values[field.key] ?? ""}
-            disabled={skipped}
-            onChange={(value) => onValue(row.key, field.key, value)}
-          />
-          {errors[field.key] ? <p className="import-cell-error">{errors[field.key]}</p> : null}
-          {server?.conflicts
-            .filter((conflict) => conflict.field === field.key)
-            .map((conflict) => (
-              <p key={conflict.field} className="import-row-messages">
-                Actuellement : {displayValueOrEmpty(conflict.field, conflict.current)}
+      {columns.map((column) =>
+        column.kind === "field" ? (
+          <td key={column.key} className={errors[column.key] ? "is-invalid" : undefined}>
+            <CellInput
+              field={column.field}
+              value={row.values[column.key] ?? ""}
+              disabled={skipped}
+              onChange={(value) => onValue(row.key, column.key, value)}
+            />
+            {errors[column.key] ? <p className="import-cell-error">{errors[column.key]}</p> : null}
+            {server?.conflicts
+              .filter((conflict) => conflict.field === column.key)
+              .map((conflict) => (
+                <p key={conflict.field} className="import-row-messages">
+                  Actuellement : {displayValueOrEmpty(conflict.field, conflict.current)}
+                </p>
+              ))}
+          </td>
+        ) : positionGroups ? (
+          <td
+            key={column.key}
+            className={`import-col-position${positionError ? " is-invalid" : ""}`}
+          >
+            <PositionSelect
+              value={row.position_id ?? ""}
+              fileName={row.position_name ?? null}
+              groups={positionGroups}
+              knownName={server?.position ?? null}
+              disabled={skipped}
+              onChange={(value) => onPosition(row.key, value)}
+            />
+            {positionError ? <p className="import-cell-error">{positionError}</p> : null}
+            {/* What the member holds this year — the error above already names it. */}
+            {server?.current_position && !positionError ? (
+              <p className="import-row-messages">
+                {server.mandate_action === "unchanged"
+                  ? "Déjà à ce poste cette année"
+                  : `Actuellement : ${server.current_position}`}
               </p>
-            ))}
-        </td>
-      ))}
-
-      {positionGroups ? (
-        <td className={`import-col-position${positionError ? " is-invalid" : ""}`}>
-          <PositionSelect
-            value={row.position_id ?? ""}
-            fileName={row.position_name ?? null}
-            groups={positionGroups}
-            knownName={server?.position ?? null}
-            disabled={skipped}
-            onChange={(value) => onPosition(row.key, value)}
-          />
-          {positionError ? <p className="import-cell-error">{positionError}</p> : null}
-          {/* What the member holds this year — the error above already names it. */}
-          {server?.current_position && !positionError ? (
-            <p className="import-row-messages">
-              {server.mandate_action === "unchanged"
-                ? "Déjà à ce poste cette année"
-                : `Actuellement : ${server.current_position}`}
-            </p>
-          ) : null}
-        </td>
-      ) : null}
+            ) : null}
+          </td>
+        ) : null,
+      )}
 
       <td className="import-sticky import-col-actions">
         <div className="import-actions">
@@ -1138,6 +1348,24 @@ function CellInput({
   );
 }
 
+/** The positions as `<optgroup>`s by pole: shared by each line's menu and the bulk bar's, so
+ * both always offer the same list with the same labels. */
+function PositionGroupOptions({ groups }: { groups: PositionGroup[] }) {
+  return (
+    <>
+      {groups.map((group) => (
+        <optgroup key={group.pole} label={group.poleName}>
+          {group.positions.map((position) => (
+            <option key={position.id} value={position.id}>
+              {position.name}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </>
+  );
+}
+
 /** Option value standing for the file's unmatched « Poste » cell (never a position id). */
 const FILE_CELL_VALUE = "__file__";
 
@@ -1180,15 +1408,7 @@ function PositionSelect({
         <option value={FILE_CELL_VALUE}>{knownName ?? `« ${fileName} »`}</option>
       ) : null}
       {unknown ? <option value={value}>{knownName ?? "Poste inconnu"}</option> : null}
-      {groups.map((group) => (
-        <optgroup key={group.pole} label={group.poleName}>
-          {group.positions.map((position) => (
-            <option key={position.id} value={position.id}>
-              {position.name}
-            </option>
-          ))}
-        </optgroup>
-      ))}
+      <PositionGroupOptions groups={groups} />
     </select>
   );
 }
@@ -1212,7 +1432,10 @@ function ColumnsPanel({
         <ul>
           {Object.entries(mappedColumns).map(([header, key]) => (
             <li key={header}>
-              <Badge variant="success" title={`Renseigne le champ « ${fieldByKey.get(key)?.label} »`}>
+              <Badge
+                variant="success"
+                title={`Renseigne le champ « ${fieldByKey.get(key)?.label} »`}
+              >
                 {header} <ArrowRightIcon size={12} /> {fieldByKey.get(key)?.label ?? key}
               </Badge>
             </li>
@@ -1359,7 +1582,7 @@ function DropZone({
             <strong>Exemple ETIC Members</strong> : une colonne par champ ci-dessus, avec des
             en-têtes explicites. C'est le seul modèle qui couvre tout — la date de naissance, le
             statut, les identifiants HubSpot / Slack et le poste n'existent pas chez Google. La
-            colonne « Poste » attend le nom exact d'un poste hors CA (page Pôles et postes) : elle
+            colonne « Poste » attend le nom exact d'un poste (page Pôles et postes) : elle
             pré-remplit le poste d'affectation de la ligne.
           </p>
           <p className="help-text">
@@ -1424,24 +1647,29 @@ function ResumeDraftDialog({
         </>
       }
     >
-      {error ? <div className="alert alert-error">Échec de la suppression du brouillon.</div> : null}
+      {error ? (
+        <div className="alert alert-error">Échec de la suppression du brouillon.</div>
+      ) : null}
       {completed ? (
         <>
           <p>
-            L'import{draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} a été mené à son
-            terme et enregistré le {when}
-            {author ? ` par ${author}` : ""}. 
+            L'import
+            {draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} a été mené à son terme et
+            enregistré le {when}
+            {author ? ` par ${author}` : ""}.
           </p>
-          <p>Les membres qu'il décrivait existent désormais dans leur propre fiche : 
-            le contenu du tableau, lui, n'a pas été conservé.
+          <p>
+            Les membres qu'il décrivait existent désormais dans leur propre fiche : le contenu du
+            tableau, lui, n'a pas été conservé.
           </p>
           <p>Vous pouvez commencer un nouvel import à partir d'un autre fichier.</p>
         </>
       ) : (
         <>
           <p>
-            Un import{draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} est en cours (
-            {rowCount} ligne(s)), modifié pour la dernière fois le {when}
+            Un import
+            {draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} est en cours ({rowCount}{" "}
+            ligne(s)), modifié pour la dernière fois le {when}
             {author ? ` par ${author}` : ""}.
           </p>
           {/* The draft is a single shared row: two admins preparing an import at the same time

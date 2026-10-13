@@ -369,6 +369,38 @@ def _integrity_conflict(exc: IntegrityError) -> AppError:
     return conflict("Conflit d'unicité (google_sub ou email déjà utilisé).")
 
 
+def require_hubspot_id_authority(
+    db: Session, *, actor: Member, member: Member, new_hubspot_id: str | None
+) -> None:
+    """Guard an admin-set ``hubspot_id`` the way the e-mail anchor is guarded.
+
+    The ``hubspot_id`` is an identity-matching key, not a contact field: at the first request
+    of an unknown HubSpot user, ETIC Docs looks the member up by it and binds that HubSpot
+    account to the member *for good* (``auth/liaison.py`` over there, « correspondance
+    attestée ») — with every right the member holds in ETIC Docs. Writing a member's
+    ``hubspot_id`` therefore hands their rights to whoever controls that HubSpot user, the
+    writer's own included. Same rule as any other rights transfer: the actor must already hold
+    every permission of the member. Clearing it transfers nothing and stays free.
+
+    Public so the CSV import can run it in its plan, row by row, before the commit would.
+    """
+    if new_hubspot_id is None or new_hubspot_id == member.hubspot_id:
+        return
+    rbac.require_permissions_held(
+        db,
+        actor,
+        rbac.effective_permissions(db, member.id),
+        message=(
+            "L'identifiant HubSpot rattache un compte HubSpot à ce membre et lui donne ses droits "
+            "dans les applications satellites : vous ne pouvez pas le renseigner sans détenir "
+            "vous-même toutes les permissions de ce membre."
+        ),
+        reason="identity_anchor_escalation",
+        member_id=str(member.id),
+        field="hubspot_id",
+    )
+
+
 def _reanchor_identity(
     db: Session, *, member: Member, actor: Member, new_email: str
 ) -> tuple[str, str] | None:
@@ -473,6 +505,7 @@ def update_member(
         member.role = data.role
 
     if "hubspot_id" in provided and data.hubspot_id != member.hubspot_id:
+        require_hubspot_id_authority(db, actor=actor, member=member, new_hubspot_id=data.hubspot_id)
         old_value["hubspot_id"] = member.hubspot_id
         new_value["hubspot_id"] = data.hubspot_id
         member.hubspot_id = data.hubspot_id

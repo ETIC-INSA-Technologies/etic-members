@@ -226,20 +226,19 @@ export function rowValues(
 }
 
 /**
- * The row's position, from the file's « Poste » cell: the id of the position bearing exactly that
- * name — when it is the only one, board positions included, and outside the board — or else the
- * name itself, which the server resolves or rejects with a reason (a board position, a typo, an
- * ambiguous name). The same rule as the server's: `positions` is *every* position, so a name a
- * board seat shares stays ambiguous here too. Never a guess: « membre si » is not « Membre SI ».
+ * The row's position, from the file's « Poste » cell: the id of the one position bearing exactly
+ * that name, or — when none (or several) does — the name itself, which the server resolves or
+ * rejects with a reason (a typo, an ambiguous name). The same rule as the server's, over *every*
+ * position. Never a guess: « membre si » is not « Membre SI ».
  */
 export function resolvePositionCell(
   name: string | null | undefined,
-  positions: { id: string; name: string; is_board: boolean }[],
+  positions: { id: string; name: string }[],
 ): { position_id: string | null; position_name: string | null } {
   const cell = name?.trim() || null;
   if (cell === null) return { position_id: null, position_name: null };
   const matches = positions.filter((position) => position.name === cell);
-  return matches.length === 1 && !matches[0].is_board
+  return matches.length === 1
     ? { position_id: matches[0].id, position_name: null }
     : { position_id: null, position_name: cell };
 }

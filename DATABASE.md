@@ -329,6 +329,11 @@ index unique partiel `uq_members_hubspot_id` (`WHERE hubspot_id IS NOT NULL`, mi
 `0031`) — violation traduite en `409 conflict` (`field: hubspot_id`, `reason:
 hubspot_id_taken`) sur le chemin admin et l'import CSV — et format validé à l'entrée
 (chiffres seulement, `schemas/member.validate_hubspot_id`) sur tous les chemins d'écriture.
+Le renseigner au nom d'un autre (formulaire, import CSV) **transfère ses droits** au détenteur
+du compte HubSpot visé — ETIC Docs y lie l'utilisateur HubSpot pour de bon : l'administrateur
+doit donc détenir toutes les permissions du membre (`members.require_hubspot_id_authority`,
+`403 identity_anchor_escalation`, même règle que l'e-mail d'une ligne `bootstrap:`) ; le vider
+reste libre.
 Une fiche portant autre chose qu'un identifiant numérique (saisie antérieure à cette règle)
 ne peut correspondre à aucun utilisateur HubSpot : la migration `0031` les compte dans son
 journal, à nettoyer depuis l'admin ; elle **refuse** de s'appliquer tant que deux fiches
@@ -677,9 +682,11 @@ navigateur. Mêmes règles que `handover_drafts` : **un seul brouillon à la foi
 - **Aucun membre n'existe tant que l'import n'est pas confirmé** : le brouillon ne touche
   jamais la table `members`. La création se fait via `services.members.create_member` /
   `update_member`, dans la transaction de la requête (tout ou rien).
-- **Poste d'affectation** : une ligne peut porter un poste hors CA ; la confirmation crée alors
-  un mandat (`mandates`) sur l'année de mandat en cours via `services.mandates.create_mandate`,
-  dans la même transaction. Exige aussi `eticmembers.org.manage`.
+- **Poste d'affectation** : une ligne peut porter un poste, sièges du CA compris ; la
+  confirmation crée alors un mandat (`mandates`) sur l'année de mandat en cours via
+  `services.mandates.create_mandate`, dans la même transaction. Exige aussi
+  `eticmembers.org.manage`. Un siège d'officier (président, trésorier, secrétaire général) déjà
+  occupé cette année, ou réclamé par deux lignes du fichier, bloque la ligne dès l'aperçu.
 - `completed_at` : posé quand l'import a été enregistré ; le brouillon est conservé pour
   proposer « reprendre » ou « repartir de zéro » à la réouverture. Le `payload` est alors
   **purgé** : il contient une copie des données personnelles des recrues (nom, e-mail,

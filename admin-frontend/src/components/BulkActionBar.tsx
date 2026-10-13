@@ -11,7 +11,8 @@ interface BulkActionBarProps {
   label: ReactNode;
   onClear: () => void;
   clearLabel?: string;
-  /** The bulk action button(s) — resolve, delete, … — rendered as `size="sm"` buttons. */
+  /** The bulk action controls — `size="sm"` buttons (resolve, delete, …), optionally preceded
+   * by a field choosing what the action applies (`.bulk-bar-field`, ex. the import's position). */
   children: ReactNode;
 }
 

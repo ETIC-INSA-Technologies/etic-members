@@ -29,9 +29,18 @@ function loadPrefs(storageKey: string, allKeys: string[], defaultVisible: string
     if (parsed && typeof parsed === "object") {
       const p = parsed as { order?: unknown; visible?: unknown };
       const cleanOrder = onlyKnownKeys(p.order, known);
-      // Append keys missing from the stored order (e.g. a column added in a later release).
-      const order = [...cleanOrder, ...allKeys.filter((k) => !cleanOrder.includes(k))];
-      const visible = "visible" in p ? onlyKnownKeys(p.visible, known) : defaultVisible;
+      // Keys missing from the stored order are columns the member has never seen (added in a
+      // later release, or newly offered to them): appended, and shown if they are by default —
+      // the stored `visible` predates them, so it cannot have hidden them on purpose.
+      const added = allKeys.filter((k) => !cleanOrder.includes(k));
+      const order = [...cleanOrder, ...added];
+      const visible =
+        "visible" in p
+          ? [
+              ...onlyKnownKeys(p.visible, known),
+              ...added.filter((k) => defaultVisible.includes(k)),
+            ]
+          : defaultVisible;
       return { order, visible };
     }
     return fallback;
