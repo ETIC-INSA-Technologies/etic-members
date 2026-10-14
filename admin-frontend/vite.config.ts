@@ -7,5 +7,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // Par défaut, un worker par thread logique moins un (15 sur le poste de Lino), chacun avec son
+    // jsdom (~145 Mo) : ce pic a suffi à saturer la VM WSL. Huit au plus.
+    maxWorkers: 8,
   },
 })
