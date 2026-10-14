@@ -72,6 +72,8 @@ backups/
 # ---------------------------------------------------------------------------
 *.log
 logs/
+# Exception : page « Journaux » de l'admin, du code source et non des logs.
+!admin-frontend/src/pages/logs/
 letsencrypt/
 acme.json
 
