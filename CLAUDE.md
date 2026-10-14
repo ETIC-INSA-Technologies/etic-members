@@ -14,23 +14,26 @@ Frontend (depuis `admin-frontend/`) :
 - Tests : `npm test` (~3 s). Lint : `npm run lint`. Typecheck : `npx tsc -b`.
 - Si l'API backend a changé : `npm run gen:api` et committer `src/types/openapi.gen.ts`.
 - Si une dépendance a changé : `npm audit --omit=dev --audit-level=high` (bloquant en CI).
-- MCP Playwright **seulement après un changement de mise en page** (CSS, grille/flex, largeurs de
+- Navigateur **seulement après un changement de mise en page** (CSS, grille/flex, largeurs de
   table, nouveau composant visuel, vue mobile) : c'est là qu'il trouve des défauts que jsdom ne voit
-  pas (débordements, retours à la ligne, boutons coupés). Toujours contrôler aussi la vue mobile
-  (`browser_resize` ~390 px), où se trouvaient la plupart des régressions. Pour la logique et les
-  comportements (états, validation, flux), il ne fait que confirmer : vitest + relecture/`/code-review`
-  suffisent, pas de navigateur. Modifications mineures exemptées.
-- Préférer `browser_evaluate` (mesurer `scrollWidth > clientWidth`, `getBoundingClientRect`, styles
-  calculés) aux captures pour chercher un débordement ; une capture seulement pour juger
-  l'esthétique. Les captures doivent être écrites sous `.playwright-mcp/` (seule racine autorisée).
+  pas (débordements, retours à la ligne, boutons coupés). Pour la logique et les comportements
+  (états, validation, flux), il ne fait que confirmer : vitest + relecture/`/code-review` suffisent,
+  pas de navigateur. Modifications mineures exemptées.
+- Le navigateur passe **uniquement par le sous-agent `navigateur`** (outil Agent,
+  `subagent_type: "navigateur"`, défini dans `~/.claude/agents/`) : la session n'a pas de MCP
+  Playwright, l'agent démarre le sien, le ferme et nettoie ses restes. Lui demander : la vue mobile
+  en plus du bureau (~390 px, où se trouvaient la plupart des régressions) ; des mesures
+  (`scrollWidth > clientWidth`, `getBoundingClientRect`, styles calculés) plutôt que des captures
+  pour chercher un débordement, une capture seulement pour juger l'esthétique. Il rend ses captures
+  sous `.playwright-mcp/` : les relire avec `Read`, puis supprimer le dossier.
 
 Avant de pousser : `scripts/test-all.sh` rejoue tous les jobs de `.github/workflows/ci.yml` (format, contrat
 d'API, pip-audit, npm audit compris). Toute modification de la CI doit y être reportée.
 
-### Se connecter dans Playwright (dev)
+### Se connecter dans le navigateur (dev)
 
 La page de connexion n'offre que Google, inutilisable en dev sans client OAuth. Pour ouvrir une
-session dans le navigateur Playwright (ou à la main en dev) :
+session dans le navigateur de l'agent `navigateur` (ou à la main en dev) :
 
 `scripts/dev-ui.sh` fait tout (~3 s) : API en `AUTH_MODE=mock` + admin Vite (8000/5173, réutilisés
 s'ils tournent déjà), migrations, superadmin de dev **au profil complet** (le dialogue « Complétez
@@ -39,9 +42,9 @@ votre profil » ne s'ouvre donc plus), base = conteneur postgres de dev (ou `DAT
 (mock) »** (bouton visible uniquement en build de dev, `import.meta.env.DEV`) : il connecte
 `dev-admin@etic-insa.com` (superadmin).
 
-Le MCP Playwright tourne en `--isolated` (config utilisateur `~/.claude.json`) : chaque session a
-son propre navigateur, plus de « Browser is already in use » entre sessions parallèles — mais aussi
-plus de session persistée, se reconnecter (un clic) après chaque redémarrage du MCP.
+La session lance `scripts/dev-ui.sh`, puis l'agent `navigateur`. Son navigateur est isolé et neuf à
+chaque appel (plusieurs agents en parallèle ne se gênent pas, mais rien n'est persisté) : lui dire
+de se connecter par ce bouton avant de naviguer.
 
 Mécanique : le bouton forge un jeton mock (`admin-frontend/src/auth/mockAuth.ts`) dont le `sub`
 correspond au membre créé par le seed (`backend/seeds/seed_dev_admin.py`) ; garder ces deux
