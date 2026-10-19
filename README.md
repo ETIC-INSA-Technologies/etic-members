@@ -12,7 +12,7 @@ applications satellites (SSO, annuaire, lecture des droits).
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | conventions de code, carte permission → endpoint (§9), anti-élévation de privilège (§10), SSO (§13), sauvegardes en détail (§3.1) |
 | [`DATABASE.md`](DATABASE.md) | modèle de données |
 | [`CAHIER_DES_CHARGES.md`](CAHIER_DES_CHARGES.md) | exigences fonctionnelles |
-| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.0.0), `DIRECTORY_API.md`, `ARCHITECTURE_REFERENCE.md` |
+| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.0.1), `DIRECTORY_API.md` (v1.0.2), `ARCHITECTURE_REFERENCE.md` (v1.1.1) |
 | [`docs/etic-data/README.md`](docs/etic-data/README.md) | l'instance PostgreSQL mutualisée ETIC Data |
 
 ## Stack
@@ -387,7 +387,8 @@ qu'une sauvegarde en est une.
   - `/api/ext/v1/directory/{members,officers,reference}` ;
   - `/api/ext/v1/authz/permissions`.
 
-  La liste fait foi dans `_RATE_LIMIT_RULES` (`app/main.py`).
+  La liste fait foi dans `_RATE_LIMIT_RULES` (`app/main.py`). Les règles portent sur des
+  chemins exacts : `/directory/members/{id}` et `/api/ext/v1/me*` ne sont pas limités.
 
 ## Surface de l'API
 

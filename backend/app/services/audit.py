@@ -22,7 +22,7 @@ from app.models import Log
 # recurring behaviour still leaves a dated trail.
 DEDUP_WINDOW = timedelta(minutes=30)
 
-# Routine traces of satellite traffic (rights reads, directory reads, token refreshes) are
+# Routine traces of satellite traffic (directory reads, token refreshes) are
 # written at most once per key and per ``THROTTLE_WINDOW``: the journal keeps « this app
 # used this member's session / read this today », not a request rate.
 THROTTLE_WINDOW = timedelta(hours=24)

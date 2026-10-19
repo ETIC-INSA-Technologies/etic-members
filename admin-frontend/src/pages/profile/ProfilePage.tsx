@@ -26,13 +26,13 @@ import { SkeletonPage } from "../../components/Skeleton";
  *
  * Distinct from the admin page `/members/:id`, which needs `members.read` and exposes admin
  * actions. Here a member only ever acts on themselves, through `PATCH /me` and the photo
- * endpoints. Editing requires `profile.update` (or `members.update`, which is broader); a
+ * endpoints. Editing requires `profile.update` (or `members.manage`, which is broader); a
  * member without it sees the page read-only.
  */
 export function ProfilePage() {
   const { me, hasPermission, refresh } = useAuth();
 
-  // `members.update` is strictly broader than `profile.update`, and the backend accepts
+  // `members.manage` is strictly broader than `profile.update`, and the backend accepts
   // either on one's own record — mirror that here so the UI never hides an allowed action.
   const canEdit =
     hasPermission("eticmembers.profile.update") || hasPermission("eticmembers.members.manage");

@@ -4,7 +4,8 @@
 > Alembic (`backend/alembic/versions/`). Ce document les décrit ; il doit être mis à jour
 > dans le même commit que toute migration qui change le schéma.
 >
-> Révision Alembic décrite ici : **`0034_member_theme`**.
+> Révision Alembic décrite ici : **`0035_drop_satellite_traces`** (dernière migration de schéma :
+> `0034_member_theme` ; 0035 ne fait que purger des lignes de `logs`).
 
 SGBD : PostgreSQL 18 — l'instance mutualisée **ETIC Data** (`etic-data-cb7s2d`), base
 `eticmembers`, externe au compose depuis le 2026-08-30. Trois rôles : `eticmembers_owner`
@@ -24,7 +25,8 @@ Conventions communes :
 - clé primaire `id` en `UUID` (`uuid4` généré côté application) ;
 - horodatages en `TIMESTAMP WITH TIME ZONE`, `created_at`/`updated_at` fournis par
   `TimestampMixin` (`server_default now()`, `updated_at` rafraîchi à chaque `UPDATE`) ;
-- codes fonctionnels (`code`) en snake_case, uniques, indexés et **immuables** après
+- codes fonctionnels (`code`) en snake_case (pour `permissions.code` : segments snake_case
+  séparés par des points, hors joker `*`), uniques, indexés et **immuables** après
   création ;
 - `is_system = true` marque une ligne critique, non supprimable via l'API standard ;
 - `positions` n'a **pas** de `is_system` : un poste est critique tant qu'il accorde au moins
@@ -80,8 +82,8 @@ erDiagram
         varchar hubspot_id "64, personne uniquement, identifiant UTILISATEUR HubSpot numérique, unique si non NULL"
         varchar slack_id "64, personne uniquement"
         text notes "les deux types de compte, plafond .env NOTES_MAX_LENGTH"
-        varchar status "20, CHECK active|alumni|disabled"
-        varchar account_type "20, CHECK person|functional"
+        varchar status "20, CHECK active|alumni|disabled, défaut active, indexé"
+        varchar account_type "20, CHECK person|functional, défaut person, indexé"
         timestamptz disabled_at
         timestamptz last_login_at "indexé"
         integer token_version "défaut 1, révocation des sessions"
@@ -143,7 +145,7 @@ erDiagram
         varchar name "255"
         text description
         varchar category "50, indexé, liste contrôlée"
-        uuid pole_id FK "-> poles.id, RESTRICT"
+        uuid pole_id FK "-> poles.id, RESTRICT, indexé"
         boolean is_board "dérivé de category"
         timestamptz created_at
         timestamptz updated_at
@@ -159,9 +161,9 @@ erDiagram
 
     mandates {
         uuid id PK
-        uuid member_id FK "-> members.id, CASCADE"
-        uuid position_id FK "-> positions.id, RESTRICT"
-        varchar mandate_year "9, format YYYY-YYYY"
+        uuid member_id FK "-> members.id, CASCADE, indexé"
+        uuid position_id FK "-> positions.id, RESTRICT, indexé"
+        varchar mandate_year "9, format YYYY-YYYY, indexé"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -185,8 +187,8 @@ erDiagram
     sso_authorization_codes {
         uuid id PK
         varchar code_hash UK "64, SHA-256 hex, indexé"
-        uuid application_id FK "-> applications.id, CASCADE"
-        uuid member_id FK "-> members.id, CASCADE"
+        uuid application_id FK "-> applications.id, CASCADE, indexé"
+        uuid member_id FK "-> members.id, CASCADE, indexé"
         text redirect_uri
         integer token_version "instantané de members.token_version, défaut 1"
         varchar code_challenge "128, PKCE S256, NULL sans PKCE"
@@ -199,8 +201,8 @@ erDiagram
     sso_refresh_tokens {
         uuid id PK
         varchar token_hash UK "64, SHA-256 hex, indexé"
-        uuid application_id FK "-> applications.id, CASCADE"
-        uuid member_id FK "-> members.id, CASCADE"
+        uuid application_id FK "-> applications.id, CASCADE, indexé"
+        uuid member_id FK "-> members.id, CASCADE, indexé"
         uuid family_id "indexé, partagé par la chaîne de rotation"
         integer token_version "instantané de members.token_version"
         timestamptz issued_at
@@ -219,7 +221,7 @@ erDiagram
 
     logs {
         uuid id PK
-        uuid actor_member_id FK "-> members.id, SET NULL"
+        uuid actor_member_id FK "-> members.id, SET NULL, indexé"
         uuid application_id FK "-> applications.id, SET NULL"
         varchar action "100, indexé"
         varchar resource_type "100"
@@ -233,7 +235,7 @@ erDiagram
 
     server_events {
         uuid id PK
-        varchar level "20, warning|error|critical"
+        varchar level "20, warning|error|critical, défaut error, indexé"
         varchar source "50, indexé"
         varchar message "500"
         text detail
@@ -293,7 +295,7 @@ erDiagram
         varchar target "16, indexé : database | media"
         varchar database_name "64, nullable, indexé : base de l'instance ETIC Data (ou globals)"
         bigint size_bytes "taille de l'artefact produit, nullable"
-        varchar status "16 : pending | running | success | failed"
+        varchar status "16 : pending | running | success | failed, défaut pending"
         uuid requested_by FK "-> members.id, SET NULL"
         timestamptz started_at "null tant que non prise en charge"
         timestamptz finished_at "null tant que non terminée"
@@ -539,7 +541,7 @@ Pont entre la redirection navigateur du flux SSO et l'échange serveur-à-serveu
 | `used_at` | usage unique : réclamé par `UPDATE … WHERE used_at IS NULL` atomique (un seul gagnant, quel que soit le nombre de workers) |
 
 Les lignes expirées depuis plus d'une heure sont purgées par le **balayage horaire** de
-`main.py` (`services/sso.purge_stale`), plus à chaque échange : une ligne périmée n'est de
+`main.py` (`services/sso.purge_stale`), et non plus à chaque échange : une ligne périmée n'est de
 toute façon jamais acceptée. Un code ayant échoué à l'échange reste brûlé : le rejouer après
 un échec ne fonctionne pas non plus.
 
@@ -565,7 +567,7 @@ Le successeur d'un jeton est **dérivé** de son prédécesseur (HMAC clé `INTE
 ce qui permet, dans la fenêtre de grâce `SSO_REFRESH_REUSE_GRACE_SECONDS` (10 s), de rendre
 la même réponse à deux requêtes parallèles porteuses du même ancien jeton sans stocker de
 clair. Les jetons eux-mêmes ne sont pas signés : faire tourner `INTERNAL_JWT_SECRET` ne les
-invalide pas — `scripts/revoke_sso_sessions.py --yes` révoque toutes les familles d'un coup
+invalide pas — `backend/scripts/revoke_sso_sessions.py --yes` (depuis `backend/`) révoque toutes les familles d'un coup
 (audit `sso.all_tokens_revoked`). Purge par le **balayage horaire** de `main.py` (plus par
 requête) des familles expirées et des lignes révoquées depuis plus longtemps que la grâce ;
 les lignes consommées vivent jusqu'à l'expiration de la famille. D'où les index
@@ -586,8 +588,8 @@ Exemples d'`action` : `member.created`, `member.updated`, `member.disabled`,
 `sso.all_tokens_revoked`, `sso.introspection_failed`,
 `application.secret_rotated`, `application.previous_secret_used`,
 `application.previous_secret_revoked`. Les échecs d'échange et de
-rafraîchissement sont dédupliqués (2 min par application, raison et famille), l'introspection
-échouée aussi ; le trafic satellite routinier est plafonné en mémoire
+rafraîchissement sont dédupliqués sur 2 min (même acteur, application, raison et famille),
+l'introspection échouée sur 30 min (`audit.DEDUP_WINDOW`) ; le trafic satellite routinier est plafonné en mémoire
 (`directory.read`, `sso.token_refreshed` : une trace par jour par clé ;
 `application.previous_secret_used` : une par heure) ; les mutations et les incidents
 (`sso.refresh_reuse_detected`) jamais. `sso.code_issued` n'est plus écrit (lignes
@@ -614,8 +616,10 @@ entrée survive au rollback de la transaction de requête qui l'a déclenchée. 
 
 Clé/valeur (`key` est la clé primaire, pas d'`id` UUID). Contient la valeur *vivante* des
 réglages qu'un administrateur peut changer depuis la page « Paramètres » (permission
-`eticmembers.settings.manage`) sans redéploiement : rétention des sauvegardes, cadence CRON
-des sauvegardes, date de bascule de l'année de mandat.
+`eticmembers.settings.manage`) sans redéploiement : rétention et cadence CRON des sauvegardes
+(base et médias), date de bascule et première année de mandat, plafonds de taille des envois
+(photo, bulletin d'adhésion, corps de requête) — la liste fait foi dans `REGISTRY`
+(`services/app_settings.py`).
 
 **Seules les clés surchargées sont stockées** : une clé absente signifie « utiliser la valeur
 par défaut du `.env` » (voir `app.core.config.Settings` et `app.services.app_settings`). Les
@@ -654,13 +658,14 @@ vide ne peuvent pas insérer toutes les deux.
 - `version` : **verrou optimiste**. Chaque sauvegarde porte la version qu'elle a lue ; si elle
   ne correspond plus, elle est refusée (409 `draft_conflict`) et le client se voit remettre la
   version courante et le nom du dernier auteur. Sans lui, l'autosauvegarde continue de deux
-  administrateurs préparant le même import les faisait s'écraser mutuellement, en silence et
+  administrateurs préparant la même passation les faisait s'écraser mutuellement, en silence et
   indéfiniment, sans qu'aucun des deux ne l'apprenne jamais.
 - `completed_at` : posé quand la passation a été enregistrée en base ; le brouillon est
   conservé pour proposer « reprendre » ou « repartir de zéro » à la réouverture. **Un brouillon
   achevé est en lecture seule** : toute sauvegarde y est refusée (409 `draft_completed`). C'est
-  ce qui empêche l'onglet resté ouvert d'un autre administrateur de ressusciter, à sa prochaine
-  autosauvegarde, les données personnelles que l'enregistrement venait de purger.
+  ce qui empêche l'onglet resté ouvert d'un autre administrateur de rouvrir, à sa prochaine
+  autosauvegarde, une passation que la base considère comme terminée. Le `payload` n'est pas
+  purgé à l'enregistrement (contrairement à `member_import_drafts`, §2.17).
 - La sauvegarde du brouillon n'est pas auditée (autosave continu) ; l'enregistrement
   (`mandate.handover_committed`) et l'annulation (`mandate.handover_cancelled`) le sont.
 

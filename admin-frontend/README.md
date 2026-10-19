@@ -1,206 +1,193 @@
-# ETIC Members — Admin frontend
+# ETIC Members — interface d'administration
 
-React + TypeScript + Vite single-page app implementing the administration
-interface described in `CAHIER_DES_CHARGES.md` §17.1, built against the API
-contract in `../ARCHITECTURE.md`. This directory is self-contained and does
-not import anything from `../backend`.
+Application monopage React + TypeScript + Vite : l'interface d'administration décrite dans
+`CAHIER_DES_CHARGES.md` §17.1, construite sur le contrat d'API de `../ARCHITECTURE.md`. Ce
+répertoire est autonome : il n'importe rien de `../backend`. Le contrat d'API typé
+(`src/types/openapi.gen.ts`) est généré depuis le backend et versionné.
+
+Pour lancer l'ensemble (API + admin) en local, voir le [README racine](../README.md#lancer-en-local)
+(`scripts/dev-ui.sh`).
 
 ## Stack
 
-- React 19 + TypeScript, Vite build.
-- React Router (client-side routing, incl. the OAuth callback route).
-- TanStack Query (data fetching/caching/mutations against the API).
-- Styling: plain CSS in `src/index.css` (design tokens as CSS variables on
-  `:root`, light/dark themes, `.is-mobile` overrides). This is the current
-  state, not a constraint: adopting a well-established library or tool
-  (Tailwind, a component library, etc.) is welcome when it is the better fit
-  for the task — propose it with the trade-offs rather than ruling it out.
-- No secrets in code: the only build-time values are `VITE_*` public config
-  (API base URL, OAuth client ID), never a client secret.
+- React 19 + TypeScript, build Vite.
+- React Router (routage client, y compris le retour OAuth).
+- TanStack Query (lecture, cache, mutations).
+- Styles : CSS simple dans `src/index.css`.
+  - Jetons de design en variables CSS sur `:root`, thèmes clair/sombre, police Geist.
+  - Surcharges mobiles sous `.is-mobile`, ajoutées par `useIsMobile` ; elles ne dégradent jamais
+    le bureau.
+  - C'est l'état actuel, pas une contrainte : une bibliothèque reconnue (Tailwind, une
+    bibliothèque de composants…) est bienvenue quand elle convient mieux. La proposer avec ses
+    compromis plutôt que l'écarter.
+- Aucun secret dans le code : les seules valeurs de build sont la configuration publique `VITE_*`
+  (URL de l'API, client OAuth Google), jamais un secret client.
 
-## Getting started (dev)
+## Démarrer (dev)
 
 ```bash
 cd admin-frontend
 npm install
-npm run dev
+npm run dev        # http://localhost:5173
 ```
 
-Opens on `http://localhost:5173` by default. By default the app talks to
-`http://localhost:8000/api/v1` (override via `.env` — copy `.env.example`).
+Node **24** (celui de la CI, `nvm install 24`). Le minimum imposé par Vite est 20.19+ ou 22.12+ ;
+l'image Docker construit en Node 22.
 
-Requires **Node 20.19+ or 22.12+** (the current `vite`/`@vitejs/plugin-react`
-releases enforce this in their `engines` field).
+L'application appelle `http://localhost:8000/api/v1` par défaut. Pour changer, copier
+`.env.example` en `.env` :
 
-### Environment variables
-
-Copy `.env.example` to `.env` and adjust:
-
-| Variable | Purpose | Default |
+| Variable | Rôle | Défaut |
 |---|---|---|
-| `VITE_API_BASE_URL` | Base URL of the central API, including `/api/v1` | `http://localhost:8000/api/v1` |
-| `VITE_GOOGLE_CLIENT_ID` | Google OAuth 2.0 **Web** client ID for the login button | *(empty — the Google button then fails at click time)* |
+| `VITE_API_BASE_URL` | URL de base de l'API centrale, `/api/v1` compris | `http://localhost:8000/api/v1` |
+| `VITE_GOOGLE_CLIENT_ID` | client OAuth 2.0 Google de type **Web**, pour le bouton de connexion | vide : le bouton Google échoue au clic |
 
-These are read at build time by Vite (`import.meta.env.*`). The same built
-Docker image can also be reconfigured at **container start** without
-rebuilding — see "Docker" below.
+Vite lit ces valeurs au build (`import.meta.env.*`). Une image Docker déjà construite peut aussi
+être reconfigurée **au démarrage du conteneur**, sans rebuild (voir « Docker »).
 
-## Mock auth (backend only)
-
-The backend documents (`ARCHITECTURE.md` §6) a dev/test mode, `AUTH_MODE=mock`,
-where it accepts a bearer token that is just a JSON/JWT-like payload carrying
-`sub` and `email` — no real Google network calls happen. It is refused in
-production regardless of the setting.
-
-The admin frontend has **no mock login form**: the only way in is the Google
-button. Mock tokens remain useful for exercising the API directly (curl,
-`backend/tests/conftest.py`), not for driving this UI.
-
-The token is never written to `localStorage`; it's kept in memory and
-mirrored to `sessionStorage` only (cleared when the tab/window closes) — see
-`src/auth/tokenStorage.ts`.
-
-## Google login (real OAuth)
-
-Flow implemented in `src/auth/googleAuth.ts` + `src/pages/AuthCallbackPage.tsx`:
-**Authorization Code + PKCE**, entirely client-side (no backend token
-exchange endpoint required):
-
-1. `startGoogleLogin()` generates a PKCE `code_verifier`/`code_challenge`
-   pair and a `state`, stores them in `sessionStorage`, and redirects to
-   Google's `/o/oauth2/v2/auth` with `client_id`, `redirect_uri`
-   (`<origin>/auth/callback`), `response_type=code`, `scope=openid email
-   profile`, `code_challenge`, `code_challenge_method=S256`, `state`.
-2. Google redirects back to `/auth/callback?code=...&state=...`.
-3. `completeGoogleLogin()` validates `state` and exchanges `code` directly
-   against Google's `https://oauth2.googleapis.com/token` using
-   `client_id` + `code_verifier` (**no client secret**), then extracts
-   `id_token`.
-4. That Google **ID token** is sent as `Authorization: Bearer <id_token>` to
-   the central API, which verifies it per `ARCHITECTURE.md` §6.
-
-**Required Google Cloud configuration** for step 3 to succeed without a
-secret: the OAuth client must be a public client that Google's token
-endpoint will accept a PKCE-only exchange for. If your Google Cloud project
-enforces a client secret for "Web application" clients, this call will fail
-with `invalid_client` — in that case either:
-- register the OAuth client differently (public/native-style client with an
-  allowed loopback/`https` redirect), or
-- ask the backend team to add a thin `POST /auth/google/exchange` proxy
-  endpoint that holds the client secret server-side and returns the ID
-  token/forwards it — **this is not currently in the API contract** and
-  would need to be added if Google requires a secret for your client type.
-
-Set `VITE_GOOGLE_CLIENT_ID` to enable the button. Configure the OAuth
-client's **Authorized redirect URI** to `<your-frontend-origin>/auth/callback`
-(e.g. `http://localhost:5173/auth/callback` in dev).
-
-## Building
+## Vérifications
 
 ```bash
-npm run build   # tsc -b && vite build -> dist/
-npm run preview # serve the production build locally
+npm test                 # vitest (~3 s)
+npm run lint             # oxlint
+npx tsc -b               # typecheck
+npm run gen:api          # si l'API backend a changé : committer src/types/openapi.gen.ts
+npm audit --omit=dev --audit-level=high   # si une dépendance a changé (bloquant en CI)
+```
+
+`../scripts/test-all.sh frontend` rejoue tout le job frontend de la CI, build et contrôle du
+contrat d'API compris.
+
+## Connexion
+
+### Connexion développeur (mock) — dev uniquement
+
+En build de dev (`npm run dev`, `import.meta.env.DEV`), `/login` affiche un bouton
+**« Connexion développeur (mock) »**.
+- **Ce qu'il fait** : il forge un jeton mock (`src/auth/mockAuth.ts`), un `base64url(JSON)` dont
+  le `sub` vaut `dev-admin`. Ce `sub` est celui du superadmin créé par
+  `backend/seeds/seed_dev_admin.py` ; garder les deux constantes synchronisées.
+- **Prérequis** : l'API doit tourner en `APP_ENV=development AUTH_MODE=mock`, ce que
+  `scripts/dev-ui.sh` fait.
+- **Garde double** : le bouton est absent du build de production, et le backend refuse les
+  jetons mock dès que `APP_ENV=production`.
+
+### Google (production)
+
+Flux **Authorization Code + PKCE**, avec l'échange côté serveur (`src/auth/googleAuth.ts`,
+`src/pages/AuthCallbackPage.tsx`) :
+
+1. `startGoogleLogin()` génère `code_verifier`/`code_challenge` et `state`, les garde dans
+   `sessionStorage`, puis redirige vers Google (`/o/oauth2/v2/auth`) avec
+   `redirect_uri = <origine>/auth/callback` et `scope=openid email profile`.
+2. Google revient sur `/auth/callback?code=…&state=…`.
+3. `completeGoogleLogin()` vérifie `state`, puis envoie `code`, `code_verifier`, `redirect_uri` et
+   `remember_me` à **`POST /api/v1/auth/google/token`**. Le backend fait l'échange chez Google
+   avec `GOOGLE_CLIENT_SECRET` (Google l'exige même avec PKCE), vérifie l'ID token et renvoie **sa
+   propre** session. Le jeton Google ne sort jamais du backend. La réponse pose aussi le cookie
+   SSO (`credentials: "include"`).
+
+Configuration Google Cloud : un client OAuth de type **Web**, dont l'**URI de redirection
+autorisée** est `<origine-de-l'admin>/auth/callback` (`http://localhost:5173/auth/callback` en
+dev, `https://admin.etic-insa.com/auth/callback` en prod). Le secret du client va dans
+l'environnement du **backend**, jamais ici.
+
+### Conservation de la session
+
+- Le jeton de session est gardé en mémoire et recopié dans **un seul** stockage
+  (`src/auth/tokenStorage.ts`) :
+  - `sessionStorage` par défaut : survit à un rechargement, meurt avec l'onglet ;
+  - `localStorage` si l'utilisateur coche « Rester connecté » : session de 30 jours au lieu de
+    2 h. Ce choix expose le jeton à une XSS, c'est pourquoi il revient à l'utilisateur.
+- **Session partagée entre onglets** (`BroadcastChannel`) : un seul compte connecté à la fois
+  dans le navigateur, tous les onglets synchronisés. Une session expirée se reconnecte dans le
+  même onglet, via `/login?next=…`.
+- **SSO des satellites** : il n'a pas de page ici. Son seul point d'entrée est
+  `GET /api/v1/auth/sso/authorize`, côté API, avec le cookie SSO. Sans session, l'API envoie le
+  navigateur sur `/login?resume=<cette URL>`, et l'admin y revient une fois connecté
+  (`src/auth/ssoResumeNavigation.ts`).
+
+## Build
+
+```bash
+npm run build     # tsc -b && vite build -> dist/
+npm run preview   # sert le build de production en local
 ```
 
 ## Docker
 
-Multi-stage build: `node:22-alpine` compiles the app, `nginx:1.27-alpine`
-serves the static `dist/` with SPA routing (`try_files ... /index.html`).
+Build en plusieurs étapes : `node:22-alpine` compile, `nginx:1.27-alpine` sert `dist/` avec le
+routage SPA (`try_files … /index.html`).
 
 ```bash
 docker build -t etic-admin-frontend .
-docker run -p 8080:80 \
-  -e VITE_API_BASE_URL=https://api.etic-insa.example/api/v1 \
-  etic-admin-frontend
+docker run -p 8080:80 -e VITE_API_BASE_URL=http://localhost:8000/api/v1 etic-admin-frontend
 ```
 
-Runtime reconfiguration without rebuilding: `docker-entrypoint.sh` runs as
-an nginx `/docker-entrypoint.d/*.sh` hook and writes
-`/usr/share/nginx/html/env-config.js` from the container's environment
-variables at **startup**. `index.html` loads this file (best-effort, ignored
-if absent) before the app bundle; `src/config.ts` prefers `window.__ENV__`
-over the Vite build-time value. This means the same image can be deployed to
-dev/staging/prod with different `-e VITE_API_BASE_URL=...` without
-rebuilding.
+`docker-entrypoint.sh` s'exécute comme hook nginx (`/docker-entrypoint.d/*.sh`) **au démarrage du
+conteneur** et génère deux fichiers :
+- `/usr/share/nginx/html/env-config.js` (`window.__ENV__`), chargé par `index.html` avant le
+  bundle. Il est ignoré s'il est absent, et `src/config.ts` le préfère aux valeurs de build. La
+  même image sert ainsi en dev, en préprod et en prod ;
+- la configuration nginx, à partir du gabarit `nginx.conf`. Le `connect-src` de la CSP y est
+  réduit à l'**origine exacte** de `VITE_API_BASE_URL`. Si la variable manque ou est illisible,
+  il retombe sur `'self' https:`, plus permissif, et le signale dans les journaux.
 
-In `docker-compose.yml`, this service just needs:
+nginx pose aussi HSTS et les en-têtes de sécurité. Le service est déclaré dans le
+`docker-compose.yml` racine, routé par le Traefik de Dokploy, sans port publié.
 
-```yaml
-admin-frontend:
-  build: ./admin-frontend
-  ports:
-    - "8080:80"
-  environment:
-    VITE_API_BASE_URL: http://api:8000/api/v1   # or the public URL, see note below
-    VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
-```
+**`VITE_API_BASE_URL` est utilisée par le navigateur**, pas d'un conteneur à l'autre : ce doit
+être une adresse que le navigateur de l'administrateur peut joindre (en prod
+`https://auth.etic-insa.com/api/v1`), jamais le nom de service Docker interne.
 
-**Note:** `VITE_API_BASE_URL` is used from the *browser*, not
-container-to-container, so it must be an address reachable from the admin's
-browser (e.g. the reverse proxy's public/host URL for the API), not the
-internal Docker service name — adjust per your Traefik/Nginx routing setup.
+## Pages
 
-## Pages / features implemented
+| Route | Contenu |
+|---|---|
+| `/login` | bouton Google, « Rester connecté », bouton mock en dev |
+| `/auth/callback` | fin du flux Google (échange par le backend) |
+| `/members` | recherche, filtres, pagination, colonnes masquables, création, sélection multiple et actions groupées |
+| `/members/import` | import CSV (brouillon côté serveur, création ou mise à jour d'après l'e-mail, poste d'affectation par ligne ou groupé) |
+| `/members/:id` | profil, groupes, permissions effectives, historique des mandats, notes, photo, bulletin d'adhésion ; modifier, désactiver, **supprimer définitivement** (en cascade) |
+| `/functional-accounts` | comptes fonctionnels (hors personnes) |
+| `/profile` | son propre profil : photo, civilité, téléphone, notes, groupes et permissions effectives. Les autres champs personnels sont complétés à la connexion par le dialogue « Complétez votre profil » |
+| `/groups`, `/groups/:id` | groupes : création, édition, membres, permissions attachées. Les groupes critiques sont réservés à `eticmembers.critical.manage` |
+| `/permissions` | permissions : liste, création, édition, suppression (les permissions critiques et cœur sont protégées) |
+| `/applications`, `/applications/:id` | applications satellites. La fiche porte le SSO, les URL de retour et les droits rattachés (scopes). Rotation du secret : le secret en clair n'existe que dans la réponse de création ou de rotation, affiché une fois avec le bloc `.env` à coller ; l'ancien reste valide 24 h et peut être coupé |
+| `/mandate` | bureau en cours, historique, création de mandats |
+| `/mandate/handover` | passation annuelle (changements de statut différés, brouillon serveur unique, double permission) |
+| `/poles` | pôles et postes |
+| `/logs` | journal d'audit en lecture seule, filtrable par action et type de ressource, diff ancien/nouveau |
+| `/server` | gestion serveur : métriques, erreurs (incidents), sauvegardes (inventaire du bucket S3, « Sauvegarder maintenant », historique), stockage des médias |
+| `/settings` | réglages (cadences et rétentions des sauvegardes, date de changement de mandat…) |
 
-- `/login` — Google login button.
-- `/auth/callback` — completes the PKCE code exchange.
-- Satellite SSO has **no page here**: its only entry point is the API's
-  `GET /api/v1/auth/sso/authorize` (cookie-based). When the browser holds no
-  session the API sends it to `/login?resume=<that URL>`, and the SPA navigates
-  back once logged in (`src/auth/ssoResumeNavigation.ts`).
-- `/members` — search, status/group filters, pagination, create, CSV import.
-- `/members/import` — bulk CSV import utility (server-side draft, conflict opt-in).
-- `/members/:id` — profile, groups (assign/remove), effective permissions,
-  mandate history (grouped by school year, current vs. past), notes, photo +
-  membership PDF upload, edit / disable / **irreversible cascade delete**.
-- `/functional-accounts` — functional (non-person) accounts.
-- `/profile` — the signed-in member's own profile (the only page needing no
-  permission; self-editable fields are limited to photo and phone).
-- `/groups` — list, create, delete (blocked for `is_system` groups).
-- `/groups/:id` — edit (blocked for system groups), members of the group,
-  permissions of the group (attach/detach).
-- `/permissions` — list, create, edit, delete (blocked for `is_system`).
-- `/applications` — list, create, edit, activate/revoke, delete, and rotate the
-  application secret. The plaintext secret exists only in the response to a
-  create or rotate call (the server keeps a hash), so both open a dialog that
-  shows it once, with the ready-to-paste `.env` block for the satellite.
-- `/mandate` — current board, mandate history, create mandate.
-- `/mandate/handover` — annual handover utility (deferred status changes,
-  single server-side draft, double permission).
-- `/poles` — list, add, remove.
-- `/logs` — read-only audit table (actor, action, resource, timestamps,
-  expandable old/new value diff), filterable by action/resource type.
-- `/server` — server management: backups (bucket S3 inventory, backup now,
-  history), server events, media storage.
-- `/settings` — application settings (backup cadence/retention, mandate
-  changeover date, …).
+Partout :
+- un sélecteur de thème (clair/système/sombre), enregistré sur le compte, à côté du menu du
+  compte ;
+- une vue mobile adaptée.
 
-Every write action is wrapped in a `PermissionGate`
-(`src/components/PermissionGate.tsx`) that hides/disables it based on the
-current user's `GET /me` permissions — **this is UI convenience only**; the
-API is always the authoritative enforcement point (`src/api/client.ts`
-surfaces the standard error envelope from `ARCHITECTURE.md` §8 verbatim on
-every failed call via `ErrorBanner`).
+Les actions sont masquées ou désactivées selon les permissions de `GET /me`, via
+`PermissionGate` et `RequirePermission`. **Ce n'est qu'un confort d'interface** : l'API reste le
+seul point de contrôle. `src/api/client.ts` remonte telle quelle l'enveloppe d'erreur standard
+(`ARCHITECTURE.md` §8), affichée par `ErrorBanner`.
 
-## Operational notes
+## Notes d'exploitation
 
-- **CORS**: the API must allow this origin (`ALLOWED_ORIGINS`) for browser
-  calls to succeed — add the admin frontend's deployed origin(s) to that list.
-  (Note: the satellite API `/api/ext/v1` is backend-to-backend only and must
-  never get a CORS entry.)
-- **Google OAuth client type**: see "Google login" above — the Google Cloud
-  OAuth client must be able to complete a PKCE-only code exchange without a
-  client secret.
+- **CORS** : l'API doit autoriser l'origine de l'admin (`ALLOWED_ORIGINS`, sans `*`, qui est
+  refusé). L'API satellite `/api/ext/v1` fonctionne de serveur à serveur et ne doit jamais
+  recevoir d'entrée CORS.
+- **Client OAuth Google** : type Web, avec son secret côté backend (voir « Google »).
 
-## Project structure
+## Structure
 
 ```
 src/
-  api/        typed fetch wrapper + one module per resource (members, groups, ...)
-  auth/       token storage, PKCE helpers, AuthContext
-  components/ shared UI (Modal, ConfirmDialog, Pagination, PermissionGate, ...)
-  hooks/      TanStack Query hooks per resource
-  pages/      one folder per feature area, route-level components
-  types/      TypeScript types mirroring the cahier's JSON shapes
-  utils/      small helpers (school-year formatting/sorting)
+  api/         client fetch typé + un module par ressource
+  auth/        stockage du jeton (partage entre onglets), PKCE, flux Google, jeton mock, AuthContext
+  components/  UI partagée (Modal, ConfirmDialog, RowActions, BulkActionBar, PermissionGate, …)
+  hooks/       hooks TanStack Query par ressource, useIsMobile…
+  pages/       un dossier par domaine, composants de route
+  types/       types de l'API, dont openapi.gen.ts (généré, versionné)
+  utils/       petits utilitaires (années scolaires, conflits de suppression…)
+  test/        configuration vitest
 ```

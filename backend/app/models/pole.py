@@ -1,7 +1,7 @@
 """``poles`` table — admin-manageable controlled list of poles (ARCHITECTURE.md §7).
 
-Poles organise members and are distinct from permission groups (cahier §17.1). Initial
-values: marketing, SI, commercial, trésorerie, présidence, performance.
+Poles organise members and are distinct from permission groups (cahier §17.1). None is
+seeded: they are created from the admin UI.
 
 A pole is referenced by the *positions* it contains (``positions.pole_id``); a mandate
 reaches its pole through the position it points at, never directly.

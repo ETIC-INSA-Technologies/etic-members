@@ -113,6 +113,7 @@
           "k7w7keHsVp02hPtSkSf7L",
           "L6a26kvx1cTng2MwzC4RE",
           "gdG63RJ10WrEBt00ld1Mv",
+          "mThemeCol0034membersX",
           "jPDi_hS235-dqiP5dRJih",
           "Qjk3fquA_2f5Cun-IiOzb"
         ],
@@ -137,6 +138,7 @@
           "k7w7keHsVp02hPtSkSf7L",
           "L6a26kvx1cTng2MwzC4RE",
           "gdG63RJ10WrEBt00ld1Mv",
+          "mThemeCol0034membersX",
           "jPDi_hS235-dqiP5dRJih",
           "Qjk3fquA_2f5Cun-IiOzb"
         ],
@@ -4422,6 +4424,26 @@
         "meta": {
           "updateAt": 1789369034729,
           "createAt": 1789369034729
+        }
+      },
+      "mThemeCol0034membersX": {
+        "id": "mThemeCol0034membersX",
+        "tableId": "ccwopvpffN56W-c249wpD",
+        "name": "theme",
+        "comment": "préférence d'affichage (CHECK system|light|dark)",
+        "dataType": "VARCHAR(10)",
+        "default": "'system'",
+        "options": 8,
+        "ui": {
+          "keys": 0,
+          "widthName": 75,
+          "widthComment": 126,
+          "widthDataType": 60,
+          "widthDefault": 60
+        },
+        "meta": {
+          "updateAt": 1792380727961,
+          "createAt": 1792380727961
         }
       }
     },
