@@ -46,7 +46,6 @@ from app.services import member_import as member_import_service
 from app.services import members as members_service
 from app.services import rbac
 from app.services.mandates import current_mandate_year, current_positions_by_member
-from app.services.members import SORTABLE_FIELDS
 
 router = APIRouter(prefix="/members", tags=["members"])
 
@@ -142,10 +141,10 @@ def list_members(
             422,
             {"field": "account_type"},
         )
-    if sort_by not in SORTABLE_FIELDS:
+    if sort_by not in members_service.SORT_KEYS:
         raise AppError(
             "validation_error",
-            f"Tri invalide. Valeurs autorisées: {', '.join(SORTABLE_FIELDS)}.",
+            f"Tri invalide. Valeurs autorisées: {', '.join(members_service.SORT_KEYS)}.",
             422,
             {"field": "sort_by"},
         )

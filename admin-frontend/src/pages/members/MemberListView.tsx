@@ -56,8 +56,8 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
   {
     key: "current_positions",
     label: "Poste",
-    // Computed from the current mandate year, so there is nothing to sort on server-side.
-    sortable: false,
+    // Trié côté serveur comme les autres : le poste de l'année de mandat en cours, par ordre
+    // alphabétique. Les membres sans poste ferment la liste dans les deux sens (services/members).
     render: (m) => (m.current_positions.length > 0 ? m.current_positions.join(", ") : "—"),
   },
   { key: "status", label: "Statut", render: (m) => <StatusBadge status={m.status} /> },

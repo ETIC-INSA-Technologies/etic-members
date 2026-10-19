@@ -1512,6 +1512,91 @@ def test_list_members_sort_treats_null_date_as_oldest(client, make_member, grant
     assert rank("asc", "never@etic-insa.com") < rank("asc", "logged-in@etic-insa.com")
 
 
+def test_list_members_sort_by_current_position(
+    client, make_member, make_position, grant_permission
+):
+    """Trier sur « Poste » range les postes de l'année en cours par ordre alphabétique."""
+    admin = _admin(make_member, grant_permission)
+    tresorier = make_member(email="tresorier@etic-insa.com")
+    charge = make_member(email="charge@etic-insa.com")
+    make_member(email="sans-poste@etic-insa.com")
+
+    session = SessionLocal()
+    try:
+        current = current_mandate_year(session)
+        session.add(
+            Mandate(
+                member_id=tresorier.id,
+                position_id=make_position(code="tresorier", name="Trésorier").id,
+                mandate_year=current,
+            )
+        )
+        session.add(
+            Mandate(
+                member_id=charge.id,
+                position_id=make_position(code="charge_com", name="Chargé Commercial").id,
+                mandate_year=current,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    def emails(sort_dir):
+        resp = client.get(
+            "/api/v1/members",
+            params={
+                "sort_by": "current_positions",
+                "sort_dir": sort_dir,
+                "account_type": "person",
+            },
+            headers=auth_headers(admin.google_sub, admin.email),
+        )
+        assert resp.status_code == 200
+        return [item["email"] for item in resp.json()["items"]]
+
+    ascending = emails("asc")
+    assert ascending[:2] == ["charge@etic-insa.com", "tresorier@etic-insa.com"]
+    assert emails("desc")[:2] == ["tresorier@etic-insa.com", "charge@etic-insa.com"]
+    # « Sans poste » n'est pas un poste qui vaudrait moins que les autres : dans les deux sens,
+    # les membres qui en ont un passent devant (sinon un tri croissant n'afficherait que des
+    # « — » sur la première page). L'admin, sans poste lui non plus, ferme la liste.
+    assert set(ascending[2:]) == {"sans-poste@etic-insa.com", admin.email}
+
+
+def test_list_members_sort_by_position_ignores_other_years(
+    client, make_member, make_position, grant_permission
+):
+    """Le tri lit la même chose que la colonne : le poste de l'année en cours, pas un ancien."""
+    admin = _admin(make_member, grant_permission)
+    former = make_member(email="ancien@etic-insa.com")
+
+    session = SessionLocal()
+    try:
+        current = current_mandate_year(session)
+        past_start = int(current.split("-")[0]) - 1
+        session.add(
+            Mandate(
+                member_id=former.id,
+                position_id=make_position(code="ancien_president", name="Ancien Président").id,
+                mandate_year=f"{past_start}-{past_start + 1}",
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.get(
+        "/api/v1/members",
+        params={"sort_by": "current_positions", "sort_dir": "asc", "account_type": "person"},
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    # Aucun poste sur l'année en cours : la ligne est traitée comme « sans poste ».
+    assert all(item["current_positions"] == [] for item in items)
+
+
 def test_list_members_invalid_sort_field(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     resp = client.get(

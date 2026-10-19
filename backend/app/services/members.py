@@ -18,12 +18,13 @@ from app.auth.session import bump_token_version
 from app.core.constants import BOOTSTRAP_SUB_PREFIX
 from app.core.errors import AppError, conflict, forbidden, not_found
 from app.core.query import order_by_nulls_lowest
-from app.models import Group, Mandate, Member, MemberGroup, PositionGroup
+from app.models import Group, Mandate, Member, MemberGroup, Position, PositionGroup
 from app.models.member import MEMBER_STATUSES
 from app.schemas.me import MeUpdate
 from app.schemas.member import MemberCreate, MemberUpdate
 from app.services import audit, rbac
 from app.services.groups import get_group_by_code_or_404
+from app.services.mandates import current_mandate_year
 
 # Sort keys the listing accepts, mapped to the ORM column(s) to order by. A key mapping to
 # several columns sorts by them in sequence. "name" mirrors the displayed "Prénom Nom", so
@@ -43,6 +44,38 @@ SORTABLE_FIELDS: dict[str, tuple] = {
     "created_at": (Member.created_at,),
     "last_login_at": (Member.last_login_at,),
 }
+
+#: Tri sur le poste occupé — hors de ``SORTABLE_FIELDS`` parce que ce n'est pas une colonne de
+#: ``members`` : c'est une sous-requête, et elle dépend de l'année de mandat en cours, donc de la
+#: base. La clé est celle du champ de l'API (``MemberListItem.current_positions``), comme les
+#: autres. Voir :func:`_current_position_name`.
+CURRENT_POSITION_SORT = "current_positions"
+
+#: Tout ce que ``GET /members`` accepte comme champ de tri. Un tuple, pas un ensemble : le 422
+#: énumère les valeurs autorisées, et leur ordre ne doit pas changer d'une exécution à l'autre.
+SORT_KEYS: tuple[str, ...] = (*SORTABLE_FIELDS, CURRENT_POSITION_SORT)
+
+
+def _current_position_name(db: Session):
+    """Le nom du poste du membre sur l'année de mandat en cours, en expression triable.
+
+    Sous-requête corrélée plutôt qu'une jointure : une jointure dupliquerait le membre qui
+    porterait deux mandats sur la même année (les lignes antérieures à la contrainte en ont),
+    et fausserait la pagination. ``min`` choisit alors le même nom que celui qu'on lit dans la
+    cellule : ``current_positions_by_member`` trie les noms et la cellule les affiche joints,
+    donc le premier mot affiché *est* la clé de tri.
+    """
+    return (
+        select(func.min(Position.name))
+        .select_from(Mandate)
+        .join(Position, Position.id == Mandate.position_id)
+        .where(
+            Mandate.member_id == Member.id,
+            Mandate.mandate_year == current_mandate_year(db),
+        )
+        .correlate(Member)
+        .scalar_subquery()
+    )
 
 
 def _clear_foreign_type_fields(member: Member) -> dict[str, object]:
@@ -257,9 +290,18 @@ def list_members(
 
     total = db.execute(select(func.count()).select_from(count_stmt.subquery())).scalar_one()
 
-    columns = SORTABLE_FIELDS.get(sort_by, SORTABLE_FIELDS["created_at"])
     descending = sort_dir == "desc"
-    order_by = order_by_nulls_lowest(columns, descending=descending)
+    if sort_by == CURRENT_POSITION_SORT:
+        # Seul tri à ne pas suivre `order_by_nulls_lowest` : « sans poste » n'est pas un poste
+        # plus petit que les autres, c'est l'absence de poste. Trier par poste, c'est vouloir
+        # lire les postes — ils passent donc devant dans les deux sens, et les membres qui n'en
+        # ont pas ferment la liste. Sans quoi un clic sur « Poste » n'afficherait, en ordre
+        # croissant, que des « — » sur toute la première page.
+        column = _current_position_name(db)
+        order_by = [column.desc().nulls_last() if descending else column.asc().nulls_last()]
+    else:
+        columns = SORTABLE_FIELDS.get(sort_by, SORTABLE_FIELDS["created_at"])
+        order_by = order_by_nulls_lowest(columns, descending=descending)
     # Stable tiebreaker so equal keys keep a deterministic order across pages.
     order_by.append(Member.id.asc())
     stmt = stmt.order_by(*order_by).limit(limit).offset(offset)
