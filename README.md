@@ -1,285 +1,328 @@
 # ETIC Members
 
-Central members & RBAC API for the **ETIC INSA Technologies** junior enterprise.
-It authenticates users via **Google OpenID Connect**, links each Google account to a
-business member record, and computes **effective permissions** (members → groups →
-permissions) exposed to satellite applications through a REST API.
+API centrale des membres et des droits (RBAC) d'**ETIC INSA Technologies**, avec son interface
+d'administration. Elle authentifie les membres par **Google OpenID Connect**, rattache chaque
+compte Google à une fiche membre, calcule leurs **permissions effectives** (membre → groupes →
+permissions, y compris les groupes hérités du poste tenu sur le mandat en cours) et les expose aux
+applications satellites (SSO, annuaire, lecture des droits).
 
-> Requirements: `CAHIER_DES_CHARGES.md` (cahier des charges). Implementation conventions:
-> `ARCHITECTURE.md`. This README is the dev + deploy quickstart.
+| Document | Contenu |
+|---|---|
+| ce README | démarrer en local, tester, déployer, sauvegarder/restaurer |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | conventions de code, carte permission → endpoint (§9), anti-élévation de privilège (§10), SSO (§13), sauvegardes en détail (§3.1) |
+| [`DATABASE.md`](DATABASE.md) | modèle de données |
+| [`CAHIER_DES_CHARGES.md`](CAHIER_DES_CHARGES.md) | exigences fonctionnelles |
+| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.0.0), `DIRECTORY_API.md`, `ARCHITECTURE_REFERENCE.md` |
+| [`docs/etic-data/README.md`](docs/etic-data/README.md) | l'instance PostgreSQL mutualisée ETIC Data |
 
 ## Stack
 
-FastAPI · SQLAlchemy 2 · Alembic · Pydantic v2 · PostgreSQL 18 (instance mutualisée **ETIC Data**, externe au compose) · Docker Compose · Dokploy (Traefik).
+- **Backend** : Python 3.12 · FastAPI · SQLAlchemy 2 · Alembic · Pydantic v2.
+- **Admin** : React 19 · TypeScript · Vite · TanStack Query (Node 24 en CI).
+- **Base** : PostgreSQL 18, instance mutualisée **ETIC Data**, externe au compose.
+- **Déploiement** : Docker Compose sur Dokploy (Traefik).
 
-## Repository layout
+## Arborescence
 
 ```
-backend/            FastAPI app, models, auth, services, migrations, seeds, tests
-  app/              application package (core, models, schemas, auth, services, api)
-  alembic/          migrations
-  seeds/            seed_rbac.py
-  tests/            pytest suite
-admin-frontend/     React admin UI (separate component)
-docker-compose.yml  api + admin-frontend + backup (proxied by Dokploy's Traefik)
-                    + postgres DEV UNIQUEMENT (profil "dev" : simulateur de l'instance ETIC Data)
-scripts/            init_db_roles.sql + init-dev-etic-data.sh (rôles/bases ETIC Data), test-all.sh
-.env.example        all environment variables
+backend/                 API FastAPI
+  app/                   core, models, schemas, auth, services, api, maintenance (sauvegarde/restauration)
+  alembic/               migrations
+  seeds/                 seed_rbac.py (socle RBAC), seed_dev_admin.py (superadmin de dev, refusé en prod)
+  scripts/               export_openapi.py, revoke_sso_sessions.py
+  tests/                 suite pytest
+admin-frontend/          interface d'administration (React) — voir son propre README
+docs/                    contrats externes, ETIC Data
+scripts/
+  dev-ui.sh              lance l'API + l'admin en local, connexion mock prête
+  test-all.sh            rejoue tous les jobs de la CI
+  init_db_roles.sql      bases + rôles d'ETIC Data (trace du provisionnement de prod)
+  init-dev-etic-data.sh  applique init_db_roles.sql au postgres de dev
+docker-compose.yml       api + admin-frontend + backup ; postgres en profil "dev" uniquement
+.env.example             toutes les variables d'environnement, commentées
 ```
 
-## Local development
+## Lancer en local
 
-### 1. Install
+Trois façons, de la plus simple à la plus proche de la production :
+
+| | Pour | Connexion | Durée |
+|---|---|---|---|
+| **A. `scripts/dev-ui.sh`** | développer, tester l'interface et l'API | bouton « Connexion développeur (mock) » | ~3 s |
+| **B. À la main** | déboguer l'API seule, contrôler chaque variable | jeton mock en `Authorization` | — |
+| **C. Stack Docker complète** | tester les images réelles : entrypoints, nginx, CSP, en-têtes proxy | jeton mock sur l'API ; l'admin (build de prod) n'a que Google | build de quelques minutes |
+
+### Prérequis communs
 
 ```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+# Python (venv à la racine ou dans backend/, les scripts trouvent l'un ou l'autre)
+cd backend && python -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"
+# Node 24 (nvm install 24), puis :
+cd ../admin-frontend && npm install
+# Postgres de dev : postgres:18 qui simule ETIC Data (bases eticmembers + eticdocs,
+# rôles owner/app/backup), jamais publié sur l'hôte
+docker network create dokploy-network   # une seule fois (réseau "external" du compose)
+docker compose --profile dev up -d postgres
 ```
 
-### 2. Configure
+Le postgres de dev ne s'initialise qu'à la création de son volume (`postgres_dev_data`) :
+`docker volume rm etic_members_postgres_dev_data` pour repartir de zéro.
+
+### A. `scripts/dev-ui.sh` (recommandé)
 
 ```bash
-cp ../.env.example ../.env      # then edit secrets
-# For a purely local run without Google, use mock auth:
-export APP_ENV=development
-export AUTH_MODE=mock
-# Postgres local du profil dev (simulateur ETIC Data : bases eticmembers + eticdocs,
-# rôles owner/app/backup créés par scripts/init_db_roles.sql) :
-#   docker network create dokploy-network   # une fois
-#   docker compose --profile dev up postgres
-export DATABASE_URL=postgresql+psycopg://eticmembers_app:eticmembers_app@localhost:5432/eticmembers
-export DATABASE_URL_OWNER=postgresql+psycopg://eticmembers_owner:eticmembers_owner@localhost:5432/eticmembers
+scripts/dev-ui.sh        # démarre (ou réutilise) l'API sur :8000 et l'admin Vite sur :5173
+scripts/dev-ui.sh stop   # arrête ce que le script a lancé
 ```
 
-With `AUTH_MODE=mock` the API accepts a bearer token that is a base64url/JSON payload
-carrying at least `sub` (and usually `email`), e.g.:
+Le script :
+- trouve le postgres de dev (par l'IP de son conteneur), ou utilise `DATABASE_URL` si elle est
+  fournie ;
+- lance l'API en `APP_ENV=development AUTH_MODE=mock`, avec des secrets de dev ;
+- applique les migrations ;
+- crée le superadmin de dev `dev-admin@etic-insa.com`, au profil complet ;
+- démarre Vite.
+
+Ensuite : `http://localhost:5173/login`, bouton **« Connexion développeur (mock) »**. Ce bouton
+n'existe qu'en build de dev, et le jeton qu'il forge est refusé par une API de production.
+
+Variables : `API_PORT`, `UI_PORT`, `DATABASE_URL` (+ `DATABASE_URL_OWNER`). Journaux :
+`backend/var/dev-ui/`. Swagger : `http://localhost:8000/docs`.
+
+Pour tester avec un compte **non** superadmin : se connecter en dev-admin, créer le membre et lui
+donner ses groupes, puis appeler l'API avec un jeton mock à son `sub` (voir B).
+
+### B. À la main
+
+Depuis `backend/`. Les réglages sont lus dans l'environnement ou dans `backend/.env`
+(`.env` est cherché dans le **répertoire courant**, pas à la racine du dépôt).
 
 ```bash
-TOKEN=$(python -c "import base64,json;print(base64.urlsafe_b64encode(json.dumps({'sub':'abc','email':'me@etic-insa.com','email_verified':True}).encode()).decode().rstrip('='))")
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/v1/me
-```
+export APP_ENV=development AUTH_MODE=mock
+# IP du postgres de dev (il n'est pas publié sur localhost) :
+PGIP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' \
+  "$(docker compose ps -q postgres)" | awk '{print $1}')
+export DATABASE_URL=postgresql+psycopg://eticmembers_app:eticmembers_app@$PGIP:5432/eticmembers
+export DATABASE_URL_OWNER=postgresql+psycopg://eticmembers_owner:eticmembers_owner@$PGIP:5432/eticmembers
+# Secrets OBLIGATOIRES, même en dev : vides ou « change-me », le démarrage est refusé.
+# Deux valeurs distinctes.
+export SESSION_SECRET=$(openssl rand -hex 32) INTERNAL_JWT_SECRET=$(openssl rand -hex 32)
+export ALLOWED_ORIGINS=http://localhost:5173
 
-Mock auth is **automatically refused when `APP_ENV=production`**.
-
-### 3. Migrate & seed (run from `backend/`)
-
-```bash
-alembic upgrade head          # create all tables (via DATABASE_URL_OWNER — rôle DDL)
-python -m seeds.seed_rbac     # minimal seed: core permissions + superadministrateur group
-```
-
-Les migrations tournent avec le rôle **owner** (`DATABASE_URL_OWNER`) ; l'application, elle,
-n'utilise que le rôle **app** (`DATABASE_URL`, DML seul). Sans `DATABASE_URL_OWNER`, Alembic
-retombe sur `DATABASE_URL` avec un avertissement (suffisant sur SQLite/dev non cloisonné).
-
-`seed_rbac` is idempotent and create-only (it never overwrites admin edits). If `ADMIN_BOOTSTRAP_EMAIL` is set, that member is granted the
-`superadministrateur` group (a placeholder member is created if none exists and is relinked
-to the real Google `sub` on first login).
-
-### 4. Run
-
-```bash
+alembic upgrade head            # migrations, avec le rôle owner
+python -m seeds.seed_dev_admin  # socle RBAC + superadmin de dev (sub « dev-admin »)
 uvicorn app.main:app --reload
 ```
 
-- API: `http://localhost:8000/api/v1`
-- Health: `http://localhost:8000/health` → `{"status":"ok","database":"ok"}`
-- Swagger: `http://localhost:8000/docs` (disabled when `APP_ENV=production` — see note below)
+Puis l'admin, depuis `admin-frontend/` : `npm run dev` (elle vise `http://localhost:8000/api/v1`
+par défaut).
 
-The schema is also exportable without running a server:
+- API : `http://localhost:8000/api/v1` · santé : `/health` → `{"status":"ok","database":"ok"}` ·
+  Swagger : `/docs` (fermé quand `APP_ENV=production`).
+- **Rôles de base** : les migrations tournent avec le rôle **owner** (`DATABASE_URL_OWNER`, DDL),
+  l'application avec le rôle **app** (`DATABASE_URL`, DML seul). Sans `DATABASE_URL_OWNER`,
+  Alembic retombe sur `DATABASE_URL` avec un avertissement.
+- **Seeds** : `seed_rbac` (joué aussi par l'entrypoint en prod) crée les permissions cœur et le
+  groupe superadministrateur. Il est idempotent et n'écrase jamais une modification faite dans
+  l'interface. Si `ADMIN_BOOTSTRAP_EMAIL` est défini, ce membre reçoit le groupe
+  superadministrateur ; il est créé en attente et rattaché à son `sub` Google à sa première
+  connexion. `seed_dev_admin` appelle `seed_rbac`, puis crée le superadmin de dev.
 
-```bash
-cd backend
-python scripts/export_openapi.py     # --no-html to skip the HTML page
-```
-
-It writes `docs/openapi.json`, `docs/openapi.yaml` and `docs/openapi.html` — the latter is a
-standalone Swagger UI page (schema *and* Swagger UI assets inlined, ~2 MB) that opens offline
-by double-click and can be shared as a single file. "Try it out" is disabled there, since a
-static page has no server to call; use `/docs` on a running instance for that.
-
-These three files are **generated artefacts and are not committed** (they are gitignored):
-regenerate them on demand, when you actually need to hand the doc to someone. The source of
-truth is the FastAPI app itself; the API contract reviewed in pull requests is
-`admin-frontend/src/types/openapi.gen.ts`, which *is* committed and re-checked in CI.
-
-### 5. Tests
+**Jeton mock.** En `AUTH_MODE=mock`, l'API accepte comme Bearer un JSON encodé en base64url,
+portant au moins `sub`. Le `sub` doit être celui d'un membre existant (sinon 404) :
 
 ```bash
-cd backend
-pytest -q tests/test_members.py     # a single file, while iterating (~2s)
-pytest -q                           # full suite (~8s)
+TOKEN=$(python -c "import base64,json;print(base64.urlsafe_b64encode(json.dumps({'sub':'dev-admin','email':'dev-admin@etic-insa.com','email_verified':True}).encode()).decode().rstrip('='))")
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/v1/me/permissions
 ```
 
-Tests use an in-memory SQLite DB and `AUTH_MODE=mock`, so **no PostgreSQL or network is
-required**. The real Google verification path is unit-tested with a locally-signed RS256
-token (JWKS injected, no network call).
+Le mode mock est **refusé dès que `APP_ENV=production`**, valeur par défaut d'`APP_ENV` quand
+la variable est absente.
 
-Run the suite **serially** — that is the default. `pytest-xdist` is installed but `-n auto`
-no longer pays off: at ~8s serial, worker startup costs more than it saves. Lint with
-`ruff check app tests`.
+### C. Stack Docker complète
 
-## Deploy (Dokploy)
+```bash
+docker network create dokploy-network   # une seule fois
+docker compose --profile dev up -d --build
+```
 
-Dokploy runs its own **Traefik** reverse proxy (TLS + HTTPS redirect + Let's Encrypt)
-on the shared external `dokploy-network`, so this stack does **not** ship its own proxy
-and does **not** publish ports 80/443. Routing is configured from the Dokploy **UI**
-(Domains tab) — Dokploy generates the Traefik config, so there are **no `traefik.*`
-labels** in the compose file. Public services only need to join `dokploy-network` and
-expose their app port.
+Les **entrypoints** sont ceux de la production, exécutés tels quels. C'est ce que A et B ne
+couvrent pas.
+- **api** ([`backend/docker-entrypoint.sh`](backend/docker-entrypoint.sh)) :
+  1. adopte le volume média, puis abandonne les droits root ;
+  2. **garde de configuration** : refus de démarrer avant toute migration ;
+  3. attend la base ;
+  4. `alembic upgrade head` ;
+  5. `seed_rbac` ;
+  6. uvicorn avec `--proxy-headers --forwarded-allow-ips`.
+- **admin-frontend** ([`admin-frontend/docker-entrypoint.sh`](admin-frontend/docker-entrypoint.sh)) :
+  génère `env-config.js` (même image pour tous les environnements) et la CSP de nginx, dont le
+  `connect-src` est réduit à l'origine de l'API.
 
-1. **Create a Compose service** in Dokploy pointing at this repo (`docker-compose.yml`).
-2. **Environment**: paste `.env.example` into the app's Environment settings and fill in
-   real secrets. Dokploy materialises them into a `.env` file at the compose root, used
-   both for `${VAR}` interpolation and as the `env_file` for `api`/`backup`.
-3. **Domains** (add two, via the UI Domains tab):
-   - service `api` → host `auth.etic-insa.com`, path `/`, container port `8000`, HTTPS + `letsencrypt`.
-   - service `admin-frontend` → host `admin.etic-insa.com`, path `/`, container port `80`, HTTPS + `letsencrypt`.
+Ce qu'il faut préparer, car `.env.example` décrit la **production** :
+- un `.env` **à la racine** (lu par le compose) avec au minimum :
+  - `APP_ENV=development` et `AUTH_MODE=mock` ;
+  - `SESSION_SECRET` et `INTERNAL_JWT_SECRET` réels et distincts ;
+  - `DATABASE_URL` et `DATABASE_URL_OWNER` sur l'hôte **`postgres`**, avec les identifiants de
+    dev : `eticmembers_app:eticmembers_app`, `eticmembers_owner:eticmembers_owner` ;
+  - `VITE_API_BASE_URL` et `ALLOWED_ORIGINS` cohérents avec l'URL par laquelle on joindra l'API
+    et l'admin ;
+- **aucun port n'est publié** (Traefik les route en prod) : joindre les conteneurs par leur IP
+  (`docker inspect`), ou ajouter des `ports:` dans un `docker-compose.override.yml` local, à ne
+  pas committer ;
+- l'admin servie par nginx est un build de prod : **pas de bouton mock**. Utiliser l'API avec un
+  jeton mock, après `docker compose exec api python -m seeds.seed_dev_admin` ;
+- sans `BACKUP_S3_*`, le service backup ne sauvegarde rien (toléré hors production).
 
-   Point both domains' DNS at the Dokploy host. Keep `ALLOWED_ORIGINS` and
-   `VITE_API_BASE_URL` consistent with these hosts. The Google
-   OAuth redirect URI (`https://admin.etic-insa.com/auth/callback`) is configured in
-   the Google Cloud console, not via env — see the `GOOGLE_CLIENT_ID` note in `.env.example`.
-4. **Deploy** — Dokploy builds and starts the stack, then wires the domains into Traefik.
+## Tests et vérifications
 
-### Mise à niveau vers le SSO durci
+```bash
+# backend/ — base SQLite en mémoire + AUTH_MODE=mock : ni PostgreSQL ni réseau
+python -m pytest -q tests/test_members.py   # un fichier, en itération (~2 s)
+python -m pytest -q                         # suite complète (~8 s ; -n auto n'apporte rien)
+ruff check app tests seeds
+ruff format --check app tests seeds         # bloquant en CI ; « ruff format … » pour corriger
 
-Un déploiement existant **ne redémarre pas** tant que l'environnement n'a pas été complété :
-à faire dans Dokploy → Environment **avant** de déployer la nouvelle version.
+# admin-frontend/
+npm test && npm run lint && npx tsc -b
+npm run gen:api            # si l'API a changé : committer src/types/openapi.gen.ts
+npm audit --omit=dev --audit-level=high     # si une dépendance a changé (bloquant en CI)
 
-| Variable | Valeur (production) | Si absente |
+# avant de pousser : tous les jobs de .github/workflows/ci.yml (pip-audit, npm audit et
+# contrat d'API compris)
+scripts/test-all.sh        # ou : scripts/test-all.sh backend | frontend
+```
+
+La vérification Google réelle est testée avec un jeton RS256 signé localement (JWKS injecté,
+sans réseau). `test_backups.py::test_restore_really_replays_on_a_throwaway_database` rejoue un
+aller-retour sauvegarde → restauration complet dès qu'un PostgreSQL est joignable (`PGHOST`).
+
+**Schéma OpenAPI hors serveur** : `python scripts/export_openapi.py` (depuis `backend/`,
+`--no-html` pour sauter la page). La commande écrit `docs/openapi.{json,yaml,html}`. La page HTML
+est un Swagger UI autonome (~2 Mo) qui s'ouvre hors ligne ; « Try it out » y est désactivé. Ces
+fichiers sont générés et ignorés par git. Le contrat relu en revue est
+`admin-frontend/src/types/openapi.gen.ts`, versionné et contrôlé en CI.
+
+## Déployer (Dokploy)
+
+Dokploy fournit **Traefik** (TLS, redirection HTTPS, Let's Encrypt) sur le réseau externe
+`dokploy-network`. Le compose n'a donc ni proxy, ni ports 80/443 publiés, ni labels `traefik.*` :
+le routage se règle dans l'interface Dokploy.
+
+1. **Service Compose** pointant sur ce dépôt (`docker-compose.yml`).
+2. **Environment** : coller `.env.example`, remplir les vrais secrets. Dokploy en fait le `.env`
+   de la racine, utilisé pour l'interpolation `${VAR}` et comme `env_file` d'`api` et `backup`.
+3. **Domains** :
+   - service `api` → `auth.etic-insa.com`, port conteneur `8000`, HTTPS + `letsencrypt` ;
+   - service `admin-frontend` → `admin.etic-insa.com`, port conteneur `80`, HTTPS +
+     `letsencrypt`.
+
+   Les DNS pointent sur l'hôte Dokploy. `ALLOWED_ORIGINS` et `VITE_API_BASE_URL` doivent suivre
+   ces hôtes. L'URI de redirection Google (`https://admin.etic-insa.com/auth/callback`) se
+   déclare dans la console Google Cloud (voir `GOOGLE_CLIENT_ID` dans `.env.example`).
+4. **Deploy** : Dokploy construit, démarre et branche les domaines.
+
+### Variables bloquantes ou sensibles en production
+
+Au démarrage, **la garde de configuration passe avant toute migration** : un refus
+(`[entrypoint] FATAL: …` dans les journaux) laisse la base intacte. Elle est rejouée dans le
+lifespan d'uvicorn, qui journalise aussi les avertissements.
+
+| Variable | Valeur (production) | Si absente ou mauvaise |
 |---|---|---|
-| `API_PUBLIC_URL` | `https://auth.etic-insa.com` (schéma + hôte, sans chemin ni `/` final) | **démarrage refusé** |
-| `ADMIN_FRONTEND_URL` | `https://admin.etic-insa.com` | repli sur la première origine de `ALLOWED_ORIGINS` |
-| `FORWARDED_ALLOW_IPS` | sous-réseau de Traefik sur `dokploy-network` (`docker network inspect dokploy-network` → `Subnet`) | avertissement : le quota par IP devient un quota global, l'audit ne voit que le proxy ; `*` est **refusé** |
+| `SESSION_SECRET`, `INTERNAL_JWT_SECRET` | `openssl rand -hex 32`, deux valeurs distinctes | **refus**, quel que soit `APP_ENV` |
+| `APP_ENV` | `production` (c'est aussi le défaut) | valeur inconnue : **refus** |
+| `AUTH_MODE` | `google` | `mock` : **refus** |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | client OAuth Web | **refus** |
+| `API_PUBLIC_URL` | `https://auth.etic-insa.com` (sans chemin ni `/` final) | **refus** |
+| `AUTO_ENROLL` | `false`, ou `true` avec `GOOGLE_ALLOWED_HOSTED_DOMAIN` | `true` sans domaine : **refus** |
+| `ALLOWED_ORIGINS` | `https://admin.etic-insa.com` | `*` : **refus** ; vide : avertissement |
+| `ADMIN_FRONTEND_URL` | `https://admin.etic-insa.com` | repli sur la première origine d'`ALLOWED_ORIGINS` |
+| `FORWARDED_ALLOW_IPS` | sous-réseau de Traefik sur `dokploy-network` (`docker network inspect dokploy-network` → `Subnet`) | `*` : **refus** ; `127.0.0.1` (défaut) : avertissement — quotas par IP confondus avec le quota global, audit aveugle |
+| `BACKUP_S3_*` | voir « Sauvegardes » | avertissement : **aucune sauvegarde** |
 
-`API_PUBLIC_URL` et `ADMIN_FRONTEND_URL` doivent partager le même domaine enregistrable
-(`etic-insa.com`), sinon le cookie SSO devient un cookie tiers (avertissement au démarrage).
+`API_PUBLIC_URL` et `ADMIN_FRONTEND_URL` doivent partager leur domaine enregistrable
+(`etic-insa.com`). Sinon le cookie SSO devient un cookie tiers et le SSO casse (avertissement au
+démarrage).
 
-Ordre au démarrage du conteneur `api` (`backend/docker-entrypoint.sh`) :
+### La base : instance ETIC Data
 
-1. **garde de configuration** (`check_startup_configuration`) — un refus arrête le conteneur
-   ici (`[entrypoint] FATAL: Configuration invalide…` dans les journaux), **avant** toute
-   connexion à la base : aucune migration n'est jouée sur une configuration refusée ;
-2. attente de la base, puis `alembic upgrade head`, qui applique les migrations de cette
-   version :
-   - `0032_sso_hardening` — `token_version` et `code_challenge` (PKCE) sur les codes SSO,
-     index de purge sur les jetons de rafraîchissement ;
-   - `0033_application_secret_overlap` — `previous_secret_hash` /
-     `previous_secret_expires_at` sur `applications` (chevauchement de 24 h après une
-     rotation de secret, coupable à tout moment depuis la fiche de l'application,
-     `POST /api/v1/applications/{id}/revoke-previous-secret`) ;
-3. seed RBAC, puis uvicorn (la même garde est rejouée dans le lifespan, qui journalise aussi
-   les avertissements).
+Depuis le 2026-08-30, la base n'est plus dans ce compose. Elle vit sur l'instance PostgreSQL 18
+mutualisée **ETIC Data** (`etic-data-cb7s2d:5432`, projet Dokploy `etic-data`, base
+`eticmembers`), joignable seulement depuis `dokploy-network`, sans aucun port publié. Trois rôles,
+provisionnés par l'opérateur (trace : `scripts/init_db_roles.sql`) :
 
-**La base ne fait plus partie de ce compose.** Depuis le 2026-08-30, ETIC Members tourne sur
-l'instance PostgreSQL 18 mutualisée **ETIC Data** (`etic-data-cb7s2d:5432`, projet Dokploy
-`etic-data`, base `eticmembers`), joignable uniquement depuis `dokploy-network` — aucun port
-publié. Trois rôles, provisionnés par l'opérateur (trace : `scripts/init_db_roles.sql`) :
-
-| Rôle | Usage | Qui le détient |
+| Rôle | Usage | Utilisé par |
 |---|---|---|
-| `eticmembers_owner` | Migrations Alembic (DDL, propriétaire des tables) | `DATABASE_URL_OWNER` (entrypoint api) |
-| `eticmembers_app` | Runtime (DML seul, pas de CREATE ; ne peut plus modifier `logs`) | `DATABASE_URL` (api, backup — purge des médias) |
-| `etic_backup` | Sauvegardes — lecture seule (`pg_read_all_data`) sur TOUTES les bases | variables `BACKUP_*` (service backup) |
+| `eticmembers_owner` | migrations (DDL, propriétaire des tables) | `DATABASE_URL_OWNER` (entrypoint api) |
+| `eticmembers_app` | runtime : DML seul, sans CREATE ; ne peut pas modifier `logs` | `DATABASE_URL` (api ; backup pour la purge des médias) |
+| `etic_backup` | sauvegardes, lecture seule sur **toutes** les bases | `BACKUP_PG*` (service backup) |
 
-The stack brings up:
+### Services du compose
 
-- **api** — waits for the DB, runs `alembic upgrade head` (owner role), `python -m
-  seeds.seed_rbac`, then uvicorn (non-root); on `dokploy-network` (Traefik + ETIC Data).
-- **admin-frontend** — React admin UI (nginx); its browser-facing config
-  (`VITE_API_BASE_URL`, …) is injected at container start via `env-config.js`.
-- **backup** — LE service de sauvegarde, seul détenteur du client PostgreSQL et de la clé
-  de chiffrement. Il sauvegarde **toute l'instance ETIC Data** (choix produit : la page
-  « Gestion serveur » d'ETIC Members est le monitoring central de l'association) ET les
-  médias, directement dans le **bucket S3** — il n'existe plus aucun volume de sauvegarde
-  sur l'hôte. À chaque cycle `db_backup_cron` : un `pg_dump -Fc` **par base de l'instance**,
-  découvertes dans le catalogue (`BACKUP_DATABASES=auto` ; liste explicite possible), + un
-  `pg_dumpall --globals-only --no-role-passwords` (rôles/GRANTs, sans mots de passe : ils
-  vivent dans le gestionnaire de secrets). **Chaque artefact est vérifié** (`pg_restore
-  --list`), **chiffré** (AES-256-GCM, `BACKUP_S3_ENCRYPTION_KEY`) puis envoyé ; le manifeste
-  n'est déposé **qu'après** relecture de l'objet — *pas de manifeste = pas de sauvegarde*.
-  Un run `backup_runs` par base : l'échec d'une base ne masque jamais le succès des autres,
-  et n'élague rien. À chaque cycle `media_backup_cron` : purge des médias orphelins (reaper —
-  un REFUS, code 2, est un échec de cycle : rien n'est archivé), puis archive `tar.gz`
-  **complète** de MEDIA_ROOT, même chaîne vérifiée/chiffrée. Rétentions `db_backup_max_count`
-  (par base) et `media_backup_max_count`, appliquées dans le bucket. Uniquement le rôle
-  `etic_backup` (lecture seule). C'est aussi le conteneur d'où l'on **restaure**
-  (`python -m app.maintenance.restore`). Voir `backend/app/maintenance/backup.py`.
-- **postgres** (profil `dev` uniquement) — postgres:18 jetable qui **simule** ETIC Data en
-  local (bases + rôles créés par `scripts/init_db_roles.sql`). N'existe pas en production.
-- **api media** — member photos + membership-form PDFs (`MEDIA_ROOT=/app/var/media`) live on
-  the persistent `media_data` volume so they survive redeploys. Leur *sauvegarde*, elle, vit
-  dans le bucket (archives média du service backup).
+- **api** : voir l'entrypoint en C. Elle est sur `dokploy-network` (Traefik et ETIC Data). Les
+  photos et bulletins d'adhésion (`MEDIA_ROOT=/app/var/media`) vivent sur le volume persistant
+  `media_data`.
+- **admin-frontend** : l'interface, servie par nginx ; sa configuration navigateur est injectée
+  au démarrage du conteneur.
+- **backup** : sauvegarde de toute l'instance ETIC Data et des médias vers le bucket S3. C'est
+  aussi le conteneur d'où l'on restaure (voir ci-dessous).
+- **postgres** (profil `dev` uniquement) : simulateur local d'ETIC Data. N'existe pas en
+  production.
 
-### Le stockage des sauvegardes : le bucket S3 « ETIC Data » (OVH)
+### Mise à niveau depuis une version antérieure au SSO durci (contrat 2.0.0, 2026-09)
 
-**Le bucket est le seul endroit où une sauvegarde existe.** Les anciens volumes
-`db_backups` / `media_backups` (dumps locaux, miroir, snapshots hardlinkés) ont été
-supprimés : perdre l'hôte ne perd plus que l'hôte, et il n'y a qu'UNE chaîne à surveiller.
+Une instance déployée avant ce durcissement **ne redémarre pas** sans `API_PUBLIC_URL` :
+l'ajouter dans Dokploy → Environment **avant** de déployer. Les migrations correspondantes
+(`0032_sso_hardening` : PKCE, `token_version` ; `0033_application_secret_overlap` : chevauchement
+de secret) s'appliquent seules au démarrage, comme toutes les suivantes.
 
-- **chiffrement côté client, toujours** (AES-256-GCM, clé `BACKUP_S3_ENCRYPTION_KEY` —
-  32 octets hex, `openssl rand -hex 32`, à conserver **hors de l'hôte**, gestionnaire de
-  secrets) : le bucket ne contient jamais un octet en clair, comme l'exige le cahier §21.4 ;
-  le service **refuse d'envoyer** sans clé valide, jamais « en clair en attendant » ;
-- **vérifié avant, vérifié après** : `pg_restore --list` avant chiffrement, relecture de
-  l'objet après envoi, manifeste (sha256 du clair ET du chiffré) déposé en dernier. Un objet
-  sans manifeste est un envoi interrompu : jamais compté, retiré au cycle réussi suivant ;
-- **rétention par cible, élagage prudent** : on n'élague une cible (une base, les globals,
-  les médias) qu'après un envoi réussi de CETTE cible — jamais retirer une vieille copie
-  quand la nouvelle n'est pas arrivée ;
-- **visible** : la page Gestion serveur → Sauvegardes est l'inventaire du bucket (fraîcheur
-  par base, artefacts complets/incomplets, objets étrangers) ; configuration inopérante,
-  bucket injoignable, sauvegarde en retard ou envoi interrompu sont des incidents critiques.
+## Sauvegardes et restauration
 
-Configuration (Dokploy → Environment, cf. `.env.example`) : `BACKUP_S3_ENDPOINT_URL`
-(`https://s3.sbg.io.cloud.ovh.net/`), `BACKUP_S3_BUCKET` (`etic-data-backups`),
-`BACKUP_S3_REGION` (`sbg`), `BACKUP_S3_ACCESS_KEY_ID` / `BACKUP_S3_SECRET_ACCESS_KEY`
-(utilisateur Object Storage OVH dédié), `BACKUP_S3_ENCRYPTION_KEY`. Bucket vide = AUCUNE
-sauvegarde (toléré en dev local ; incident critique en production). Sonde de bout en bout :
+Le détail (règles, contrat avec le reaper, surveillance) est dans
+[`ARCHITECTURE.md` §3.1](ARCHITECTURE.md). L'essentiel pour l'exploitation :
+
+- **Le bucket S3 « ETIC Data » (OVH) est le seul endroit où une sauvegarde existe.** Aucun volume
+  de sauvegarde sur l'hôte.
+- **Chaque cycle bases** produit :
+  - un `pg_dump -Fc` par base de l'instance (`BACKUP_DATABASES=auto`) ;
+  - un `pg_dumpall --globals-only`, sans mots de passe.
+- **Chaque cycle médias** purge les orphelins puis archive MEDIA_ROOT en entier.
+- **Chaque artefact** est vérifié (`pg_restore --list`), chiffré côté client (AES-256-GCM), envoyé
+  puis relu. Le manifeste est déposé en dernier : *pas de manifeste = pas de sauvegarde*.
+- **Cadences et rétentions** : réglées dans la page « Paramètres » (table `app_settings`, relue
+  avant chaque cycle), en expressions CRON **UTC**. `BACKUP_DB_CRON`, `BACKUP_MEDIA_CRON`,
+  `BACKUP_MAX_COUNT` et `MEDIA_BACKUP_SNAPSHOTS` ne servent que de valeurs initiales sur une base
+  neuve.
+- **« Sauvegarder maintenant »** (Gestion serveur → Sauvegardes) met une demande en file. Le
+  service backup la prend en charge à sa prochaine interrogation, car l'api n'a ni client
+  PostgreSQL ni clé de chiffrement.
+- **Surveillance** : la page Sauvegardes est l'inventaire du bucket. Un échec, un retard, un envoi
+  interrompu ou un bucket injoignable lève un incident critique. Un chien de garde passe toutes
+  les 10 min.
+
+**Configuration** (Dokploy → Environment) :
+- `BACKUP_S3_ENDPOINT_URL` (`https://s3.sbg.io.cloud.ovh.net/`) ;
+- `BACKUP_S3_BUCKET` (`etic-data-backups`) ;
+- `BACKUP_S3_REGION` (`sbg`) ;
+- `BACKUP_S3_ACCESS_KEY_ID` et `BACKUP_S3_SECRET_ACCESS_KEY` (utilisateur Object Storage dédié) ;
+- `BACKUP_S3_ENCRYPTION_KEY` (`openssl rand -hex 32`), à garder **hors de l'hôte** dans le
+  gestionnaire de secrets : la perdre, c'est perdre toutes les sauvegardes.
 
 ```bash
-docker compose exec backup python -m app.maintenance.backup check  # identifiants, droits, clé
-docker compose exec backup python -m app.maintenance.backup list   # ce que contient le bucket
+docker compose exec backup python -m app.maintenance.backup check   # identifiants, droits, clé
+docker compose exec backup python -m app.maintenance.backup list    # contenu du bucket
 ```
 
-Limite connue : les identifiants S3 vivent sur l'hôte et peuvent supprimer — un attaquant
-maître de l'hôte peut purger le bucket. Versioning / verrouillage d'objets côté OVH est la
-parade, côté opérateur. Le chiffrement, lui, ne dépend que de la clé.
+Limite connue : les identifiants S3 vivent sur l'hôte et peuvent supprimer. Un attaquant maître
+de l'hôte peut donc purger le bucket ; la parade (versioning ou verrouillage d'objets chez OVH)
+est côté opérateur.
 
-The backup service reads its cadences and retentions from the `app_settings` table before
-every cycle, so the "Paramètres" admin page changes them with no redeploy; `BACKUP_DB_CRON`,
-`BACKUP_MEDIA_CRON`, `BACKUP_MAX_COUNT` and `MEDIA_BACKUP_SNAPSHOTS` are only the defaults
-used on a fresh database. CRON expressions are interpreted in **UTC**, and one that never
-fires (`0 0 30 2 *`) is rejected with a 422 rather than silently disabling backups forever.
-Les deux cadences (bases, médias) sont servies par la **même boucle** : réglées sur la même
-minute, elles donnent deux cycles ; une occurrence survenue pendant un cycle est rattrapée.
+### Restaurer
 
-The same poll doubles as the "backup now" channel: the **Sauvegarder maintenant** button
-(page Gestion serveur → Sauvegardes) cannot dump anything itself — the api container has
-neither a PostgreSQL client nor the encryption key — so it queues a row in `backup_runs`,
-which the service claims on its next poll, runs, and reports back (`success`/`failed`,
-shown under the button). One run at a time per target; a run no service ever claims expires
-so the button cannot stay stuck.
-
-**Scheduled runs leave the same trace as forced ones**: a CRON tick writes its own
-`backup_runs` row and, on failure, a **critical `ServerEvent`**. The wait loop also acts as
-a watchdog every 10 min — it reads the bucket and checks both targets (freshness **and**
-artifact completeness) — and the api runs the same check when the page is read, so a dead
-`backup` container is still reported.
-
-> Local run: `docker network create dokploy-network` une fois, puis
-> `docker compose --profile dev up -d --build` (le profil `dev` ajoute le postgres qui simule
-> ETIC Data ; sans lui, l'api attendra une base qui n'existe pas). Without Dokploy's Traefik
-> nothing is published on 80/443.
-
-### Restauration après sinistre
-
-**Tout vient du bucket.** `app.maintenance.restore` choisit un dump **complet** (jamais un
-envoi interrompu), l'**apparie** avec l'archive média la plus proche dans le temps, ramène
-les artefacts (téléchargés, **déchiffrés et authentifiés**, sha256 contrôlé contre le
-manifeste, `pg_restore --list` rejoué), et ne restaure qu'ensuite. Les quatre commandes :
+`app.maintenance.restore` prend le dernier dump **complet** et l'apparie à l'archive média la
+plus proche. Il télécharge, déchiffre et authentifie les artefacts (sha256 contre le manifeste,
+`pg_restore --list` rejoué) avant de restaurer quoi que ce soit.
 
 ```bash
 docker compose stop api                                                  # 1. plus personne n'écrit
@@ -290,117 +333,106 @@ docker compose exec -e RESTORE_PGUSER=<superuser> -e RESTORE_PGPASSWORD=<secret>
 docker compose start api                                                 # 5. et on repart
 ```
 
-**Restaurer une base est une opération d'OPÉRATEUR** : elle exige le superuser de l'instance
-ETIC Data, que ni l'application ni le service backup ne détiennent (`etic_backup` est en
-lecture seule, c'est voulu). `--list` et `--dry-run` n'ont pas besoin d'identifiants.
+- **Opération d'opérateur** : l'étape 4 exige le superuser de l'instance, que ni l'application ni
+  le service backup ne détiennent. `--list` et `--dry-run` n'ont besoin d'aucun identifiant.
+- **Confirmation** : l'étape 4 fait taper le nom de la base. La restauration tient en **une seule
+  transaction** : à la moindre erreur, rien n'est changé.
+- **Médias** : ils deviennent l'image exacte de l'archive. Les références média pendantes sont
+  listées ; `--clear-dangling` les efface.
+- **Options** :
+  - `--dump <fichier>` et `--archive <horodatage>` : forcer un couple dump/archive ;
+  - `--db-only`, `--media-only` ;
+  - `--yes` : sans confirmation ;
+  - `--pull <nom> --dest <dir> [--force]` : ramener un artefact déchiffré sans restaurer. C'est
+    ainsi qu'on récupère `globals_<ts>.sql`, à rejouer avec `psql -f`, puis ressaisir les mots de
+    passe.
 
-L'étape 4 demande de **taper le nom de la base** pour confirmer (l'opération est
-destructive). La restauration de la base est **une seule transaction**
-(`--single-transaction`) : à la moindre erreur, tout est annulé. Les médias deviennent
-l'image exacte de l'archive, et les **références média pendantes** restantes (conséquence de
-l'écart dump ↔ archive, toujours affiché) sont listées — `--clear-dangling` les efface.
-Options : `--dump <fichier>` / `--archive <horodatage>` (forcer un couple), `--db-only`,
-`--media-only`, `--yes` (sans confirmation), `--pull <nom> --dest <dir>` (ramener un artefact
-déchiffré sans restaurer — c'est ainsi qu'on récupère `globals_<ts>.sql`, à rejouer avec
-`psql -f` puis re-saisie des mots de passe : ils ne figurent pas dans le dump, c'est voulu).
-
-Restauration **manuelle** d'une base (équivalent de ce que fait le module) :
+Restauration **manuelle** d'une base, équivalente à celle du module :
 
 ```bash
 pg_restore -h etic-data-cb7s2d -U <superuser> -d <base> --clean --if-exists \
   --no-owner --no-privileges --role=<base>_owner --single-transaction <artefact>.dump
 ```
 
-⚠️ Après une restauration **manuelle** de `eticmembers`, re-appliquez l'immutabilité du
-journal d'audit — `--no-privileges` la fait sauter et Alembic ne la rejouera pas :
-`REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;`. `app.maintenance.restore`
-le fait automatiquement.
+⚠️ Après une restauration manuelle de `eticmembers`, réappliquer l'immutabilité du journal
+d'audit, que `--no-privileges` fait sauter et qu'Alembic ne rejouera pas :
+`REVOKE UPDATE, DELETE, TRUNCATE ON logs FROM eticmembers_app;`. Le module le fait tout seul.
 
-Le test `backend/tests/test_backups.py::test_restore_really_replays_on_a_throwaway_database`
-rejoue l'aller-retour complet (dump par le service → sinistre → restauration depuis le
-bucket) dès qu'un PostgreSQL est joignable (`PGHOST`).
+**Rejouer une restauration périodiquement** (`--dry-run` au minimum) : c'est la seule preuve
+qu'une sauvegarde en est une.
 
-### Production notes
+## Notes de production
 
-- **Swagger** (`/docs`, `/redoc`, `/openapi.json`) is disabled when `APP_ENV=production`.
-  Re-enable only behind authentication + an admin permission and/or an IP allowlist
-  (cahier §17.2). See the TODO in `app/main.py`.
-- Secrets come only from the environment; never commit `.env`. Rotate on leak/departure.
-  Rotating `INTERNAL_JWT_SECRET` only kills the satellite access tokens in flight (≤ 1 h);
-  to cut **every** satellite SSO session: `python scripts/revoke_sso_sessions.py --yes`
-  (from `backend/`, inside the api container). A satellite's application secret is rotated
-  from the admin with a 24 h overlap (`APPLICATION_SECRET_OVERLAP_SECONDS`).
-- TLS and HTTP→HTTPS redirect are handled by Dokploy's Traefik, which does **not** send HSTS:
-  `Strict-Transport-Security: max-age=31536000` is set by the API (production only) and by the
-  admin nginx. The app also sets
-  `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, a CSP and
-  `Cache-Control: no-store` on every response — except photo and membership-form downloads,
-  served `private, no-cache` (browser copy revalidated by ETag, `304` when unchanged).
-- **`API_PUBLIC_URL` is mandatory in production** (startup refused otherwise, before the
-  migrations — see « Mise à niveau vers le SSO durci ») and must share
-  its registrable domain with the admin SPA (`admin.` / `auth.` under `etic-insa.com`):
-  the SSO cookie is a host cookie, a cross-site SPA would make it a third-party cookie and
-  break the SSO (warned at startup).
-- **`FORWARDED_ALLOW_IPS`**: uvicorn only trusts `X-Forwarded-For` / `X-Forwarded-Proto`
-  from the proxies listed there (`--proxy-headers --forwarded-allow-ips`,
-  `backend/docker-entrypoint.sh`). Set it to Traefik's subnet on `dokploy-network`;
-  with the `127.0.0.1` default every request looks like it comes from the proxy, so the
-  per-IP rate limits collapse into the global ones and the audit log only sees the proxy
-  (warned at startup in production; `*` is refused).
-- Built-in rate limiting (per IP + global per endpoint, `429` + `Retry-After`) covers
-  the login exchange, `GET /auth/sso/authorize`, `POST /auth/sso/session` and every
-  application-secret endpoint of `/api/ext/v1` — see `_RATE_LIMIT_RULES` in `app/main.py`.
-- **Rejouez une restauration pour de vrai, périodiquement**
-  (`python -m app.maintenance.restore --dry-run` au minimum). C'est la seule preuve qu'une
-  sauvegarde en est une.
-- **Aucune sauvegarde ne vit sur l'hôte** : tout est dans le bucket S3 (chiffré). Gardez
-  `BACKUP_S3_ENCRYPTION_KEY` **hors de l'hôte** (gestionnaire de secrets — la perdre, c'est
-  perdre toutes les sauvegardes) et vérifiez la tuile « Stockage (bucket S3) » de la page
-  Sauvegardes (voir ARCHITECTURE.md §3.1).
+- **Swagger** (`/docs`, `/redoc`, `/openapi.json`) est fermé quand `APP_ENV=production`. Ne le
+  rouvrir que derrière une authentification et une permission d'admin, ou une liste d'IP
+  (cahier §17.2, note dans `create_app`, `app/main.py`).
+- **Secrets** : uniquement dans l'environnement, jamais de `.env` committé. Les changer en cas de
+  fuite ou de départ.
+  - Changer `INTERNAL_JWT_SECRET` ne tue que les jetons d'accès satellites en cours (≤ 1 h).
+  - Pour couper **toutes** les sessions SSO satellites : `python scripts/revoke_sso_sessions.py
+    --yes`, depuis `backend/`, dans le conteneur api.
+  - **Secret d'application** : sa rotation depuis l'admin laisse l'ancien secret valide 24 h
+    (`APPLICATION_SECRET_OVERLAP_SECONDS`). Une deuxième rotation dans ce délai, ou
+    `revoke-previous-secret`, le coupe immédiatement. Le satellite doit être redéployé avec le
+    nouveau secret avant la fin du chevauchement.
+- **En-têtes** : Traefik n'envoie pas HSTS, donc l'API (en production) et le nginx de l'admin
+  posent `Strict-Transport-Security: max-age=31536000`. L'API pose aussi
+  `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, une CSP et
+  `Cache-Control: no-store`. Exception : photos et bulletins, servis `private, no-cache` avec
+  ETag/`304`.
+- **Limitation de débit** : en mémoire, mono-process, par IP et globale par endpoint, avec `429`
+  et `Retry-After`. Elle couvre :
+  - `/api/v1/auth/google/token`, `/auth/sso/authorize`, `/auth/sso/session` ;
+  - `/api/ext/v1/sso/{token,revoke,introspect}` ;
+  - `/api/ext/v1/directory/{members,officers,reference}` ;
+  - `/api/ext/v1/authz/permissions`.
 
-## Key API surface
+  La liste fait foi dans `_RATE_LIMIT_RULES` (`app/main.py`).
 
-Two disjoint families, mounted side by side and never sharing auth:
+## Surface de l'API
 
-**`/api/v1/*` — admin UI** (session tokens issued after Google login):
+Deux familles disjointes, qui ne partagent jamais leur authentification. La permission exigée par
+chaque route est dans [`ARCHITECTURE.md` §9](ARCHITECTURE.md).
 
-| Endpoint | Auth |
+**`/api/v1/*` — interface d'administration** (jeton de session émis après la connexion Google) :
+
+| Endpoint | Accès |
 |---|---|
-| `GET /health` | none |
-| `POST /api/v1/auth/google/token`, `POST /auth/logout`, `POST /auth/sso/session` | login exchange (public) / Bearer session; the SSO cookie is set here |
-| `GET /api/v1/auth/sso/authorize` | browser navigation, SSO cookie — issues a one-time code for a satellite (`302`) |
-| `GET`/`PATCH /api/v1/me`, `GET /me/groups`, `/me/permissions` | authenticated active member |
-| `POST /api/v1/authz/check` | authenticated |
-| `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/positions`, `/audit-logs`, `/settings`, `/system` | per-route `require_permission(...)` |
+| `GET /health` (à la racine) | public |
+| `POST /api/v1/auth/google/token` | public : échange du code Google, émet la session |
+| `POST /auth/logout`, `POST /auth/sso/session` | session ; le cookie SSO est posé ici |
+| `GET /auth/sso/authorize` | navigation, cookie SSO : émet un code à usage unique pour un satellite (`302`) |
+| `GET`/`PATCH /me`, `PATCH /me/preferences`, `GET /me/groups`, `/me/permissions` | membre actif authentifié (le bloc `profile` exige `profile.read`, `PATCH /me` exige `profile.update`) |
+| `POST /authz/check` | authentifié |
+| `/members` (photo, bulletin et import CSV compris), `/groups`, `/permissions`, `/applications`, `/mandate` (passation comprise), `/poles`, `/positions`, `/audit-logs`, `/settings`, `/system` | `require_permission(...)` par route |
 
-**`/api/ext/v1/*` — satellite applications** (backend-to-backend only, disjoint from `/api/v1`):
+**`/api/ext/v1/*` — applications satellites** (de serveur à serveur uniquement) :
 
-| Endpoint | Purpose |
+| Endpoint | Rôle |
 |---|---|
-| `POST /sso/token` (`authorization_code` / `refresh_token`), `/sso/revoke`, `/sso/introspect` | per-app user tokens: code exchange (optional PKCE), refresh with rotation, revocation (always 200), introspection (always 200 — no validity oracle) |
-| `GET /me`, `/me/permissions`, `PATCH /me` | the calling app's view of the signed-in user, permissions filtered per app; `PATCH` links the member's HubSpot id (scope `eticmembers.directory.link`) |
-| `GET /authz/permissions?member_id=` | a member's app-scoped permissions with application credentials only (scope `eticmembers.authz.read`) |
-| `GET /directory/members`, `/directory/members/{id}`, `/directory/officers`, `/directory/reference` | member directory + current board + reference lists, gated by the `directory.read` / `directory.contact` scopes |
+| `POST /sso/token` (`authorization_code` / `refresh_token`), `/sso/revoke`, `/sso/introspect` | jetons utilisateur par application : échange du code (PKCE optionnel), rafraîchissement avec rotation, révocation et introspection (toujours 200) |
+| `GET /me`, `/me/permissions`, `PATCH /me` | la vue de l'application sur le membre connecté, permissions filtrées par application ; `PATCH` rattache l'id HubSpot (scope `eticmembers.directory.link`) |
+| `GET /authz/permissions?member_id=` | permissions d'un membre dans le périmètre de l'application, avec ses seuls identifiants (scope `eticmembers.authz.read`) |
+| `GET /directory/members`, `/directory/members/{id}`, `/directory/officers`, `/directory/reference` | annuaire, bureau en cours, listes de référence (scopes `directory.read` / `directory.contact`) |
 
-Contracts handed to satellites: `docs/etic-members-external/AUTHENTICATION.md` (v2.0.0),
-`DIRECTORY_API.md`, `ARCHITECTURE_REFERENCE.md`.
-
-## Cross-cutting contract for feature code
+## Contrat transverse pour le code des fonctionnalités
 
 ```python
 from app.auth.deps import get_current_member, require_permission, get_calling_application
 from app.core.db import get_db
 from app.services import rbac, audit
 
-# current active member (401/403/404 handled for you)
+# membre actif courant (401/403/404 gérés)
 current = Depends(get_current_member)
-# guard a route (403 + authz.denied audit if missing)
+# garder une route (403 + trace authz.denied si la permission manque)
 dependencies=[Depends(require_permission("eticmembers.members.manage"))]
-# effective permissions
+# permissions effectives
 rbac.effective_permissions(db, member_id) -> set[str]
-# audit a sensitive mutation
+# tracer une mutation sensible
 audit.record(db, actor_member_id=..., action="member.created",
              resource_type="member", resource_id=..., new_value={...}, request=request)
 ```
 
-All errors follow the standard envelope: `{"error": {"code","message","details?"}}`.
+Toute nouvelle permission référencée par le code doit être ajoutée à `CORE_PERMISSION_CODES`
+(`app/core/constants.py`) **et** au seed. Toutes les erreurs suivent la même enveloppe :
+`{"error": {"code", "message", "details?"}}`.
