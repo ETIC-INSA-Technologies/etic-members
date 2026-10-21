@@ -1,6 +1,9 @@
 # Lire les données membres via l'annuaire (API externe)
 
-> **v1.0.2** — 2026-10-19 · toute `1.0.x` décrit le même contrat
+> **v1.1.0** — 2026-10-21 · toute `1.1.x` décrit le même contrat
+>
+> `1.1.0` : ajout **non cassant** du paramètre `seats` sur `GET /directory/officers` (§3.1),
+> pour ne récupérer que certains sièges. Sans lui, la réponse est inchangée (les trois sièges).
 >
 > `1.0.2` : documentation alignée sur le code, **contrat inchangé**. Précisions : exemples de
 > `code` d'application en snake_case (`mon_app`) ; `display_name` fait partie des champs par
@@ -37,7 +40,7 @@ la connexion des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activ�
   nécessaires.
 - **Arbre de décision rapide :**
   - besoin des dirigeants actuels (président / secrétaire général / trésorier) →
-    `GET /directory/officers`
+    `GET /directory/officers` (`seats=` pour n'en demander que certains)
   - besoin d'une liste filtrée de membres → `GET /directory/members`
   - un membre précis par son id → `GET /directory/members/{id}`
   - les valeurs de filtres disponibles (pôles, postes, catégories, statuts) →
@@ -114,13 +117,24 @@ Tous en lecture seule, préfixe `/api/ext/v1`, scope minimal `eticmembers.direct
 
 ### 3.1 `GET /directory/officers`
 
-Renvoie **exactement trois sièges** — `president`, `secretary_general`, `treasurer` — plus
-`mandate_year`. Chaque siège est un membre (mis en forme par `fields`) ou `null` s'il est
-vacant.
+Renvoie `mandate_year` et les **sièges demandés** parmi `president`, `secretary_general`,
+`treasurer` — les trois par défaut. Chaque siège demandé est un membre (mis en forme par
+`fields`) ou `null` s'il est vacant ; un siège **non demandé est absent** de la réponse (même
+convention que `fields` : clé absente = non demandée, `null` = demandée mais vide).
+
+| Param | Valeurs | Défaut | Note |
+|---|---|---|---|
+| `seats` | liste séparée par des virgules de `president`, `secretary_general`, `treasurer` | les trois | ordre et doublons indifférents ; valeur vide = défaut ; siège inconnu → `422` (`details.unknown_seats`, `details.allowed_seats`) |
+| `fields` | voir §2 | voir §2 | s'applique à chaque siège renvoyé |
 
 ```bash
 curl -H "X-Application-Code: mon_app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
   "https://auth.etic-insa.com/api/ext/v1/directory/officers?fields=first_name,last_name,gender,position"
+
+# Seulement le président et le secrétaire général :
+curl -H "X-Application-Code: mon_app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  "https://auth.etic-insa.com/api/ext/v1/directory/officers?seats=president,secretary_general&fields=first_name,last_name"
+# → {"mandate_year": "2026-2027", "president": {...}, "secretary_general": {...}}
 ```
 
 > **Attention — « dirigeants » ≠ « tout le CA ».** Cet endpoint ne couvre que les trois
@@ -186,7 +200,7 @@ mettre en cache.
 | App révoquée (secret valide) | `403 application_revoked` |
 | Scope `eticmembers.directory.read` manquant | `403 forbidden`, `details.required_permission` |
 | Champ demandé hors scope (`fields=email` sans le scope contact…) | `403 forbidden`, `details.fields` + `details.required_permissions`. Aucun **filtre** ne déclenche de `403` : `search` ignore simplement l'e-mail sans le scope contact |
-| Champ inconnu, filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `sort_dir`, `mandate_year`, `limit`/`offset` hors bornes…) | `422` |
+| Champ inconnu, siège inconnu (`seats`), filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `sort_dir`, `mandate_year`, `limit`/`offset` hors bornes…) | `422` |
 | `GET /directory/members/{id}` : id inconnu / pas un UUID | `404 not_found` / `422` (membre servi quel que soit son statut) |
 | Trop de requêtes (`/members` : 60/min par IP, 300 global ; `/officers`, `/reference` : 30/min par IP, 120 global ; `/members/{id}` non plafonné) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
 

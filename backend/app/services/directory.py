@@ -74,6 +74,10 @@ DEFAULT_FIELDS: tuple[str, ...] = tuple(
     field for field, scope in FIELD_PERMISSIONS.items() if scope == DIRECTORY_READ
 )
 
+# Officer seats ``GET /directory/officers`` can return, in emission order — the
+# ``MANDATE_OFFICER_TYPES`` categories. Omitting ``seats`` returns all of them.
+OFFICER_SEATS: tuple[str, ...] = ("president", "secretary_general", "treasurer")
+
 # Sort keys the directory accepts (deliberately narrower than the admin listing's).
 DIRECTORY_SORTABLE_FIELDS: dict[str, tuple] = {
     "name": (Member.first_name, Member.last_name),
@@ -113,6 +117,26 @@ def resolve_fields(fields_param: str | None, visible_codes: set[str]) -> list[st
             required_permissions=sorted({FIELD_PERMISSIONS[field] for field in denied}),
         )
     return requested
+
+
+def resolve_seats(seats_param: str | None) -> list[str]:
+    """Parse the ``seats`` CSV of ``/officers`` (422 on an unknown seat, duplicates folded).
+
+    Omitted or blank -> every seat. The result follows ``OFFICER_SEATS`` order, whatever
+    the request order.
+    """
+    if seats_param is None or not seats_param.strip():
+        return list(OFFICER_SEATS)
+    requested = {part.strip() for part in seats_param.split(",") if part.strip()}
+    unknown = sorted(requested - set(OFFICER_SEATS))
+    if unknown:
+        raise AppError(
+            "validation_error",
+            "Siège(s) inconnu(s) dans « seats ».",
+            422,
+            {"unknown_seats": unknown, "allowed_seats": list(OFFICER_SEATS)},
+        )
+    return [seat for seat in OFFICER_SEATS if seat in requested]
 
 
 def resolve_mandate_year(db: Session, raw: str | None) -> str:
@@ -289,11 +313,14 @@ def get_directory_member(db: Session, member_id: uuid.UUID) -> Member:
     return member
 
 
-def get_directory_officers(db: Session, fields: Sequence[str]) -> ExtDirectoryOfficersResponse:
-    """The current président / secrétaire général / trésorier.
+def get_directory_officers(
+    db: Session, fields: Sequence[str], seats: Sequence[str] = OFFICER_SEATS
+) -> ExtDirectoryOfficersResponse:
+    """The current président / secrétaire général / trésorier, restricted to ``seats``.
 
-    The three seats are always emitted — explicitly, so ``exclude_unset`` keeps them — and
-    a vacant seat is ``null``, never a 404: an automation must see the vacancy.
+    Every requested seat is emitted — explicitly, so ``exclude_unset`` keeps it — and a
+    vacant seat is ``null``, never a 404: an automation must see the vacancy. A seat not
+    requested is never set, hence absent from the response.
     """
     year, officers = get_current_officers(db)
 
@@ -304,12 +331,7 @@ def get_directory_officers(db: Session, fields: Sequence[str]) -> ExtDirectoryOf
         member, mandate = pair
         return serialize_member(member, mandate, fields)
 
-    return ExtDirectoryOfficersResponse(
-        mandate_year=year,
-        president=seat("president"),
-        secretary_general=seat("secretary_general"),
-        treasurer=seat("treasurer"),
-    )
+    return ExtDirectoryOfficersResponse(mandate_year=year, **{name: seat(name) for name in seats})
 
 
 def get_directory_reference(db: Session) -> ExtDirectoryReferenceResponse:

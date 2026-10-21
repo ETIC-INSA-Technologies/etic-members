@@ -46,16 +46,21 @@ def _validation_error(field: str, value: str, allowed: tuple[str, ...]) -> AppEr
 )
 def get_officers(
     request: Request,
+    seats: str | None = Query(None),
     fields: str | None = Query(None),
     db: Session = Depends(get_db),
     app_scopes: tuple[Application, set[str]] = Depends(
         require_app_permission(directory.DIRECTORY_READ)
     ),
 ) -> ExtDirectoryOfficersResponse:
-    """Current président / secrétaire général / trésorier (vacant seat = ``null``)."""
+    """Current président / secrétaire général / trésorier (vacant seat = ``null``).
+
+    ``seats`` (CSV of ``OFFICER_SEATS``) restricts the returned seats; omitted = all three.
+    """
     app, scopes = app_scopes
+    selected_seats = directory.resolve_seats(seats)
     selected = directory.resolve_fields(fields, scopes)
-    response = directory.get_directory_officers(db, selected)
+    response = directory.get_directory_officers(db, selected, selected_seats)
     directory.record_directory_read(
         db, app=app, endpoint="officers", fields=selected, request=request
     )

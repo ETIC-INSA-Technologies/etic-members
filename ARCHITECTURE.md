@@ -663,7 +663,8 @@ surface de requête des applications externes (documents légaux, automatisation
 scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard applicatif).
 
 - **Endpoints** : `/officers` (président / secrétaire général / trésorier de l'année
-  courante ; siège vacant = `null`, jamais 404), `/members` (liste paginée filtrable :
+  courante, restreints par `seats=` — défaut : les trois ; siège demandé vacant = `null`,
+  jamais 404 ; siège non demandé absent), `/members` (liste paginée filtrable :
   `status` — défaut `active` —, `account_type`, `pole`, `position_category`,
   `position_code`, `group` (appartenance effective), `mandate_year` — défaut `current`,
   année contexte des filtres de poste et des champs `position`/`pole`/`mandate_year` —,

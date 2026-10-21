@@ -1403,6 +1403,8 @@ export interface paths {
         /**
          * Get Officers
          * @description Current président / secrétaire général / trésorier (vacant seat = ``null``).
+         *
+         *     ``seats`` (CSV of ``OFFICER_SEATS``) restricts the returned seats; omitted = all three.
          */
         get: operations["get_officers_api_ext_v1_directory_officers_get"];
         put?: never;
@@ -2088,14 +2090,15 @@ export interface components {
         };
         /**
          * ExtDirectoryOfficersResponse
-         * @description Current officers. The three seats are always emitted; a vacant one is ``null``.
+         * @description Current officers. Every requested seat is emitted (all three by default) and a vacant
+         *     one is ``null``; a seat left out of ``seats`` is absent (``exclude_unset``).
          */
         ExtDirectoryOfficersResponse: {
             /** Mandate Year */
             mandate_year: string;
-            president: components["schemas"]["ExtDirectoryMember"] | null;
-            secretary_general: components["schemas"]["ExtDirectoryMember"] | null;
-            treasurer: components["schemas"]["ExtDirectoryMember"] | null;
+            president?: components["schemas"]["ExtDirectoryMember"] | null;
+            secretary_general?: components["schemas"]["ExtDirectoryMember"] | null;
+            treasurer?: components["schemas"]["ExtDirectoryMember"] | null;
         };
         /** ExtDirectoryPositionRef */
         ExtDirectoryPositionRef: {
@@ -14381,6 +14384,7 @@ export interface operations {
     get_officers_api_ext_v1_directory_officers_get: {
         parameters: {
             query?: {
+                seats?: string | null;
                 fields?: string | null;
             };
             header?: never;

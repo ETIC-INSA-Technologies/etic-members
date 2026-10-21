@@ -119,6 +119,45 @@ def test_officers_past_mandate_is_not_current(client, make_app, make_member, mak
     assert body["president"] is None
 
 
+def test_officers_seats_restricts_returned_seats(client, make_app, make_member, make_position):
+    app, secret = directory_app(make_app, READ)
+    president = make_member(first_name="Paul")
+    treasurer = make_member(first_name="Tom")
+    add_mandate(president, make_position(code="president", category="president"))
+    add_mandate(treasurer, make_position(code="treso", category="treasurer"))
+    # No secrétaire général: a requested vacant seat stays an explicit null.
+
+    resp = client.get(
+        f"{BASE}/officers",
+        params={"seats": "secretary_general, president,president", "fields": "first_name"},
+        headers=app_headers(app, secret),
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert set(body) == {"mandate_year", "president", "secretary_general"}
+    assert body["president"] == {"first_name": "Paul"}
+    assert body["secretary_general"] is None
+
+
+def test_officers_blank_seats_returns_all(client, make_app):
+    app, secret = directory_app(make_app, READ)
+    body = client.get(
+        f"{BASE}/officers", params={"seats": " "}, headers=app_headers(app, secret)
+    ).json()
+    assert set(body) == {"mandate_year", "president", "secretary_general", "treasurer"}
+
+
+def test_officers_unknown_seat_is_422(client, make_app):
+    app, secret = directory_app(make_app, READ)
+    resp = client.get(
+        f"{BASE}/officers", params={"seats": "president,board"}, headers=app_headers(app, secret)
+    )
+    assert resp.status_code == 422
+    details = resp.json()["error"]["details"]
+    assert details["unknown_seats"] == ["board"]
+    assert details["allowed_seats"] == ["president", "secretary_general", "treasurer"]
+
+
 # --- Members listing: the n8n commercial use case -----------------------------------
 
 

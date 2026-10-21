@@ -239,12 +239,13 @@ class ExtDirectoryMember(BaseModel):
 
 
 class ExtDirectoryOfficersResponse(BaseModel):
-    """Current officers. The three seats are always emitted; a vacant one is ``null``."""
+    """Current officers. Every requested seat is emitted (all three by default) and a vacant
+    one is ``null``; a seat left out of ``seats`` is absent (``exclude_unset``)."""
 
     mandate_year: str
-    president: ExtDirectoryMember | None
-    secretary_general: ExtDirectoryMember | None
-    treasurer: ExtDirectoryMember | None
+    president: ExtDirectoryMember | None = None
+    secretary_general: ExtDirectoryMember | None = None
+    treasurer: ExtDirectoryMember | None = None
 
 
 class ExtDirectoryPositionRef(ExtPositionBrief):
