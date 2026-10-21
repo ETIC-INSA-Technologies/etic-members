@@ -23,7 +23,7 @@ from app.api.ext import api_ext
 from app.api.v1 import api_v1
 from app.api.v1.health import router as health_router
 from app.core.config import check_startup_configuration, settings
-from app.core.errors import register_exception_handlers
+from app.core.errors import error_response, rate_limited, register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.schemas.common import ErrorEnvelope
 from app.services import app_settings
@@ -169,25 +169,41 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 class RateLimitRule:
     """Plafonds d'un chemin sur une fenêtre glissante.
 
-    ``per_ip`` protège les utilisateurs les uns des autres ; ``per_endpoint`` est le
-    garde-fou global qui protège le SERVEUR — il tient même quand la clé par IP est
-    contournée (botnet, ou proxy de confiance mal renseigné : voir ``_client_ip``). C'est
-    lui qui borne réellement le nombre de workers du threadpool qu'un attaquant peut
-    immobiliser.
+    ``per_ip`` protège les utilisateurs les uns des autres ; ``per_endpoint`` est le plafond
+    global, tous appelants confondus. Une requête n'est décomptée que si elle passe tous les
+    plafonds lus au même moment : refusée par son IP, elle ne touche pas le global — sinon une
+    seule IP saturerait le chemin pour tous ses autres appelants.
 
-    Le global ne compte que les requêtes admises : une requête que son plafond d'IP refuse
-    est rejetée par le middleware sans hachage ni SQL, la compter ne protégerait pas le
-    serveur et laisserait une seule IP saturer le chemin pour tous ses autres appelants. Il
-    faut donc ``per_endpoint / per_ip`` IP distinctes, chacune à son plafond, pour le saturer.
+    Deux régimes, selon ``per_app`` :
+
+    - absent (chemins sans secret d'application) : le middleware applique les deux plafonds
+      avant toute exécution. Le global protège le SERVEUR — il tient même quand la clé par IP
+      est contournée (botnet, ou proxy de confiance mal renseigné : voir ``_client_ip``) et
+      borne le nombre de workers du threadpool qu'un attaquant peut immobiliser. Il faut
+      ``per_endpoint / per_ip`` IP distinctes, chacune à son plafond, pour le saturer.
+    - renseigné (chemins ``/api/ext/v1/*``) : le middleware n'applique que ``per_ip`` ; le
+      global et le plafond par application ne sont décomptés qu'une fois le secret
+      d'application vérifié (``require_application`` →
+      :meth:`RateLimitMiddleware.check_application`). Un botnet sans secret ne peut donc plus
+      faire répondre 429 aux satellites, quel que soit son nombre d'IP ; un secret qui a fuité
+      reste borné par ``per_app``. Les requêtes aux identifiants faux, que le global ne borne
+      plus, coûtent un SHA-256 et un SELECT sur index unique : ``per_ip`` × le nombre d'IP en
+      borne le volume, et les secrets (256 bits) rendent la force brute sans objet.
     """
 
     per_ip: int
     per_endpoint: int
+    per_app: int | None = None
     window_seconds: float = 60.0
 
 
 # Chemins limités : uniquement ce qui est joignable sans compte (ou avec un secret devinable)
 # et coûteux.
+#
+# Chemins /api/ext/v1/* : ``per_app`` renseigné, égal à ``per_ip`` (un satellite appelle depuis
+#   une seule IP), donc global et plafond par application décomptés après vérification du
+#   secret (voir RateLimitRule). Les motifs ci-dessous (hachage + SQL par tentative) sont
+#   désormais bornés par ``per_ip`` seul.
 #
 # /api/v1/auth/google/token : non authentifié, synchrone, appel HTTP sortant bloquant vers
 #   Google (api/v1/auth.py). 60 req/min x 5 s de timeout = au pire ~5 des 40 workers du
@@ -220,19 +236,27 @@ _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/v1/auth/google/token": RateLimitRule(per_ip=10, per_endpoint=60),
     "/api/v1/auth/sso/authorize": RateLimitRule(per_ip=30, per_endpoint=300),
     "/api/v1/auth/sso/session": RateLimitRule(per_ip=30, per_endpoint=300),
-    "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200),
-    "/api/ext/v1/sso/revoke": RateLimitRule(per_ip=30, per_endpoint=200),
-    "/api/ext/v1/sso/introspect": RateLimitRule(per_ip=600, per_endpoint=3000),
-    "/api/ext/v1/directory/members": RateLimitRule(per_ip=60, per_endpoint=300),
-    "/api/ext/v1/directory/officers": RateLimitRule(per_ip=30, per_endpoint=120),
-    "/api/ext/v1/directory/reference": RateLimitRule(per_ip=30, per_endpoint=120),
-    "/api/ext/v1/authz/permissions": RateLimitRule(per_ip=120, per_endpoint=600),
+    "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200, per_app=30),
+    "/api/ext/v1/sso/revoke": RateLimitRule(per_ip=30, per_endpoint=200, per_app=30),
+    "/api/ext/v1/sso/introspect": RateLimitRule(per_ip=600, per_endpoint=3000, per_app=600),
+    "/api/ext/v1/directory/members": RateLimitRule(per_ip=60, per_endpoint=300, per_app=60),
+    "/api/ext/v1/directory/officers": RateLimitRule(per_ip=30, per_endpoint=120, per_app=30),
+    "/api/ext/v1/directory/reference": RateLimitRule(per_ip=30, per_endpoint=120, per_app=30),
+    "/api/ext/v1/authz/permissions": RateLimitRule(per_ip=120, per_endpoint=600, per_app=120),
 }
 
 # Au-delà, on considère qu'on est attaqué par une source qui fait tourner sa clé (IP
-# falsifiée) : on repart de zéro plutôt que de laisser la table grossir sans fin. Le plafond
-# global, lui, n'est pas remis à zéro — il continue de protéger le serveur.
+# falsifiée) : on repart de zéro plutôt que de laisser la table grossir sans fin. Les compteurs
+# globaux et par application, eux, ne sont pas remis à zéro — sinon faire tourner ses IP
+# rendrait son quota à qui détient un secret volé.
 _MAX_TRACKED_KEYS = 10_000
+
+# Préfixe des compteurs par application : jamais la forme d'une IP (ni ``""``, le global).
+_APP_KEY_PREFIX = "app:"
+
+
+def _is_ip_key(key: tuple[str, str]) -> bool:
+    return key[0] != "" and not key[0].startswith(_APP_KEY_PREFIX)
 
 
 class RateLimitMiddleware:
@@ -248,8 +272,13 @@ class RateLimitMiddleware:
     imparfait mono-process ferme la porte au déni de service exploitable sans compte ; l'absence
     totale de limiteur (l'état antérieur) la laisse grande ouverte.
 
-    Pas de verrou : la boucle d'événements est mono-thread et ``_check`` ne fait aucun
-    ``await``, donc elle s'exécute atomiquement vis-à-vis des autres requêtes.
+    Pas de verrou : la boucle d'événements est mono-thread, et ``_check`` comme
+    :meth:`check_application` ne font aucun ``await`` et ne sont appelés que depuis elle (le
+    second par une dépendance ``async``), donc ils s'exécutent atomiquement vis-à-vis des
+    autres requêtes.
+
+    Le middleware se publie dans ``request.state.rate_limiter`` : c'est par là que
+    ``require_application`` (auth/ext_deps.py) atteint ses compteurs sans importer ce module.
     """
 
     def __init__(self, app: ASGIApp, rules: dict[str, RateLimitRule] | None = None) -> None:
@@ -268,8 +297,8 @@ class RateLimitMiddleware:
         proxy déclaré de confiance (``FORWARDED_ALLOW_IPS``). Un client direct qui forge XFF
         n'obtient donc plus une clé de son choix ; et cette IP est la même que celle
         qu'``audit.py`` journalise (``request.client.host``), au lieu de deux lectures
-        divergentes. Le plafond global (``per_endpoint``) reste le filet : il ne dépend
-        d'aucune clé.
+        divergentes. Sur les chemins sans secret d'application, le plafond global
+        (``per_endpoint``) reste le filet : il ne dépend d'aucune clé.
         """
         client = scope.get("client")
         return client[0] if client else "unknown"
@@ -288,8 +317,25 @@ class RateLimitMiddleware:
             return max(0.0, hits[0] + window - now)
         return None
 
+    def _admit(
+        self, caps: list[tuple[tuple[str, str], int]], window: float, now: float
+    ) -> float | None:
+        """Les plafonds sont lus sans rien enregistrer, et l'appel n'est décompté (dans tous à
+        la fois) que s'il les passe tous : refusé par l'un, il n'use le quota d'aucun autre de
+        ``caps``. Ainsi, refusé par son IP, il ne touche pas le global — une seule IP ne peut
+        pas faire répondre 429 à tous les appelants du chemin. Dans tous les cas, on rend le
+        délai le plus long."""
+        waits = [self._wait(key, limit, window, now) for key, limit in caps]
+        refused = [wait for wait in waits if wait is not None]
+        if refused:
+            return max(refused)
+        for key, _limit in caps:
+            self._hits[key].append(now)
+        return None
+
     def _check(self, path: str, ip: str) -> float | None:
-        """``None`` si la requête passe, sinon le nombre de secondes à attendre."""
+        """Plafonds du middleware. ``None`` si la requête passe, sinon le nombre de secondes à
+        attendre."""
         rule = self.rules.get(path)
         if rule is None:
             return None
@@ -297,21 +343,29 @@ class RateLimitMiddleware:
 
         if len(self._hits) > _MAX_TRACKED_KEYS:
             logger.warning("Rate limiter: too many tracked keys, resetting the per-IP table")
-            self._hits = defaultdict(deque, {k: v for k, v in self._hits.items() if k[0] == ""})
+            self._hits = defaultdict(
+                deque, {k: v for k, v in self._hits.items() if not _is_ip_key(k)}
+            )
 
-        # Les deux plafonds sont lus sans rien enregistrer, et l'appel n'est décompté (dans les
-        # deux à la fois) que s'il passe les deux. Refusé par son IP, il ne touche pas le
-        # global : une seule IP ne peut plus faire répondre 429 à tous les appelants du
-        # chemin. Refusé par le global, il n'use pas le quota de son IP. Dans les deux cas,
-        # on rend le délai le plus long des deux.
-        ip_key, global_key = (ip, path), ("", path)
-        per_ip = self._wait(ip_key, rule.per_ip, rule.window_seconds, now)
-        globally = self._wait(global_key, rule.per_endpoint, rule.window_seconds, now)
-        if per_ip is None and globally is None:
-            self._hits[ip_key].append(now)
-            self._hits[global_key].append(now)
+        caps = [((ip, path), rule.per_ip)]
+        if rule.per_app is None:  # sinon le global se décompte après le secret
+            caps.append((("", path), rule.per_endpoint))
+        return self._admit(caps, rule.window_seconds, now)
+
+    def check_application(self, path: str, application_id: str) -> float | None:
+        """Plafonds d'après authentification (``per_app`` et global) d'un appel dont le secret
+        d'application vient d'être vérifié. ``None`` s'il passe, sinon le délai.
+
+        L'IP a déjà été décomptée par le middleware, et c'est voulu : l'appel a bien coûté un
+        hachage et du SQL."""
+        rule = self.rules.get(path)
+        if rule is None or rule.per_app is None:
             return None
-        return max(per_ip or 0.0, globally or 0.0)
+        caps = [
+            ((_APP_KEY_PREFIX + application_id, path), rule.per_app),
+            (("", path), rule.per_endpoint),
+        ]
+        return self._admit(caps, rule.window_seconds, time.monotonic())
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not settings.RATE_LIMIT_ENABLED:
@@ -320,23 +374,17 @@ class RateLimitMiddleware:
 
         retry_after = self._check(scope.get("path", ""), self._client_ip(scope))
         if retry_after is None:
+            scope.setdefault("state", {})["rate_limiter"] = self
             await self.app(scope, receive, send)
             return
 
-        seconds = max(1, int(retry_after) + 1)
-        logger.warning("Rate limited %s (retry after %ds)", scope.get("path"), seconds)
-        response = JSONResponse(
-            status_code=429,
-            content={
-                "error": {
-                    "code": "rate_limited",
-                    "message": "Trop de tentatives. Réessayez dans quelques instants.",
-                    "details": {"retry_after_seconds": seconds},
-                }
-            },
-            headers={"Retry-After": str(seconds)},
+        exc = rate_limited(retry_after)
+        logger.warning(
+            "Rate limited %s (retry after %ds)",
+            scope.get("path"),
+            exc.details["retry_after_seconds"],
         )
-        await response(scope, receive, send)
+        await error_response(exc)(scope, receive, send)
 
 
 # Scheduled member-status changes (mandate handover) are applied on their due day by

@@ -7,13 +7,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from starlette.testclient import TestClient
 
 from app import main
 from app.core.db import SessionLocal
 from app.main import _RATE_LIMIT_RULES, RateLimitMiddleware
 from app.models import SsoAuthorizationCode, SsoRefreshToken
 from app.services import sso as sso_service
-from tests.conftest import REDIRECT
+from tests.conftest import REDIRECT, app_headers
 
 # --- Cache-Control -----------------------------------------------------------------------
 
@@ -109,9 +110,10 @@ def test_one_ip_over_its_cap_does_not_block_the_path_for_everyone(path, monkeypa
 
 
 def test_global_cap_still_holds_across_distinct_ips():
-    """The anti-botnet net: ``per_endpoint`` calls from as many IPs, each well under its own
-    cap, fill the path — the next caller waits, whatever its IP."""
-    path = "/api/ext/v1/directory/officers"
+    """The anti-botnet net, on a path without an application secret: ``per_endpoint`` calls
+    from as many IPs, each well under its own cap, fill the path — the next caller waits,
+    whatever its IP."""
+    path = "/api/v1/auth/google/token"
     rule = _RATE_LIMIT_RULES[path]
     limiter = RateLimitMiddleware(app=None)
     assert all(
@@ -147,17 +149,127 @@ def test_the_longest_of_the_two_delays_is_returned(monkeypatch):
     assert limiter._check("/p", "c") == pytest.approx(20)  # only the path is full
 
 
-def test_the_per_ip_table_reset_keeps_the_global_counters(monkeypatch):
+def test_the_per_ip_table_reset_keeps_the_global_and_application_counters(monkeypatch):
     """Past ``_MAX_TRACKED_KEYS`` (a source rotating its IP), the per-IP table starts over —
-    never the global one, which keeps protecting the server."""
-    monkeypatch.setattr(main, "_MAX_TRACKED_KEYS", 3)
+    never the global one, which keeps protecting the server, nor the per-application ones,
+    or rotating IPs would hand a stolen secret its quota back."""
+    monkeypatch.setattr(main, "_MAX_TRACKED_KEYS", 5)
     limiter = RateLimitMiddleware(
-        app=None, rules={"/p": main.RateLimitRule(per_ip=5, per_endpoint=4)}
+        app=None,
+        rules={
+            "/p": main.RateLimitRule(per_ip=5, per_endpoint=4),
+            "/ext": main.RateLimitRule(per_ip=5, per_endpoint=9, per_app=1),
+        },
     )
-    for i in range(4):  # the 4th call finds 4 keys tracked: reset before it is counted
+    assert limiter.check_application("/ext", "app-1") is None  # 2 keys: app + global
+    for i in range(4):  # the 4th call finds 6 keys tracked: reset before it is counted
         assert limiter._check("/p", f"10.0.0.{i}") is None
-    assert set(limiter._hits) == {("", "/p"), ("10.0.0.3", "/p")}
+    assert set(limiter._hits) == {
+        ("", "/p"),
+        ("", "/ext"),
+        ("app:app-1", "/ext"),
+        ("10.0.0.3", "/p"),
+    }
     assert limiter._check("/p", "10.0.0.9") is not None  # the path is still full
+    assert limiter.check_application("/ext", "app-1") is not None  # and so is the app
+
+
+# --- Rate limiter: global and per-application caps after the application secret ----------
+
+
+def test_ext_paths_count_their_global_after_the_application_secret():
+    """Every /api/ext path carries ``per_app`` (= ``per_ip``: a satellite calls from one IP),
+    which moves its global cap after the secret check; the others keep it in the middleware."""
+    for path, rule in _RATE_LIMIT_RULES.items():
+        if path.startswith("/api/ext/"):
+            assert rule.per_app == rule.per_ip, path
+        else:
+            assert rule.per_app is None, path
+
+
+def test_middleware_leaves_the_global_of_an_ext_path_untouched():
+    path = "/api/ext/v1/sso/introspect"
+    limiter = RateLimitMiddleware(app=None)
+    assert limiter._check(path, "198.51.100.1") is None
+    assert ("", path) not in limiter._hits
+
+
+def test_application_check_ignores_paths_without_per_app():
+    limiter = RateLimitMiddleware(app=None)
+    assert limiter.check_application("/api/v1/auth/google/token", "app-1") is None
+    assert limiter.check_application("/api/ext/v1/me", "app-1") is None
+    assert not limiter._hits
+
+
+_INTROSPECT = "/api/ext/v1/sso/introspect"
+
+
+def _introspect_from(app_under_test, ip, headers):
+    caller = TestClient(app_under_test, client=(ip, 50000))
+    return caller.post(_INTROSPECT, json={"token": "x"}, headers=headers)
+
+
+def test_bad_credentials_from_many_ips_never_fill_the_global(
+    app, make_app, sso_secrets, monkeypatch
+):
+    """The botnet without a secret: each IP stays under its own cap, together they send far
+    more than the global cap — all 401, none counted, and the satellite still gets through."""
+    monkeypatch.setitem(
+        _RATE_LIMIT_RULES, _INTROSPECT, main.RateLimitRule(per_ip=2, per_endpoint=3, per_app=3)
+    )
+    satellite_app, secret = make_app()
+    bad = app_headers(satellite_app, "wrong-secret")
+    statuses = [
+        _introspect_from(app, f"203.0.113.{i}", bad).status_code for i in range(5) for _ in range(2)
+    ]
+    assert statuses == [401] * 10
+    assert (
+        _introspect_from(app, "198.51.100.7", app_headers(satellite_app, secret)).status_code == 200
+    )
+
+
+def test_per_application_cap_holds_across_ips_and_spares_other_apps(
+    app, make_app, sso_secrets, monkeypatch
+):
+    """A leaked secret used from several IPs: its application is capped (same 429 as the
+    middleware's, ``Retry-After`` included), other applications are not; a wrong secret
+    still gets its 401, never a 429 it did not earn."""
+    monkeypatch.setitem(
+        _RATE_LIMIT_RULES, _INTROSPECT, main.RateLimitRule(per_ip=50, per_endpoint=50, per_app=2)
+    )
+    leaked, leaked_secret = make_app("cave")
+    other, other_secret = make_app("docs")
+    headers = app_headers(leaked, leaked_secret)
+    assert _introspect_from(app, "203.0.113.1", headers).status_code == 200
+    assert _introspect_from(app, "203.0.113.2", headers).status_code == 200
+
+    resp = _introspect_from(app, "203.0.113.3", headers)
+    assert resp.status_code == 429
+    retry_after = int(resp.headers["Retry-After"])
+    assert 1 <= retry_after <= 61
+    assert resp.json() == {
+        "error": {
+            "code": "rate_limited",
+            "message": "Trop de tentatives. Réessayez dans quelques instants.",
+            "details": {"retry_after_seconds": retry_after},
+        }
+    }
+    assert resp.headers["cache-control"] == "no-store"
+    assert _introspect_from(app, "203.0.113.3", app_headers(other, other_secret)).status_code == 200
+    assert _introspect_from(app, "203.0.113.4", app_headers(leaked, "wrong")).status_code == 401
+
+
+def test_post_authentication_global_holds_across_applications(
+    app, make_app, sso_secrets, monkeypatch
+):
+    monkeypatch.setitem(
+        _RATE_LIMIT_RULES, _INTROSPECT, main.RateLimitRule(per_ip=50, per_endpoint=3, per_app=2)
+    )
+    apps = [make_app(code) for code in ("cave", "docs", "crm")]
+    assert _introspect_from(app, "203.0.113.1", app_headers(*apps[0])).status_code == 200
+    assert _introspect_from(app, "203.0.113.1", app_headers(*apps[0])).status_code == 200
+    assert _introspect_from(app, "203.0.113.2", app_headers(*apps[1])).status_code == 200
+    assert _introspect_from(app, "203.0.113.3", app_headers(*apps[2])).status_code == 429
 
 
 # --- Client IP ----------------------------------------------------------------------------

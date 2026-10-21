@@ -1,6 +1,10 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
-> **v1.1.1** — 2026-10-19 · toute `1.1.x` décrit les mêmes conventions
+> **v1.1.2** — 2026-10-21 · toute `1.1.x` décrit les mêmes conventions
+>
+> `1.1.2` : limiteur de débit — une requête refusée par un plafond n'est décomptée dans aucun
+> autre (une seule IP saturait le global pour tous) ; sur les chemins à secret d'application,
+> global et plafond par application sont décomptés après vérification du secret.
 >
 > `1.1.1` : documentation alignée sur le code, **conventions inchangées**. Précisions : CORS
 > global restreint aux origines du SPA d'administration ; limiteur de débit par chemin exact
@@ -264,9 +268,16 @@ l'état final.
   d'exception non gérée et par les tâches de fond.
 - **Middlewares** (`main.py`, du plus interne au plus externe) : limite de taille du corps
   (413, plafond relu dans `app_settings`), rate limiting en mémoire à fenêtre glissante sur une
-  liste de chemins non authentifiés ou protégés par le seul secret d'application (**deux
-  plafonds : par IP *et* global par endpoint** ; réponse `429` dans l'enveloppe standard,
-  `code: rate_limited`, `details.retry_after_seconds` et en-tête `Retry-After`). La règle est
+  liste de chemins non authentifiés ou protégés par le seul secret d'application (**plafonds
+  par IP *et* global par endpoint**, plus **par application** sur les chemins à secret ;
+  réponse `429` dans l'enveloppe standard, `code: rate_limited`,
+  `details.retry_after_seconds` et en-tête `Retry-After`). Une requête n'est décomptée que si
+  elle passe tous les plafonds lus au même moment : refusée par son IP, elle ne remplit pas le
+  global (sinon une seule IP coupe le chemin pour tous). Sur les chemins à secret, le
+  middleware n'applique que le plafond par IP ; global et plafond par application sont
+  décomptés par la dépendance d'authentification, **une fois le secret vérifié** — un botnet
+  sans secret ne peut plus faire refuser les satellites, et le secret (256 bits, SHA-256 +
+  SELECT indexé) rend une requête aux identifiants faux bon marché. La règle est
   cherchée par **chemin exact** : un chemin paramétré (`/api/ext/v1/directory/members/{id}`) ou
   absent de la liste (`/api/ext/v1/me`, `/api/ext/v1/me/permissions`) n'est pas plafonné.
   Puis CORS **global**, restreint aux origines du SPA d'administration (`ALLOWED_ORIGINS`), et

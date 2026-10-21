@@ -510,7 +510,7 @@ signature). Testé dans `tests/test_sso.py`.
    déconnexion ou la désactivation du SSO coupent les deux chemins à la fois, là où `/me`
    acceptait auparavant le jeton jusqu'à son `exp`. Trois requêtes SQL par introspection
    (`rbac.effective_permissions_for_app` calcule « détenues ∩ visibles » en une seule).
-   Débit : 600/min par IP, 3000 global — c'est l'appel le plus fréquent d'un satellite, et
+   Débit : 600/min par IP et par application, 3000 global — c'est l'appel le plus fréquent d'un satellite, et
    sans règle c'était le seul chemin à secret d'application laissé sans plafond.
 6. Avant `exp`, le backend du satellite **rafraîchit** serveur-à-serveur : même endpoint,
    `grant_type=refresh_token`. À la déconnexion, il révoque la famille :
@@ -581,7 +581,8 @@ fonction est d'obtenir un nouveau jeton d'accès sans repasser par le navigateur
   pas une ligne par tentative), `sso.introspection_failed` (dédupliqué 30 min : un satellite qui
   ré-introspecte un jeton mort), `sso.all_tokens_revoked` (commande opérateur, sans acteur). La déconnexion satellite
   (`POST /sso/revoke`) n'est pas journalisée : routine, sans information utile.
-  Débit : `/sso/token` et `/sso/revoke` plafonnés à 30/min par IP, 200 global (main.py).
+  Débit : `/sso/token` et `/sso/revoke` plafonnés à 30/min par IP et par application, 200
+  global (main.py).
 - **Ménage** : `sso.purge_stale` (codes expirés depuis plus d'une heure, familles expirées,
   lignes révoquées depuis plus longtemps que la grâce) tourne dans le **balayage horaire**
   de `main.py`, plus à chaque requête d'échange — un `DELETE` payé par l'utilisateur qui se
@@ -768,11 +769,19 @@ utilisateur, les deux.
   mémoire** : pas de lecture du journal sur ce chemin appelé à chaque requête satellite) et
   `application.secret_rotated` porte l'échéance quand un ancien secret est conservé.
 - **Limites de débit** (main.py `_RATE_LIMIT_RULES`, fenêtre glissante d'une minute, plafond
-  par IP + plafond global ; une requête n'est décomptée, dans les deux, que si elle passe les
-  deux : refusée par son IP, elle ne sature pas le global pour tous ; refusée par le global,
-  elle n'use pas le quota de son IP) : `POST /auth/google/token` 10/60, `GET /auth/sso/authorize` et `POST /auth/sso/session` 30/300,
-  `/sso/token` et `/sso/revoke` 30/200, `/sso/introspect` 600/3000, `/authz/permissions`
-  120/600, `/directory/members` 60/300, `/directory/officers` et `/reference` 30/120. Les règles
+  par IP + plafond global, + plafond par application sur `/api/ext/v1/*` ; une requête n'est
+  décomptée que si elle passe tous les plafonds lus au même moment : refusée par son IP, elle
+  ne sature pas le global pour tous ; refusée par le global du middleware, elle n'use pas le
+  quota de son IP) : `POST /auth/google/token` 10/60, `GET /auth/sso/authorize` et `POST /auth/sso/session`
+  30/300, `/sso/token` et `/sso/revoke` 30/200, `/sso/introspect` 600/3000,
+  `/authz/permissions` 120/600, `/directory/members` 60/300, `/directory/officers` et
+  `/reference` 30/120 (par IP/global ; par application = par IP). Sur `/api/ext/v1/*`, le
+  middleware n'applique que le plafond par IP : global et par application sont décomptés par
+  `require_application` (`auth/ext_deps.py`, dépendance `async` pour rester sur la boucle
+  d'événements, sans verrou) **après** vérification du secret — des identifiants faux
+  reçoivent leur `401` sans remplir ces plafonds, donc un botnet sans secret ne peut plus
+  faire refuser les satellites. Une requête qu'ils refusent a déjà été comptée pour son IP
+  (elle a coûté la vérification du secret). Les règles
   sont indexées par chemin exact : `/directory/members/{id}` et `/api/ext/v1/me*` ne sont pas
   couverts (lacune acceptée, voir le commentaire de `_RATE_LIMIT_RULES`). Un
   `limit_req` nginx/Traefik en amont reste possible mais n'est plus nécessaire.

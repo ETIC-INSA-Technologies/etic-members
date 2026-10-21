@@ -1,6 +1,10 @@
 # Lire les données membres via l'annuaire (API externe)
 
-> **v1.1.0** — 2026-10-21 · toute `1.1.x` décrit le même contrat
+> **v1.1.1** — 2026-10-21 · toute `1.1.x` décrit le même contrat
+>
+> `1.1.1` : limiteur de débit durci, **contrat inchangé** (même `429`) : un plafond par
+> application s'ajoute, et le global ne compte plus que les requêtes aux identifiants valides
+> (`AUTHENTICATION.md` §2.3). Des appelants sans secret ne peuvent plus faire refuser les vôtres.
 >
 > `1.1.0` : ajout **non cassant** du paramètre `seats` sur `GET /directory/officers` (§3.1),
 > pour ne récupérer que certains sièges. Sans lui, la réponse est inchangée (les trois sièges).
@@ -202,7 +206,7 @@ mettre en cache.
 | Champ demandé hors scope (`fields=email` sans le scope contact…) | `403 forbidden`, `details.fields` + `details.required_permissions`. Aucun **filtre** ne déclenche de `403` : `search` ignore simplement l'e-mail sans le scope contact |
 | Champ inconnu, siège inconnu (`seats`), filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `sort_dir`, `mandate_year`, `limit`/`offset` hors bornes…) | `422` |
 | `GET /directory/members/{id}` : id inconnu / pas un UUID | `404 not_found` / `422` (membre servi quel que soit son statut) |
-| Trop de requêtes (`/members` : 60/min par IP, 300 global ; `/officers`, `/reference` : 30/min par IP, 120 global ; `/members/{id}` non plafonné) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
+| Trop de requêtes (`/members` : 60/min par IP et par application, 300 global ; `/officers`, `/reference` : 30/min par IP et par application, 120 global ; global et par application ne comptent que les identifiants valides ; `/members/{id}` non plafonné) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
 
 Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`.
 

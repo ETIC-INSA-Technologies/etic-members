@@ -64,7 +64,8 @@ class AppError(Exception):
     """Application-level error carrying the standard envelope fields.
 
     ``code`` is a stable machine string, ``message`` is user-facing (no internals),
-    ``http_status`` is the HTTP code, ``details`` is an optional JSON-serialisable dict.
+    ``http_status`` is the HTTP code, ``details`` is an optional JSON-serialisable dict,
+    ``headers`` optional HTTP headers sent with the response (``Retry-After`` on a 429).
     """
 
     def __init__(
@@ -73,12 +74,14 @@ class AppError(Exception):
         message: str,
         http_status: int = 400,
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.http_status = http_status
         self.details = details or {}
+        self.headers = headers
 
 
 def _envelope(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -86,6 +89,16 @@ def _envelope(code: str, message: str, details: dict[str, Any] | None = None) ->
     if details:
         body["error"]["details"] = details
     return body
+
+
+def error_response(exc: AppError) -> JSONResponse:
+    """The standard envelope for ``exc`` — also used where no exception handler runs (the
+    rate-limit middleware sits outside FastAPI's)."""
+    return JSONResponse(
+        status_code=exc.http_status,
+        content=_envelope(exc.code, exc.message, exc.details),
+        headers=exc.headers,
+    )
 
 
 def unauthenticated(message: str = "Authentification requise.", **details: Any) -> AppError:
@@ -105,6 +118,19 @@ def application_revoked() -> AppError:
 
 def member_disabled() -> AppError:
     return AppError("member_disabled", "Compte désactivé.", 403)
+
+
+def rate_limited(retry_after: float) -> AppError:
+    """429 with the wait in whole seconds (rounded up, at least 1), in the body and in the
+    ``Retry-After`` header RFC 6585 prescribes."""
+    seconds = max(1, int(retry_after) + 1)
+    return AppError(
+        "rate_limited",
+        "Trop de tentatives. Réessayez dans quelques instants.",
+        429,
+        {"retry_after_seconds": seconds},
+        headers={"Retry-After": str(seconds)},
+    )
 
 
 def not_found(message: str = "Ressource introuvable.", **details: Any) -> AppError:
@@ -127,10 +153,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 message=f"{exc.code}: {exc.message}",
                 status_code=exc.http_status,
             )
-        return JSONResponse(
-            status_code=exc.http_status,
-            content=_envelope(exc.code, exc.message, exc.details),
-        )
+        return error_response(exc)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:

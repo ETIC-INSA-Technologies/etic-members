@@ -1,6 +1,14 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v2.0.1** — 2026-10-19 · toute `2.0.x` décrit le même contrat
+> **v2.0.2** — 2026-10-21 · toute `2.0.x` décrit le même contrat
+>
+> `2.0.2` : limiteur de débit des chemins `/api/ext/v1/*` durci, **contrat inchangé** (même
+> `429`, même `Retry-After`, §2.3). Le plafond global n'y compte plus que les requêtes aux
+> identifiants d'application valides, et un plafond **par application** s'y ajoute : des
+> appelants sans secret ne peuvent plus faire refuser vos requêtes. Des identifiants faux
+> reçoivent toujours `401`, jamais `429` au titre de ces deux plafonds. Seul effet visible : un
+> satellite qui appellerait depuis **plusieurs IP** partage désormais un seul plafond par
+> application (égal au plafond par IP) au lieu d'un par IP.
 >
 > `2.0.1` : documentation alignée sur le code, **contrat inchangé**. Précisions : exemples de
 > `code` d'application en snake_case (`mon_app`, le tiret est refusé) ; chemins non soumis au
@@ -200,18 +208,26 @@ Réponses d'authentification d'application, valables sur **tous** les endpoints 
 ### 2.3 Limites de débit et en-têtes de réponse
 
 L'API applique elle-même une limite de débit (fenêtre glissante d'une minute) sur les
-endpoints joignables sans compte ou protégés par le seul secret d'application. Deux plafonds
-par chemin : **par IP** et **global** (tous appelants confondus) :
+endpoints joignables sans compte ou protégés par le seul secret d'application. Plafonds par
+chemin : **par IP**, **global** (tous appelants confondus) et, sur `/api/ext/v1/*`, **par
+application** :
 
-| Chemin | Par IP / min | Global / min |
-|---|---|---|
-| `GET /api/v1/auth/sso/authorize` | 30 | 300 |
-| `POST /api/ext/v1/sso/token` | 30 | 200 |
-| `POST /api/ext/v1/sso/revoke` | 30 | 200 |
-| `POST /api/ext/v1/sso/introspect` | 600 | 3000 |
-| `GET /api/ext/v1/authz/permissions` | 120 | 600 |
-| `GET /api/ext/v1/directory/members` | 60 | 300 |
-| `GET /api/ext/v1/directory/officers`, `/reference` | 30 | 120 |
+| Chemin | Par IP / min | Par application / min | Global / min |
+|---|---|---|---|
+| `GET /api/v1/auth/sso/authorize` | 30 | — | 300 |
+| `POST /api/ext/v1/sso/token` | 30 | 30 | 200 |
+| `POST /api/ext/v1/sso/revoke` | 30 | 30 | 200 |
+| `POST /api/ext/v1/sso/introspect` | 600 | 600 | 3000 |
+| `GET /api/ext/v1/authz/permissions` | 120 | 120 | 600 |
+| `GET /api/ext/v1/directory/members` | 60 | 60 | 300 |
+| `GET /api/ext/v1/directory/officers`, `/reference` | 30 | 30 | 120 |
+
+Sur `/api/ext/v1/*`, le plafond par application et le global ne comptent que les requêtes dont
+les identifiants d'application sont valides : un appelant sans secret ne peut pas les remplir
+et reçoit son `401`, pas un `429`. Le plafond par IP, lui, compte toute requête qu'il laisse
+passer — y compris celles refusées ensuite par le plafond par application ou le global, qui
+ont déjà coûté une vérification du secret. Une requête refusée par son IP n'est décomptée
+nulle part ailleurs.
 
 Le limiteur compare le **chemin exact** : un chemin absent de ce tableau n'est pas plafonné.
 C'est le cas de `GET /api/ext/v1/directory/members/{id}` (le chemin varie avec l'id) et de

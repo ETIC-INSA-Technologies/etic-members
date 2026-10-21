@@ -20,19 +20,49 @@ from sqlalchemy.orm import Session
 from app.auth import satellite
 from app.auth.deps import _extract_bearer_token
 from app.core.db import get_db
-from app.core.errors import AppError, forbidden, member_disabled
+from app.core.errors import AppError, forbidden, member_disabled, rate_limited
+from app.core.logging import get_logger
 from app.models import Application, Member
 from app.services import rbac
 from app.services import sso as sso_service
 
+logger = get_logger("app.auth.ext_deps")
 
-def require_application(request: Request, db: Session = Depends(get_db)) -> Application:
+
+def _verify_application(request: Request, db: Session = Depends(get_db)) -> Application:
     """Authenticate the calling satellite application, or 401/403."""
     code = request.headers.get(satellite.APP_CODE_HEADER)
     secret = request.headers.get(satellite.APP_SECRET_HEADER)
     if not code or not secret:
         raise AppError("unauthenticated", "Identification application requise.", 401)
     return satellite.verify_app_secret(db, code, secret)
+
+
+async def require_application(
+    request: Request, app: Application = Depends(_verify_application)
+) -> Application:
+    """The authenticated application, within its post-authentication rate limits, or 429.
+
+    The global and per-application caps of the path (``RateLimitRule.per_app``, main.py) are
+    counted here, once the secret is verified: a caller without valid credentials gets its 401
+    and never fills them, so it cannot get the satellites refused. ``async`` on purpose — the
+    limiter's counters are only ever touched from the event loop, which is what lets it go
+    without a lock. No limiter on the request (``RATE_LIMIT_ENABLED`` off): no cap.
+    """
+    limiter = getattr(request.state, "rate_limiter", None)
+    if limiter is None:
+        return app
+    retry_after = limiter.check_application(request.scope["path"], str(app.id))
+    if retry_after is not None:
+        exc = rate_limited(retry_after)
+        logger.warning(
+            "Rate limited %s for application %s (retry after %ds)",
+            request.scope["path"],
+            app.code,
+            exc.details["retry_after_seconds"],
+        )
+        raise exc
+    return app
 
 
 def require_app_permission(code: str) -> Callable[..., tuple[Application, set[str]]]:
