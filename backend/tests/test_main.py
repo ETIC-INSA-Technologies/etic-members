@@ -92,6 +92,74 @@ def test_sso_session_burst_is_rate_limited(client):
     assert resp.json()["error"]["code"] == "rate_limited"
 
 
+# --- Rate limiter: per-IP refusals stay out of the global cap ----------------------------
+
+
+@pytest.mark.parametrize("path", ["/api/ext/v1/directory/officers", "/api/v1/auth/google/token"])
+def test_one_ip_over_its_cap_does_not_block_the_path_for_everyone(path, monkeypatch):
+    """One machine hammering a path as hard as the global cap allows (2/s on officers): only
+    its first ``per_ip`` calls reach the app, the rest are refused by its own cap — and do
+    not count globally, so every other caller (a satellite's VPS) still gets through."""
+    monkeypatch.setattr(main.time, "monotonic", lambda: 1000.0)
+    rule = _RATE_LIMIT_RULES[path]
+    limiter = RateLimitMiddleware(app=None)
+    verdicts = [limiter._check(path, "198.51.100.1") for _ in range(rule.per_endpoint)]
+    assert verdicts.count(None) == rule.per_ip
+    assert limiter._check(path, "198.51.100.2") is None
+
+
+def test_global_cap_still_holds_across_distinct_ips():
+    """The anti-botnet net: ``per_endpoint`` calls from as many IPs, each well under its own
+    cap, fill the path — the next caller waits, whatever its IP."""
+    path = "/api/ext/v1/directory/officers"
+    rule = _RATE_LIMIT_RULES[path]
+    limiter = RateLimitMiddleware(app=None)
+    assert all(
+        limiter._check(path, f"10.0.{i // 256}.{i % 256}") is None for i in range(rule.per_endpoint)
+    )
+    assert limiter._check(path, "198.51.100.1") is not None
+
+
+def test_a_call_refused_by_the_global_cap_does_not_use_the_ip_quota():
+    """The other way round: refused because the path is full, a call is not recorded under
+    its IP either, so that IP keeps its whole quota once the path frees up."""
+    limiter = RateLimitMiddleware(
+        app=None, rules={"/p": main.RateLimitRule(per_ip=2, per_endpoint=3)}
+    )
+    for ip in ("10.0.0.1", "10.0.0.2", "10.0.0.3"):
+        assert limiter._check("/p", ip) is None
+    assert all(limiter._check("/p", "10.0.0.4") is not None for _ in range(5))
+    assert ("10.0.0.4", "/p") not in limiter._hits
+    assert len(limiter._hits[("", "/p")]) == 3
+
+
+def test_the_longest_of_the_two_delays_is_returned(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: now[0])
+    limiter = RateLimitMiddleware(
+        app=None, rules={"/p": main.RateLimitRule(per_ip=2, per_endpoint=3)}
+    )
+    assert limiter._check("/p", "b") is None  # t=0: frees the global at t=60
+    now[0] += 30
+    assert limiter._check("/p", "a") is None and limiter._check("/p", "a") is None  # path full
+    now[0] += 10
+    assert limiter._check("/p", "a") == pytest.approx(50)  # its IP frees at t=90, after the path
+    assert limiter._check("/p", "c") == pytest.approx(20)  # only the path is full
+
+
+def test_the_per_ip_table_reset_keeps_the_global_counters(monkeypatch):
+    """Past ``_MAX_TRACKED_KEYS`` (a source rotating its IP), the per-IP table starts over —
+    never the global one, which keeps protecting the server."""
+    monkeypatch.setattr(main, "_MAX_TRACKED_KEYS", 3)
+    limiter = RateLimitMiddleware(
+        app=None, rules={"/p": main.RateLimitRule(per_ip=5, per_endpoint=4)}
+    )
+    for i in range(4):  # the 4th call finds 4 keys tracked: reset before it is counted
+        assert limiter._check("/p", f"10.0.0.{i}") is None
+    assert set(limiter._hits) == {("", "/p"), ("10.0.0.3", "/p")}
+    assert limiter._check("/p", "10.0.0.9") is not None  # the path is still full
+
+
 # --- Client IP ----------------------------------------------------------------------------
 
 

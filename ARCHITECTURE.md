@@ -768,7 +768,9 @@ utilisateur, les deux.
   mémoire** : pas de lecture du journal sur ce chemin appelé à chaque requête satellite) et
   `application.secret_rotated` porte l'échéance quand un ancien secret est conservé.
 - **Limites de débit** (main.py `_RATE_LIMIT_RULES`, fenêtre glissante d'une minute, plafond
-  par IP + plafond global) : `POST /auth/google/token` 10/60, `GET /auth/sso/authorize` et `POST /auth/sso/session` 30/300,
+  par IP + plafond global ; une requête n'est décomptée, dans les deux, que si elle passe les
+  deux : refusée par son IP, elle ne sature pas le global pour tous ; refusée par le global,
+  elle n'use pas le quota de son IP) : `POST /auth/google/token` 10/60, `GET /auth/sso/authorize` et `POST /auth/sso/session` 30/300,
   `/sso/token` et `/sso/revoke` 30/200, `/sso/introspect` 600/3000, `/authz/permissions`
   120/600, `/directory/members` 60/300, `/directory/officers` et `/reference` 30/120. Les règles
   sont indexées par chemin exact : `/directory/members/{id}` et `/api/ext/v1/me*` ne sont pas

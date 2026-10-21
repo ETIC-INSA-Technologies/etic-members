@@ -174,6 +174,11 @@ class RateLimitRule:
     contournée (botnet, ou proxy de confiance mal renseigné : voir ``_client_ip``). C'est
     lui qui borne réellement le nombre de workers du threadpool qu'un attaquant peut
     immobiliser.
+
+    Le global ne compte que les requêtes admises : une requête que son plafond d'IP refuse
+    est rejetée par le middleware sans hachage ni SQL, la compter ne protégerait pas le
+    serveur et laisserait une seule IP saturer le chemin pour tous ses autres appelants. Il
+    faut donc ``per_endpoint / per_ip`` IP distinctes, chacune à son plafond, pour le saturer.
     """
 
     per_ip: int
@@ -269,15 +274,18 @@ class RateLimitMiddleware:
         client = scope.get("client")
         return client[0] if client else "unknown"
 
-    def _consume(self, key: tuple[str, str], limit: int, window: float, now: float) -> float | None:
-        """Enregistre un appel. Retourne le délai d'attente si le plafond est atteint."""
-        hits = self._hits[key]
+    def _wait(self, key: tuple[str, str], limit: int, window: float, now: float) -> float | None:
+        """Délai d'attente si le plafond est atteint, sinon ``None``. N'enregistre rien — pas
+        même une clé vide : sinon des requêtes refusées, depuis des IP qui tournent, rempliraient
+        la table jusqu'à sa remise à zéro (``_MAX_TRACKED_KEYS``)."""
+        hits = self._hits.get(key)
+        if not hits:
+            return None
         cutoff = now - window
         while hits and hits[0] <= cutoff:
             hits.popleft()
         if len(hits) >= limit:
             return max(0.0, hits[0] + window - now)
-        hits.append(now)
         return None
 
     def _check(self, path: str, ip: str) -> float | None:
@@ -291,13 +299,19 @@ class RateLimitMiddleware:
             logger.warning("Rate limiter: too many tracked keys, resetting the per-IP table")
             self._hits = defaultdict(deque, {k: v for k, v in self._hits.items() if k[0] == ""})
 
-        # Le plafond global d'abord : il doit être décompté même si l'IP est déjà bloquée…
-        globally = self._consume(("", path), rule.per_endpoint, rule.window_seconds, now)
-        per_ip = self._consume((ip, path), rule.per_ip, rule.window_seconds, now)
-        # …mais on rend le délai le plus long des deux.
-        if globally is None and per_ip is None:
+        # Les deux plafonds sont lus sans rien enregistrer, et l'appel n'est décompté (dans les
+        # deux à la fois) que s'il passe les deux. Refusé par son IP, il ne touche pas le
+        # global : une seule IP ne peut plus faire répondre 429 à tous les appelants du
+        # chemin. Refusé par le global, il n'use pas le quota de son IP. Dans les deux cas,
+        # on rend le délai le plus long des deux.
+        ip_key, global_key = (ip, path), ("", path)
+        per_ip = self._wait(ip_key, rule.per_ip, rule.window_seconds, now)
+        globally = self._wait(global_key, rule.per_endpoint, rule.window_seconds, now)
+        if per_ip is None and globally is None:
+            self._hits[ip_key].append(now)
+            self._hits[global_key].append(now)
             return None
-        return max(globally or 0.0, per_ip or 0.0)
+        return max(per_ip or 0.0, globally or 0.0)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not settings.RATE_LIMIT_ENABLED:
