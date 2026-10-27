@@ -10,7 +10,7 @@ import { continueAfterLogin } from "../auth/ssoResumeNavigation";
 import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
 import { readLoginNext, readSsoResume } from "../utils/ssoResume";
 import { describeLoginError } from "./loginError";
-import logoUrl from "../assets/logo.svg";
+import logoUrl from "../assets/etic-logo.svg";
 
 export function LoginPage() {
   const { isAuthenticated: hasMember, sessionExpired, isLoading, loginWithToken } = useAuth();

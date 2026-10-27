@@ -26,7 +26,7 @@ import {
 } from "./Icons";
 import type { IconProps } from "./Icons";
 import { UserMenu } from "./UserMenu";
-import logoUrl from "../assets/logo.svg";
+import logoUrl from "../assets/etic-logo.svg";
 import { resumeSso } from "../auth/ssoResumeNavigation";
 import { readSsoResume } from "../utils/ssoResume";
 import { meDisplayName, meInitials } from "../utils/memberName";

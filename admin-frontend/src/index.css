@@ -183,7 +183,7 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
   user-select: none;
 }
 
-/* The logo (src/assets/logo.svg) sits beside the name everywhere the brand appears. The brand
+/* The logo (src/assets/etic-logo.svg) sits beside the name everywhere the brand appears. The brand
    keeps the text colour on hover: it is identity, not a link to spot. */
 .brand-logo {
   display: block;
