@@ -498,7 +498,6 @@ a:focus-visible:not(.btn, .sidebar-link, .sidebar-user, .sidebar-brand) {
 
 .page {
   padding: 28px;
-  max-width: 1200px;
   width: 100%;
   margin: 0 auto;
   flex: 1;
