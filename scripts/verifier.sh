@@ -202,15 +202,15 @@ uv_ecart() {
 # pip_audit_lock : l'audit du job audits — `pip-audit --strict` de backend/uv.lock exporté
 # (extra `dev` compris, sans le paquet du projet), et non du venv : l'export porte aussi les
 # paquets d'autres plateformes, que la CI audite. Même sortie que `pip_audit` du moteur : une
-# vulnérabilité par ligne ; code 1 si l'audit n'a pas abouti.
-pip_audit_lock() {
-  local gel rapport
+# vulnérabilité par ligne ; code 1 si l'audit n'a pas abouti. Sous-shell : son `trap` retire le
+# gel même quand le contrôle est interrompu (Ctrl-C, arrêt du verifier).
+pip_audit_lock() (
   gel=$(mktemp)
+  trap 'rm -f "$gel"' EXIT
   (cd backend && uv export --locked --extra dev --no-emit-project --format requirements-txt \
     --quiet --output-file "$gel") &&
     rapport=$(timeout 180 python -m pip_audit --strict --progress-spinner off --disable-pip \
       -r "$gel" -f json 2> /dev/null)
-  rm -f "$gel"
   python -I -c '
 import json, sys
 
@@ -224,7 +224,7 @@ for paquet in paquets:
         ident, correctif = avis["id"], ", ".join(avis.get("fix_versions", [])) or "aucun"
         print(f"{nom} {version} : {ident} (corrigé en {correctif})")
 ' <<< "${rapport:-}"
-}
+)
 
 controles_projet() {
   # Cycles de vie des images de base (endoflife.date, réseau, sans Docker), à chaque exécution :

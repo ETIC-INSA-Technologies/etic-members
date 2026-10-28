@@ -62,6 +62,18 @@ def db():
 
 
 @pytest.fixture(autouse=True)
+def _isolated_disk(tmp_path, monkeypatch):
+    """Médias et heartbeat sous tmp_path : sans cela, un test qui crée un membre avec photo ou
+    formulaire écrit dans le vrai ``./var/media`` (selon le répertoire de lancement), et
+    ``schedule.wait_for_any`` touche le vrai ``/tmp/db-heartbeat``. Les tests qui ont besoin
+    d'un MEDIA_ROOT particulier (sentinelle, chemin absent) le redéfinissent après celui-ci."""
+    from app.maintenance import schedule
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path / "media"))
+    monkeypatch.setattr(schedule, "_HEARTBEAT_FILE", tmp_path / "db-heartbeat")
+
+
+@pytest.fixture(autouse=True)
 def _clean_tables(app):
     """Truncate all tables between tests for isolation."""
     yield
