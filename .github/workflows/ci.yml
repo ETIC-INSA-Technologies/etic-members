@@ -1,6 +1,7 @@
 # CI — deux jobs, un par écosystème, en parallèle :
 #
-#   backend   ruff check · ruff format --check · pytest · pip-audit
+#   backend   uv sync --locked (backend/uv.lock) · ruff check · ruff format --check · pytest ·
+#             pip-audit (export du lock)
 #   frontend  versions des images · oxlint · contrat d'API (openapi.gen.ts à jour) · tsc · vitest ·
 #             vite build · npm audit
 #
@@ -53,16 +54,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Version lue dans backend/.python-version, comme l'image (garde versions-images.sh).
-      - uses: actions/setup-python@v7
-        with:
-          python-version-file: backend/.python-version
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
-
+      # `uv sync --locked` de backend/uv.lock, sur le Python de backend/.python-version : les
+      # versions et hashes que l'image installe (backend/Dockerfile, étage `export`).
       - name: Install dependencies
         id: install
-        run: python -m pip install --upgrade pip && pip install -e ".[dev]" pip-audit
+        uses: ./.github/actions/installer-backend
+        with:
+          dev: "true"
 
       - name: Ruff lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -78,26 +76,27 @@ jobs:
 
       # Analyse de vulnérabilités des dépendances.
       #
-      # POURQUOI. Le backend n'a pas de lockfile : `pip install -e .` résout les bornes du
-      # pyproject.toml au moment du build. Rien d'autre ne surveille ce qui entre réellement
-      # dans l'image, alors que toute la chaîne d'authentification repose sur `PyJWT` (qui a
-      # remplacé python-jose, abandonné sur une CVE sans correctif). Une CVE sur cette brique
-      # ne se signale par aucun
-      # symptôme : les tests passent et les jetons sont forgeables. Ce contrôle BLOQUE ; le
-      # remède est en général la PR que Dependabot (.github/dependabot.yml) a déjà ouverte.
+      # POURQUOI. Toute la chaîne d'authentification repose sur `PyJWT` (qui a remplacé
+      # python-jose, abandonné sur une CVE sans correctif). Une CVE sur cette brique ne se
+      # signale par aucun symptôme : les tests passent et les jetons sont forgeables. Ce
+      # contrôle BLOQUE ; le remède est en général la PR que Dependabot (.github/dependabot.yml)
+      # a déjà ouverte sur uv.lock.
       #
-      # L'arbre audité est l'arbre RÉSOLU, transitives comprises (`urllib3`, tiré par boto3,
-      # n'est borné dans le pyproject que pour cette raison). Il contient aussi les outils de
-      # dev (pytest, ruff) : un sur-ensemble de ce que le conteneur embarque.
-      #
-      # `--skip-editable` écarte le paquet `etic-members` lui-même (absent de PyPI) ; ses
-      # dépendances restent auditées. Pas de `--strict` : il échouerait justement sur ce saut.
+      # L'arbre audité est `backend/uv.lock` exporté, transitives comprises, avec ses hashes :
+      # celui que l'image installe (backend/Dockerfile), plus l'extra `dev` (pytest, ruff…), un
+      # sur-ensemble de ce que le conteneur embarque. `--no-emit-project` écarte le paquet
+      # `etic-members` lui-même (absent de PyPI), ce qui permet `--strict` ; `--disable-pip` : un
+      # fichier haché et complet s'audite tel quel, sans résolution.
       #
       # Aucune vulnérabilité n'est écartée : l'exception `ecdsa` (PYSEC-2026-1325) est tombée
       # avec python-jose, la seule dépendance qui la tirait.
       - name: pip-audit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pip-audit --skip-editable --progress-spinner off
+        run: |
+          uv export --locked --extra dev --no-emit-project --format requirements-txt \
+            --quiet --output-file "$RUNNER_TEMP/requirements-audit.txt"
+          pip-audit --strict --progress-spinner off --disable-pip \
+            --requirement "$RUNNER_TEMP/requirements-audit.txt"
 
   frontend:
     name: Frontend (oxlint + contrat d'API + tsc + vitest + build + npm audit)
@@ -109,13 +108,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Python n'est là que pour `npm run gen:api`, qui importe l'app FastAPI pour lui
-      # demander son OpenAPI (sans démarrer de serveur).
-      - uses: actions/setup-python@v7
-        with:
-          python-version-file: backend/.python-version
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
+      # Le backend n'est là que pour `npm run gen:api`, qui importe l'app FastAPI pour lui
+      # demander son OpenAPI (sans démarrer de serveur). Sans l'extra `dev`.
+      - name: Install backend
+        uses: ./.github/actions/installer-backend
 
       # Majeure lue dans admin-frontend/.nvmrc, comme l'image de build du front.
       - uses: actions/setup-node@v7
@@ -126,7 +122,7 @@ jobs:
 
       - name: Install dependencies
         id: install
-        run: pip install -e ../backend && npm ci
+        run: npm ci
 
       # Images de production sur les runtimes testés ici (raison en tête du script). Ne dépend que
       # des fichiers du dépôt, pas de l'installation.

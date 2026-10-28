@@ -26,14 +26,16 @@ set -euo pipefail
 # Répertoire relié (relatif à la racine) → fichier de déclaration dont une divergence avec
 # main interdit le partage.
 declare -A DEPENDANCES=(
-  ["backend/.venv"]="backend/pyproject.toml"
+  ["backend/.venv"]="backend/uv.lock"
   ["admin-frontend/node_modules"]="admin-frontend/package-lock.json"
 )
 # Répertoire relié → commande qui l'installe depuis son fichier de déclaration, lancée dans son
 # dossier parent. Une déclaration différente de main (mise à jour, correctif d'audit) : le lien
 # est retiré et la commande installe une copie propre au worktree. Sans commande, la divergence
-# fait échouer. Une commande lente (venv complet) n'a pas sa place ici.
+# fait échouer. Une commande lente n'a pas sa place ici : le venv s'installe en quelques secondes
+# depuis le cache de uv.
 declare -A INSTALLATION=(
+  ["backend/.venv"]="uv sync --locked --extra dev --quiet"
   ["admin-frontend/node_modules"]="npm ci --no-audit --no-fund"
 )
 # └─ fin du bloc PROJET ─────────────────────────────────────────────────────────────────

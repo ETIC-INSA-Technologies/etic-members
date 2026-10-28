@@ -44,18 +44,13 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
-# Même résolution des outils que scripts/test-all.sh : Node natif (nvm) et venv du dépôt.
+# Même résolution des outils que scripts/test-all.sh : Node natif (nvm) et venv du lock (backend/.venv).
 if [ -s "$HOME/.nvm/nvm.sh" ]; then
   export NVM_DIR="$HOME/.nvm"
   # shellcheck disable=SC1091
   . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
 fi
-for venv in "$ROOT/.venv" "$ROOT/backend/.venv"; do
-  if [ -x "$venv/bin/python" ]; then
-    export PATH="$venv/bin:$PATH"
-    break
-  fi
-done
+export PATH="$ROOT/backend/.venv/bin:$PATH"
 
 wait_for() {
   local url="$1" label="$2" log="$3"

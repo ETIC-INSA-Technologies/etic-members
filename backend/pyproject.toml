@@ -17,8 +17,8 @@ dependencies = [
     # CVE-2022-29217 (confusion d'algorithmes). C'est la bibliothèque qui vérifie TOUS nos
     # jetons — la borne basse est une garde de sécurité, pas une préférence de version.
     "PyJWT[crypto]>=2.10.1",
-    # Tirée par PyJWT[crypto] (RS256 des jetons Google), bornée ici pour que la CI (résolution
-    # neuve) et un venv local ancien ne divergent pas : <50.0.0 porte PYSEC-2026-3552.
+    # Tirée par PyJWT[crypto] (RS256 des jetons Google), bornée ici pour qu'un `uv lock` ne puisse
+    # pas redescendre sous une version vulnérable : <50.0.0 porte PYSEC-2026-3552.
     "cryptography>=50.0.0",
     "httpx>=0.27",
     # Dépendance transitive (boto3/botocore, requests), bornée ici pour la même raison que
@@ -36,10 +36,11 @@ dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "pytest-xdist>=3.6",
-    # Version EXACTE : le formateur change d'un mineur à l'autre, et la CI installe une
-    # résolution neuve. Une borne ouverte fait passer `ruff format --check` en local et
-    # échouer en CI. Monter la version = un commit dédié qui reformate tout le dépôt.
+    # Version EXACTE : le formateur change d'un mineur à l'autre. Monter la version = un commit
+    # dédié qui reformate tout le dépôt.
     "ruff==0.17.2",
+    # pip-audit du job backend.
+    "pip-audit>=2.9",
 ]
 
 [build-system]

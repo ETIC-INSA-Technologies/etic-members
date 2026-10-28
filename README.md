@@ -55,8 +55,8 @@ Trois façons, de la plus simple à la plus proche de la production :
 ### Prérequis communs
 
 ```bash
-# Python (venv à la racine ou dans backend/, les scripts trouvent l'un ou l'autre)
-cd backend && python -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"
+# Python : uv (version de backend/Dockerfile, FROM ghcr.io/astral-sh/uv:…), venv backend/.venv
+cd backend && uv sync --locked --extra dev && source .venv/bin/activate   # versions de uv.lock
 # Node de admin-frontend/.nvmrc (nvm install 26), puis :
 cd ../admin-frontend && npm ci
 # Postgres de dev : postgres:18 qui simule ETIC Data (bases eticmembers + eticdocs,
@@ -231,9 +231,15 @@ sur des images de base tirées du jour (`pull`/`no_cache` de `docker-compose.yml
 commentaire), correctifs système compris (`apt-get upgrade` au backend, `apk upgrade` au front).
 
 Les runtimes des images suivent ceux de la CI : `FROM python:` sur `backend/.python-version`,
-`FROM node:` et `@types/node` sur `admin-frontend/.nvmrc`, que lisent `setup-python` et
-`setup-node` ; la garde `.github/scripts/versions-images.sh` refuse un écart. L'admin installe
-son lockfile (`npm ci`) en CI comme dans l'image.
+`FROM node:` et `@types/node` sur `admin-frontend/.nvmrc`, que lisent uv et `setup-node` en CI ;
+la garde `.github/scripts/versions-images.sh` refuse un écart.
+
+Les paquets applicatifs sont ceux que la CI a testés et audités. L'admin installe son lockfile
+(`npm ci`) en CI comme dans l'image. Le backend installe `backend/uv.lock`, commité avec ses
+hashes : `uv sync --locked` en CI, `uv export --locked` puis `pip install --require-hashes` dans
+l'image ; un lock en retard sur `pyproject.toml` fait échouer la CI comme le build. Changer une dépendance : modifier `pyproject.toml`,
+`uv lock`, commiter les deux ; monter un paquet : `uv lock --upgrade-package <paquet>` ; puis
+`uv sync --locked --extra dev` sur le checkout de main.
 
 **Limites.** L'image de base et les paquets système sont ceux du jour du build sur le VPS, pas
 exactement ceux du run de CI. Pour l'identité octet pour octet, il faudrait construire en CI,

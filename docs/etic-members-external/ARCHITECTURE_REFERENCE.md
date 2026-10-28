@@ -351,8 +351,8 @@ Frontend : `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
 
 CI (GitHub Actions), deux jobs — un par écosystème, pour n'installer les dépendances qu'une
 fois — dont chaque contrôle **bloque** (et s'exécute même si un précédent a échoué) :
-1. **backend** : `ruff check` + `ruff format --check` + `pytest` + **`pip-audit`** sur l'arbre
-   résolu (le backend n'a pas de lockfile) ;
+1. **backend** : `ruff check` + `ruff format --check` + `pytest` + **`pip-audit`** sur
+   `backend/uv.lock` exporté (le lock que l'image installe, hashes compris) ;
 2. **frontend** : `oxlint` + **contrat d'API** (régénération de `openapi.gen.ts` +
    `git diff --exit-code`) + `tsc -b` + `vitest` + `vite build` + `npm audit --omit=dev
    --audit-level=high`.

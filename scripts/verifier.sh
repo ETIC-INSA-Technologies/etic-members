@@ -69,7 +69,7 @@ set -uo pipefail
 # Non couverts : ce qui ne s'exerce que sur GitHub (résolution des actions, cache, concurrence),
 # et un avis de sécurité publié entre ce passage et le push.
 CIBLES=(
-  "backend   ruff check, ruff format --check, pytest            (job backend)"
+  "backend   uv.lock à jour, ruff check, ruff format --check, pytest  (job backend)"
   "contrat   gen:api — régénère openapi.gen.ts s'il est périmé  (job frontend)"
   "frontend  oxlint, tsc -b, vitest, vite build                 (job frontend)"
 )
@@ -159,7 +159,87 @@ for (const [nom, avis] of Object.entries(rapport.vulnerabilities).sort())
 ' <<< "$rapport"
 }
 
+# Venv différent du lock : la CI et l'image installent backend/uv.lock. Une synchronisation à
+# blanc (`uv sync --dry-run`, rien n'est installé ni téléchargé) liste ce qu'il faudrait changer
+# au venv ; les paquets qui diffèrent sont des constats — le paquet du projet excepté, éditable
+# et installé depuis un autre chemin dans un worktree relié. Un lock en retard sur
+# pyproject.toml est aussi un constat (l'étape backend-lock le fait échouer). Repris d'ETIC Docs.
+venv_ecart() {
+  local sortie
+  sortie=$(cd backend && timeout 90 uv sync --locked --extra dev --dry-run --offline 2>&1) || {
+    if grep -q 'needs to be updated' <<< "$sortie"; then
+      echo "uv.lock en retard sur pyproject.toml : cd backend && uv lock, puis commiter uv.lock"
+      return 0
+    fi
+    echo "$sortie" >&2
+    return 1
+  }
+  python -I -c '
+import re, sys
+
+avant, apres = {}, {}
+for ligne in sys.stdin:
+    trouve = re.match(r"^ ([-+~]) ([A-Za-z0-9._-]+)(?:==| @ )(\S+)", ligne)
+    if trouve and trouve[2] != "etic-members":
+        (avant if trouve[1] == "-" else apres)[trouve[2]] = trouve[3]
+for nom in sorted(avant.keys() | apres.keys()):
+    installe, cible = avant.get(nom, "absent"), apres.get(nom, "à retirer")
+    print(f"{nom} {installe} → {cible}")
+' <<< "$sortie"
+}
+
+# uv_ecart : le uv qui écrit le lock sur le poste n'est pas celui qui le lit en CI et dans
+# l'image (version de backend/Dockerfile) — un autre uv peut l'écrire autrement.
+uv_ecart() {
+  local poste ci
+  ci=$(bash .github/scripts/version-uv.sh) || return 1
+  poste=$(uv --version | cut -d ' ' -f 2) || return 1
+  [[ "$poste" == "$ci" ]] || echo "uv $poste sur le poste, $ci dans backend/Dockerfile"
+}
+
+# pip_audit_lock : l'audit du job backend — `pip-audit --strict` de backend/uv.lock exporté
+# (extra `dev` compris, sans le paquet du projet), et non du venv : l'export porte aussi les
+# paquets d'autres plateformes, que la CI audite. Même sortie que `pip_audit` du moteur : une
+# vulnérabilité par ligne ; code 1 si l'audit n'a pas abouti.
+pip_audit_lock() {
+  local gel rapport
+  gel=$(mktemp)
+  (cd backend && uv export --locked --extra dev --no-emit-project --format requirements-txt \
+    --quiet --output-file "$gel") &&
+    rapport=$(timeout 180 python -m pip_audit --strict --progress-spinner off --disable-pip \
+      -r "$gel" -f json 2> /dev/null)
+  rm -f "$gel"
+  python -I -c '
+import json, sys
+
+try:
+    paquets = json.load(sys.stdin)["dependencies"]
+except (ValueError, KeyError):
+    sys.exit(1)
+for paquet in paquets:
+    nom, version = paquet["name"], paquet["version"]
+    for avis in paquet.get("vulns", []):
+        ident, correctif = avis["id"], ", ".join(avis.get("fix_versions", [])) or "aucun"
+        print(f"{nom} {version} : {ident} (corrigé en {correctif})")
+' <<< "${rapport:-}"
+}
+
 controles_projet() {
+  if veut backend || veut contrat; then
+    # Le conseil vise la vraie installation : celle de main par le lien, ou celle du worktree.
+    # Sans réseau, à chaque exécution : des tests joués sur un autre venv que le lock ne
+    # prédisent pas la CI.
+    local venv
+    venv=$(dirname "$(readlink -f backend/.venv)")
+    controle \
+      --conseil "Rien n'est installé automatiquement : cd $venv && uv sync --locked --extra dev" \
+      backend-venv "backend : venv différent de uv.lock" venv_ecart \
+      -- backend/uv.lock backend/pyproject.toml @venv
+  fi
+  if veut backend; then
+    controle --conseil "uv self update <la version de backend/Dockerfile>" \
+      backend-uv "backend : uv du poste différent de la CI" uv_ecart -- backend/Dockerfile
+  fi
   if veut contrat || veut frontend; then
     # Le conseil vise la vraie installation : celle de main par le lien, ou celle du worktree.
     local installe
@@ -175,16 +255,19 @@ controles_projet() {
       -- admin-frontend/package-lock.json
   fi
   if veut backend; then
-    # pip-audit du job backend : l'environnement installé, paquet du projet (éditable) exclu.
-    controle --quotidien \
-      --conseil "Monter le paquet (borne de backend/pyproject.toml) et réinstaller le venv" \
-      backend-audit "backend : pip-audit (job backend)" "pip_audit python" \
-      -- backend/pyproject.toml @venv
+    controle --quotidien --conseil "Dans un worktree : cd backend && uv lock --upgrade-package \
+<paquet> (et la borne de pyproject.toml si le correctif la dépasse)." \
+      backend-audit "backend : pip-audit (job backend)" pip_audit_lock \
+      -- backend/uv.lock backend/pyproject.toml
   fi
 }
 
 etapes_projet() {
   if veut backend; then
+    # La CI installe par `uv sync --locked` (et l'image par `uv export --locked`) : un lock en
+    # retard sur pyproject.toml les fait échouer. Sans réseau.
+    etape backend-lock "backend : uv.lock à jour" 'Resolved|needs to be updated|error' \
+      'cd backend && uv lock --check --offline' -- backend/pyproject.toml backend/uv.lock
     etape backend-lint "backend : ruff" 'All checks passed|files? (would be|already|left)|error' \
       "cd backend && ruff check app tests seeds && ruff format --check app tests seeds" \
       -- backend/app backend/tests backend/seeds backend/pyproject.toml @venv

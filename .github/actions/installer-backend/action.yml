@@ -1,0 +1,43 @@
+# =============================================================================
+# Installe le backend depuis `backend/uv.lock` — action partagée par les jobs de `ci.yml`.
+# =============================================================================
+# `uv sync --locked` : les versions et hashes du lock, et un échec si le lock n'est plus à jour
+# de `backend/pyproject.toml` (dépendance ajoutée sans `uv lock`). Python : celui de
+# `backend/.python-version`. Le venv `backend/.venv` est mis en tête du PATH des étapes
+# suivantes, comme le fait `scripts/verifier.sh` sur le poste.
+#
+# La version de uv est lue dans `backend/Dockerfile` (`FROM ghcr.io/astral-sh/uv:<version>`),
+# que Dependabot tient à jour : la CI et l'image lisent le lock avec le même uv.
+name: Installer le backend (uv.lock)
+description: uv à la version de backend/Dockerfile, puis uv sync --locked dans backend/.venv
+inputs:
+  dev:
+    description: "Installer aussi l'extra `dev` (ruff, pytest, pip-audit…)"
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Version de uv (backend/Dockerfile)
+      id: uv
+      shell: bash
+      run: |
+        version=$(bash .github/scripts/version-uv.sh)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    # setup-uv ne publie pas de tag majeur flottant (`@v10` n'existe pas) : épinglée par SHA,
+    # que Dependabot (écosystème github-actions) met à jour avec le commentaire de version.
+    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      with:
+        version: ${{ steps.uv.outputs.version }}
+        enable-cache: true
+        cache-dependency-glob: backend/uv.lock
+        # Un cache par jeu installé : sans suffixe, le job sans `dev` qui finit le premier
+        # prendrait la clé, et l'autre retéléchargerait ses outils à chaque run.
+        cache-suffix: ${{ inputs.dev == 'true' && 'dev' || 'runtime' }}
+
+    - name: uv sync --locked
+      shell: bash
+      working-directory: backend
+      run: |
+        uv sync --locked ${{ inputs.dev == 'true' && '--extra dev' || '' }}
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"

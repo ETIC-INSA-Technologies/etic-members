@@ -5,11 +5,12 @@
 #
 # Usage :
 #   scripts/test-all.sh              # les deux jobs
-#   scripts/test-all.sh backend      # ruff check + format --check + pytest + pip-audit
+#   scripts/test-all.sh backend      # uv.lock à jour + ruff check + format --check + pytest
+#                                    # + pip-audit (export du lock)
 #   scripts/test-all.sh frontend     # versions des images + oxlint + contrat d'API + tsc + vitest
 #                                    # + build + npm audit
 #
-# Prérequis : venv Python (.venv à la racine ou backend/.venv, avec pip install -e ".[dev]")
+# Prérequis : uv, et le venv backend/.venv du lock (cd backend && uv sync --locked --extra dev)
 # et Node natif Linux via nvm, dans la majeure de admin-frontend/.nvmrc (nvm install <majeure>).
 set -euo pipefail
 
@@ -24,23 +25,28 @@ if [ -s "$HOME/.nvm/nvm.sh" ]; then
   . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
 fi
 
-# Le venv utilisé par gen:api (via `python`) doit être le même que celui des contrôles.
-for venv in "$ROOT/.venv" "$ROOT/backend/.venv"; do
-  if [ -x "$venv/bin/python" ]; then
-    export PATH="$venv/bin:$PATH"
-    break
-  fi
-done
+# Le venv du lock, utilisé aussi par gen:api (via `python3`), comme dans la CI.
+[ -x "$ROOT/backend/.venv/bin/python" ] ||
+  { echo "backend/.venv absent : cd backend && uv sync --locked --extra dev" >&2; exit 2; }
+export PATH="$ROOT/backend/.venv/bin:$PATH"
 
 run_backend() {
   cd "$ROOT/backend"
+  # La CI installe par `uv sync --locked` : un lock en retard sur pyproject.toml la fait échouer.
+  echo "=== BACKEND : uv.lock à jour ===";      uv lock --check --offline
   echo "=== BACKEND : ruff check ===";          ruff check app tests seeds
   echo "=== BACKEND : ruff format --check ==="; ruff format --check app tests seeds
   echo "=== BACKEND : pytest ===";              python -m pytest -q
   # Mêmes options que la CI (voir le commentaire de l'étape pip-audit) : rien n'est écarté.
   echo "=== BACKEND : pip-audit ==="
-  python -m pip_audit --version >/dev/null 2>&1 || python -m pip install -q pip-audit
-  python -m pip_audit --skip-editable --progress-spinner off
+  local gel code=0
+  gel=$(mktemp)
+  uv export --locked --extra dev --no-emit-project --format requirements-txt --quiet \
+    --output-file "$gel" &&
+    python -m pip_audit --strict --progress-spinner off --disable-pip --requirement "$gel" ||
+    code=$?
+  rm -f "$gel"
+  return "$code"
 }
 
 run_frontend() {

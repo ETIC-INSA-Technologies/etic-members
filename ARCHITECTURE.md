@@ -41,7 +41,9 @@ etic_members/
     dev-ui.sh                # API (AUTH_MODE=mock) + admin Vite en local, connexion mock prête
     test-all.sh              # rejoue tous les jobs de la CI
   backend/
-    pyproject.toml           # deps
+    pyproject.toml           # deps (bornes)
+    uv.lock                  # versions et hashes figés : installés par la CI (uv sync --locked) et l'image
+    .python-version          # Python de la CI et de l'image
     alembic.ini
     Dockerfile
     docker-entrypoint.sh     # garde de configuration -> attente base -> migrations -> seed -> uvicorn

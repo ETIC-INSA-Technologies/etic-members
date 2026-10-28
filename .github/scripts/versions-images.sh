@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Vérifie que les images de production partent des versions sur lesquelles la CI teste :
 #   - chaque `FROM python:` de backend/Dockerfile est `python:<v>-slim`, où <v> est
-#     backend/.python-version (lu par setup-python) ;
+#     backend/.python-version (lu par uv en CI) ;
 #   - chaque `FROM node:` de admin-frontend/Dockerfile est `node:<m>-alpine`, où <m> est
 #     admin-frontend/.nvmrc (lu par setup-node), et la majeure de @types/node est <m>.
 # Une PR Dependabot qui monte une image seule ferait sinon construire la prod sur un runtime jamais
