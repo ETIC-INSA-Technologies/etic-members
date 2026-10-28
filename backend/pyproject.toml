@@ -38,7 +38,7 @@ dev = [
     "pytest-xdist>=3.6",
     # Version EXACTE : le formateur change d'un mineur à l'autre. Monter la version = un commit
     # dédié qui reformate tout le dépôt.
-    "ruff==0.17.2",
+    "ruff==0.17.3",
     # pip-audit du job backend.
     "pip-audit>=2.9",
 ]
