@@ -10,7 +10,7 @@
 # Angle mort : Trivy juge les paquets que la distribution de l'image rattache à sa base. Un
 # logiciel installé autrement — nginx des images officielles `nginx:*`, qui vient des paquets de
 # nginx.org — n'est pas jugé : un nginx d'une branche morte et vulnérable passe ce scan.
-# `.github/scripts/cycles-images.sh` comble ce trou (cycles de vie et dernière version publiée).
+# `.github/scripts/cycles-images.sh` comble ce trou (cycles de vie : branche en fin de vie).
 #
 # `--ignore-unfixed` : une faille sans correctif publié ne se corrige pas en reconstruisant ;
 # la compter rendrait le job rouge en permanence (Debian en porte toujours). Toute exception

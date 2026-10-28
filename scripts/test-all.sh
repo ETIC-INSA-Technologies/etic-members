@@ -85,6 +85,16 @@ run_audits() {
 
 run_images() {
   echo "=== IMAGES ==="; "$ROOT/scripts/tester-images.sh"
+  # Comme l'étape « Cycles de vie des images » : endoflife.date injoignable (code 2) avertit.
+  echo "=== IMAGES : cycles de vie ==="
+  cd "$ROOT"
+  local code=0
+  bash .github/scripts/cycles-images.sh || code=$?
+  if ((code == 2)); then
+    echo "⚠ cycles de vie non vérifiés : endoflife.date injoignable" >&2
+    code=0
+  fi
+  return "$code"
 }
 
 case "$TARGET" in

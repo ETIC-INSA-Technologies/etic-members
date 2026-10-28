@@ -243,20 +243,27 @@ l'image ; un lock en retard sur `pyproject.toml` fait échouer la CI comme le bu
 
 **Ce que l'audit couvre.** Les paquets applicatifs : job `audits` de la CI (pip-audit de
 `uv.lock`, `npm audit --omit=dev`). Le système des images (Debian, Alpine) : scan Trivy du job
-`images`, failles HIGH et CRITICAL qui ont un correctif. nginx, node et python eux-mêmes, que
-Trivy ne juge pas : `.github/scripts/cycles-images.sh` (cycle maintenu selon endoflife.date,
-dernière version du cycle dans l'image). Angle mort : `postgresql-client-18` de l'image backup
-vient du dépôt PGDG, que ni Trivy ni ce script ne jugent ; chaque build sans cache installe la
-dernière 18.x publiée. Les deux jobs tournent aussi un matin sur trois
-(`schedule`), sur les images de base du jour : une faille publiée sans commit de notre part se
-voit sous trois jours. Un job vert ne dit pourtant pas que la prod est à jour : elle porte ce
-qui a été construit à son dernier déploiement.
+`images`, sur les images de base du jour (le runner n'a aucun cache). nginx lui-même, que Trivy
+ne juge pas (l'image officielle l'installe depuis les paquets de nginx.org) :
+`.github/scripts/cycles-images.sh` fait échouer le job si sa branche (1.31) est en fin de vie
+selon endoflife.date, et l'étiquette `1.31-alpine`, retirée à chaque build, apporte la dernière
+version publiée de la branche ; de même pour node, python et postgres. Angle mort :
+`postgresql-client-18` de l'image backup vient du dépôt PGDG, que ni Trivy ni ce script ne
+jugent ; chaque build sans cache installe la dernière 18.x publiée. Les deux jobs tournent à
+chaque push et un matin sur deux (`schedule`).
 
-**Limites.** L'image de base et les paquets système sont ceux du jour du build sur le VPS, pas
-exactement ceux du run de CI. Pour l'identité octet pour octet, il faudrait construire en CI,
-pousser sur un registre et faire tirer l'image par Dokploy par digest. Une faille corrigée en
-amont n'arrive en prod qu'au déploiement suivant : quand le passage planifié du job `images`
-passe au rouge puis au vert sans commit (l'amont a republié), relancer *Deploy* dans Dokploy.
+Ce qu'un vert garantit : aucune faille **haute ou critique corrigible** connue au moment du run,
+dans les paquets des lockfiles ni dans ceux des images construites ce jour-là. Les failles sans
+correctif, ou de gravité moindre, ne bloquent pas (`--ignore-unfixed`, `--audit-level=high`).
+
+**Limite qui reste : un déploiement suit un push.** Dokploy déploie chaque push sur `main`
+(Autodeploy), et seulement lui. Un correctif publié en amont (image de base, paquet système)
+n'arrive en production qu'au push suivant, et le passage planifié, qui construit des images
+neuves, ne le signale pas : un job `images` vert dit que l'image construite ce jour-là est saine,
+pas celle qui tourne. Sans push pendant plusieurs jours, relancer *Deploy* dans Dokploy.
+L'image de base et les paquets système sont d'ailleurs ceux du jour du build sur le VPS, pas
+exactement ceux du run de CI ; l'identité octet pour octet demanderait de construire en CI, de
+pousser sur un registre et de faire tirer l'image par Dokploy par digest.
 Contrôle sur le VPS, dans le répertoire de la stack, liste vide attendue :
 `docker compose exec --user root admin-frontend sh -c 'apk update -q && apk list --upgradable'`,
 et `docker compose exec admin-frontend nginx -v`.

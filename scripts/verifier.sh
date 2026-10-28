@@ -232,7 +232,7 @@ controles_projet() {
   if veut images; then
     controle --conseil "Monter l'image (ligne FROM ou image:) sur un cycle maintenu" \
       images-cycles "images : cycles de vie des images de base" cycles_images \
-      -- backend/Dockerfile admin-frontend/Dockerfile docker-compose.yml
+      -- backend/Dockerfile admin-frontend/Dockerfile docker-compose.yml .github/trivy/Dockerfile
   fi
   if veut backend || veut contrat; then
     # Le conseil vise la vraie installation : celle de main par le lien, ou celle du worktree.
@@ -314,12 +314,13 @@ etapes_projet() {
     # par contenu : une faille publiée depuis le dernier succès ne la relance pas (`--force`, ou
     # le passage planifié de la CI).
     etape --lourd --si 'docker info' 'Docker indisponible' \
-      images "images : build, scan Trivy, cycles, démarrage" '✔|✘' 'scripts/tester-images.sh' \
+      images "images : build, scan Trivy, démarrage" '✔|✘' 'scripts/tester-images.sh' \
       -- backend/Dockerfile backend/.dockerignore backend/.python-version backend/pyproject.toml \
       backend/uv.lock backend/app backend/seeds backend/alembic backend/alembic.ini \
       backend/docker-entrypoint.sh admin-frontend .github/scripts/versions-images.sh \
-      .github/scripts/scanner-images.sh .github/scripts/cycles-images.sh .github/trivy \
-      scripts/tester-images.sh
+      .github/scripts/scanner-images.sh .github/scripts/demarrer-api.sh .github/trivy \
+      scripts/tester-images.sh scripts/init-dev-etic-data.sh scripts/init_db_roles.sql \
+      docker-compose.yml
   fi
 }
 # └─ fin du bloc PROJET ─────────────────────────────────────────────────────────────────

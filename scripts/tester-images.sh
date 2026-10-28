@@ -3,12 +3,13 @@
 # Rejoue localement le job « images » de la CI (.github/workflows/ci.yml).
 # =============================================================================
 # Même séquence : versions des images alignées sur la CI, construction des trois images comme le
-# compose (api, backup = étage `pgclient`, admin-frontend), scan Trivy, cycles de vie, démarrage
-# du conteneur admin-frontend et sonde de `/`. Modèle : scripts/tester-images.sh d'ETIC Docs.
+# compose (api, backup = étage `pgclient`, admin-frontend), scan Trivy, démarrage du conteneur
+# admin-frontend et sonde de `/`, démarrage de l'api contre une base initialisée comme ETIC Data
+# (.github/scripts/demarrer-api.sh). Modèle : scripts/tester-images.sh d'ETIC Docs. Les cycles de
+# vie des images de base, sans Docker, sont au contrôle `images-cycles` de scripts/verifier.sh.
 #
-# Différence voulue avec la CI : un port publié au hasard sur la boucle locale plutôt qu'un port
-# fixe, pour ne pas gêner un serveur lancé sur le poste. Conteneur et images sont supprimés à la
-# sortie.
+# Différence voulue avec la CI : un port publié au hasard sur la boucle locale pour l'admin, pour
+# ne pas gêner un serveur lancé sur le poste. Conteneurs et images sont supprimés à la sortie.
 #
 # Usage : scripts/tester-images.sh
 set -euo pipefail
@@ -52,13 +53,6 @@ bash .github/scripts/scanner-images.sh "$api" "$backup" "$front" || code=$?
 ((code != 1)) || echec "faille corrigible dans une image (tableau ci-dessus)"
 ((code == 0)) || echec "scan Trivy non abouti (réseau, base de failles) : relancer"
 
-etape "Cycles de vie : dernière version du cycle dans chaque image"
-code=0
-bash .github/scripts/cycles-images.sh backend/Dockerfile="$api" \
-  admin-frontend/Dockerfile="$front" || code=$?
-((code != 1)) || echec "image en fin de vie ou en retard sur son cycle (lignes ✘ ci-dessus)"
-((code == 0)) || echec "contrôle des cycles non abouti (réseau, endoflife.date) : relancer"
-
 etape "Le conteneur admin-frontend démarre et répond sur /"
 docker run --detach --name "$front" --publish 127.0.0.1::80 \
   --env VITE_API_BASE_URL=https://auth.etic-insa.com/api/v1 "$front" > /dev/null
@@ -66,5 +60,8 @@ port=$(docker port "$front" 80/tcp | head -1 | sed 's/.*://')
 curl --fail --silent --output /dev/null --retry 30 --retry-delay 1 --retry-max-time 30 \
   --retry-all-errors "http://127.0.0.1:$port/" ||
   echec "le conteneur admin-frontend n'a pas répondu sur / en 30 s" "$front"
+
+etape "Le conteneur api, contre une base initialisée comme ETIC Data"
+bash .github/scripts/demarrer-api.sh "$api" || echec "l'api n'a pas démarré (journaux ci-dessus)"
 
 echo "✔ Images : construites, scannées et sondées comme dans la CI"

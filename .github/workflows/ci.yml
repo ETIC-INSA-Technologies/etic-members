@@ -4,7 +4,8 @@
 #   frontend  oxlint · contrat d'API (openapi.gen.ts à jour) · tsc · vitest · vite build
 #   audits    pip-audit de backend/uv.lock · npm audit --omit=dev du lockfile de l'admin
 #   images    versions alignées sur la CI · docker build des trois images du compose (api,
-#             backup, admin-frontend) · scan Trivy · cycles de vie · démarrage de l'admin
+#             backup, admin-frontend) · scan Trivy · cycles de vie · démarrage de l'api
+#             (contre une base initialisée comme ETIC Data) et de l'admin
 #
 # POURQUOI PEU DE JOBS ET PAS UN PAR CONTRÔLE. Sur un dépôt privé, chaque job consomme le quota
 # de minutes GitHub Actions de l'organisation (partagé avec etic-docs), arrondi à la minute
@@ -16,12 +17,19 @@
 # d'eux échoue (`if: !cancelled() && …install.outcome == 'success'`) : un seul run rouge liste
 # tous les problèmes, au lieu de les révéler un par un au fil des pushs.
 #
+# CE QU'UN RUN VERT GARANTIT : aucune faille haute ou critique corrigible connue au moment du run,
+# dans les dépendances installées (uv.lock, package-lock.json) ni dans le système des images
+# construites ce jour-là, et aucune image de base sur un cycle en fin de vie. Pas davantage : la
+# prod porte ce qui a été construit à son dernier déploiement (README, « Ce que la production
+# reçoit »).
+#
 # PASSAGE PLANIFIÉ. Un avis publié entre deux commits, sur un paquet ou sur une image de base, ne
-# change rien au dépôt : sans lui, il ne se verrait qu'au prochain push. Un matin sur trois, sur
+# change rien au dépôt : sans lui, il ne se verrait qu'au prochain push. Un matin sur deux, sur
 # `main`, seuls `audits` et `images` tournent (les autres jobs ont
 # `if: github.event_name != 'schedule'` : le code n'a pas changé). Le runner n'a aucun cache :
-# images de base du jour, comme le déploiement (docker-compose.yml, `pull`/`no_cache`). Ce
-# qu'un vert garantit, et quand redéployer : README, « Ce que la production reçoit ».
+# images de base du jour, comme le déploiement (docker-compose.yml, `pull`/`no_cache`). Il juge
+# donc une image neuve : un correctif publié en amont le fait passer au vert sans dire que la
+# prod, elle, attend encore un déploiement.
 #
 # `scripts/test-all.sh` (et `scripts/tester-images.sh` pour le job images) rejoue ces contrôles
 # en local : toute modification ici doit y être reportée, ainsi que dans `scripts/verifier.sh`.
@@ -41,9 +49,8 @@ on:
       - "docs/**"
   pull_request:
   schedule:
-    # Un matin sur trois (jours 1, 4… 28, 31 du mois ; en fin de mois, l'écart va d'un à quatre
-    # jours), 04:23 UTC.
-    - cron: "23 4 */3 * *"
+    # Un matin sur deux (les jours impairs : le 31 puis le 1, deux passages de suite), 04:23 UTC.
+    - cron: "23 4 */2 * *"
   # Bouton « Run workflow » dans l'onglet Actions : relancer à la demande, par exemple
   # après la publication d'une CVE, sans pousser de commit.
   workflow_dispatch:
@@ -208,8 +215,8 @@ jobs:
 
   # Ce que les audits ne voient pas : les paquets que les images de base apportent (Debian,
   # Alpine), et nginx lui-même. Les trois images du compose, mêmes contextes et Dockerfile, sur
-  # les images de base du jour (le runner n'a pas de cache). Le démarrage de l'api n'est pas
-  # éprouvé ici : il demanderait l'instance ETIC Data (rôles, deux bases).
+  # les images de base du jour (le runner n'a pas de cache). L'api démarre contre une base
+  # jetable initialisée comme ETIC Data (.github/scripts/demarrer-api.sh).
   images:
     name: Images Docker (build + scan Trivy + cycles + démarrage)
     runs-on: ubuntu-latest
@@ -252,19 +259,20 @@ jobs:
         if: ${{ !cancelled() && steps.build-front.outcome == 'success' }}
         run: bash .github/scripts/scanner-images.sh etic-members-admin:ci
 
-      # Ce que Trivy ne juge pas (nginx des images officielles) : cycles de vie des images de
-      # base, et dernière version du cycle dans chaque image construite.
+      # Ce que Trivy ne juge pas (nginx des images officielles) : une image de base sur un cycle
+      # en fin de vie échoue. endoflife.date injoignable n'est qu'un avertissement : une fin de
+      # vie s'annonce des mois à l'avance (⚠ à 90 jours), une panne ne bloque pas. Sans Docker :
+      # le script lit les étiquettes des Dockerfile et du compose.
       - name: Cycles de vie des images
         if: ${{ !cancelled() }}
-        # Une paire `<Dockerfile>=<image>` par image construite : une image absente serait une
-        # panne du script, pas un verdict. backup partage le Dockerfile et le Python de l'api.
         run: |
-          paires=()
-          [[ "${{ steps.build-api.outcome }}" == success ]] &&
-            paires+=(backend/Dockerfile=etic-members-api:ci)
-          [[ "${{ steps.build-front.outcome }}" == success ]] &&
-            paires+=(admin-frontend/Dockerfile=etic-members-admin:ci)
-          bash .github/scripts/cycles-images.sh "${paires[@]}"
+          code=0
+          bash .github/scripts/cycles-images.sh || code=$?
+          if ((code == 2)); then
+            echo "::warning::cycles de vie non vérifiés : endoflife.date injoignable"
+            exit 0
+          fi
+          exit "$code"
 
       # Ce qu'un build seul ne dit pas : que le hook de l'entrypoint rend la CSP et env-config.js,
       # puis que nginx sert l'application.
@@ -280,3 +288,9 @@ jobs:
             docker logs etic-members-admin-ci
             exit 1
           }
+
+      # Le chemin d'un déploiement, contre une base initialisée comme ETIC Data ; ce qui n'est pas
+      # éprouvé : en tête du script.
+      - name: Le conteneur api migre, seede et répond sur /health
+        if: ${{ !cancelled() && steps.build-api.outcome == 'success' }}
+        run: bash .github/scripts/demarrer-api.sh etic-members-api:ci

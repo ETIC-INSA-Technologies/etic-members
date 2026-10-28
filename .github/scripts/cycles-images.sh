@@ -4,37 +4,32 @@
 # Trivy ne juge que les paquets que la distribution d'une image rattache à sa base. Un logiciel
 # installé autrement n'est pas jugé : nginx des images officielles `nginx:*-alpine` vient des
 # paquets de nginx.org, et un `nginx:1.27-alpine` (branche morte, vulnérable) passe le scan sans
-# une ligne sur nginx. Ce script juge donc le logiciel lui-même, par son cycle :
+# une ligne sur nginx. Ce script juge donc le logiciel lui-même, par son cycle de vie.
 #
-# 1. Cycle de vie (sans Docker). Chaque ligne FROM des Dockerfile du dépôt et chaque `image:`
-#    des fichiers compose donne un produit et un cycle (`nginx:1.31-alpine` → nginx 1.31,
-#    `python:3.12-slim` → python 3.12, `node:24-alpine` → nodejs 24, `postgres:18` →
-#    postgresql 18 ; le suffixe `-alpine3.22`, `-bookworm`… juge aussi la distribution). Un
-#    cycle en fin de vie selon https://endoflife.date est un problème ; une fin de vie dans les
-#    90 jours, un avertissement. Une image dont le produit n'est pas dans la table (image d'un
-#    éditeur, image construite par le projet) ou dont l'étiquette ne dit pas de cycle (`latest`,
-#    `mainline`) est ignorée, avec une ligne d'information.
-# 2. Dernière version du cycle (Docker). Pour chaque paire `<Dockerfile>=<image construite>`
-#    passée en argument, la version réelle du logiciel de l'étage final (`nginx -v`, `python
-#    --version`, `node --version`…, lancée dans l'image) doit être la dernière publiée de son
-#    cycle : sinon un correctif est publié et absent de l'image — problème, même si l'image
-#    officielle n'a pas encore été republiée avec lui (en général sous deux jours) : la prod est
-#    exposée tant qu'il manque, et la CI le dit. Reconstruire avec `--pull` une fois l'image
-#    officielle à jour. Une version plus récente que l'index de endoflife.date est acceptée ;
-#    un cycle de la version réelle absent de l'index (branche trop récente pour lui) est une
-#    panne : sans lui, la dernière version n'est pas contrôlée.
+# Chaque ligne FROM des Dockerfile du dépôt et chaque `image:` des fichiers compose donne un
+# produit et un cycle (`nginx:1.31-alpine` → nginx 1.31, `python:3.12-slim` → python 3.12,
+# `node:24-alpine` → nodejs 24, `postgres:18` → postgresql 18 ; le suffixe `-alpine3.22`,
+# `-bookworm`… juge aussi la distribution). Un cycle en fin de vie selon https://endoflife.date
+# est un problème ; une fin de vie dans les 90 jours, un avertissement. Une image dont le produit
+# n'est pas dans la table (image d'un éditeur, image construite par le projet) ou dont
+# l'étiquette ne dit pas de cycle (`latest`, `mainline`) est ignorée, avec une ligne
+# d'information.
+#
+# La dernière version DANS le cycle n'est pas contrôlée : une étiquette de cycle
+# (`nginx:1.31-alpine`) désigne toujours sa dernière version publiée, et une image construite
+# avec `--pull` (CI, déploiement sans cache) la reçoit dès que l'image officielle est republiée.
+# L'exiger plus tôt rendrait la CI rouge sans correction possible.
 #
 # Sortie : une ligne par image — `✔` maintenu, `⚠` avertissement, `✘` problème, `·` ignorée ;
 # dans GitHub Actions, `::error::` et `::warning::` à la place de `✘` et `⚠`. Les pannes (réseau,
-# API, image absente, cycle de la version réelle inconnu) vont sur la sortie d'erreur.
+# API) vont sur la sortie d'erreur.
 # Code de sortie : 0 rien à corriger (avertissements compris) ; 1 au moins un problème ; 2 rien
-# de tel, mais une vérification n'a pas abouti — une panne ne se lit pas comme un problème, ni
-# une image saine comme une image vérifiée.
+# de tel, mais une vérification n'a pas abouti — une panne ne se lit pas comme un problème.
 #
-# Gabarit du plugin `methode` (dépôt claude-outils), à copier en `.github/scripts/`. Lit
-# `curl`, `python3` (JSON de l'API) et, pour les arguments, `docker`.
+# Gabarit du plugin `methode` (dépôt claude-outils), à copier en `.github/scripts/`. Lit `curl`
+# et `python3` (JSON de l'API).
 #
-# Usage : .github/scripts/cycles-images.sh [<Dockerfile>=<image>…]   (depuis la racine du dépôt)
+# Usage : .github/scripts/cycles-images.sh   (depuis la racine du dépôt)
 set -uo pipefail
 
 api=https://endoflife.date/api/v1/products
@@ -78,30 +73,12 @@ produit() {
   esac
 }
 
-# version_dans_image <produit> : la commande qui affiche la version du logiciel dans l'image.
-version_dans_image() {
-  case $1 in
-    nginx) echo "nginx -v" ;;
-    python) echo "python --version" ;;
-    nodejs) echo "node --version" ;;
-    postgresql) echo "postgres --version" ;;
-    redis) echo "redis-server --version" ;;
-    valkey) echo "valkey-server --version" ;;
-    php) echo "php --version" ;;
-    ruby) echo "ruby --version" ;;
-    go) echo "go version" ;;
-    apache-http-server) echo "httpd -v" ;;
-    haproxy) echo "haproxy -v" ;;
-    *) return 1 ;;
-  esac
-}
-
 # Noms de code des distributions, tels qu'ils apparaissent dans les étiquettes (`-bookworm`).
 debian_codes=" buster bullseye bookworm trixie forky duke "
 ubuntu_codes=" focal jammy noble oracular plucky questing resolute "
 
 # cycles <produit> : écrit "$cache/<produit>" (une ligne par cycle : nom|fin de vie 0/1|date de
-# fin|dernière version|date de la dernière version|nom de code), un seul appel par produit.
+# fin|nom de code), un seul appel par produit.
 # Code 1 : panne (retenue : le produit n'est pas redemandé) ; 3 : produit inconnu de l'API.
 cycles() {
   local fichier="$cache/$1" http
@@ -117,23 +94,21 @@ cycles() {
 import json, sys
 
 for cycle in json.load(open(sys.argv[1]))["result"]["releases"]:
-    derniere = cycle.get("latest") or {}
     code = (cycle.get("codename") or "").split(" ")[0].lower()
     fin = cycle.get("eolFrom")
     print("|".join([
         cycle["name"], "1" if cycle.get("isEol") is True else "0",
-        fin if isinstance(fin, str) else "", derniere.get("name") or "",
-        derniere.get("date") or "", code,
+        fin if isinstance(fin, str) else "", code,
     ]))
 ' "$fichier.json" > "$fichier.tmp" && mv "$fichier.tmp" "$fichier" ||
     { touch "$fichier.panne"; return 1; }
 }
 
 # cycle_de <version ou étiquette> <chiffres> : « 1.31 » de « 1.31.2-alpine » (2 chiffres),
-# « 24 » de « 24-alpine » ou « v24.11.0 » (1), un nom de code tel quel ; vide si rien.
+# « 24 » de « 24-alpine » (1), un nom de code tel quel ; vide si rien.
 cycle_de() {
   local premier=${1%%-*}
-  if [[ "$premier" =~ ^v?([0-9]+)(\.([0-9]+))? ]]; then
+  if [[ "$premier" =~ ^([0-9]+)(\.([0-9]+))? ]]; then
     if (($2 == 1)); then
       echo "${BASH_REMATCH[1]}"
     elif [[ -n "${BASH_REMATCH[3]}" ]]; then
@@ -144,37 +119,33 @@ cycle_de() {
   fi
 }
 
-# Dernier cycle jugé (pour le contrôle de version) : sa ligne de "$cache/<produit>".
-nom_cycle="" fin_vie="" derniere="" date_derniere=""
-
 # juger <lieux> <image> <produit> <cycle ou nom de code> : verdict de fin de vie, écrit.
-# Code 0 : cycle maintenu ; 1 : pas de verdict (panne, cycle inconnu) ; 2 : fin de vie.
 juger() {
-  local lieux=$1 image=$2 produit=$3 cycle=$4 code=0 ligne eol maintenus jours
+  local lieux=$1 image=$2 produit=$3 cycle=$4 code=0 ligne nom_cycle eol fin_vie maintenus jours
   cycles "$produit" || code=$?
   case $code in
     0) ;;
-    3) info "$lieux : $image → $produit inconnu de endoflife.date, ignoré"; return 1 ;;
-    *) en_panne "$lieux : $image → endoflife.date injoignable ($api/$produit/)"; return 1 ;;
+    3) info "$lieux : $image → $produit inconnu de endoflife.date, ignoré"; return ;;
+    *) en_panne "$lieux : $image → endoflife.date injoignable ($api/$produit/)"; return ;;
   esac
-  ligne=$(awk -F'|' -v c="$cycle" '$1 == c || ($6 != "" && $6 == c) { print; exit }' \
+  ligne=$(awk -F'|' -v c="$cycle" '$1 == c || ($4 != "" && $4 == c) { print; exit }' \
     "$cache/$produit")
   if [[ -z "$ligne" ]]; then
     info "$lieux : $image → $produit $cycle : cycle inconnu de endoflife.date, ignoré"
-    return 1
+    return
   fi
-  IFS='|' read -r nom_cycle eol fin_vie derniere date_derniere _ <<< "$ligne"
+  IFS='|' read -r nom_cycle eol fin_vie _ <<< "$ligne"
   if [[ "$eol" == 1 || (-n "$fin_vie" && ! "$fin_vie" > "$aujourdhui") ]]; then
     maintenus=$(awk -F'|' '$2 == 0 { print $1 }' "$cache/$produit" | head -n 3 | paste -sd ',')
     ko "$lieux : $image → $produit $nom_cycle en fin de vie depuis le ${fin_vie:-?}" \
       "(cycles maintenus : ${maintenus//,/, })"
-    return 2
+    return
   fi
   if [[ -n "$fin_vie" ]]; then
     jours=$((($(date -ud "$fin_vie" +%s) - $(date -ud "$aujourdhui" +%s)) / 86400))
     if ((jours <= alerte_jours)); then
       alerte "$lieux : $image → $produit $nom_cycle en fin de vie le $fin_vie (dans $jours jours)"
-      return 0
+      return
     fi
   fi
   ok "$lieux : $image → $produit $nom_cycle, maintenu (fin de vie : ${fin_vie:-non annoncée})"
@@ -220,18 +191,18 @@ examiner() {
   if [[ -z "$cycle" || "$cycle" =~ ^(latest|stable|mainline|lts|current|alpine|slim)$ ]]; then
     info "$lieux : $ref → étiquette sans cycle (${etiquette:-aucune}), ignorée"
   else
-    juger "$lieux" "$ref" "$p" "$cycle" || true
+    juger "$lieux" "$ref" "$p" "$cycle"
   fi
   # Distribution nommée par l'étiquette (`-alpine3.22`, `-bookworm`, `21-jammy`).
   [[ "$etiquette" == *-* ]] || return
   IFS='-' read -ra mots <<< "${etiquette#*-}"
   for mot in "${mots[@]}"; do
     if [[ "$mot" =~ ^alpine([0-9]+\.[0-9]+)$ ]]; then
-      juger "$lieux" "$ref" alpine-linux "${BASH_REMATCH[1]}" || true
+      juger "$lieux" "$ref" alpine-linux "${BASH_REMATCH[1]}"
     elif [[ "$debian_codes" == *" $mot "* ]]; then
-      juger "$lieux" "$ref" debian "$mot" || true
+      juger "$lieux" "$ref" debian "$mot"
     elif [[ "$ubuntu_codes" == *" $mot "* ]]; then
-      juger "$lieux" "$ref" ubuntu "$mot" || true
+      juger "$lieux" "$ref" ubuntu "$mot"
     fi
   done
 }
@@ -284,14 +255,16 @@ noter() {
   [[ -n "${lieux_de[$2]+x}" ]] || ordre+=("$2")
   [[ ", ${lieux_de[$2]:-}, " == *", $1, "* ]] || lieux_de[$2]+="${lieux_de[$2]:+, }$1"
 }
+# Les FROM qui nomment un étage du même Dockerfile (`FROM systeme AS runtime`) ne sont pas des
+# images de base.
+declare -A etages
 for f in "${dockerfiles[@]}"; do
-  declare -A etages=()
+  etages=()
   while IFS='|' read -r ref alias; do
     [[ -z "$ref" || "${ref,,}" == scratch || -n "${etages[${ref,,}]+x}" ]] ||
       noter "$f" "$ref"
     [[ -n "$alias" ]] && etages[$alias]=1
   done < <(lire_from "$f")
-  unset etages
 done
 for f in "${composes[@]}"; do
   while IFS= read -r val; do
@@ -307,68 +280,6 @@ if ((${#ordre[@]} == 0)); then
 fi
 for ref in "${ordre[@]}"; do
   examiner "${lieux_de[$ref]}" "$ref"
-done
-
-# Dernière version du cycle, dans les images construites passées en argument.
-for paire in "$@"; do
-  f=${paire%%=*}
-  image=${paire#*=}
-  if [[ "$paire" != *=* || ! -f "$f" || -z "$image" ]]; then
-    en_panne "argument « $paire » : <Dockerfile>=<image> attendu"
-    continue
-  fi
-  # Étage final : la dernière ligne FROM, en suivant les étages qu'elle nomme.
-  declare -A etages=()
-  final=""
-  while IFS='|' read -r ref alias; do
-    [[ -n "$ref" && -n "${etages[${ref,,}]+x}" ]] && ref=${etages[${ref,,}]}
-    [[ -n "$alias" ]] && etages[$alias]=$ref
-    final=$ref
-  done < <(lire_from "$f")
-  unset etages
-  p="" chiffres=""
-  read -r nom _ <<< "$(nom_officiel "$final")"
-  [[ -n "$nom" ]] && read -r p chiffres <<< "$(produit "$nom")"
-  if [[ -z "$p" ]] || ! commande=$(version_dans_image "$p"); then
-    info "$image : version non contrôlée (étage final ${final:-introuvable} : produit non suivi)"
-    continue
-  fi
-  if ! command -v docker > /dev/null || ! docker image inspect "$image" > /dev/null 2>&1; then
-    en_panne "$image : image absente (la construire d'abord)"
-    continue
-  fi
-  read -r binaire options <<< "$commande"
-  # shellcheck disable=SC2086 # options : un mot ou aucun
-  version=$(docker run --rm --entrypoint "$binaire" "$image" $options 2>&1 |
-    grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1)
-  if [[ -z "$version" ]]; then
-    en_panne "$image : « $commande » n'a pas donné de version"
-    continue
-  fi
-  # Le cycle de la version réelle, pas celui de l'étiquette (`nginx:mainline`) : sa fin de vie
-  # n'est affichée que si elle pose problème (le cycle de l'étiquette est déjà jugé plus haut).
-  code=0
-  cycle=$(cycle_de "$version" "$chiffres")
-  juger "$image" "$image ($p $version)" "$p" "$cycle" > "$cache/verdict" || code=$?
-  if ((code == 1)); then
-    # Pas de verdict : sans le cycle, la dernière version n'est pas contrôlée — une panne, pas une
-    # image ignorée (une panne de l'API est déjà signalée par juger ; reste le cycle ou le produit
-    # absent de endoflife.date, par exemple une branche nginx trop récente pour son index).
-    grep -q '^·' "$cache/verdict" &&
-      en_panne "$image : $p $version → cycle ${cycle:-?} absent de endoflife.date, dernière" \
-        "version non contrôlée"
-    continue
-  fi
-  grep -v '^✔' "$cache/verdict"
-  ((code == 0)) || continue
-  plus_recente=$(printf '%s\n%s\n' "$version" "$derniere" | sort -V | tail -n 1)
-  if [[ -z "$derniere" || "$plus_recente" == "$version" ]]; then
-    ok "$image : $p $version, dernière version du cycle $nom_cycle"
-  else
-    ko "$image : $p $version, alors que $derniere est publiée depuis le ${date_derniere:-?} —" \
-      "reconstruire avec --pull ; si l'image officielle ne l'a pas encore, relancer quand elle" \
-      "sera republiée (en général sous deux jours)"
-  fi
 done
 
 ((probleme)) && exit 1

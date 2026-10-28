@@ -34,8 +34,8 @@ etic_members/
   STATS_CODE.md              # statistiques du code
   docker-compose.yml         # api, admin-frontend, backup (+ postgres dev) — proxied by Dokploy's Traefik
   .env.example               # all env vars documented
-  .github/workflows/ci.yml   # CI : backend, frontend, audits, images (+ un matin sur trois : audits, images)
-  .github/scripts/           # versions-images.sh, version-uv.sh, scanner-images.sh (Trivy), cycles-images.sh
+  .github/workflows/ci.yml   # CI : backend, frontend, audits, images (+ un matin sur deux : audits, images)
+  .github/scripts/           # versions-images.sh, version-uv.sh, scanner-images.sh (Trivy), cycles-images.sh, demarrer-api.sh (api contre une base comme ETIC Data)
   .github/trivy/Dockerfile   # version de Trivy, épinglée par digest
   .github/actions/installer-backend/  # uv sync --locked, partagé par les jobs
   scripts/
