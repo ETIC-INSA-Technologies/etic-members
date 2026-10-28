@@ -6,12 +6,21 @@
 # contributeur qui n'y est pour rien, et qui devrait alors faire la mise à jour lui-même.
 # Ici, Dependabot ouvre la PR de mise à jour de son côté : l'alarme et le correctif arrivent
 # ensemble.
+#
+# Chaque manifeste que la CI ou la production installe a son entrée : lockfiles, Dockerfile,
+# compose, workflows et action composite (contrôle `dependabot-couverture` de verifier.sh).
+#
+# Une version reportée est un `ignore` de ce fichier, précédé de
+# `# échéance : AAAA-MM-JJ — <condition de levée>` (contrôle `dependabot-echeances`) ; jamais un
+# `@dependabot ignore` en commentaire de PR, invisible dans le dépôt et vite oublié.
 version: 2
 
 updates:
-  # Backend Python (fastapi, sqlalchemy, PyJWT…). `directory` pointe le répertoire du
-  # pyproject.toml, pas la racine du dépôt.
-  - package-ecosystem: pip
+  # Backend Python (fastapi, sqlalchemy, PyJWT…). Écosystème `uv` : la PR met à jour
+  # backend/uv.lock, que la CI et l'image installent tel quel ; pyproject.toml n'est touché que
+  # pour franchir une borne. Dependabot écrit le lock avec son propre uv : si la CI le refuse
+  # (`--locked`), monter d'abord l'image uv de backend/Dockerfile (entrée `docker`).
+  - package-ecosystem: uv
     directory: /backend
     schedule:
       interval: weekly
@@ -38,18 +47,67 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     ignore:
-      # @types/node doit suivre la version majeure de Node réellement exécutée (admin-frontend/.nvmrc,
-      # lu par la CI et repris par l'image ; garde .github/scripts/versions-images.sh) : un typage
-      # en avance accepterait des API absentes à l'exécution. La majeure se monte à la main, avec
-      # le runtime.
+      # @types/node suit la majeure de Node réellement exécutée (admin-frontend/.nvmrc, lu par la
+      # CI et repris par l'image ; garde .github/scripts/versions-images.sh) : un typage en avance
+      # accepterait des API absentes à l'exécution. La majeure se monte à la main, avec le runtime.
+      # échéance : 2027-10-27 — Node 26 quitte le support actif : monter l'image, la CI et @types/node ensemble sur la LTS suivante
       - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # TypeScript 7 n'expose plus l'API JavaScript du compilateur : `npm run gen:api` casse dans
+      # openapi-typescript (`ts.factory` indéfini). Reporté le 2026-10-04 par commentaire sur la
+      # PR #6, reporté ici pour être visible.
+      # échéance : 2027-01-31 — openapi-typescript accepte TypeScript 7 (openapi-ts/openapi-typescript#2841, peer typescript ^5 en 7.13.0) ou TypeScript 7.1 publié
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+
+  # Images de base des Dockerfile (python, uv, node, nginx). L'image de uv fixe aussi le uv de
+  # la CI (.github/scripts/version-uv.sh). Une montée de python ou de node doit suivre
+  # backend/.python-version ou admin-frontend/.nvmrc dans la même PR : la garde
+  # versions-images.sh refuse sinon.
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /admin-frontend
+    schedule:
+      interval: weekly
+    # Quatre images indépendantes (python, uv, node, nginx) : de quoi garder une PR de correctif
+    # ouverte même quand les autres attendent.
+    open-pull-requests-limit: 5
+    labels: ["dépendances", "docker"]
+    ignore:
+      # Majeures de node à la main : 27 est impaire (jamais LTS), et 28 ne devient LTS qu'en
+      # octobre 2027 ; avant, une majeure seule n'apporte qu'une branche Current.
+      # échéance : 2027-10-27 — Node 26 quitte le support actif : monter l'image, la CI et @types/node ensemble sur la LTS suivante
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      # python:3.12 → 3.13/3.14 change aussi backend/.python-version et le lock : une PR qui ne
+      # touche que le Dockerfile reste rouge (garde versions-images.sh). 3.12 reçoit les correctifs
+      # de sécurité jusqu'en 2028-10.
+      # échéance : 2027-04-30 — monter Python (image, backend/.python-version, uv.lock) sur la dernière version stable, dans un commit dédié
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor"]
+
+  # Image postgres:18 du profil dev de docker-compose.yml (simulateur d'ETIC Data). Les images
+  # construites (api, backup, admin-frontend) relèvent de l'entrée `docker`.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    labels: ["dépendances", "docker"]
+    ignore:
+      # La majeure suit l'instance ETIC Data (PostgreSQL 18) : le profil dev la simule.
+      # échéance : 2027-04-30 — ETIC Data monte de majeure : aligner postgres du profil dev et postgresql-client-18 de backend/Dockerfile (étage pgclient)
+      - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
 
   # Les actions GitHub sont du code exécuté avec les droits du dépôt : une action épinglée sur
   # une version obsolète (ou un tag mobile compromis) est une voie d'entrée dans la chaîne de
-  # build. Elles se mettent à jour comme le reste.
+  # build. Elles se mettent à jour comme le reste : workflows, et action composite
+  # installer-backend (setup-uv, épinglée par SHA).
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/installer-backend
     schedule:
       interval: weekly
     labels: ["dépendances", "ci"]
