@@ -23,8 +23,9 @@ dist/
 *.egg
 .eggs/
 
-# Virtual environments
-.venv/
+# Virtual environments (sans `/` : dans un worktree, scripts/preparer-worktree.sh en fait un
+# lien symbolique, qu'un motif de dossier n'ignore pas)
+.venv
 venv/
 env/
 ENV/
@@ -102,5 +103,7 @@ Thumbs.db
 # Claude Code — configuration locale (chemins propres au poste)
 # ---------------------------------------------------------------------------
 .claude/settings.local.json
+# Worktrees des sessions et sous-agents (méthode `methode`, voir CLAUDE.md)
+.claude/worktrees/
 # Sorties du MCP Playwright (logs console, snapshots, captures d'écran)
 .playwright-mcp/
