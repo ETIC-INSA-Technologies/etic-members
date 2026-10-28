@@ -63,17 +63,25 @@ updates:
   # Images de base des Dockerfile (python, uv, node, nginx). L'image de uv fixe aussi le uv de
   # la CI (.github/scripts/version-uv.sh). Une montée de python ou de node doit suivre
   # backend/.python-version ou admin-frontend/.nvmrc dans la même PR : la garde
-  # versions-images.sh refuse sinon.
+  # versions-images.sh refuse sinon. `.github/trivy/Dockerfile` ne porte que la version du
+  # scanner des images (étiquette et digest).
   - package-ecosystem: docker
     directories:
       - /backend
       - /admin-frontend
+      - /.github/trivy
     schedule:
       interval: weekly
-    # Quatre images indépendantes (python, uv, node, nginx) : de quoi garder une PR de correctif
-    # ouverte même quand les autres attendent.
-    open-pull-requests-limit: 5
+    # Cinq images indépendantes (python, uv, node, nginx, trivy) : de quoi garder une PR de
+    # correctif ouverte même quand les autres attendent.
+    open-pull-requests-limit: 6
     labels: ["dépendances", "docker"]
+    # Trivy ne se monte que sur une version publiée depuis plus de deux semaines : ses étiquettes
+    # ont déjà été remplacées par une image malveillante (.github/trivy/Dockerfile). Les autres
+    # images, correctifs de sécurité compris, arrivent sans délai.
+    cooldown:
+      default-days: 14
+      include: ["aquasec/trivy"]
     ignore:
       # Majeures de node à la main : 27 est impaire (jamais LTS), et 28 ne devient LTS qu'en
       # octobre 2027 ; avant, une majeure seule n'apporte qu'une branche Current.

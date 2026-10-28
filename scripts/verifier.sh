@@ -61,17 +61,19 @@ set -uo pipefail
 # Noms sans tiret. L'identifiant de chaque étape commence par le nom de sa cible (`tests`,
 # `tests-unitaires`…) : c'est ainsi qu'une étape non jouée est rattachée à sa cible.
 #
-# ETIC Members : chaque étape reprend une commande de `.github/workflows/ci.yml` (job backend,
-# job frontend), de sorte que `✔` sur toutes les cibles implique une CI verte ; `⚠` nomme ce
-# qui la rougirait (audit, node_modules en retard sur le lockfile, openapi.gen.ts régénéré à
-# commiter) ou une étape non jouée. Le contrat d'API (gen:api), étape du job frontend, est une
-# cible à part : il lit le backend et le front.
+# ETIC Members : chaque étape reprend une commande de `.github/workflows/ci.yml` (jobs backend,
+# frontend, images), de sorte que `✔` sur toutes les cibles implique une CI verte ; `⚠` nomme ce
+# qui la rougirait (audit du job audits, node_modules en retard sur le lockfile, openapi.gen.ts
+# régénéré à commiter, cycle de vie d'une image) ou une étape non jouée (images sans Docker :
+# code 3 si la cible est demandée explicitement). Le contrat d'API (gen:api), étape du job
+# frontend, est une cible à part : il lit le backend et le front.
 # Non couverts : ce qui ne s'exerce que sur GitHub (résolution des actions, cache, concurrence),
 # et un avis de sécurité publié entre ce passage et le push.
 CIBLES=(
   "backend   uv.lock à jour, ruff check, ruff format --check, pytest  (job backend)"
   "contrat   gen:api — régénère openapi.gen.ts s'il est périmé  (job frontend)"
   "frontend  oxlint, tsc -b, vitest, vite build                 (job frontend)"
+  "images    versions, build, scan Trivy, cycles, démarrage (Docker)  (job images)"
 )
 
 # Le venv du backend (celui de main dans un worktree, par lien) porte python, ruff et pytest ;
@@ -140,7 +142,7 @@ corriger_projet() {
 #   --conseil <texte>  affiché sous les constats (la commande qui y remédie)
 # Aides du moteur (voir « Aides ») : npm_versions <dossier>, npm_retard <dossier>,
 # npm_audit <dossier> [niveau], pip_audit <python>, cycles_images (brique images).
-# npm_audit_prod : l'audit du job frontend, `npm audit --omit=dev --audit-level=high` (voir
+# npm_audit_prod : l'audit du job audits, `npm audit --omit=dev --audit-level=high` (voir
 # ci.yml : seules les dépendances servies au navigateur bloquent). Même sortie que `npm_audit`
 # du moteur, qui n'a pas d'option `--omit` : un paquet par ligne ; code 1 si l'audit n'a pas
 # abouti.
@@ -197,7 +199,7 @@ uv_ecart() {
   [[ "$poste" == "$ci" ]] || echo "uv $poste sur le poste, $ci dans backend/Dockerfile"
 }
 
-# pip_audit_lock : l'audit du job backend — `pip-audit --strict` de backend/uv.lock exporté
+# pip_audit_lock : l'audit du job audits — `pip-audit --strict` de backend/uv.lock exporté
 # (extra `dev` compris, sans le paquet du projet), et non du venv : l'export porte aussi les
 # paquets d'autres plateformes, que la CI audite. Même sortie que `pip_audit` du moteur : une
 # vulnérabilité par ligne ; code 1 si l'audit n'a pas abouti.
@@ -225,6 +227,13 @@ for paquet in paquets:
 }
 
 controles_projet() {
+  # Cycles de vie des images de base (endoflife.date, réseau, sans Docker), à chaque exécution :
+  # une fin de vie publiée depuis la veille est vue, une panne réseau signalée.
+  if veut images; then
+    controle --conseil "Monter l'image (ligne FROM ou image:) sur un cycle maintenu" \
+      images-cycles "images : cycles de vie des images de base" cycles_images \
+      -- backend/Dockerfile admin-frontend/Dockerfile docker-compose.yml
+  fi
   if veut backend || veut contrat; then
     # Le conseil vise la vraie installation : celle de main par le lien, ou celle du worktree.
     # Sans réseau, à chaque exécution : des tests joués sur un autre venv que le lock ne
@@ -251,13 +260,13 @@ controles_projet() {
   if veut frontend; then
     controle --quotidien \
       --conseil "Dans un worktree : cd admin-frontend && npm audit fix --package-lock-only" \
-      frontend-audit "frontend : npm audit --omit=dev (job frontend)" npm_audit_prod \
+      frontend-audit "frontend : npm audit --omit=dev (job audits)" npm_audit_prod \
       -- admin-frontend/package-lock.json
   fi
   if veut backend; then
     controle --quotidien --conseil "Dans un worktree : cd backend && uv lock --upgrade-package \
 <paquet> (et la borne de pyproject.toml si le correctif la dépasse)." \
-      backend-audit "backend : pip-audit (job backend)" pip_audit_lock \
+      backend-audit "backend : pip-audit (job audits)" pip_audit_lock \
       -- backend/uv.lock backend/pyproject.toml
   fi
 }
@@ -284,14 +293,6 @@ etapes_projet() {
       admin-frontend/src/types/openapi.gen.ts @venv @node
   fi
 
-  if veut backend || veut frontend; then
-    # Étape du job frontend, mais elle garde aussi l'image du backend.
-    etape frontend-versions "frontend : versions des images alignées sur la CI" \
-      'python [0-9]|error' 'bash .github/scripts/versions-images.sh' \
-      -- backend/Dockerfile backend/.python-version admin-frontend/Dockerfile \
-      admin-frontend/.nvmrc admin-frontend/package.json .github/scripts/versions-images.sh
-  fi
-
   if veut frontend; then
     etape frontend-lint "frontend : oxlint" '^Found|^ *x ' \
       'cd admin-frontend && npm run -s lint' -- admin-frontend @node
@@ -301,6 +302,24 @@ etapes_projet() {
       'cd admin-frontend && npm test' -- admin-frontend @node
     etape --lourd frontend-build "frontend : vite build" 'built in|error' \
       'cd admin-frontend && npx --no-install vite build' -- admin-frontend @node
+  fi
+
+  if veut images; then
+    # Sans Docker : les runtimes des images sur ceux de la CI.
+    etape images-versions "images : versions alignées sur la CI" 'python [0-9]|error' \
+      'bash .github/scripts/versions-images.sh' \
+      -- backend/Dockerfile backend/.python-version admin-frontend/Dockerfile \
+      admin-frontend/.nvmrc admin-frontend/package.json .github/scripts/versions-images.sh
+    # Ce que lisent les deux contextes Docker (.dockerignore compris) et les scripts. En cache
+    # par contenu : une faille publiée depuis le dernier succès ne la relance pas (`--force`, ou
+    # le passage planifié de la CI).
+    etape --lourd --si 'docker info' 'Docker indisponible' \
+      images "images : build, scan Trivy, cycles, démarrage" '✔|✘' 'scripts/tester-images.sh' \
+      -- backend/Dockerfile backend/.dockerignore backend/.python-version backend/pyproject.toml \
+      backend/uv.lock backend/app backend/seeds backend/alembic backend/alembic.ini \
+      backend/docker-entrypoint.sh admin-frontend .github/scripts/versions-images.sh \
+      .github/scripts/scanner-images.sh .github/scripts/cycles-images.sh .github/trivy \
+      scripts/tester-images.sh
   fi
 }
 # └─ fin du bloc PROJET ─────────────────────────────────────────────────────────────────

@@ -189,10 +189,10 @@ npm run gen:api            # si l'API a changé : committer src/types/openapi.ge
 npm audit --omit=dev --audit-level=high     # si une dépendance a changé (bloquant en CI)
 
 # fin de tâche : les contrôles de la CI, sans rejouer ce qui n'a pas changé
-scripts/verifier.sh        # ou : scripts/verifier.sh backend | contrat | frontend
+scripts/verifier.sh        # ou : scripts/verifier.sh backend | contrat | frontend | images
 # avant de pousser : tous les jobs de .github/workflows/ci.yml (pip-audit, npm audit et
 # contrat d'API compris), sans cache
-scripts/test-all.sh        # ou : scripts/test-all.sh backend | frontend
+scripts/test-all.sh        # ou : scripts/test-all.sh backend | frontend | audits | images
 ```
 
 La vérification Google réelle est testée avec un jeton RS256 signé localement (JWKS injecté,
@@ -241,10 +241,22 @@ l'image ; un lock en retard sur `pyproject.toml` fait échouer la CI comme le bu
 `uv lock`, commiter les deux ; monter un paquet : `uv lock --upgrade-package <paquet>` ; puis
 `uv sync --locked --extra dev` sur le checkout de main.
 
+**Ce que l'audit couvre.** Les paquets applicatifs : job `audits` de la CI (pip-audit de
+`uv.lock`, `npm audit --omit=dev`). Le système des images (Debian, Alpine) : scan Trivy du job
+`images`, failles HIGH et CRITICAL qui ont un correctif. nginx, node et python eux-mêmes, que
+Trivy ne juge pas : `.github/scripts/cycles-images.sh` (cycle maintenu selon endoflife.date,
+dernière version du cycle dans l'image). Angle mort : `postgresql-client-18` de l'image backup
+vient du dépôt PGDG, que ni Trivy ni ce script ne jugent ; chaque build sans cache installe la
+dernière 18.x publiée. Les deux jobs tournent aussi un matin sur trois
+(`schedule`), sur les images de base du jour : une faille publiée sans commit de notre part se
+voit sous trois jours. Un job vert ne dit pourtant pas que la prod est à jour : elle porte ce
+qui a été construit à son dernier déploiement.
+
 **Limites.** L'image de base et les paquets système sont ceux du jour du build sur le VPS, pas
 exactement ceux du run de CI. Pour l'identité octet pour octet, il faudrait construire en CI,
 pousser sur un registre et faire tirer l'image par Dokploy par digest. Une faille corrigée en
-amont n'arrive en prod qu'au déploiement suivant : relancer *Deploy* dans Dokploy suffit.
+amont n'arrive en prod qu'au déploiement suivant : quand le passage planifié du job `images`
+passe au rouge puis au vert sans commit (l'amont a republié), relancer *Deploy* dans Dokploy.
 Contrôle sur le VPS, dans le répertoire de la stack, liste vide attendue :
 `docker compose exec --user root admin-frontend sh -c 'apk update -q && apk list --upgradable'`,
 et `docker compose exec admin-frontend nginx -v`.

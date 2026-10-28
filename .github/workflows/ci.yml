@@ -1,21 +1,30 @@
-# CI — deux jobs, un par écosystème, en parallèle :
+# CI — quatre jobs, en parallèle :
 #
-#   backend   uv sync --locked (backend/uv.lock) · ruff check · ruff format --check · pytest ·
-#             pip-audit (export du lock)
-#   frontend  versions des images · oxlint · contrat d'API (openapi.gen.ts à jour) · tsc · vitest ·
-#             vite build · npm audit
+#   backend   uv sync --locked (backend/uv.lock) · ruff check · ruff format --check · pytest
+#   frontend  oxlint · contrat d'API (openapi.gen.ts à jour) · tsc · vitest · vite build
+#   audits    pip-audit de backend/uv.lock · npm audit --omit=dev du lockfile de l'admin
+#   images    versions alignées sur la CI · docker build des trois images du compose (api,
+#             backup, admin-frontend) · scan Trivy · cycles de vie · démarrage de l'admin
 #
-# POURQUOI DEUX JOBS ET PAS UN PAR CONTRÔLE. Sur un dépôt privé, chaque job consomme le quota
+# POURQUOI PEU DE JOBS ET PAS UN PAR CONTRÔLE. Sur un dépôt privé, chaque job consomme le quota
 # de minutes GitHub Actions de l'organisation (partagé avec etic-docs), arrondi à la minute
 # supérieure, et chacun repaie l'installation complète des dépendances. Un job par écosystème
-# installe une seule fois ce dont il a besoin.
+# installe une seule fois ce dont il a besoin. Les audits et les images sont à part pour tourner
+# seuls au passage planifié (ci-dessous).
 #
 # Pour ne rien perdre en diagnostic, les contrôles d'un même job s'exécutent TOUS même si l'un
 # d'eux échoue (`if: !cancelled() && …install.outcome == 'success'`) : un seul run rouge liste
 # tous les problèmes, au lieu de les révéler un par un au fil des pushs.
 #
-# `scripts/test-all.sh` rejoue ces contrôles en local : toute modification ici doit y être
-# reportée.
+# PASSAGE PLANIFIÉ. Un avis publié entre deux commits, sur un paquet ou sur une image de base, ne
+# change rien au dépôt : sans lui, il ne se verrait qu'au prochain push. Un matin sur trois, sur
+# `main`, seuls `audits` et `images` tournent (les autres jobs ont
+# `if: github.event_name != 'schedule'` : le code n'a pas changé). Le runner n'a aucun cache :
+# images de base du jour, comme le déploiement (docker-compose.yml, `pull`/`no_cache`). Ce
+# qu'un vert garantit, et quand redéployer : README, « Ce que la production reçoit ».
+#
+# `scripts/test-all.sh` (et `scripts/tester-images.sh` pour le job images) rejoue ces contrôles
+# en local : toute modification ici doit y être reportée, ainsi que dans `scripts/verifier.sh`.
 #
 # Les tests backend tournent sur SQLite en mémoire avec AUTH_MODE=mock (voir
 # backend/tests/conftest.py) : aucun service Postgres n'est nécessaire ici.
@@ -31,12 +40,18 @@ on:
       - "**.md"
       - "docs/**"
   pull_request:
+  schedule:
+    # Un matin sur trois (jours 1, 4… 28, 31 du mois ; en fin de mois, l'écart va d'un à quatre
+    # jours), 04:23 UTC.
+    - cron: "23 4 */3 * *"
   # Bouton « Run workflow » dans l'onglet Actions : relancer à la demande, par exemple
   # après la publication d'une CVE, sans pousser de commit.
   workflow_dispatch:
 
+# L'événement fait partie du groupe : un passage planifié n'annule pas le run d'un push sur
+# `main`, ni l'inverse.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -44,7 +59,8 @@ permissions:
 
 jobs:
   backend:
-    name: Backend (ruff + pytest + pip-audit)
+    name: Backend (ruff + pytest)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     # Un job bloqué consommerait le quota jusqu'au plafond par défaut de GitHub (6 h).
     timeout-minutes: 10
@@ -74,32 +90,9 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m pytest -q
 
-      # Analyse de vulnérabilités des dépendances.
-      #
-      # POURQUOI. Toute la chaîne d'authentification repose sur `PyJWT` (qui a remplacé
-      # python-jose, abandonné sur une CVE sans correctif). Une CVE sur cette brique ne se
-      # signale par aucun symptôme : les tests passent et les jetons sont forgeables. Ce
-      # contrôle BLOQUE ; le remède est en général la PR que Dependabot (.github/dependabot.yml)
-      # a déjà ouverte sur uv.lock.
-      #
-      # L'arbre audité est `backend/uv.lock` exporté, transitives comprises, avec ses hashes :
-      # celui que l'image installe (backend/Dockerfile), plus l'extra `dev` (pytest, ruff…), un
-      # sur-ensemble de ce que le conteneur embarque. `--no-emit-project` écarte le paquet
-      # `etic-members` lui-même (absent de PyPI), ce qui permet `--strict` ; `--disable-pip` : un
-      # fichier haché et complet s'audite tel quel, sans résolution.
-      #
-      # Aucune vulnérabilité n'est écartée : l'exception `ecdsa` (PYSEC-2026-1325) est tombée
-      # avec python-jose, la seule dépendance qui la tirait.
-      - name: pip-audit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          uv export --locked --extra dev --no-emit-project --format requirements-txt \
-            --quiet --output-file "$RUNNER_TEMP/requirements-audit.txt"
-          pip-audit --strict --progress-spinner off --disable-pip \
-            --requirement "$RUNNER_TEMP/requirements-audit.txt"
-
   frontend:
-    name: Frontend (oxlint + contrat d'API + tsc + vitest + build + npm audit)
+    name: Frontend (oxlint + contrat d'API + tsc + vitest + build)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -123,13 +116,6 @@ jobs:
       - name: Install dependencies
         id: install
         run: npm ci
-
-      # Images de production sur les runtimes testés ici (raison en tête du script). Ne dépend que
-      # des fichiers du dépôt, pas de l'installation.
-      - name: Versions des images alignées sur la CI
-        if: ${{ !cancelled() }}
-        working-directory: .
-        run: bash .github/scripts/versions-images.sh
 
       - name: Lint (oxlint)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -164,11 +150,133 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npx vite build
 
+  # Analyse de vulnérabilités des dépendances, une étape par arbre, chacune jouée quoi qu'il
+  # arrive à l'autre (`!cancelled()`) : le run dit d'emblée quel lockfile corriger. Ce job BLOQUE ;
+  # le remède est en général la PR que Dependabot (.github/dependabot.yml) a déjà ouverte.
+  #
+  # Aucune vulnérabilité n'est écartée : l'exception `ecdsa` (PYSEC-2026-1325) est tombée avec
+  # python-jose, la seule dépendance qui la tirait. Toute exception future porte en commentaire
+  # sa justification d'atteignabilité et son échéance.
+  audits:
+    name: Audits (pip-audit + npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # Toute la chaîne d'authentification repose sur `PyJWT` (qui a remplacé python-jose,
+      # abandonné sur une CVE sans correctif). Une CVE sur cette brique ne se signale par aucun
+      # symptôme : les tests passent et les jetons sont forgeables.
+      #
+      # L'arbre audité est `backend/uv.lock` exporté, transitives comprises, avec ses hashes :
+      # celui que l'image installe (backend/Dockerfile), plus l'extra `dev` (pytest, ruff…), un
+      # sur-ensemble de ce que le conteneur embarque. `--no-emit-project` écarte le paquet
+      # `etic-members` lui-même (absent de PyPI), ce qui permet `--strict` ; `--disable-pip` : un
+      # fichier haché et complet s'audite tel quel, sans résolution. L'extra `dev` porte
+      # pip-audit, à la version du lock.
+      - name: Install backend
+        id: install
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/installer-backend
+        with:
+          dev: "true"
+
+      - name: pip-audit (backend/uv.lock)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: backend
+        run: |
+          uv export --locked --extra dev --no-emit-project --format requirements-txt \
+            --quiet --output-file "$RUNNER_TEMP/requirements-audit.txt"
+          pip-audit --strict --progress-spinner off --disable-pip \
+            --requirement "$RUNNER_TEMP/requirements-audit.txt"
+
+      - uses: actions/setup-node@v7
+        if: ${{ !cancelled() }}
+        with:
+          node-version-file: admin-frontend/.nvmrc
+
       # `--omit=dev` : on bloque sur ce qui est SERVI au navigateur (react, react-router,
       # tanstack…). Les outils de build (vite, vitest, openapi-typescript…) ne quittent jamais
       # le poste ou le runner ; leurs avis, majoritaires, faisaient virer la CI au rouge sans
       # risque réel pour un utilisateur — jusqu'à ce que plus personne ne la regarde. Ils
-      # restent mis à jour chaque semaine par Dependabot.
-      - name: npm audit (dépendances de production)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm audit --omit=dev --audit-level=high
+      # restent mis à jour chaque semaine par Dependabot. `--package-lock-only` : le lockfile
+      # versionné, sans node_modules.
+      - name: npm audit (dépendances de production de l'admin)
+        if: ${{ !cancelled() }}
+        working-directory: admin-frontend
+        run: npm audit --omit=dev --audit-level=high --package-lock-only
+
+  # Ce que les audits ne voient pas : les paquets que les images de base apportent (Debian,
+  # Alpine), et nginx lui-même. Les trois images du compose, mêmes contextes et Dockerfile, sur
+  # les images de base du jour (le runner n'a pas de cache). Le démarrage de l'api n'est pas
+  # éprouvé ici : il demanderait l'instance ETIC Data (rôles, deux bases).
+  images:
+    name: Images Docker (build + scan Trivy + cycles + démarrage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # Images de production sur les runtimes testés par les jobs backend et frontend (raison en
+      # tête du script). Ne dépend que des fichiers du dépôt.
+      - name: Versions des images alignées sur la CI
+        run: bash .github/scripts/versions-images.sh
+
+      # Chaque image se contrôle indépendamment (`!cancelled()` et l'issue de son build) : un
+      # Dockerfile cassé n'empêche pas d'éprouver les autres.
+      - name: docker build — api
+        id: build-api
+        if: ${{ !cancelled() }}
+        run: docker build --tag etic-members-api:ci backend
+
+      - name: docker build — backup
+        id: build-backup
+        if: ${{ !cancelled() }}
+        run: docker build --target pgclient --tag etic-members-backup:ci backend
+
+      - name: docker build — admin-frontend
+        id: build-front
+        if: ${{ !cancelled() }}
+        run: docker build --tag etic-members-admin:ci admin-frontend
+
+      # Règles et version de Trivy : `.github/scripts/scanner-images.sh`.
+      - name: Scan Trivy — api
+        if: ${{ !cancelled() && steps.build-api.outcome == 'success' }}
+        run: bash .github/scripts/scanner-images.sh etic-members-api:ci
+
+      - name: Scan Trivy — backup
+        if: ${{ !cancelled() && steps.build-backup.outcome == 'success' }}
+        run: bash .github/scripts/scanner-images.sh etic-members-backup:ci
+
+      - name: Scan Trivy — admin-frontend
+        if: ${{ !cancelled() && steps.build-front.outcome == 'success' }}
+        run: bash .github/scripts/scanner-images.sh etic-members-admin:ci
+
+      # Ce que Trivy ne juge pas (nginx des images officielles) : cycles de vie des images de
+      # base, et dernière version du cycle dans chaque image construite.
+      - name: Cycles de vie des images
+        if: ${{ !cancelled() }}
+        # Une paire `<Dockerfile>=<image>` par image construite : une image absente serait une
+        # panne du script, pas un verdict. backup partage le Dockerfile et le Python de l'api.
+        run: |
+          paires=()
+          [[ "${{ steps.build-api.outcome }}" == success ]] &&
+            paires+=(backend/Dockerfile=etic-members-api:ci)
+          [[ "${{ steps.build-front.outcome }}" == success ]] &&
+            paires+=(admin-frontend/Dockerfile=etic-members-admin:ci)
+          bash .github/scripts/cycles-images.sh "${paires[@]}"
+
+      # Ce qu'un build seul ne dit pas : que le hook de l'entrypoint rend la CSP et env-config.js,
+      # puis que nginx sert l'application.
+      - name: Le conteneur admin-frontend démarre et répond sur /
+        if: ${{ !cancelled() && steps.build-front.outcome == 'success' }}
+        run: |
+          docker run --detach --name etic-members-admin-ci --publish 8080:80 \
+            --env VITE_API_BASE_URL=https://auth.etic-insa.com/api/v1 etic-members-admin:ci
+          trap 'docker rm --force etic-members-admin-ci > /dev/null' EXIT
+          curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 1 \
+            --retry-max-time 30 --retry-all-errors http://127.0.0.1:8080/ || {
+            echo "::error::le conteneur admin-frontend n'a pas répondu sur / en 30 s"
+            docker logs etic-members-admin-ci
+            exit 1
+          }

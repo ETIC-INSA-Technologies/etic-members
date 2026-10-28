@@ -4,7 +4,7 @@ Gestion des membres et RBAC de l'association ETIC : API FastAPI (`backend/`) + a
 
 ## Tests et vérifications
 
-**Fin de tâche : `scripts/verifier.sh [backend|contrat|frontend]`** (sans cible : tout). Il rejoue les contrôles
+**Fin de tâche : `scripts/verifier.sh [backend|contrat|frontend|images]`** (sans cible : tout). Il rejoue les contrôles
 de la CI, une ligne par étape, et **ne relance pas une étape dont les fichiers n'ont pas changé**
 depuis son dernier succès. `--corriger` applique d'abord les formateurs (en worktree seulement) ;
 `--force` ignore le cache. **Lire la dernière ligne** : `✔` tout a été joué ; `⚠` vert mais quelque

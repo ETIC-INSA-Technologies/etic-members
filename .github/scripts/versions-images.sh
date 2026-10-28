@@ -6,8 +6,9 @@
 #     admin-frontend/.nvmrc (lu par setup-node), et la majeure de @types/node est <m>.
 # Une PR Dependabot qui monte une image seule ferait sinon construire la prod sur un runtime jamais
 # testé ; un @types/node en avance accepterait des API absentes à l'exécution.
-# Modèle : .github/scripts/python-image.sh d'ETIC Docs. Lu par la CI (job frontend) et par
-# scripts/verifier.sh. À lancer depuis la racine du dépôt.
+# Modèle : .github/scripts/python-image.sh d'ETIC Docs. Lu par la CI (job images), par
+# scripts/tester-images.sh et par scripts/verifier.sh (cible images). À lancer depuis la racine
+# du dépôt.
 set -euo pipefail
 
 erreur() { echo "::error::$*" >&2; exit 1; }

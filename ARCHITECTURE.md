@@ -34,8 +34,14 @@ etic_members/
   STATS_CODE.md              # statistiques du code
   docker-compose.yml         # api, admin-frontend, backup (+ postgres dev) — proxied by Dokploy's Traefik
   .env.example               # all env vars documented
-  .github/workflows/ci.yml   # CI (rejouée en local par scripts/test-all.sh)
+  .github/workflows/ci.yml   # CI : backend, frontend, audits, images (+ un matin sur trois : audits, images)
+  .github/scripts/           # versions-images.sh, version-uv.sh, scanner-images.sh (Trivy), cycles-images.sh
+  .github/trivy/Dockerfile   # version de Trivy, épinglée par digest
+  .github/actions/installer-backend/  # uv sync --locked, partagé par les jobs
   scripts/
+    verifier.sh              # fin de tâche : contrôles de la CI, avec cache (méthode `methode`)
+    preparer-worktree.sh     # relie venv et node_modules d'un worktree au checkout principal
+    tester-images.sh         # rejoue le job images (Docker)
     init_db_roles.sql        # provisionnement bases/rôles ETIC Data (init du dev + trace de la prod)
     init-dev-etic-data.sh    # wrapper d'init du postgres de dev (injecte les mots de passe)
     dev-ui.sh                # API (AUTH_MODE=mock) + admin Vite en local, connexion mock prête

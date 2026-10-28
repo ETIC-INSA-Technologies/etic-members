@@ -4,11 +4,11 @@
 # qu'un vert local est un vert en CI.
 #
 # Usage :
-#   scripts/test-all.sh              # les deux jobs
+#   scripts/test-all.sh              # tous les jobs (sans Docker : code 3, images non rejouées)
 #   scripts/test-all.sh backend      # uv.lock à jour + ruff check + format --check + pytest
-#                                    # + pip-audit (export du lock)
-#   scripts/test-all.sh frontend     # versions des images + oxlint + contrat d'API + tsc + vitest
-#                                    # + build + npm audit
+#   scripts/test-all.sh frontend     # oxlint + contrat d'API + tsc + vitest + build
+#   scripts/test-all.sh audits       # pip-audit (export du lock) + npm audit (prod)
+#   scripts/test-all.sh images       # scripts/tester-images.sh (Docker)
 #
 # Prérequis : uv, et le venv backend/.venv du lock (cd backend && uv sync --locked --extra dev)
 # et Node natif Linux via nvm, dans la majeure de admin-frontend/.nvmrc (nvm install <majeure>).
@@ -37,25 +37,17 @@ run_backend() {
   echo "=== BACKEND : ruff check ===";          ruff check app tests seeds
   echo "=== BACKEND : ruff format --check ==="; ruff format --check app tests seeds
   echo "=== BACKEND : pytest ===";              python -m pytest -q
-  # Mêmes options que la CI (voir le commentaire de l'étape pip-audit) : rien n'est écarté.
-  echo "=== BACKEND : pip-audit ==="
-  local gel code=0
-  gel=$(mktemp)
-  uv export --locked --extra dev --no-emit-project --format requirements-txt --quiet \
-    --output-file "$gel" &&
-    python -m pip_audit --strict --progress-spinner off --disable-pip --requirement "$gel" ||
-    code=$?
-  rm -f "$gel"
-  return "$code"
+}
+
+node_ci() {
+  local version
+  version=$(< "$ROOT/admin-frontend/.nvmrc")
+  nvm use --silent "$version" >/dev/null ||
+    { echo "Node $version absent du poste : nvm install $version" >&2; exit 2; }
 }
 
 run_frontend() {
-  local node_ci
-  node_ci=$(< "$ROOT/admin-frontend/.nvmrc")
-  nvm use --silent "$node_ci" >/dev/null ||
-    { echo "Node $node_ci absent du poste : nvm install $node_ci" >&2; exit 2; }
-  cd "$ROOT"
-  echo "=== FRONTEND : versions des images ==="; bash .github/scripts/versions-images.sh
+  node_ci
   cd "$ROOT/admin-frontend"
   echo "=== FRONTEND : oxlint ===";            npm run lint
   echo "=== FRONTEND : contrat d'API ==="
@@ -67,14 +59,50 @@ run_frontend() {
   echo "=== FRONTEND : tsc ===";               npx tsc -b
   echo "=== FRONTEND : vitest ===";            npm test
   echo "=== FRONTEND : vite build ===";        npx vite build --logLevel warn
-  echo "=== FRONTEND : npm audit (prod) ===";  npm audit --omit=dev --audit-level=high
+}
+
+# Mêmes options que la CI (voir le commentaire du job audits) : rien n'est écarté. Les deux
+# audits sont joués même si le premier échoue, comme les deux étapes du job.
+run_audits() {
+  local echec=0
+  echo "=== AUDITS : pip-audit (uv.lock) ==="
+  (
+    cd "$ROOT/backend"
+    gel=$(mktemp)
+    trap 'rm -f "$gel"' EXIT
+    uv export --locked --extra dev --no-emit-project --format requirements-txt --quiet \
+      --output-file "$gel"
+    python -m pip_audit --strict --progress-spinner off --disable-pip --requirement "$gel"
+  ) || echec=1
+  echo "=== AUDITS : npm audit (prod) ==="
+  (
+    node_ci
+    cd "$ROOT/admin-frontend"
+    npm audit --omit=dev --audit-level=high --package-lock-only
+  ) || echec=1
+  return "$echec"
+}
+
+run_images() {
+  echo "=== IMAGES ==="; "$ROOT/scripts/tester-images.sh"
 }
 
 case "$TARGET" in
   backend)  ( run_backend ) ;;
   frontend) ( run_frontend ) ;;
-  all)      ( run_backend ); ( run_frontend ) ;;
-  *) echo "Cible inconnue : $TARGET (attendu : all | backend | frontend)" >&2; exit 2 ;;
+  audits)   ( run_audits ) ;;
+  images)   ( run_images ) ;;
+  all)
+    ( run_backend ); ( run_frontend ); ( run_audits )
+    if ! docker info >/dev/null 2>&1; then
+      # Pas de vert sans les images : code 3, comme une étape non jouée de verifier.sh.
+      echo "⚠ Docker ne répond pas : job images non rejoué (scripts/test-all.sh images)." >&2
+      exit 3
+    fi
+    ( run_images )
+    ;;
+  *) echo "Cible inconnue : $TARGET (attendu : all | backend | frontend | audits | images)" >&2
+     exit 2 ;;
 esac
 
 echo
