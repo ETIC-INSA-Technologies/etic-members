@@ -13,7 +13,8 @@
 # Data). Secrets aléatoires, jamais réutilisés.
 #
 # Réseau Docker jetable, port publié au hasard sur 127.0.0.1 ; conteneurs et réseau supprimés à
-# la sortie. Lancé par le job images de la CI et par scripts/tester-images.sh.
+# la sortie, ainsi que les anciennes images postgres détaguées par `--pull always`. Lancé par le
+# job images de la CI et par scripts/tester-images.sh.
 #
 # Usage : .github/scripts/demarrer-api.sh <image api>   (depuis la racine du dépôt)
 set -euo pipefail
@@ -25,8 +26,13 @@ postgres=$(sed -nE 's/^ *image: *["'"'"']?(postgres:[^ "'"'"'#]+).*$/\1/p' docke
 nom="etic-members-api-test-$$"
 base="$nom-pg"
 # `--volumes` : le volume anonyme des données de postgres part avec le conteneur.
+# `--pull always` laisse l'ancienne version de l'image sans tag à chaque mise à jour : les images
+# postgres sans tag partent aussi. `docker image rm` refuse celles qu'un conteneur utilise encore
+# (le postgres de dev du compose, par exemple) : elles partiront à un passage suivant.
 trap 'docker rm --force --volumes "$nom" "$base" > /dev/null 2>&1
-      docker network rm "$nom" > /dev/null 2>&1' EXIT
+      docker network rm "$nom" > /dev/null 2>&1
+      docker image ls --quiet --filter dangling=true --filter "reference=${postgres%%:*}" |
+        xargs --no-run-if-empty docker image rm > /dev/null 2>&1 || true' EXIT
 
 journaux() { docker logs "$1" 2>&1 | tail -n 40 >&2; }
 

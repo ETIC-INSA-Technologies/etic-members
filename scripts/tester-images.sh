@@ -9,7 +9,8 @@
 # vie des images de base, sans Docker, sont au contrôle `images-cycles` de scripts/verifier.sh.
 #
 # Différence voulue avec la CI : un port publié au hasard sur la boucle locale pour l'admin, pour
-# ne pas gêner un serveur lancé sur le poste. Conteneurs et images sont supprimés à la sortie.
+# ne pas gêner un serveur lancé sur le poste. Conteneurs et images sont supprimés à la sortie,
+# ainsi que les versions de Trivy antérieures à celle épinglée.
 #
 # Usage : scripts/tester-images.sh
 set -euo pipefail
@@ -17,11 +18,40 @@ set -euo pipefail
 racine=$(git rev-parse --show-toplevel)
 command -v docker > /dev/null || { echo "✘ Docker est introuvable" >&2; exit 2; }
 
+# Trivy est épinglé par digest (.github/trivy/Dockerfile) : à chaque montée, l'image précédente
+# resterait sur le poste. Ne part que ce qui est plus ancien que l'image épinglée : une plus
+# récente peut être celle d'un autre dépôt du poste (ETIC Docs), en avance sur celui-ci.
+anciens_trivy() {
+  # Par référence (`aquasec/trivy@<digest>` ou `:<tag>`), jamais par identifiant : une image
+  # qui porte aussi un autre nom ne perd que celui de Trivy.
+  local epinglee seuil cree refs
+  epinglee=$(sed -n 's|^FROM \(aquasec/trivy:[^ ]*@sha256:[0-9a-f]*\)$|\1|p' \
+    "$racine/.github/trivy/Dockerfile")
+  [[ -n "$epinglee" ]] || return 0
+  # En secondes : `Created` vient en UTC (`Z`) ou à l'heure locale (`+01:00`) selon le build.
+  seuil=$(docker image inspect --format '{{.Created}}' "$epinglee" 2> /dev/null) || return 0
+  seuil=$(date -d "$seuil" +%s) || return 0
+  docker image ls --digests --format '{{.Repository}}@{{.Digest}} {{.Repository}}:{{.Tag}}' \
+    aquasec/trivy |
+    while read -r par_digest par_tag; do
+      refs=()
+      [[ "$par_digest" == *@sha256:* ]] && refs+=("$par_digest")
+      [[ "$par_tag" == *:"<none>" ]] || refs+=("$par_tag")
+      ((${#refs[@]})) || continue
+      cree=$(docker image inspect --format '{{.Created}}' "${refs[0]}" 2> /dev/null) || continue
+      cree=$(date -d "$cree" +%s) || continue
+      if ((cree < seuil)); then docker image rm "${refs[@]}" > /dev/null 2>&1 || true; fi
+    done
+  return 0
+}
+
 suffixe="etic-members-images-$$"
 api="$suffixe-api" backup="$suffixe-backup" front="$suffixe-front"
 nettoyer() {
-  docker rm --force "$front" > /dev/null 2>&1 || true
+  # `--volumes` : un VOLUME déclaré un jour par l'image partirait avec le conteneur.
+  docker rm --force --volumes "$front" > /dev/null 2>&1 || true
   docker image rm "$api" "$backup" "$front" > /dev/null 2>&1 || true
+  anciens_trivy || true
 }
 trap nettoyer EXIT
 
