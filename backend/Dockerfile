@@ -1,5 +1,16 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-slim AS base
+
+# Python aligné sur backend/.python-version, celui de la CI (garde .github/scripts/versions-images.sh).
+# Correctifs Debian publiés depuis la dernière reconstruction de `python:3.12-slim` : sans eux,
+# l'image garde des failles déjà corrigées tant que l'amont n'a pas republié. Étage à part, dont
+# héritent `pgclient` (backup) et `runtime` (api), pour qu'un build local le rejoue seul
+# (`--no-cache-filter systeme`).
+FROM python:3.12-slim AS systeme
+RUN apt-get update \
+    && apt-get upgrade --yes --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM systeme AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

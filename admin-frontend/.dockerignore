@@ -1,0 +1,8 @@
+# `COPY . .` du Dockerfile : sans ces exclusions, un build fait sur le poste copierait le
+# node_modules local (installé pour une autre plateforme que l'Alpine de l'image) par-dessus
+# celui de `npm ci`, et un ancien dist/.
+node_modules
+dist
+.env
+.env.*
+!.env.example

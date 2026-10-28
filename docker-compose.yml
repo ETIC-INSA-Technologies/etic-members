@@ -72,6 +72,13 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      # Dokploy construit sur le VPS, qui garde son cache de couches et ses images de base déjà
+      # tirées : sans ces deux options, un redéploiement réutiliserait l'ancienne image de base
+      # et l'ancienne couche `apt-get upgrade` / `apk upgrade`, et la prod resterait sur des
+      # failles que la CI ne voit plus. Image de base du jour, tout reconstruit (coût : quelques
+      # minutes par déploiement, assumé). Même réglage pour admin-frontend et backup.
+      pull: true
+      no_cache: true
     restart: unless-stopped
     env_file: .env
     environment:
@@ -132,6 +139,8 @@ services:
   admin-frontend:
     build:
       context: ./admin-frontend
+      pull: true # voir le service api
+      no_cache: true
       args:
         # Baked-in fallback used only if the runtime env-config.js is absent.
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-https://auth.etic-insa.com/api/v1}
@@ -175,6 +184,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       target: pgclient
+      pull: true # voir le service api
+      no_cache: true
     restart: unless-stopped
     env_file: .env
     depends_on:

@@ -1,7 +1,8 @@
 # CI — deux jobs, un par écosystème, en parallèle :
 #
 #   backend   ruff check · ruff format --check · pytest · pip-audit
-#   frontend  oxlint · contrat d'API (openapi.gen.ts à jour) · tsc · vitest · vite build · npm audit
+#   frontend  versions des images · oxlint · contrat d'API (openapi.gen.ts à jour) · tsc · vitest ·
+#             vite build · npm audit
 #
 # POURQUOI DEUX JOBS ET PAS UN PAR CONTRÔLE. Sur un dépôt privé, chaque job consomme le quota
 # de minutes GitHub Actions de l'organisation (partagé avec etic-docs), arrondi à la minute
@@ -52,9 +53,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Version lue dans backend/.python-version, comme l'image (garde versions-images.sh).
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version-file: backend/.python-version
           cache: pip
           cache-dependency-path: backend/pyproject.toml
 
@@ -111,19 +113,27 @@ jobs:
       # demander son OpenAPI (sans démarrer de serveur).
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version-file: backend/.python-version
           cache: pip
           cache-dependency-path: backend/pyproject.toml
 
+      # Majeure lue dans admin-frontend/.nvmrc, comme l'image de build du front.
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: admin-frontend/.nvmrc
           cache: npm
           cache-dependency-path: admin-frontend/package-lock.json
 
       - name: Install dependencies
         id: install
         run: pip install -e ../backend && npm ci
+
+      # Images de production sur les runtimes testés ici (raison en tête du script). Ne dépend que
+      # des fichiers du dépôt, pas de l'installation.
+      - name: Versions des images alignées sur la CI
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: bash .github/scripts/versions-images.sh
 
       - name: Lint (oxlint)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

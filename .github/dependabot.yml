@@ -38,9 +38,10 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     ignore:
-      # @types/node doit suivre la version majeure de Node réellement exécutée (CI : setup-node 24,
-      # image Docker : node:22-alpine) : un typage en avance accepterait des API absentes à
-      # l'exécution. La majeure se monte à la main, avec le runtime.
+      # @types/node doit suivre la version majeure de Node réellement exécutée (admin-frontend/.nvmrc,
+      # lu par la CI et repris par l'image ; garde .github/scripts/versions-images.sh) : un typage
+      # en avance accepterait des API absentes à l'exécution. La majeure se monte à la main, avec
+      # le runtime.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
 

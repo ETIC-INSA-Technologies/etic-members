@@ -6,16 +6,18 @@
 # Usage :
 #   scripts/test-all.sh              # les deux jobs
 #   scripts/test-all.sh backend      # ruff check + format --check + pytest + pip-audit
-#   scripts/test-all.sh frontend     # oxlint + contrat d'API + tsc + vitest + build + npm audit
+#   scripts/test-all.sh frontend     # versions des images + oxlint + contrat d'API + tsc + vitest
+#                                    # + build + npm audit
 #
 # Prérequis : venv Python (.venv à la racine ou backend/.venv, avec pip install -e ".[dev]")
-# et Node natif Linux via nvm (nvm install 24).
+# et Node natif Linux via nvm, dans la majeure de admin-frontend/.nvmrc (nvm install <majeure>).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TARGET="${1:-all}"
 
-# Charge le Node natif Linux (nvm) — évite le node.exe Windows lent sur un FS Linux.
+# Charge le Node natif Linux (nvm) — évite le node.exe Windows lent sur un FS Linux — dans la
+# version de la CI (setup-node lit le même .nvmrc).
 if [ -s "$HOME/.nvm/nvm.sh" ]; then
   export NVM_DIR="$HOME/.nvm"
   # shellcheck disable=SC1091
@@ -42,6 +44,12 @@ run_backend() {
 }
 
 run_frontend() {
+  local node_ci
+  node_ci=$(< "$ROOT/admin-frontend/.nvmrc")
+  nvm use --silent "$node_ci" >/dev/null ||
+    { echo "Node $node_ci absent du poste : nvm install $node_ci" >&2; exit 2; }
+  cd "$ROOT"
+  echo "=== FRONTEND : versions des images ==="; bash .github/scripts/versions-images.sh
   cd "$ROOT/admin-frontend"
   echo "=== FRONTEND : oxlint ===";            npm run lint
   echo "=== FRONTEND : contrat d'API ==="

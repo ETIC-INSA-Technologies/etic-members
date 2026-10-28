@@ -75,12 +75,23 @@ CIBLES=(
 )
 
 # Le venv du backend (celui de main dans un worktree, par lien) porte python, ruff et pytest ;
-# gen:api y trouve `python3`. Node natif Linux par nvm, comme scripts/test-all.sh.
+# gen:api y trouve `python3`. Node natif Linux par nvm, dans la majeure de admin-frontend/.nvmrc
+# (celle de la CI et de l'image), comme scripts/test-all.sh.
 export PATH="$(git rev-parse --show-toplevel)/backend/.venv/bin:$PATH"
 if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
   export NVM_DIR="$HOME/.nvm"
   # shellcheck disable=SC1091
   . "$NVM_DIR/nvm.sh" > /dev/null 2>&1
+  node_ci=$(< "$(git rev-parse --show-toplevel)/admin-frontend/.nvmrc")
+  if ! nvm use --silent "$node_ci" > /dev/null; then
+    # Bloquant seulement pour les cibles qui exécutent Node (contrat, frontend, ou toutes).
+    case " ${*:-tout} " in
+      *" tout "* | *" contrat "* | *" frontend "*)
+        echo "✘ Node $node_ci absent du poste : nvm install $node_ci" >&2
+        exit 2
+        ;;
+    esac
+  fi
 fi
 
 # Marqueurs de dépendances installées : une commande, lancée depuis la racine, dont la sortie
@@ -188,6 +199,14 @@ etapes_projet() {
       'cd admin-frontend && npm run -s gen:api' \
       -- backend/app backend/seeds backend/pyproject.toml admin-frontend/scripts \
       admin-frontend/src/types/openapi.gen.ts @venv @node
+  fi
+
+  if veut backend || veut frontend; then
+    # Étape du job frontend, mais elle garde aussi l'image du backend.
+    etape frontend-versions "frontend : versions des images alignées sur la CI" \
+      'python [0-9]|error' 'bash .github/scripts/versions-images.sh' \
+      -- backend/Dockerfile backend/.python-version admin-frontend/Dockerfile \
+      admin-frontend/.nvmrc admin-frontend/package.json .github/scripts/versions-images.sh
   fi
 
   if veut frontend; then

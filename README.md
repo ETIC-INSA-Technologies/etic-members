@@ -18,7 +18,7 @@ applications satellites (SSO, annuaire, lecture des droits).
 ## Stack
 
 - **Backend** : Python 3.12 · FastAPI · SQLAlchemy 2 · Alembic · Pydantic v2.
-- **Admin** : React 19 · TypeScript · Vite · TanStack Query (Node 24 en CI).
+- **Admin** : React 19 · TypeScript · Vite · TanStack Query (Node 26, `admin-frontend/.nvmrc`, en CI comme dans l'image).
 - **Base** : PostgreSQL 18, instance mutualisée **ETIC Data**, externe au compose.
 - **Déploiement** : Docker Compose sur Dokploy (Traefik).
 
@@ -57,8 +57,8 @@ Trois façons, de la plus simple à la plus proche de la production :
 ```bash
 # Python (venv à la racine ou dans backend/, les scripts trouvent l'un ou l'autre)
 cd backend && python -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"
-# Node 24 (nvm install 24), puis :
-cd ../admin-frontend && npm install
+# Node de admin-frontend/.nvmrc (nvm install 26), puis :
+cd ../admin-frontend && npm ci
 # Postgres de dev : postgres:18 qui simule ETIC Data (bases eticmembers + eticdocs,
 # rôles owner/app/backup), jamais publié sur l'hôte
 docker network create dokploy-network   # une seule fois (réseau "external" du compose)
@@ -179,7 +179,7 @@ Ce qu'il faut préparer, car `.env.example` décrit la **production** :
 ```bash
 # backend/ — base SQLite en mémoire + AUTH_MODE=mock : ni PostgreSQL ni réseau
 python -m pytest -q tests/test_members.py   # un fichier, en itération (~2 s)
-python -m pytest -q                         # suite complète (~8 s ; -n auto n'apporte rien)
+python -m pytest -q                         # suite complète (~25 s ; -n auto n'apporte rien)
 ruff check app tests seeds
 ruff format --check app tests seeds         # bloquant en CI ; « ruff format … » pour corriger
 
@@ -188,8 +188,10 @@ npm test && npm run lint && npx tsc -b
 npm run gen:api            # si l'API a changé : committer src/types/openapi.gen.ts
 npm audit --omit=dev --audit-level=high     # si une dépendance a changé (bloquant en CI)
 
+# fin de tâche : les contrôles de la CI, sans rejouer ce qui n'a pas changé
+scripts/verifier.sh        # ou : scripts/verifier.sh backend | contrat | frontend
 # avant de pousser : tous les jobs de .github/workflows/ci.yml (pip-audit, npm audit et
-# contrat d'API compris)
+# contrat d'API compris), sans cache
 scripts/test-all.sh        # ou : scripts/test-all.sh backend | frontend
 ```
 
@@ -221,6 +223,25 @@ le routage se règle dans l'interface Dokploy.
    ces hôtes. L'URI de redirection Google (`https://admin.etic-insa.com/auth/callback`) se
    déclare dans la console Google Cloud (voir `GOOGLE_CLIENT_ID` dans `.env.example`).
 4. **Deploy** : Dokploy construit, démarre et branche les domaines.
+
+### Ce que la production reçoit
+
+Dokploy construit les trois images (`api`, `backup`, `admin-frontend`) sur le VPS, sans cache et
+sur des images de base tirées du jour (`pull`/`no_cache` de `docker-compose.yml`, raison en
+commentaire), correctifs système compris (`apt-get upgrade` au backend, `apk upgrade` au front).
+
+Les runtimes des images suivent ceux de la CI : `FROM python:` sur `backend/.python-version`,
+`FROM node:` et `@types/node` sur `admin-frontend/.nvmrc`, que lisent `setup-python` et
+`setup-node` ; la garde `.github/scripts/versions-images.sh` refuse un écart. L'admin installe
+son lockfile (`npm ci`) en CI comme dans l'image.
+
+**Limites.** L'image de base et les paquets système sont ceux du jour du build sur le VPS, pas
+exactement ceux du run de CI. Pour l'identité octet pour octet, il faudrait construire en CI,
+pousser sur un registre et faire tirer l'image par Dokploy par digest. Une faille corrigée en
+amont n'arrive en prod qu'au déploiement suivant : relancer *Deploy* dans Dokploy suffit.
+Contrôle sur le VPS, dans le répertoire de la stack, liste vide attendue :
+`docker compose exec --user root admin-frontend sh -c 'apk update -q && apk list --upgradable'`,
+et `docker compose exec admin-frontend nginx -v`.
 
 ### Variables bloquantes ou sensibles en production
 

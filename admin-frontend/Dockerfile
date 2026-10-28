@@ -1,5 +1,7 @@
 # --- Build stage --------------------------------------------------------
-FROM node:22-alpine AS build
+# Majeure de Node alignée sur `admin-frontend/.nvmrc`, celle de la CI (setup-node) et de
+# @types/node : garde `.github/scripts/versions-images.sh`. Une LTS active (paire).
+FROM node:26-alpine AS build
 WORKDIR /app
 
 # Install dependencies first for better layer caching.
@@ -18,7 +20,19 @@ ENV VITE_API_BASE_URL=${VITE_API_BASE_URL} \
 RUN npm run build
 
 # --- Runtime stage -------------------------------------------------------
-FROM nginx:1.27-alpine AS runtime
+# nginx 1.31 : la branche *mainline*, que nginx.org recommande par défaut — elle reçoit tous les
+# correctifs en premier, la *stable* (1.30) seulement les majeurs. Même branche qu'ETIC Docs : une
+# seule à suivre pour les deux dépôts. nginx vient du dépôt apk de nginx.org, retiré de l'image
+# après installation : `apk upgrade` ne le met jamais à jour, seul un nouveau tag amont le fait.
+# Son cycle de vie se suit donc sur endoflife.date.
+#
+# Correctifs Alpine publiés depuis la dernière reconstruction de l'image nginx : sans eux, l'image
+# garde les failles corrigées des bibliothèques (curl, libxml2…) tant que l'amont n'a pas
+# republié. Étage à part, pour qu'un build local le rejoue seul (`--no-cache-filter systeme`).
+FROM nginx:1.31-alpine AS systeme
+RUN apk upgrade --no-cache
+
+FROM systeme AS runtime
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
