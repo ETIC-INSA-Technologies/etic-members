@@ -15,7 +15,7 @@ pour voir la sortie. Ne pas lancer de suite complète à la main.
 
 En itération, seulement le(s) fichier(s) concerné(s) :
 - backend, depuis `backend/`, venv `backend/.venv` : `.venv/bin/python -m pytest -q tests/test_members.py`
-  (~2 s ; la suite complète prend ~25 s, `-n auto` (xdist) n'apporte rien) ;
+  (~2 s ; la suite complète prend ~25 s en série, ~14 s avec `-n 4`, comme dans `verifier.sh`) ;
 - frontend, depuis `admin-frontend/`, Node de nvm : `npx vitest run src/chemin/Fichier.test.tsx`.
 Jamais de `| tail` sur un test : il masque le code de retour et le nom du test fautif.
 
@@ -39,9 +39,10 @@ Frontend (depuis `admin-frontend/`) :
   pour chercher un débordement, une capture seulement pour juger l'esthétique. Il rend ses captures
   sous `.playwright-mcp/` : les relire avec `Read`, puis supprimer le dossier.
 
-Avant de pousser : `scripts/test-all.sh` rejoue tous les jobs de `.github/workflows/ci.yml` (format, contrat
-d'API, pip-audit, npm audit compris), sans cache. Toute modification de la CI doit y être reportée,
-**et** dans le bloc PROJET de `scripts/verifier.sh`.
+Avant de pousser : `scripts/verifier.sh --force` rejoue tous les jobs de `.github/workflows/ci.yml`
+(format, contrat d'API, pip-audit, npm audit, images compris) sans cache. Toute modification de la
+CI doit être reportée dans le bloc PROJET de `scripts/verifier.sh` (et dans
+`scripts/tester-images.sh` pour le job images).
 
 ### Se connecter dans le navigateur (dev)
 

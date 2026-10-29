@@ -55,8 +55,8 @@ npm run gen:api          # si l'API backend a changé : committer src/types/open
 npm audit --omit=dev --audit-level=high   # si une dépendance a changé (bloquant en CI)
 ```
 
-`../scripts/test-all.sh frontend` rejoue tout le job frontend de la CI, build et contrôle du
-contrat d'API compris.
+`../scripts/verifier.sh contrat frontend` rejoue tout le job frontend de la CI, build et contrôle
+du contrat d'API compris.
 
 ## Connexion
 

@@ -35,7 +35,7 @@ admin-frontend/          interface d'administration (React) — voir son propre 
 docs/                    contrats externes, ETIC Data
 scripts/
   dev-ui.sh              lance l'API + l'admin en local, connexion mock prête
-  test-all.sh            rejoue tous les jobs de la CI
+  verifier.sh            rejoue les jobs de la CI, sans refaire ce qui n'a pas changé
   init_db_roles.sql      bases + rôles d'ETIC Data (trace du provisionnement de prod)
   init-dev-etic-data.sh  applique init_db_roles.sql au postgres de dev
 docker-compose.yml       api + admin-frontend + backup ; postgres en profil "dev" uniquement
@@ -192,7 +192,7 @@ npm audit --omit=dev --audit-level=high     # si une dépendance a changé (bloq
 scripts/verifier.sh        # ou : scripts/verifier.sh backend | contrat | frontend | images
 # avant de pousser : tous les jobs de .github/workflows/ci.yml (pip-audit, npm audit et
 # contrat d'API compris), sans cache
-scripts/test-all.sh        # ou : scripts/test-all.sh backend | frontend | audits | images
+scripts/verifier.sh --force
 ```
 
 La vérification Google réelle est testée avec un jeton RS256 signé localement (JWKS injecté,

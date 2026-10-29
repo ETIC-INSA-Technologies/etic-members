@@ -358,7 +358,7 @@ fois — dont chaque contrôle **bloque** (et s'exécute même si un précédent
    --audit-level=high`.
 
 Un scan qu'on peut ignorer n'est pas un scan : toute exception est documentée en commentaire
-avec sa justification d'atteignabilité (aucune à ce jour). `scripts/test-all.sh` rejoue les
+avec sa justification d'atteignabilité (aucune à ce jour). `scripts/verifier.sh` rejoue les
 deux jobs en local.
 
 Dependabot est branché sur les deux écosystèmes.

@@ -70,7 +70,7 @@ set -uo pipefail
 # Non couverts : ce qui ne s'exerce que sur GitHub (résolution des actions, cache, concurrence),
 # et un avis de sécurité publié entre ce passage et le push.
 CIBLES=(
-  "backend   uv.lock à jour, ruff check, ruff format --check, pytest  (job backend)"
+  "backend   uv.lock à jour, ruff check, ruff format --check, pytest -n <workers>  (job backend)"
   "contrat   gen:api — régénère openapi.gen.ts s'il est périmé  (job frontend)"
   "frontend  oxlint, tsc -b, vitest, vite build                 (job frontend)"
   "images    versions, build, scan Trivy, cycles, démarrage (Docker)  (job images)"
@@ -78,8 +78,15 @@ CIBLES=(
 
 # Le venv du backend (celui de main dans un worktree, par lien) porte python, ruff et pytest ;
 # gen:api y trouve `python3`. Node natif Linux par nvm, dans la majeure de admin-frontend/.nvmrc
-# (celle de la CI et de l'image), comme scripts/test-all.sh.
+# (celle de la CI et de l'image).
 export PATH="$(git rev-parse --show-toplevel)/backend/.venv/bin:$PATH"
+
+# pytest en parallèle (xdist) : la moitié des cœurs, entre 2 et 4 — l'étape est lourde, une seule
+# tourne à la fois sur le poste. Mesuré sur 16 cœurs : ~27 s en série, ~14 s à 4. La CI reste en
+# série. Même règle qu'ETIC Docs.
+workers=$(($(nproc) / 2))
+((workers < 2)) && workers=2
+((workers > 4)) && workers=4
 if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
   export NVM_DIR="$HOME/.nvm"
   # shellcheck disable=SC1091
@@ -281,7 +288,7 @@ etapes_projet() {
       "cd backend && ruff check app tests seeds && ruff format --check app tests seeds" \
       -- backend/app backend/tests backend/seeds backend/pyproject.toml @venv
     etape --lourd backend-tests "backend : pytest" '[0-9]+ (passed|failed|error)' \
-      "cd backend && python -m pytest -q" -- backend @venv
+      "cd backend && python -m pytest -q -n $workers" -- backend @venv
   fi
 
   if veut contrat; then

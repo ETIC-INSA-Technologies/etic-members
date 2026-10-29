@@ -31,8 +31,8 @@
 # donc une image neuve : un correctif publié en amont le fait passer au vert sans dire que la
 # prod, elle, attend encore un déploiement.
 #
-# `scripts/test-all.sh` (et `scripts/tester-images.sh` pour le job images) rejoue ces contrôles
-# en local : toute modification ici doit y être reportée, ainsi que dans `scripts/verifier.sh`.
+# `scripts/verifier.sh` (et `scripts/tester-images.sh` pour le job images) rejoue ces contrôles
+# en local : toute modification ici doit y être reportée.
 #
 # Les tests backend tournent sur SQLite en mémoire avec AUTH_MODE=mock (voir
 # backend/tests/conftest.py) : aucun service Postgres n'est nécessaire ici.

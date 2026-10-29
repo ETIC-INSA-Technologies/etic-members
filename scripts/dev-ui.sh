@@ -44,7 +44,7 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
-# Même résolution des outils que scripts/test-all.sh : Node natif (nvm) et venv du lock (backend/.venv).
+# Même résolution des outils que scripts/verifier.sh : Node natif (nvm) et venv du lock (backend/.venv).
 if [ -s "$HOME/.nvm/nvm.sh" ]; then
   export NVM_DIR="$HOME/.nvm"
   # shellcheck disable=SC1091
