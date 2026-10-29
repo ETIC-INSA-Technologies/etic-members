@@ -2504,6 +2504,80 @@ tr.is-clickable:hover {
   opacity: 0.5;
 }
 
+/* Avatar crop dialog. The stage shows the whole neighbourhood of the crop; the circle in its
+   middle is the crop square's inscribed circle, and everything outside it is greyed out by
+   the mask's spread shadow (clipped by the stage). Positions inside `.avatar-crop-box` are
+   percentages of its side, computed in `utils/avatarCrop.ts`. */
+.avatar-crop-stage {
+  position: relative;
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 1;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-neutral-bg);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.avatar-crop-stage:active {
+  cursor: grabbing;
+}
+
+.avatar-crop-stage:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.avatar-crop-box {
+  position: absolute;
+  inset: 10%;
+}
+
+.avatar-crop-img {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+
+.avatar-crop-mask {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 9999px rgba(10, 12, 16, 0.6);
+  pointer-events: none;
+}
+
+.avatar-crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 320px;
+  margin: 16px auto 0;
+  font-size: var(--text-sm);
+}
+
+.avatar-crop-zoom input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--color-primary);
+}
+
+.avatar-crop-previews {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.avatar-crop-previews .help-text {
+  margin: 0;
+}
+
 .text-muted {
   color: var(--color-text-muted);
 }

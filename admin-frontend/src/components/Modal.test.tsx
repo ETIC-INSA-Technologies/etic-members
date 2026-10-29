@@ -103,4 +103,32 @@ describe("Modal", () => {
 
     expect(document.body.style.overflow).toBe("");
   });
+
+  it("Échap dans un dialogue ouvert par-dessus un autre ne ferme que celui du dessus", () => {
+    function Nested() {
+      const [inner, setInner] = useState(true);
+      const [outerClosed, setOuterClosed] = useState(false);
+      if (outerClosed) return null;
+      return (
+        <Modal title="Dessous" onClose={() => setOuterClosed(true)}>
+          {inner ? (
+            <Modal title="Dessus" onClose={() => setInner(false)}>
+              <input aria-label="Nom" />
+            </Modal>
+          ) : null}
+        </Modal>
+      );
+    }
+    render(<Nested />);
+
+    press("Escape");
+    expect(screen.queryByRole("dialog", { name: "Dessus" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Dessous" })).toBeInTheDocument();
+    // Le dialogue du dessous tient toujours la page.
+    expect(document.body.style.overflow).toBe("hidden");
+
+    press("Escape");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("");
+  });
 });

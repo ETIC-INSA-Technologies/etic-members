@@ -24,6 +24,29 @@ const TABBABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
 
+/**
+ * Open dialogs. A dialog can open another one (the photo crop dialog over the profile
+ * completion dialog): only the top one may answer Escape and trap Tab, otherwise a single
+ * Escape would close both.
+ */
+const openPanels = new Set<HTMLDivElement>();
+/** `body`'s overflow before the first dialog opened, put back when the last one closes. */
+let overflowBeforeModals = "";
+
+/**
+ * The top dialog is the last one in document order: a dialog nested in another comes after
+ * it, and so does one portalled to the end of `<body>`. Mount order would not do — effects
+ * run child first when both mount together.
+ */
+function isTopPanel(element: HTMLDivElement): boolean {
+  for (const other of openPanels) {
+    if (other !== element && element.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function Modal({ title, onClose, children, footer, className }: ModalProps) {
   const panel = useRef<HTMLDivElement>(null);
 
@@ -32,13 +55,20 @@ export function Modal({ title, onClose, children, footer, className }: ModalProp
   useEffect(() => {
     // Captured before we move the focus: this is the control that opened the dialog.
     const opener = document.activeElement;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const element = panel.current;
+    // The first dialog locks the page and the last one to close unlocks it, whatever the
+    // order nested dialogs close in.
+    if (openPanels.size === 0) {
+      overflowBeforeModals = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    if (element) openPanels.add(element);
     // The panel, not the first field: FormModal (and any other caller) focuses a control of
     // its own afterwards if it has a better one — a child effect runs before its parent's.
-    panel.current?.focus();
+    element?.focus();
     return () => {
-      document.body.style.overflow = previousOverflow;
+      if (element) openPanels.delete(element);
+      if (openPanels.size === 0) document.body.style.overflow = overflowBeforeModals;
       // Back to where the user was. Skipped if that control is gone with the row or page it
       // belonged to, in which case focusing it would do nothing anyway.
       if (opener instanceof HTMLElement && document.contains(opener)) opener.focus();
@@ -47,11 +77,12 @@ export function Modal({ title, onClose, children, footer, className }: ModalProp
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (!panel.current || !isTopPanel(panel.current)) return;
       if (event.key === "Escape") {
         onClose();
         return;
       }
-      if (event.key !== "Tab" || !panel.current) return;
+      if (event.key !== "Tab") return;
       // Tab must not walk out into the page behind the overlay: it loops inside the dialog.
       const items = Array.from(panel.current.querySelectorAll<HTMLElement>(TABBABLE)).filter(
         (item) => !item.hasAttribute("hidden"),

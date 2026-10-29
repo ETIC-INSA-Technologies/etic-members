@@ -1,5 +1,7 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Avatar } from "./Avatar";
+import { AvatarCropDialog } from "./AvatarCropDialog";
 import { PencilIcon, TrashIcon } from "./Icons";
 
 interface AvatarEditorProps {
@@ -24,7 +26,9 @@ const ACCEPTED_TYPES = "image/png,image/jpeg,image/webp";
 
 /**
  * The profile picture as an editable control: clicking the avatar opens the file picker,
- * hovering reveals a pencil, and a photo can be removed through the small bin button.
+ * hovering reveals a pencil, and a photo can be removed through the small bin button. A
+ * picked image goes through {@link AvatarCropDialog} first: `onSelect` receives the framed
+ * square, never the raw file.
  * Shared by `/profile` and the admin member detail page so both stay identical.
  */
 export function AvatarEditor({
@@ -40,6 +44,8 @@ export function AvatarEditor({
   deleteLabel,
 }: AvatarEditorProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // The picked file waits here while the user frames it; only the cropped square is uploaded.
+  const [picked, setPicked] = useState<File | null>(null);
 
   if (!canEdit) {
     return <Avatar src={src} initials={initials} refreshKey={refreshKey} />;
@@ -68,7 +74,7 @@ export function AvatarEditor({
             accept={ACCEPTED_TYPES}
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) onSelect(file);
+              if (file) setPicked(file);
               // Reset so re-picking the same file fires `change` again.
               e.target.value = "";
             }}
@@ -87,6 +93,21 @@ export function AvatarEditor({
           <TrashIcon size={12} />
         </button>
       ) : null}
+      {/* Portal: rendered here, the dialog would inherit `.avatar-wrap`'s zero line-height
+          and sit inside whatever form or dialog hosts the avatar. */}
+      {picked
+        ? createPortal(
+            <AvatarCropDialog
+              file={picked}
+              onConfirm={(cropped) => {
+                setPicked(null);
+                onSelect(cropped);
+              }}
+              onCancel={() => setPicked(null)}
+            />,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
