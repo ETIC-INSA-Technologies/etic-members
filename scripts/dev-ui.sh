@@ -95,11 +95,15 @@ if listening "$API_PORT"; then
   echo "API déjà lancée sur :$API_PORT (pid $pid), réutilisée."
 else
   if [ -z "${DATABASE_URL:-}" ]; then
-    container="$(docker ps --filter label=com.docker.compose.project=etic_members \
+    # Compose nomme le projet d'après le dossier où il est lancé (minuscules, sans les
+    # caractères hors [a-z0-9_-]) : celui du checkout principal, même depuis un worktree.
+    main_checkout="$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")"
+    project="$(basename "$main_checkout" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
+    container="$(docker ps --filter "label=com.docker.compose.project=$project" \
       --filter label=com.docker.compose.service=postgres --format '{{.Names}}' 2>/dev/null | head -n1)"
     if [ -z "$container" ]; then
-      echo "Aucun postgres de dev de ce dépôt en cours (docker compose --profile dev up -d postgres)," >&2
-      echo "ou fournir DATABASE_URL." >&2
+      echo "Aucun postgres de dev du projet compose « $project » en cours" >&2
+      echo "(cd $main_checkout && docker compose --profile dev up -d postgres), ou fournir DATABASE_URL." >&2
       exit 1
     fi
     ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$container" | awk '{print $1}')"
