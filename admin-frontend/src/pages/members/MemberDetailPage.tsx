@@ -49,7 +49,9 @@ function MemberDetailPageContent() {
 
   const [showEdit, setShowEdit] = useState(false);
   const [showGroups, setShowGroups] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<"disable" | "delete" | "deletePhoto" | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    "disable" | "activate" | "delete" | "deletePhoto" | null
+  >(null);
   // Bumped after each photo upload to force AuthImage to re-fetch (the URL is stable).
   const [photoVersion, setPhotoVersion] = useState(0);
 
@@ -69,6 +71,16 @@ function MemberDetailPageContent() {
 
   const disableMutation = useMutation({
     mutationFn: () => membersApi.disable(id as string),
+    onSuccess: () => {
+      setConfirmAction(null);
+      invalidate();
+    },
+  });
+
+  // Pas d'endpoint dédié : la réactivation est un changement de statut, que la modification
+  // sait faire (elle efface aussi la date de désactivation).
+  const activateMutation = useMutation({
+    mutationFn: () => membersApi.update(id as string, { status: "active" }),
     onSuccess: () => {
       setConfirmAction(null);
       invalidate();
@@ -202,12 +214,11 @@ function MemberDetailPageContent() {
           canManage ? (
             <>
               <Button onClick={() => setShowEdit(true)}>Modifier</Button>
-              <Button
-                disabled={member.status === "disabled"}
-                onClick={() => setConfirmAction("disable")}
-              >
-                Désactiver
-              </Button>
+              {member.status === "disabled" ? (
+                <Button onClick={() => setConfirmAction("activate")}>Activer</Button>
+              ) : (
+                <Button onClick={() => setConfirmAction("disable")}>Désactiver</Button>
+              )}
             </>
           ) : null
         }
@@ -493,6 +504,21 @@ function MemberDetailPageContent() {
           onCancel={() => {
             setConfirmAction(null);
             disableMutation.reset();
+          }}
+        />
+      ) : null}
+
+      {confirmAction === "activate" ? (
+        <ConfirmDialog
+          title="Activer le membre"
+          message={`Activer ${displayName} ? Ce compte retrouvera l'accès aux applications satellites.`}
+          confirmLabel="Activer"
+          error={activateMutation.error}
+          busy={activateMutation.isPending}
+          onConfirm={() => activateMutation.mutate()}
+          onCancel={() => {
+            setConfirmAction(null);
+            activateMutation.reset();
           }}
         />
       ) : null}
