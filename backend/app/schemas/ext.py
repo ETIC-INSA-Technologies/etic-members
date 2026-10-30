@@ -11,8 +11,9 @@ from __future__ import annotations
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.me import ThemePreference  # the column's values, not an admin schema
 from app.schemas.member import validate_hubspot_id
 
 SsoGrantType = Literal["authorization_code", "refresh_token"]
@@ -142,6 +143,22 @@ class ExtMandateBrief(BaseModel):
     pole: ExtPoleBrief
 
 
+class ExtPreferences(BaseModel):
+    """Interface preferences of the connected member, stored on their ETIC Members account
+    and shared by every application of the suite: a member who picks the dark theme in one
+    app finds it in all of them."""
+
+    theme: ThemePreference = "system"
+
+
+class ExtPreferencesUpdate(BaseModel):
+    """``PATCH /me/preferences``. Partial: an absent field is left alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: ThemePreference | None = None
+
+
 class ExtMeResponse(BaseModel):
     member_id: uuid.UUID
     email: str
@@ -160,6 +177,7 @@ class ExtMeResponse(BaseModel):
     #: Effective permissions filtered to what the calling app may see (never ``*``).
     permissions: list[str]
     is_superadmin: bool
+    preferences: ExtPreferences
 
 
 class ExtMeLinkRequest(BaseModel):

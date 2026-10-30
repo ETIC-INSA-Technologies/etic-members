@@ -111,6 +111,20 @@ def set_status(member: Member, status: str) -> str:
     return old_status
 
 
+def update_preferences(db: Session, member: Member, *, theme: str | None) -> None:
+    """Apply the member's own interface preferences; an absent (``None``) field is left alone.
+
+    The single write path for preferences, shared by the admin ``PATCH /me/preferences`` and
+    the external ``PATCH /api/ext/v1/me/preferences``: one value for the whole suite. The
+    policy is the same on both routes — the member's own authentication is enough, no
+    permission or scope, because a display choice grants nothing and exposes nothing — and it
+    is not audited: the journal records changes to data, not to how a page is painted.
+    """
+    if theme is not None:
+        member.theme = theme
+        db.flush()
+
+
 def get_member_or_404(db: Session, member_id: uuid.UUID) -> Member:
     member = db.get(Member, member_id)
     if member is None:

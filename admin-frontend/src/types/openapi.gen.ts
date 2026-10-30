@@ -185,10 +185,9 @@ export interface paths {
         head?: never;
         /**
          * Update My Preferences
-         * @description Change one's interface preferences (theme). Authentication only, like ``GET /me``: a
-         *     display choice grants nothing and exposes nothing, so gating it behind
-         *     ``profile.update`` would only deny a dark theme to members without that right. Not
-         *     audited either — the journal records changes to data, not to how a page is painted.
+         * @description Change one's interface preferences (theme). Authentication only, like ``GET /me``:
+         *     gating it behind ``profile.update`` would only deny a dark theme to members without that
+         *     right. Policy and write path: ``members_service.update_preferences``.
          */
         patch: operations["update_my_preferences_api_v1_me_preferences_patch"];
         trace?: never;
@@ -1373,6 +1372,29 @@ export interface paths {
         patch: operations["link_ext_me_api_ext_v1_me_patch"];
         trace?: never;
     };
+    "/api/ext/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Ext Me Preferences
+         * @description Change the connected member's interface preferences (theme), from any application.
+         *
+         *     The member's Bearer token is enough, no scope: it proves who is written — their own
+         *     account, never another. Policy and write path: ``members_service.update_preferences``.
+         */
+        patch: operations["update_ext_me_preferences_api_ext_v1_me_preferences_patch"];
+        trace?: never;
+    };
     "/api/ext/v1/me/permissions": {
         parameters: {
             query?: never;
@@ -2192,6 +2214,7 @@ export interface components {
             permissions: string[];
             /** Is Superadmin */
             is_superadmin: boolean;
+            preferences: components["schemas"]["ExtPreferences"];
         };
         /** ExtMemberBrief */
         ExtMemberBrief: {
@@ -2226,6 +2249,28 @@ export interface components {
             category: string;
             /** Is Board */
             is_board: boolean;
+        };
+        /**
+         * ExtPreferences
+         * @description Interface preferences of the connected member, stored on their ETIC Members account
+         *     and shared by every application of the suite: a member who picks the dark theme in one
+         *     app finds it in all of them.
+         */
+        ExtPreferences: {
+            /**
+             * Theme
+             * @default system
+             * @enum {string}
+             */
+            theme: "system" | "light" | "dark";
+        };
+        /**
+         * ExtPreferencesUpdate
+         * @description ``PATCH /me/preferences``. Partial: an absent field is left alone.
+         */
+        ExtPreferencesUpdate: {
+            /** Theme */
+            theme?: ("system" | "light" | "dark") | null;
         };
         /**
          * FieldConflict
@@ -14195,6 +14240,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExtMeResponse"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_ext_me_preferences_api_ext_v1_me_preferences_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtPreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtPreferences"];
                 };
             };
             /** @description Requête malformée. */

@@ -95,13 +95,10 @@ def update_my_preferences(
     current: Member = Depends(get_current_member),
     db: Session = Depends(get_db),
 ) -> MeResponse:
-    """Change one's interface preferences (theme). Authentication only, like ``GET /me``: a
-    display choice grants nothing and exposes nothing, so gating it behind
-    ``profile.update`` would only deny a dark theme to members without that right. Not
-    audited either — the journal records changes to data, not to how a page is painted."""
-    if payload.theme is not None:
-        current.theme = payload.theme
-        db.flush()
+    """Change one's interface preferences (theme). Authentication only, like ``GET /me``:
+    gating it behind ``profile.update`` would only deny a dark theme to members without that
+    right. Policy and write path: ``members_service.update_preferences``."""
+    members_service.update_preferences(db, current, theme=payload.theme)
     return _me_response(db, current)
 
 

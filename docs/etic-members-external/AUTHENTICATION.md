@@ -1,6 +1,12 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v2.0.2** — 2026-10-21 · toute `2.0.x` décrit le même contrat
+> **v2.1.0** — 2026-10-30 · toute `2.1.x` décrit le même contrat
+>
+> `2.1.0` : **ajout compatible**, préférences d'interface partagées par toute la suite (§3.6).
+> `GET /api/ext/v1/me` renvoie un champ de plus, `preferences: { theme }` (`system` | `light`
+> | `dark`), et `PATCH /api/ext/v1/me/preferences` l'écrit au nom du membre connecté, avec son
+> jeton et sans scope. Un thème choisi dans une application vaut pour toutes, et pour l'admin
+> d'ETIC Members. Un satellite qui ignore les champs inconnus n'a rien à changer.
 >
 > `2.0.2` : limiteur de débit des chemins `/api/ext/v1/*` durci, **contrat inchangé** (même
 > `429`, même `Retry-After`, §2.3). Le plafond global n'y compte plus que les requêtes aux
@@ -231,7 +237,8 @@ nulle part ailleurs.
 
 Le limiteur compare le **chemin exact** : un chemin absent de ce tableau n'est pas plafonné.
 C'est le cas de `GET /api/ext/v1/directory/members/{id}` (le chemin varie avec l'id) et de
-`GET`/`PATCH /api/ext/v1/me` et `GET /api/ext/v1/me/permissions`. Ne déduisez pas de cette
+`GET`/`PATCH /api/ext/v1/me`, `PATCH /api/ext/v1/me/preferences` et
+`GET /api/ext/v1/me/permissions`. Ne déduisez pas de cette
 absence un usage libre : les mêmes consignes de cache et d'appel (pas de boucle serrée)
 s'y appliquent.
 
@@ -505,10 +512,30 @@ GET /api/ext/v1/me/permissions              Authorization: Bearer <access_token>
 ```
 
 `GET /me` renvoie le profil réduit, les groupes effectifs, `current_mandate` (année, poste,
-catégorie, pôle) ou `null`, l'historique `mandates` (plus ancien d'abord), et les
-permissions filtrées — la même liste que l'introspection. `GET /me/permissions` est la
-variante légère (juste `member_id`, `permissions`, `is_superadmin`) pour re-vérifier
-fréquemment un droit.
+catégorie, pôle) ou `null`, l'historique `mandates` (plus ancien d'abord), les
+permissions filtrées — la même liste que l'introspection — et les `preferences`
+d'interface du membre. `GET /me/permissions` est la variante légère (juste `member_id`,
+`permissions`, `is_superadmin`) pour re-vérifier fréquemment un droit.
+
+**Préférences d'interface partagées.** `preferences.theme` (`system`, `light` ou `dark`) est
+enregistré sur le compte ETIC Members : toutes les applications de la suite et l'admin d'ETIC
+Members lisent la même valeur. Appliquez-le à l'ouverture de session ; quand l'utilisateur
+change de thème dans votre interface, relayez-le :
+
+```bash
+curl -X PATCH https://auth.etic-insa.com/api/ext/v1/me/preferences \
+  -H "X-Application-Code: mon_app" \
+  -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  -H "Authorization: Bearer <access_token du membre>" \
+  -H "Content-Type: application/json" \
+  -d '{"theme": "dark"}'
+```
+
+Le jeton du membre suffit, sans scope : il désigne le compte écrit (le sien, jamais un autre),
+et un choix d'affichage n'ouvre ni ne révèle rien. Réponse `200` `{ "theme": "dark" }` ; un
+corps vide ne change rien ; une valeur ou un champ inconnus répondent `422`. Les `401` et
+`403` sont ceux de `GET /me`. L'écriture n'est pas journalisée dans l'audit, comme dans
+l'admin.
 
 Le jeton est validé exactement comme à l'introspection : signature, audience, expiration,
 SSO activé sur l'application, membre présent, et génération de session (`tv`). Une
@@ -810,8 +837,15 @@ authentifier une requête utilisateur (elle ne prouve rien sur l'appelant).
 
 **`GET /api/ext/v1/me`** → `member_id`, `email`, `display_name`, `first_name?`, `last_name?`,
 `profile_picture_url?`, `status`, `groups[] {code,name}`, `current_mandate?`, `mandates[]`,
-`permissions[]`, `is_superadmin`. Un `mandate` = `{ mandate_year, position {code, name,
-category, is_board}, pole {code, name} }`.
+`permissions[]`, `is_superadmin`, `preferences { theme }`. Un `mandate` = `{ mandate_year,
+position {code, name, category, is_board}, pole {code, name} }`.
+
+**`PATCH /api/ext/v1/me/preferences`** (identifiants d'application + Bearer, sans scope, §3.6)
+
+| | Champ | Type | Note |
+|---|---|---|---|
+| Requête | `theme` | string, facultatif | `system` \| `light` \| `dark` ; tout autre champ → `422` |
+| Réponse `200` | `theme` | string | la valeur enregistrée |
 
 **`PATCH /api/ext/v1/me`** (identifiants d'application + Bearer + scope
 `eticmembers.directory.link`, cf. §3.10)
@@ -876,7 +910,7 @@ category, is_board}, pole {code, name} }`.
 | Jeton ou code passé en query string sur `/sso/*` | `400 invalid_request` | tout envoyer dans le corps JSON |
 | Rafraîchissement refusé (jeton inconnu / expiré / révoqué / d'une autre app / rejoué hors grâce, SSO désactivé, membre désactivé ou déconnecté) | `400 invalid_grant` | purger la session, relancer `/authorize` |
 | Corps de `/sso/token` incohérent avec le grant (`code` sans `redirect_uri`, `refresh_token` absent, `code` + `refresh_token` sans `grant_type`…) | `422` | corriger l'appel |
-| Clé de signature SSO absente côté ETIC Members (`/sso/token`, `/sso/introspect`, `GET`/`PATCH /me`, `/me/permissions`) | `500 server_misconfigured` | ne pas purger la session ; réessayer plus tard, alerter l'admin ETIC Members |
+| Clé de signature SSO absente côté ETIC Members (`/sso/token`, `/sso/introspect`, `GET`/`PATCH /me`, `PATCH /me/preferences`, `/me/permissions`) | `500 server_misconfigured` | ne pas purger la session ; réessayer plus tard, alerter l'admin ETIC Members |
 | `/sso/revoke`, quel que soit le jeton | `200` | rien : détruire la session satellite |
 | `PATCH /me` : le membre porte déjà une autre valeur / la valeur est prise par un autre membre | `409` (`hubspot_id_already_set` / `hubspot_id_taken`) | continuer sans lier ; un admin tranche |
 | `PATCH /me` sans le scope `eticmembers.directory.link`, ou compte fonctionnel | `403` | contacter l'admin ETIC Members / ne pas lier un compte fonctionnel |

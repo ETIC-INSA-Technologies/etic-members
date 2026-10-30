@@ -120,8 +120,9 @@ class Member(Base, TimestampMixin):
     token_version: Mapped[int] = mapped_column(
         Integer, default=1, server_default="1", nullable=False
     )
-    # Interface preference (MEMBER_THEMES), not profile data: editable by the member through
-    # ``PATCH /me/preferences`` without any permission, and never audited.
+    # Interface preference (MEMBER_THEMES), not profile data, shared by the whole suite:
+    # written by the member only, without any permission, never audited
+    # (services.members.update_preferences).
     theme: Mapped[str] = mapped_column(
         String(10), default="system", server_default="system", nullable=False
     )

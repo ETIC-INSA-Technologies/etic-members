@@ -22,6 +22,8 @@ from app.schemas.ext import (
     ExtMeResponse,
     ExtPoleBrief,
     ExtPositionBrief,
+    ExtPreferences,
+    ExtPreferencesUpdate,
 )
 from app.services import members as members_service
 from app.services import rbac
@@ -90,6 +92,7 @@ def _me_response(db: Session, member: Member, app: Application) -> ExtMeResponse
         mandates=mandates,
         permissions=sorted(permissions),
         is_superadmin=is_superadmin,
+        preferences=ExtPreferences(theme=member.theme),
     )
 
 
@@ -129,6 +132,22 @@ def link_ext_me(
         db, member=member, app=app, hubspot_id=body.hubspot_id, request=request
     )
     return _me_response(db, member, app)
+
+
+@router.patch("/preferences", response_model=ExtPreferences)
+def update_ext_me_preferences(
+    body: ExtPreferencesUpdate,
+    db: Session = Depends(get_db),
+    member_app: tuple[Member, Application] = Depends(get_ext_member),
+) -> ExtPreferences:
+    """Change the connected member's interface preferences (theme), from any application.
+
+    The member's Bearer token is enough, no scope: it proves who is written — their own
+    account, never another. Policy and write path: ``members_service.update_preferences``.
+    """
+    member, _app = member_app
+    members_service.update_preferences(db, member, theme=body.theme)
+    return ExtPreferences(theme=member.theme)
 
 
 @router.get("/permissions", response_model=ExtMePermissionsResponse)

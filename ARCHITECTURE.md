@@ -131,7 +131,7 @@ etic_members/
   admin-frontend/            # React admin UI
   docs/
     etic-members-external/     # guides d'intégration remis aux satellites (versionnés en tête de fichier)
-      AUTHENTICATION.md        # identifiants d'application + SSO utilisateurs (v2.0.1)
+      AUTHENTICATION.md        # identifiants d'application + SSO utilisateurs (v2.1.0)
       DIRECTORY_API.md         # lecture des données membres (annuaire machine-à-machine)
       ARCHITECTURE_REFERENCE.md  # conventions à reprendre par une application sœur
     etic-data/README.md        # exploitation de l'instance PostgreSQL mutualisée
@@ -439,7 +439,7 @@ ETIC Members est la brique centrale d'authentification et de droits du SI : les
 applications internes (« satellites ») n'implémentent ni login ni RBAC — elles délèguent
 tout à ETIC Members. Guides d'intégration pas à pas :
 **`docs/etic-members-external/AUTHENTICATION.md`** (identifiants d'application + SSO
-utilisateurs, contrat **v2.0.1**) et **`docs/etic-members-external/DIRECTORY_API.md`**
+utilisateurs, contrat **v2.1.0**) et **`docs/etic-members-external/DIRECTORY_API.md`**
 (lecture des données membres). Tout changement de contrat se reflète dans leur en-tête
 versionné — et se vérifie d'abord dans le dépôt frère ETIC Docs, qui les consomme.
 
@@ -641,6 +641,7 @@ exposé tel quel.
 | `GET /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app |
 | `GET /api/ext/v1/me/permissions` | identifiants d'application + Bearer jeton d'app |
 | `PATCH /api/ext/v1/me` | identifiants d'application + Bearer jeton d'app **+** scope `eticmembers.directory.link` |
+| `PATCH /api/ext/v1/me/preferences` | identifiants d'application + Bearer jeton d'app (thème du membre connecté, sans scope, non journalisé) |
 | `GET /api/ext/v1/directory/officers` | identifiants d'application + scope `eticmembers.directory.read` |
 | `GET /api/ext/v1/directory/members`, `GET /api/ext/v1/directory/members/{id}` | identifiants d'application + scope `eticmembers.directory.read` (+ `…directory.contact` pour email/téléphone) |
 | `GET /api/ext/v1/directory/reference` | identifiants d'application + scope `eticmembers.directory.read` |
@@ -648,7 +649,9 @@ exposé tel quel.
 
 `GET /api/ext/v1/me` renvoie le profil réduit (jamais `google_sub` ni les champs
 administratifs), les groupes effectifs, le mandat courant et l'historique des mandats
-(position, catégorie, pôle), et les permissions filtrées. Les schémas vivent dans
+(position, catégorie, pôle), les permissions filtrées, et les préférences d'interface
+(`preferences.theme`, la même colonne que `PATCH /api/v1/me/preferences` : un thème choisi
+dans une application vaut pour toute la suite). Les schémas vivent dans
 `schemas/ext.py`, volontairement disjoints des schémas admin : leur surface est un contrat
 avec chaque satellite.
 
