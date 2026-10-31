@@ -102,7 +102,32 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   - **sinon** — route, schéma exposé ou contrat d'API, migration, action destructrice ou
     irréversible, intégration externe, auth et droits, ou diff plus gros → `/simplify` puis
     `/code-review medium` ;
-  - dans le doute, le circuit complet ; le niveau retenu est dit dans la question de fusion.
+  - **aspect sensible pour la sécurité** — authentification, sessions, droits et contrôle d'accès ;
+    secrets, clés, chiffrement ; entrée non fiable qui atteint une requête SQL, une commande
+    shell, un chemin de fichier, du HTML ou une désérialisation ; upload, redirection, requête
+    sortante vers une URL fournie ; cookies, CORS, CSP et en-têtes de sécurité ; exposition
+    réseau, permissions, secrets ou droits de la CI et du déploiement → `/simplify`,
+    `/code-review medium`, puis `/security-review` en dernier, sur le diff final. Ici, entre
+    autres :
+    - authentification et sessions : `backend/app/auth/` (Google, jetons, session, cookie SSO,
+      jetons d'application et M2M), `backend/app/services/sso.py` et `api/ext/sso.py` (codes,
+      jetons de rafraîchissement, `redirect_uri`), `services/applications.py` (applications
+      clientes, URI de redirection) ; côté admin `admin-frontend/src/auth/` (PKCE, stockage du
+      jeton) ; le mode mock (`mockAuth.ts`, `seeds/seed_dev_admin.py`, `AUTH_MODE`) ;
+    - droits : `services/rbac.py`, `services/permissions.py`, `seeds/seed_rbac.py`, les
+      dépendances d'autorisation des routes (`backend/app/api/v1/`, `api/ext/`, `authz.py`) ;
+    - secrets et chiffrement : `core/config.py`, `core/backup_crypto.py`,
+      `services/backup_storage.py` (S3), `maintenance/` (sauvegarde et restauration) ;
+    - entrées non fiables : upload et chemins (`api/v1/files.py`, `services/files.py`), import
+      de membres (`services/member_import.py`), SQL brut (`text(…)`, `services/system.py`),
+      commandes lancées par `maintenance/backup.py` et `restore.py`, requêtes sortantes de
+      `auth/google.py` ;
+    - en-têtes, CORS, CSP : `backend/app/main.py`, `admin-frontend/nginx.conf` ;
+    - CI et déploiement : `.github/workflows/ci.yml`, `.github/scripts/`, les `Dockerfile` et
+      `docker-entrypoint.sh`, `docker-compose.yml`, `scripts/init_db_roles.sql` (rôles de la
+      base) ;
+  - dans le doute, le circuit complet (avec `/security-review` si le doute porte sur la
+    sécurité) ; le niveau retenu est dit dans la question de fusion.
 
   Corrections appliquées et revérifiées, commit sur sa branche (`git add <ses fichiers>`). Puis
   **demander à Lino : « Fusionner `<branche>` dans main ? »**, avec le résumé et la
