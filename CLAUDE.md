@@ -56,6 +56,13 @@ votre profil » ne s'ouvre donc plus), base = conteneur postgres de dev (ou `DAT
 (mock) »** (bouton visible uniquement en build de dev, `import.meta.env.DEV`) : il connecte
 `dev-admin@etic-insa.com` (superadmin).
 
+Il crée aussi des données factices (`backend/seeds/seed_dev_data.py`, refusé en production) :
+~35 membres `@example.org` (actifs, anciens, désactivés), groupes, pôles et postes, mandats sur
+quatre années dont la courante, applications `*_fictif`. Création seule, par clé stable : la
+relance ne duplique rien et garde les modifications faites à la main, mais recrée un élément
+supprimé. Les secrets des applications factices sont jetés : les régénérer dans l'admin pour
+appeler l'API avec. Un échec de ce seed n'empêche pas le démarrage.
+
 La session lance `scripts/dev-ui.sh`, puis l'agent `navigateur`. Son navigateur est isolé et neuf à
 chaque appel (plusieurs agents en parallèle ne se gênent pas, mais rien n'est persisté) : lui dire
 de se connecter par ce bouton avant de naviguer.

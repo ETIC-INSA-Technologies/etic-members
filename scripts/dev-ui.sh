@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Démarre en une commande l'API (AUTH_MODE=mock) + l'admin Vite, prêts pour une vérification
 # dans le navigateur (MCP Playwright ou à la main) : migrations, superadmin de dev au profil
-# complet (seeds/seed_dev_admin.py), puis attente que les deux répondent. Idempotent : une API
+# complet (seeds/seed_dev_admin.py), données factices (seeds/seed_dev_data.py : membres, groupes,
+# pôles, postes, mandats, applications), puis attente que les deux répondent. Idempotent : une API
 # qui écoute déjà sur son port est réutilisée (le seed vise alors SA base) si elle est en mock.
 #
 # Usage :
@@ -133,6 +134,9 @@ alembic upgrade head > "$RUN_DIR/migrate.log" 2>&1 || {
   exit 1
 }
 python -m seeds.seed_dev_admin
+# Facultatives : leur échec (base de dev modifiée à la main) ne bloque pas le démarrage.
+python -m seeds.seed_dev_data ||
+  echo "⚠ Données factices non créées (voir l'erreur ci-dessus) ; l'admin démarre sans elles." >&2
 
 if [ "$API_STARTED" = 1 ]; then
   setsid nohup uvicorn app.main:app --port "$API_PORT" > "$RUN_DIR/api.log" 2>&1 &

@@ -28,7 +28,8 @@ applications satellites (SSO, annuaire, lecture des droits).
 backend/                 API FastAPI
   app/                   core, models, schemas, auth, services, api, maintenance (sauvegarde/restauration)
   alembic/               migrations
-  seeds/                 seed_rbac.py (socle RBAC), seed_dev_admin.py (superadmin de dev, refusé en prod)
+  seeds/                 seed_rbac.py (socle RBAC), seed_dev_admin.py (superadmin de dev, refusé en prod),
+                         seed_dev_data.py (données factices de dev, refusé en prod)
   scripts/               export_openapi.py, revoke_sso_sessions.py
   tests/                 suite pytest
 admin-frontend/          interface d'administration (React) — voir son propre README
@@ -111,6 +112,7 @@ export ALLOWED_ORIGINS=http://localhost:5173
 
 alembic upgrade head            # migrations, avec le rôle owner
 python -m seeds.seed_dev_admin  # socle RBAC + superadmin de dev (sub « dev-admin »)
+python -m seeds.seed_dev_data   # facultatif : idem, plus membres, groupes, pôles, mandats, applications factices
 uvicorn app.main:app --reload
 ```
 
@@ -127,6 +129,8 @@ par défaut).
   l'interface. Si `ADMIN_BOOTSTRAP_EMAIL` est défini, ce membre reçoit le groupe
   superadministrateur ; il est créé en attente et rattaché à son `sub` Google à sa première
   connexion. `seed_dev_admin` appelle `seed_rbac`, puis crée le superadmin de dev.
+  `seed_dev_data` (refusé en prod, lancé par `scripts/dev-ui.sh`) l'appelle à son tour, puis crée
+  ce qui manque des données factices (e-mails `@example.org`).
 
 **Jeton mock.** En `AUTH_MODE=mock`, l'API accepte comme Bearer un JSON encodé en base64url,
 portant au moins `sub`. Le `sub` doit être celui d'un membre existant (sinon 404) :
