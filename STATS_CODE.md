@@ -1,30 +1,30 @@
 # 📊 Statistiques de code — ETIC Members
 
-> Décompte précis réalisé avec [`cloc`](https://github.com/AlDanial/cloc) v2.06, qui sépare le
+> Décompte précis réalisé avec [`cloc`](https://github.com/AlDanial/cloc) v2.10, qui sépare le
 > **code** réel des **commentaires** et des **lignes vides**. Périmètre : les fichiers suivis par
 > git et les nouveaux fichiers pas encore commités, **sauf tout ce qu'un `.gitignore` écarte** (même
-> un fichier déjà suivi). Généré le **2026-10-14**.
+> un fichier déjà suivi). Généré le **2026-11-02**.
 
 ---
 
 ## En bref
 
-Le projet représente **~75 200 lignes de code**, réparties sur **424 fichiers**. Une fois les
+Le projet représente **~79 500 lignes de code**, réparties sur **417 fichiers**. Une fois les
 tests mis à part :
 
 | | Code effectif | Code de tests | Total |
 |---|---:|---:|---:|
-| 🐍 **Backend** (Python / FastAPI) | 14 357 | 10 302 | 24 659 |
-| 🟦 **Frontend** (TypeScript + CSS / React) | 32 432 | 3 997 | 36 429 |
-| 🗂️ **Config & doc** (JSON, Markdown, YAML…) | — | — | 14 104 |
-| **Total** | **46 789** | **14 299** | **75 192** |
+| 🐍 **Backend** (Python / FastAPI) | 15 308 | 11 120 | 26 428 |
+| 🟦 **Frontend** (TypeScript + CSS / React) | 28 506 | 7 862 | 36 368 |
+| 🗂️ **Config & doc** (JSON, Markdown, YAML…) | — | — | 16 699 |
+| **Total** | **43 814** | **18 982** | **79 495** |
 
-- Côté **backend**, les tests pèsent **~72 %** du code applicatif : la couverture est dense.
-- Côté **frontend**, les tests pèsent **~12 %** du code effectif — **~19 %** si l'on écarte les
+- Côté **backend**, les tests pèsent **~73 %** du code applicatif : la couverture est dense.
+- Côté **frontend**, les tests pèsent **~28 %** du code effectif — **~50 %** si l'on écarte les
   types OpenAPI générés (voir plus bas).
 
-À cela s'ajoutent **~15 900 lignes de commentaires**, signe d'un code plutôt bien documenté
-(surtout côté Python, où plus de 26 % des lignes non vides sont des commentaires).
+À cela s'ajoutent **~17 000 lignes de commentaires**, signe d'un code plutôt bien documenté
+(surtout côté Python, où 27 % des lignes non vides sont des commentaires).
 
 ---
 
@@ -34,9 +34,9 @@ Est compté comme **test** tout ce qui se trouve sous `backend/tests/` (y compri
 
 | Catégorie | Fichiers | Code | Commentaires | Vides |
 |---|---:|---:|---:|---:|
-| Python effectif (`app/`, `alembic/`, `seeds/`…) | 140 | 14 357 | 5 680 | 3 817 |
-| Python de tests (`tests/`) | 34 | 10 302 | 3 285 | 3 284 |
-| **Total Python** | **174** | **24 659** | **8 965** | **7 101** |
+| Python effectif (`app/`, `alembic/`, `seeds/`…) | 141 | 15 308 | 6 016 | 4 036 |
+| Python de tests (`tests/`) | 36 | 11 120 | 3 753 | 3 531 |
+| **Total Python** | **177** | **26 428** | **9 769** | **7 567** |
 
 ---
 
@@ -47,13 +47,13 @@ test de `src/test/` (`setup.ts`, `matchMedia.ts`).
 
 | Catégorie | Fichiers | Code | Commentaires | Vides |
 |---|---:|---:|---:|---:|
-| TypeScript effectif | 168 | 28 961 | 5 817 | 1 487 |
-| &nbsp;&nbsp;↳ dont types générés (`src/types/openapi.gen.ts`) | 1 | 11 915 | 2 996 | 1 |
-| &nbsp;&nbsp;↳ dont TypeScript écrit à la main | 167 | 17 046 | 2 821 | 1 486 |
-| CSS (`src/index.css`) | 1 | 3 471 | 461 | 638 |
-| **Total effectif** | **169** | **32 432** | **6 278** | **2 125** |
-| TypeScript de tests | 44 | 3 997 | 253 | 736 |
-| **Total frontend** | **213** | **36 429** | **6 531** | **2 861** |
+| TypeScript effectif | 134 | 28 486 | 5 897 | 1 332 |
+| &nbsp;&nbsp;↳ dont types générés (`src/types/openapi.gen.ts`) | 1 | 12 624 | 3 206 | 1 |
+| &nbsp;&nbsp;↳ dont TypeScript écrit à la main | 133 | 15 862 | 2 691 | 1 331 |
+| CSS (`src/tailwind.css`) | 1 | 20 | 16 | 2 |
+| **Total effectif** | **135** | **28 506** | **5 913** | **1 334** |
+| TypeScript de tests | 57 | 7 862 | 302 | 1 026 |
+| **Total frontend** | **192** | **36 368** | **6 215** | **2 360** |
 
 > `cloc` regroupe `.ts` et `.tsx` sous « TypeScript ». `openapi.gen.ts` est produit à partir du
 > schéma OpenAPI du backend (`scripts/gen-api.mjs`) : il gonfle le volume sans être du code
@@ -65,22 +65,22 @@ test de `src/test/` (`setup.ts`, `matchMedia.ts`).
 
 | Langage | Fichiers | Code | Commentaires | Vides |
 |---|---:|---:|---:|---:|
-| JSON | 7 | 8 141 | 0 | 4 |
-| Markdown | 11 | 5 227 | 0 | 1 484 |
-| YAML | 3 | 213 | 210 | 29 |
-| Bourne Shell | 5 | 250 | 97 | 37 |
-| JavaScript | 2 | 58 | 27 | 6 |
-| Dockerfile | 2 | 51 | 39 | 20 |
-| TOML | 1 | 42 | 16 | 6 |
+| JSON | 8 | 8 942 | 0 | 4 |
+| Markdown | 11 | 5 582 | 0 | 1 516 |
+| Bourne Shell | 13 | 1 534 | 535 | 166 |
+| YAML | 4 | 349 | 306 | 46 |
+| Dockerfile | 3 | 67 | 76 | 25 |
+| JavaScript | 1 | 49 | 22 | 6 |
+| TOML | 1 | 43 | 16 | 6 |
 | SQL | 1 | 41 | 57 | 19 |
 | INI | 1 | 33 | 0 | 9 |
+| SVG | 3 | 26 | 0 | 0 |
 | Mako | 1 | 18 | 0 | 8 |
-| HTML | 1 | 15 | 7 | 0 |
-| SVG | 2 | 15 | 0 | 0 |
-| **Total** | **37** | **14 104** | **453** | **1 622** |
+| HTML | 1 | 15 | 8 | 0 |
+| **Total** | **48** | **16 699** | **1 020** | **1 805** |
 
-> Le JSON est dominé par deux fichiers générés : `DATABASE.erd.json` (5 189 lignes) et
-> `admin-frontend/package-lock.json` (2 849 lignes).
+> Le JSON est dominé par deux fichiers générés : `DATABASE.erd.json` (5 211 lignes) et
+> `admin-frontend/package-lock.json` (3 597 lignes).
 
 ---
 
@@ -88,22 +88,22 @@ test de `src/test/` (`setup.ts`, `matchMedia.ts`).
 
 | Langage | Fichiers | Code | Commentaires | Vides |
 |---|---:|---:|---:|---:|
-| TypeScript | 212 | 32 958 | 6 070 | 2 223 |
-| Python | 174 | 24 659 | 8 965 | 7 101 |
-| JSON | 7 | 8 141 | 0 | 4 |
-| Markdown | 11 | 5 227 | 0 | 1 484 |
-| CSS | 1 | 3 471 | 461 | 638 |
-| YAML | 3 | 213 | 210 | 29 |
-| Bourne Shell | 5 | 250 | 97 | 37 |
-| JavaScript | 2 | 58 | 27 | 6 |
-| Dockerfile | 2 | 51 | 39 | 20 |
-| TOML | 1 | 42 | 16 | 6 |
+| TypeScript | 191 | 36 348 | 6 199 | 2 358 |
+| Python | 177 | 26 428 | 9 769 | 7 567 |
+| JSON | 8 | 8 942 | 0 | 4 |
+| Markdown | 11 | 5 582 | 0 | 1 516 |
+| Bourne Shell | 13 | 1 534 | 535 | 166 |
+| YAML | 4 | 349 | 306 | 46 |
+| Dockerfile | 3 | 67 | 76 | 25 |
+| JavaScript | 1 | 49 | 22 | 6 |
+| TOML | 1 | 43 | 16 | 6 |
 | SQL | 1 | 41 | 57 | 19 |
 | INI | 1 | 33 | 0 | 9 |
+| SVG | 3 | 26 | 0 | 0 |
+| CSS | 1 | 20 | 16 | 2 |
 | Mako | 1 | 18 | 0 | 8 |
-| HTML | 1 | 15 | 7 | 0 |
-| SVG | 2 | 15 | 0 | 0 |
-| **Total** | **424** | **75 192** | **15 949** | **11 584** |
+| HTML | 1 | 15 | 8 | 0 |
+| **Total** | **417** | **79 495** | **17 004** | **11 732** |
 
 ---
 
