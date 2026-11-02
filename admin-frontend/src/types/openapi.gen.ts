@@ -71,6 +71,13 @@ export interface paths {
          *
          *     Idempotent du point de vue de l'appelant (204 même si le jeton est déjà le dernier), et
          *     volontairement sans corps : le client vide son stockage local dans tous les cas.
+         *
+         *     Une session déjà révoquée, ou celle d'un membre désactivé, se déconnecte aussi : rien à
+         *     révoquer (``token_version`` n'est incrémenté que pour une session valide — un jeton révoqué
+         *     ne doit pas pouvoir déconnecter les autres appareils de son membre), mais le cookie SSO est
+         *     effacé, sinon il survivait à la déconnexion. Le jeton doit tout de même être authentique
+         *     (signature, expiration) : un site tiers ne pose pas d'en-tête ``Authorization`` et ne peut
+         *     donc pas déconnecter quelqu'un à son insu.
          */
         post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;
@@ -283,6 +290,26 @@ export interface paths {
         patch: operations["update_member_api_v1_members__member_id__patch"];
         trace?: never;
     };
+    "/api/v1/members/{member_id}/scheduled-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Scheduled Status
+         * @description Annule le changement de statut que la passation a programmé pour ce membre.
+         */
+        delete: operations["cancel_scheduled_status_api_v1_members__member_id__scheduled_status_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/members/delete": {
         parameters: {
             query?: never;
@@ -298,6 +325,93 @@ export interface paths {
          *     :func:`members_service.delete_members`).
          */
         post: operations["bulk_delete_members_api_v1_members_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/members/matching/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Matching Members
+         * @description What a bulk action by filters (``POST /members/delete-matching`` or
+         *     ``/members/status-matching``) would change — nothing is written. Gives the admin the
+         *     exact count to confirm (and to send as ``expected_count``).
+         */
+        post: operations["preview_matching_members_api_v1_members_matching_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/members/delete-matching": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Matching Members
+         * @description Permanently delete every member the list's filters match (all pages) — all or
+         *     nothing, own account and untouchable protected members excluded, 409 when
+         *     ``expected_count`` no longer matches (see :func:`members_service.delete_matching`).
+         */
+        post: operations["delete_matching_members_api_v1_members_delete_matching_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/members/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk Set Members Status
+         * @description Disable or reactivate several members at once — one direction per call, all or
+         *     nothing (see :func:`members_service.set_members_status`).
+         */
+        post: operations["bulk_set_members_status_api_v1_members_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/members/status-matching": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Matching Members Status
+         * @description Disable or reactivate every member the list's filters match (all pages) — same
+         *     exclusions and 409 as ``POST /members/delete-matching`` (see
+         *     :func:`members_service.set_matching_status`).
+         */
+        post: operations["set_matching_members_status_api_v1_members_status_matching_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3159,6 +3273,54 @@ export interface components {
             deleted: number;
         };
         /**
+         * MemberBulkFilters
+         * @description The filters of ``GET /members``, same meaning, to target every listed member at once.
+         *
+         *     ``account_type`` is required: a bulk action by filters always stays within one tab of
+         *     the admin (persons or functional accounts), never "every account of the instance".
+         */
+        MemberBulkFilters: {
+            /**
+             * Status
+             * @description Filtrer par statut
+             */
+            status?: string | null;
+            /**
+             * Group
+             * @description Filtrer par code de groupe
+             */
+            group?: string | null;
+            /** Account Type */
+            account_type: string;
+            /**
+             * Search
+             * @description Recherche nom, prénom ou e-mail
+             */
+            search?: string | null;
+        };
+        /**
+         * MemberBulkStatusIn
+         * @description ``POST /members/status``: put several members in one status, in one transaction.
+         *     Same cap as :class:`MemberBulkDeleteIn`.
+         */
+        MemberBulkStatusIn: {
+            /** Ids */
+            ids: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+        };
+        /**
+         * MemberBulkStatusOut
+         * @description How many members changed status (those already in it are left alone).
+         */
+        MemberBulkStatusOut: {
+            /** Changed */
+            changed: number;
+        };
+        /**
          * MemberCreate
          * @description ``POST /members`` request body (cahier §12.3). Extra fields rejected.
          */
@@ -3189,6 +3351,18 @@ export interface components {
             slack_id?: string | null;
             /** Notes */
             notes?: string | null;
+        };
+        /**
+         * MemberDeleteMatchingIn
+         * @description ``POST /members/delete-matching``: permanently delete every member matching the list's
+         *     filters (all pages), in one transaction. ``expected_count`` is the ``affected`` count
+         *     shown to — and typed back by — the admin: any other count server-side is a 409 and
+         *     nothing is deleted.
+         */
+        MemberDeleteMatchingIn: {
+            filters: components["schemas"]["MemberBulkFilters"];
+            /** Expected Count */
+            expected_count: number;
         };
         /**
          * MemberDetail
@@ -3256,6 +3430,7 @@ export interface components {
              * @default false
              */
             is_superadmin: boolean;
+            scheduled_status?: components["schemas"]["ScheduledStatusOut"] | null;
         };
         /**
          * MemberDisableResponse
@@ -3295,6 +3470,8 @@ export interface components {
             mandates_created: number;
             /** Skipped Rows */
             skipped_rows: components["schemas"]["SkippedRowOut"][];
+            /** Self Disabled */
+            self_disabled: boolean;
         };
         /**
          * MemberImportCommitRowIn
@@ -3573,10 +3750,61 @@ export interface components {
              */
             is_superadmin: boolean;
             /**
+             * Is Protected
+             * @default false
+             */
+            is_protected: boolean;
+            /**
              * Current Positions
              * @default []
              */
             current_positions: string[];
+        };
+        /**
+         * MemberMatchingPreview
+         * @description ``matched`` = the list's total; ``affected`` = exactly the members the action would
+         *     change, once set aside those it leaves as they are (already disabled, for a disable;
+         *     not disabled, for an enable), the admin's own account (``excluded_self``) and the
+         *     protected members they have no authority over (``excluded_protected``) — the last two
+         *     counted only among the members the action would otherwise have changed.
+         */
+        MemberMatchingPreview: {
+            /** Matched */
+            matched: number;
+            /** Affected */
+            affected: number;
+            /** Excluded Self */
+            excluded_self: boolean;
+            /** Excluded Protected */
+            excluded_protected: number;
+        };
+        /**
+         * MemberMatchingPreviewIn
+         * @description ``POST /members/matching/preview``: what a bulk action by filters would do.
+         */
+        MemberMatchingPreviewIn: {
+            filters: components["schemas"]["MemberBulkFilters"];
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "delete" | "disable" | "enable";
+        };
+        /**
+         * MemberStatusMatchingIn
+         * @description ``POST /members/status-matching``: put every member matching the list's filters (all
+         *     pages) in one status. ``expected_count`` is the preview's ``affected``: any other count
+         *     server-side is a 409 and nothing changes.
+         */
+        MemberStatusMatchingIn: {
+            filters: components["schemas"]["MemberBulkFilters"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+            /** Expected Count */
+            expected_count: number;
         };
         /**
          * MemberUpdate
@@ -3946,6 +4174,22 @@ export interface components {
             pole: string;
             /** Groups */
             groups?: string[];
+        };
+        /**
+         * ScheduledStatusOut
+         * @description A status the handover deferred to the changeover day (``scheduled_status_changes``).
+         */
+        ScheduledStatusOut: {
+            /**
+             * Target Status
+             * @enum {string}
+             */
+            target_status: "active" | "alumni" | "disabled";
+            /**
+             * Apply On
+             * Format: date
+             */
+            apply_on: string;
         };
         /**
          * ServerEventBulkResolveIn
@@ -5903,6 +6147,107 @@ export interface operations {
             };
         };
     };
+    cancel_scheduled_status_api_v1_members__member_id__scheduled_status_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     bulk_delete_members_api_v1_members_delete_post: {
         parameters: {
             query?: never;
@@ -5923,6 +6268,426 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberBulkDeleteOut"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preview_matching_members_api_v1_members_matching_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberMatchingPreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberMatchingPreview"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_matching_members_api_v1_members_delete_matching_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberDeleteMatchingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberBulkDeleteOut"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bulk_set_members_status_api_v1_members_status_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberBulkStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberBulkStatusOut"];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_matching_members_status_api_v1_members_status_matching_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberStatusMatchingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberBulkStatusOut"];
                 };
             };
             /** @description Requête malformée. */

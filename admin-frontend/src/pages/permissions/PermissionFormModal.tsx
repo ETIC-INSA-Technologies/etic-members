@@ -1,10 +1,8 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
-import { FormModal } from "../../components/FormModal";
-import { Field } from "../../components/Field";
+import { FormDialog, FormField, Input, Textarea } from "@etic-insa/ui";
 import type { Permission } from "../../types/api";
 
-interface PermissionFormValues {
+export interface PermissionFormValues {
   code: string;
   name: string;
   description: string;
@@ -13,65 +11,50 @@ interface PermissionFormValues {
 interface PermissionFormModalProps {
   mode: "create" | "edit";
   initial?: Permission;
-  busy: boolean;
-  error: unknown;
-  onSubmit: (values: PermissionFormValues) => void;
+  /**
+   * Enregistrement. Le dialogue attend la promesse (`mutateAsync`) : champs figés pendant
+   * l'envoi, erreur affichée en tête s'il échoue, fermeture (`onClose`) s'il aboutit.
+   */
+  onSubmit: (values: PermissionFormValues) => Promise<unknown>;
   onClose: () => void;
 }
 
-export function PermissionFormModal({
-  mode,
-  initial,
-  busy,
-  error,
-  onSubmit,
-  onClose,
-}: PermissionFormModalProps) {
+export function PermissionFormModal({ mode, initial, onSubmit, onClose }: PermissionFormModalProps) {
   const [code, setCode] = useState(initial?.code ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    onSubmit({ code, name, description });
-  }
-
   return (
-    <FormModal
-      title={mode === "create" ? "Créer une permission" : "Modifier la permission"}
-      formId="permission-form"
-      busy={busy}
-      error={error}
-      onSubmit={handleSubmit}
-      onClose={onClose}
+    <FormDialog
+      titre={mode === "create" ? "Créer une permission" : "Modifier la permission"}
+      ouvert
+      onOuvertChange={(ouvert) => {
+        if (!ouvert) onClose();
+      }}
+      onEnvoyer={() => onSubmit({ code, name, description })}
     >
-      <Field
-        label="Code"
-        htmlFor="code"
-        required
-        help="Convention : app.ressource.action"
-      >
-        <input
-          id="code"
+      <FormField libelle="Code" obligatoire description="Convention : app.ressource.action">
+        <Input
+          name="code"
           value={code}
           onChange={(e) => setCode(e.target.value.trim().toLowerCase())}
           disabled={mode === "edit"}
-          required
           placeholder="app.ressource.action"
           pattern="[a-z0-9_]+(\.[a-z0-9_]+)+"
+          className="font-mono"
         />
-      </Field>
-      <Field label="Nom affiché" htmlFor="name" required>
-        <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
-      </Field>
-      <Field label="Description" htmlFor="description">
-        <textarea
-          id="description"
+      </FormField>
+      <FormField libelle="Nom affiché" obligatoire>
+        <Input name="name" value={name} onChange={(e) => setName(e.target.value)} />
+      </FormField>
+      <FormField libelle="Description">
+        <Textarea
+          name="description"
           rows={3}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
         />
-      </Field>
-    </FormModal>
+      </FormField>
+    </FormDialog>
   );
 }

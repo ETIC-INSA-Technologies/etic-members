@@ -1,4 +1,6 @@
-import { AuthImage } from "./AuthImage";
+import { AuthAvatar, cn } from "@etic-insa/ui";
+import type { AuthImageCharger } from "@etic-insa/ui";
+import { lireFichier } from "../api/files";
 
 interface AvatarProps {
   /** Authenticated photo path (e.g. `/members/{id}/photo`), or null when none is stored. */
@@ -12,22 +14,26 @@ interface AvatarProps {
   className?: string;
 }
 
+/** Diamètre par défaut d'une photo de profil, en px (fiche, profil, éditeur de photo). */
+export const AVATAR_SIZE = 64;
+
+// Un `<img src>` ne peut pas s'authentifier : les octets passent par l'API (jeton Bearer).
+export const chargerPhoto: AuthImageCharger = lireFichier;
+
 /**
- * The single way a member's profile picture is displayed. The initials always sit in the
- * circle; the photo, when there is one, is layered on top. `AuthImage` renders an empty
- * transparent box while loading or on error, so the initials show through instead of a
- * blank grey disc.
+ * The single way a member's profile picture is displayed: the `AuthAvatar` of @etic-insa/ui,
+ * which keeps the initials while the photo is missing, loading or failing.
  */
-export function Avatar({ src, initials, size = 64, refreshKey, className }: AvatarProps) {
+export function Avatar({ src, initials, size = AVATAR_SIZE, refreshKey, className }: AvatarProps) {
   return (
-    <span
-      className={["avatar", className].filter(Boolean).join(" ")}
+    <AuthAvatar
+      src={src}
+      charger={chargerPhoto}
+      cle={refreshKey}
+      initiales={initials}
+      // Le diamètre est libre (les tailles shadcn s'arrêtent à 40 px) ; les initiales suivent.
       style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }}
-    >
-      <span className="avatar-initials" aria-hidden="true">
-        {initials}
-      </span>
-      {src ? <AuthImage className="avatar-img" src={src} refreshKey={refreshKey} /> : null}
-    </span>
+      className={cn("[&_[data-slot=avatar-fallback]]:text-[length:inherit] [&_[data-slot=avatar-fallback]]:font-semibold", className)}
+    />
   );
 }

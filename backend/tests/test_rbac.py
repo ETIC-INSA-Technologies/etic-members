@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
+from types import SimpleNamespace
+
 from app.core.db import SessionLocal
 from app.services import rbac
 from tests.conftest import auth_headers
@@ -340,3 +343,31 @@ def test_require_permission_allows_holder(make_member, grant_permission):
     m = make_member(groups=["membre"])
     resp = tc.get("/protected", headers=auth_headers(m.google_sub, m.email))
     assert resp.status_code == 200
+
+
+def test_invariant_4_check_is_serialized_on_postgresql(monkeypatch):
+    """Two concurrent removals of the last two superadmins would each see the other as active:
+    on PostgreSQL, a removal touching an active superadmin takes a transaction-scoped advisory
+    lock, then re-reads the actives; any other removal (or a read-only preview) does not."""
+    superadmin, other = uuid.uuid4(), uuid.uuid4()
+    reads: list[int] = []
+    monkeypatch.setattr(
+        rbac, "active_superadmin_ids", lambda db, also=(): reads.append(1) or {superadmin}
+    )
+    executed: list[str] = []
+
+    class _Session:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement):
+            executed.append(str(statement))
+
+    assert rbac.superadmins_none_would_remain(_Session(), [superadmin]) == {superadmin}
+    assert len(executed) == 1 and "pg_advisory_xact_lock" in executed[0]
+    assert len(reads) == 2  # re-read under the lock
+
+    executed.clear()
+    assert rbac.superadmins_none_would_remain(_Session(), [other]) == set()
+    assert rbac.superadmins_none_would_remain(_Session(), [superadmin], lock=False)
+    assert executed == []

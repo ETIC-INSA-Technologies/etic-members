@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { createPath, Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
-import { Loading } from "./Loading";
+import { CenteredScreen, Loading } from "@etic-insa/ui";
 import { loginSearchForNext, loginSearchForProtectedPage } from "../utils/ssoResume";
 
 /**
@@ -33,9 +33,9 @@ export function ProtectedRoute() {
 
   if (isLoading) {
     return (
-      <div className="login-screen">
-        <Loading label="Vérification de la session…" />
-      </div>
+      <CenteredScreen>
+        <Loading libelle="Vérification de la session…" />
+      </CenteredScreen>
     );
   }
 

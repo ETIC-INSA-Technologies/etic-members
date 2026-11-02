@@ -39,6 +39,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "member.deleted": "Membre supprimé",
   "member.disabled": "Membre désactivé",
   "member.status_applied": "Statut de membre appliqué",
+  "member.status_skipped": "Statut de membre non appliqué",
+  "member.status_schedule_cancelled": "Statut programmé annulé",
   "member.import_committed": "Import CSV confirmé",
   "member.import_cancelled": "Import CSV annulé",
   "member.hubspot_id_linked": "Identifiant HubSpot lié",

@@ -27,7 +27,7 @@ Frontend (depuis `admin-frontend/`) :
 - Si une dépendance a changé : `npm audit --omit=dev --audit-level=high` (bloquant en CI ; contrôle
   `frontend-audit` de `verifier.sh`).
 - Navigateur **seulement après un changement de mise en page** (CSS, grille/flex, largeurs de
-  table, nouveau composant visuel, vue mobile) : c'est là qu'il trouve des défauts que jsdom ne voit
+  table, nouveau composant visuel, vue mobile) : c'est là qu'il trouve des défauts que happy-dom ne voit
   pas (débordements, retours à la ligne, boutons coupés). Pour la logique et les comportements
   (états, validation, flux), il ne fait que confirmer : vitest + relecture/`/code-review` suffisent,
   pas de navigateur. Modifications mineures exemptées.

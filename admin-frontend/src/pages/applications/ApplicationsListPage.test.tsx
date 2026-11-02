@@ -1,13 +1,18 @@
 import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApplicationsListPage } from "./ApplicationsListPage";
 import { applicationsApi } from "../../api/applications";
+import { ErreurApi } from "@etic-insa/auth";
 import type { Application } from "../../types/api";
 
-vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: () => true }) }));
+let canManageAccess = true;
+vi.mock("../../auth/AuthContext", () => ({
+  useAuth: () => ({ hasPermission: () => canManageAccess }),
+}));
 vi.mock("../../api/applications", () => ({
   applicationsApi: {
     list: vi.fn(),
@@ -70,6 +75,7 @@ function DetailStub() {
 const rowOf = async (name: string) => (await screen.findByText(name)).closest("tr") as HTMLElement;
 
 beforeEach(() => {
+  canManageAccess = true;
   vi.mocked(applicationsApi.list)
     .mockReset()
     .mockResolvedValue({ items: [BASE, OVERLAPPING, EXPIRED] });
@@ -81,9 +87,11 @@ describe("ApplicationsListPage — ancien secret encore accepté", () => {
   it("ne signale l'ancien secret que si son échéance est à venir", async () => {
     renderPage();
     const overlapping = await rowOf("Appli en rotation");
-    expect(within(overlapping).getByText("Ancien secret")).toHaveAttribute(
-      "title",
-      expect.stringMatching(/^Ancien secret accepté jusqu'au/),
+    // L'explication est lue à la suite du badge, dans l'élément focalisable qui le porte.
+    expect(
+      within(overlapping).getByText("Ancien secret").closest('[data-slot="explained-badge"]'),
+    ).toHaveTextContent(
+      /^Ancien secret : Ancien secret accepté jusqu'au .* : l'invalider depuis la fiche$/,
     );
 
     for (const name of ["ETIC Docs", "Chevauchement échu"]) {
@@ -150,7 +158,53 @@ describe("ApplicationsListPage — lignes", () => {
     });
     renderPage();
     const incomplete = within(await rowOf("ETIC Docs")).getByText("Incomplet");
-    expect(incomplete).toHaveAttribute("title", expect.stringMatching(/Aucune URL de retour/));
+    expect(incomplete.closest('[data-slot="explained-badge"]')).toHaveTextContent(
+      /Aucune URL de retour/,
+    );
     expect(within(await rowOf("Appli en rotation")).getByText("Activé")).toBeInTheDocument();
+  });
+
+  it("explique un badge d'état dans une bulle", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const incomplete = within(await rowOf("ETIC Docs")).getByText("Incomplet");
+    await user.hover(incomplete);
+    // La bulle d'`ExplainedBadge` est un `Toggletip`, sans rôle `tooltip`.
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="toggletip-content"]')).toHaveTextContent(
+        "Aucune URL de retour : toute connexion SSO est refusée",
+      ),
+    );
+  });
+
+  it("donne un lien vers la fiche dans la colonne du nom", async () => {
+    renderPage();
+    expect(await screen.findByRole("link", { name: "ETIC Docs" })).toHaveAttribute(
+      "href",
+      `/applications/${BASE.id}`,
+    );
+  });
+
+  it("dit qu'aucune application n'est déclarée", async () => {
+    vi.mocked(applicationsApi.list).mockResolvedValue({ items: [] });
+    renderPage();
+    expect(await screen.findByText("Aucune application déclarée.")).toBeInTheDocument();
+  });
+
+  it("affiche l'échec du chargement", async () => {
+    vi.mocked(applicationsApi.list).mockRejectedValue(
+      new ErreurApi(500, "internal", "Erreur serveur", null),
+    );
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Erreur serveur");
+  });
+});
+
+describe("ApplicationsListPage — droits", () => {
+  it("refuse la page sans la permission de gérer les accès", async () => {
+    canManageAccess = false;
+    renderPage();
+    expect(await screen.findByText(/permission/i)).toBeInTheDocument();
+    expect(applicationsApi.list).not.toHaveBeenCalled();
   });
 });

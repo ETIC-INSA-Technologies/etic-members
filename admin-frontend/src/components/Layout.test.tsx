@@ -1,12 +1,17 @@
 import { StrictMode, act } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { LienProvider } from "@etic-insa/ui";
 
 import { Layout } from "./Layout";
+import { RouterLink } from "./RouterLink";
 import { resumeSso } from "../auth/ssoResumeNavigation";
 import { setMobileViewport } from "../test/matchMedia";
 
+// Droits du compte connecté : tous par défaut, un test en retire en remplissant `denied`.
+const auth = vi.hoisted(() => ({ denied: new Set<string>(), photoVersion: 0, hasPhoto: false }));
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
     me: {
@@ -15,12 +20,24 @@ vi.mock("../auth/AuthContext", () => ({
       email: "ada@example.org",
       permissions: [],
       preferences: { theme: "system" },
-      profile: { first_name: "Ada", last_name: "Lovelace" },
+      profile: {
+        first_name: "Ada",
+        last_name: "Lovelace",
+        profile_picture_url: auth.hasPhoto ? "/media/photo.bin" : null,
+      },
     },
     setTheme: vi.fn(),
-    hasPermission: () => true,
+    hasPermission: (code: string) => !auth.denied.has(code),
     logout: vi.fn(),
+    photoVersion: auth.photoVersion,
   }),
+}));
+
+// La photo du menu du compte passe par `apiLong.lireBlob` : on compte les requêtes.
+const lireBlob = vi.hoisted(() => vi.fn());
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
+  apiLong: { lireBlob },
 }));
 
 // Le Layout lit la fiche du membre affiché pour surligner le bon lien : hors sujet ici, et
@@ -52,31 +69,38 @@ vi.mock("./ProfileCompletionDialog", () => ({
 vi.mock("../auth/ssoResumeNavigation", () => ({ resumeSso: vi.fn() }));
 
 function renderLayout(initialPath = "/members", { strict = false } = {}) {
+  // Les liens passent par le routeur grâce au `LienProvider` de `Root` (App.tsx), repris ici.
   const tree = (
-    <MemoryRouter initialEntries={[initialPath]}>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route path="/members" element={<div>Page membres</div>} />
-          <Route path="/groups" element={<div>Page groupes</div>} />
-          <Route path="/profile" element={<div>Page profil</div>} />
-        </Route>
-      </Routes>
-    </MemoryRouter>
+    <LienProvider lien={RouterLink}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/members" element={<div>Page membres</div>} />
+            <Route path="/groups" element={<div>Page groupes</div>} />
+            <Route path="/profile" element={<div>Page profil</div>} />
+            <Route path="/settings" element={<div>Page paramètres</div>} />
+            <Route path="/members/:id" element={<div>Page fiche</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </LienProvider>
   );
   return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
-const sidebar = () => document.getElementById("app-sidebar") as HTMLElement;
-const toggle = () => screen.getByRole("button", { name: "Ouvrir le menu" });
-
 beforeEach(() => {
+  auth.denied.clear();
+  auth.photoVersion = 0;
+  auth.hasPhoto = false;
+  lireBlob.mockReset().mockResolvedValue(new Blob(["x"]));
+  URL.createObjectURL = vi.fn(() => "blob:photo");
+  URL.revokeObjectURL = vi.fn();
   profilePrompt.needed = false;
   vi.mocked(resumeSso).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   cleanup();
-  document.body.style.overflow = "";
 });
 
 const RESUME = "http://localhost:8000/api/v1/auth/sso/authorize?app=eticdocs";
@@ -149,88 +173,109 @@ describe("Layout — reprise SSO après l'invite de profil", () => {
   });
 });
 
-describe("Layout — affichage ordinateur", () => {
-  it("garde la colonne latérale telle quelle, sans tiroir ni barre supérieure", () => {
+/**
+ * La coquille elle-même (repli, tiroir, confirmation de déconnexion, thème) est testée dans
+ * @etic-insa/ui. Ici : ce que Members lui fournit — rubriques filtrées par les droits, lien
+ * actif, menu du compte, routeur.
+ */
+describe("Layout — coquille", () => {
+  it("montre les rubriques, le lien actif et la page, sans barre du haut sur ordinateur", () => {
+    renderLayout("/groups");
+
+    const nav = screen.getByRole("navigation", { name: "Navigation principale" });
+    expect(nav).toHaveTextContent("Accès & droits");
+    expect(screen.getByRole("link", { name: "Groupes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Comptes membres" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByText("Page groupes")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ouvrir le menu" })).not.toBeInTheDocument();
+  });
+
+  it("navigue par le routeur", async () => {
+    const user = userEvent.setup();
     renderLayout();
 
-    expect(screen.queryByRole("button", { name: "Ouvrir le menu" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Fermer le menu" })).not.toBeInTheDocument();
-    expect(sidebar()).not.toHaveClass("sidebar-drawer");
-    expect(sidebar()).not.toHaveAttribute("inert");
-    expect(sidebar().parentElement).not.toHaveClass("is-mobile");
-    // Les liens du menu sont atteignables directement, comme avant.
-    expect(screen.getByRole("link", { name: "Groupes" })).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Groupes" }));
+    expect(screen.getByText("Page groupes")).toBeInTheDocument();
+  });
+
+  it("ouvre « Mon profil » et « Paramètres » depuis le menu du compte", async () => {
+    const user = userEvent.setup();
+    renderLayout();
+
+    await user.click(screen.getByRole("button", { name: "Ada Lovelace, menu du compte" }));
+    expect(await screen.findByRole("menuitem", { name: "Paramètres" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Mon profil" }));
+    expect(await screen.findByText("Page fiche")).toBeInTheDocument();
+  });
+
+  it("n'offre « Paramètres » que par le menu du compte, qui le marque comme actif", () => {
+    renderLayout("/settings");
+    expect(screen.getByText("Page paramètres")).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Navigation principale" });
+    expect(within(nav).queryByRole("link", { name: "Paramètres" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ada Lovelace, menu du compte" })).toHaveAttribute(
+      "data-active",
+    );
+  });
+
+  it("sans droits d'administration, « Mon profil » mène à /profile et « Paramètres » disparaît", async () => {
+    auth.denied = new Set([
+      "eticmembers.members.read",
+      "eticmembers.settings.manage",
+      "eticmembers.org.read",
+      "eticmembers.access.manage",
+      "eticmembers.system.manage",
+    ]);
+    const user = userEvent.setup();
+    renderLayout("/profile");
+
+    // Aucune rubrique permise : la navigation est vide.
+    expect(screen.queryByRole("link", { name: "Comptes membres" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ada Lovelace, menu du compte" }));
+    expect(await screen.findByRole("menuitem", { name: "Mon profil" })).toHaveAttribute(
+      "href",
+      "/profile",
+    );
+    expect(screen.queryByRole("menuitem", { name: "Paramètres" })).not.toBeInTheDocument();
+  });
+
+  it("sur mobile, ouvre la navigation en tiroir", async () => {
+    setMobileViewport(true);
+    const user = userEvent.setup();
+    renderLayout();
+
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ouvrir le menu" }));
+    await user.click(await screen.findByRole("link", { name: "Groupes" }));
+
+    expect(screen.getByText("Page groupes")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("navigation")).not.toBeInTheDocument());
   });
 });
 
-describe("Layout — tiroir de navigation sur mobile", () => {
-  it("ferme le tiroir au repos et le rend inerte", () => {
-    setMobileViewport(true);
-    renderLayout();
+describe("Layout — photo du menu du compte", () => {
+  it("refait la requête de la photo quand sa version change (envoi, remplacement, suppression)", async () => {
+    auth.hasPhoto = true;
+    const view = renderLayout();
+    await waitFor(() => expect(lireBlob).toHaveBeenCalledTimes(1));
+    expect(lireBlob.mock.calls[0][0]).toBe("/members/00000000-0000-4000-8000-000000000001/photo");
 
-    expect(sidebar()).toHaveClass("sidebar-drawer");
-    expect(sidebar()).not.toHaveClass("open");
-    expect(sidebar()).toHaveAttribute("inert");
-    expect(toggle()).toHaveAttribute("aria-expanded", "false");
-    expect(toggle()).toHaveAttribute("aria-controls", "app-sidebar");
-    expect(screen.getByText("Page membres")).toBeInTheDocument();
-  });
-
-  it("ouvre le tiroir, y porte le focus, bloque le défilement et rend la page inerte", () => {
-    setMobileViewport(true);
-    renderLayout();
-
-    fireEvent.click(toggle());
-
-    expect(sidebar()).toHaveClass("open");
-    expect(sidebar()).not.toHaveAttribute("inert");
-    expect(toggle()).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Fermer le menu" })).toHaveFocus();
-    expect(document.body.style.overflow).toBe("hidden");
-    expect(screen.getByText("Page membres").closest(".main-area")).toHaveAttribute("inert");
-  });
-
-  it("se referme de lui-même à la navigation et rend le focus au bouton d'ouverture", () => {
-    setMobileViewport(true);
-    renderLayout();
-
-    fireEvent.click(toggle());
-    fireEvent.click(screen.getByRole("link", { name: "Groupes" }));
-
-    expect(screen.getByText("Page groupes")).toBeInTheDocument();
-    expect(sidebar()).not.toHaveClass("open");
-    expect(sidebar()).toHaveAttribute("inert");
-    expect(document.body.style.overflow).toBe("");
-    expect(toggle()).toHaveFocus();
-  });
-
-  it("se referme avec Échap, le bouton « Fermer » ou un clic sur le voile", () => {
-    setMobileViewport(true);
-    const { container } = renderLayout();
-
-    fireEvent.click(toggle());
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(sidebar()).not.toHaveClass("open");
-
-    fireEvent.click(toggle());
-    fireEvent.click(screen.getByRole("button", { name: "Fermer le menu" }));
-    expect(sidebar()).not.toHaveClass("open");
-
-    fireEvent.click(toggle());
-    fireEvent.click(container.querySelector(".nav-backdrop") as HTMLElement);
-    expect(sidebar()).not.toHaveClass("open");
-  });
-
-  it("redevient une colonne ordinaire quand la fenêtre repasse sur ordinateur", () => {
-    setMobileViewport(true);
-    renderLayout();
-    fireEvent.click(toggle());
-
-    act(() => setMobileViewport(false));
-
-    expect(screen.queryByRole("button", { name: "Ouvrir le menu" })).not.toBeInTheDocument();
-    expect(sidebar()).not.toHaveClass("sidebar-drawer");
-    expect(sidebar()).not.toHaveAttribute("inert");
-    expect(document.body.style.overflow).toBe("");
+    // L'URL de la photo reste identique : seule la version partagée a bougé.
+    auth.photoVersion = 1;
+    view.rerender(
+      <LienProvider lien={RouterLink}>
+        <MemoryRouter initialEntries={["/members"]}>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/members" element={<div>Page membres</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </LienProvider>,
+    );
+    await waitFor(() => expect(lireBlob).toHaveBeenCalledTimes(2));
   });
 });

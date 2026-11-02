@@ -1,20 +1,38 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { ComponentProps, FormEvent, ReactNode } from "react";
 import { useBlocker } from "react-router-dom";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
+import {
+  ErrorBanner,
+  FieldDescription,
+  FieldError,
+  FieldLegend,
+  FieldSet,
+  FormField,
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+  PageContainer,
+  PageHeader,
+  QueryErrorBanner,
+  SaveBar,
+  SectionCard,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SkeletonCard,
+  UnsavedChangesDialog,
+  formaterOctets,
+  useUnsavedChangesWarning,
+} from "@etic-insa/ui";
 import type { AppSettingsValues } from "../../types/api";
-import { PageHeader } from "../../components/PageHeader";
-import { SectionCard } from "../../components/SectionCard";
-import { Field } from "../../components/Field";
 import { CronField } from "./CronField";
-import { Button } from "../../components/Button";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { ErrorBanner } from "../../components/ErrorBanner";
 import { RequirePermission } from "../../components/RequirePermission";
-import { formatBytes } from "../server/format";
 import { getCurrentMandateYear } from "../../utils/mandateYear";
-import { CheckIcon } from "../../components/Icons";
-import { SkeletonCard } from "../../components/Skeleton";
 
 const PAGE_SUBTITLE =
   "Appliqués sans redémarrage. Les valeurs par défaut sont celles de la configuration du serveur.";
@@ -28,6 +46,8 @@ function parseMmdd(value: string): { month: number; day: number } {
   const [mm, dd] = value.split("-");
   return { month: Number(mm) || 1, day: Number(dd) || 1 };
 }
+
+const MONTH_ITEMS = MONTHS.map((name, i) => ({ value: String(i + 1), label: name }));
 
 function formatMmdd(month: number, day: number): string {
   return `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -76,6 +96,17 @@ type NumericKey =
   | "max_request_body_bytes";
 
 type Drafts = Record<NumericKey, string>;
+
+/** Identifiant du champ de chaque réglage (focus après « Rétablir »). */
+const FIELD_IDS: Record<NumericKey, string> = {
+  db_backup_max_count: "db-max",
+  media_backup_max_count: "media-max",
+  mandate_start_year: "mandate-start-year",
+  changeover_day: "changeover-day",
+  max_photo_size_bytes: "max-photo",
+  max_membership_form_size_bytes: "max-form",
+  max_request_body_bytes: "max-body",
+};
 type Errors = Partial<Record<NumericKey, string>>;
 
 const INTEGER_RE = /^\d+$/;
@@ -151,63 +182,53 @@ function validateDrafts(drafts: Drafts, month: number): Errors {
 }
 
 /**
- * Retour à la valeur par défaut d'un champ.
+ * Retour à la valeur par défaut d'un champ, en ligne d'aide sous le champ.
  *
  * Remplace la ligne « Défaut : <valeur> » qui s'affichait sous chacun des six réglages :
  * cette valeur n'intéresse qu'au moment où l'on s'en écarte, et la connaître sans pouvoir
  * y revenir d'un geste n'aidait personne. Rien ne s'affiche tant que le champ vaut son
- * défaut — la page ne porte donc plus aucune de ces lignes dans son état courant.
+ * défaut — la page ne porte donc plus aucune de ces lignes dans son état courant. Une valeur
+ * refusée garde l'action à côté de son erreur : c'est justement le moment où revenir au
+ * défaut rend service.
  */
 function DefaultHint({ children, onReset }: { children: ReactNode; onReset: () => void }) {
   return (
-    <button type="button" className="link-button" onClick={onReset}>
+    <button
+      type="button"
+      className="cursor-pointer text-primary-text underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
+      onClick={onReset}
+    >
       Rétablir {children}
     </button>
   );
 }
 
 /**
- * Ligne d'aide d'un champ : l'erreur de validation, l'action de retour au défaut, ou les
- * deux. Une valeur refusée est justement le moment où revenir au défaut rend service : la
- * masquer derrière l'erreur laissait l'utilisateur retrouver le chiffre lui-même.
+ * Erreur et retour au défaut sous un champ. `FormField` met l'aide avant l'erreur : l'action
+ * « Rétablir » passe donc après le message quand il y en a un, pour que l'erreur suive le champ.
  */
-function FieldHelp({ error, children }: { error?: string; children?: ReactNode }) {
-  if (!error) return <>{children}</>;
-  return (
-    <>
-      <span className="field-error">{error}</span>
-      {children ? <> {children}</> : null}
-    </>
-  );
+function helpProps(error: string | undefined, action: ReactNode) {
+  return error
+    ? { erreur: <>{error}{action ? <> {action}</> : null}</> }
+    : { description: action };
 }
 
-interface NumericInputProps {
-  id: string;
-  className: string;
+type NumericInputProps = Omit<ComponentProps<typeof Input>, "value" | "onChange"> & {
   value: string;
-  error?: string;
   onChange: (raw: string) => void;
-  /** "numeric" for integers, "decimal" for sizes — drives the mobile keypad. */
-  inputMode?: "numeric" | "decimal";
-}
+};
 
-/** A plain text box for a number: no spinner, no stepping, validated by this page. */
-function NumericInput({
-  id,
-  className,
-  value,
-  error,
-  onChange,
-  inputMode = "numeric",
-}: NumericInputProps) {
+/**
+ * A plain text box for a number: no spinner, no stepping, validated by this page. Passes the
+ * attributes `FormField` sets (`id`, `aria-*`) through to the input.
+ */
+function NumericInput({ value, onChange, inputMode = "numeric", ...props }: NumericInputProps) {
   return (
-    <input
-      id={id}
-      className={className}
+    <Input
+      {...props}
       type="text"
       inputMode={inputMode}
       autoComplete="off"
-      aria-invalid={error ? true : undefined}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -230,7 +251,6 @@ function SettingsPageContent() {
   // canonical (typed) values; `drafts` holds exactly what the user typed.
   const [form, setForm] = useState<AppSettingsValues | null>(null);
   const [drafts, setDrafts] = useState<Drafts | null>(null);
-  const [saved, setSaved] = useState(false);
 
   const serverValues: AppSettingsValues | null = useMemo(() => {
     if (!settingsQuery.data) return null;
@@ -256,14 +276,7 @@ function SettingsPageContent() {
   // ne le disait à personne : quitter la page ou fermer l'onglet emportait la saisie sans un mot.
   const dirty = serverValues !== null && JSON.stringify(form) !== JSON.stringify(serverValues);
 
-  useEffect(() => {
-    if (!dirty) return;
-    function beforeUnload(e: BeforeUnloadEvent) {
-      e.preventDefault();
-    }
-    window.addEventListener("beforeunload", beforeUnload);
-    return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [dirty]);
+  useUnsavedChangesWarning(dirty);
 
   // `beforeunload` ne couvre que la fermeture de l'onglet : une navigation interne (un clic dans
   // le menu) ne le déclenche pas. C'est `useBlocker` qui la retient — d'où le routeur « data »
@@ -278,17 +291,17 @@ function SettingsPageContent() {
 
   if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data) {
     return (
-      <div className="page settings-form">
-        <PageHeader title="Paramètres" subtitle={PAGE_SUBTITLE} />
+      <PageContainer largeur="xl">
+        <PageHeader titre="Paramètres" description={PAGE_SUBTITLE} />
         {settingsQuery.isError ? (
-          <ErrorBanner error={settingsQuery.error} />
+          <QueryErrorBanner requete={settingsQuery} />
         ) : (
-          <div className="settings-grid">
-            <SkeletonCard lines={4} />
-            <SkeletonCard lines={4} />
+          <div className="grid gap-6 lg:grid-cols-2" role="status" aria-label="Chargement…">
+            <SkeletonCard lignes={4} annoncer={false} />
+            <SkeletonCard lignes={4} annoncer={false} />
           </div>
         )}
-      </div>
+      </PageContainer>
     );
   }
 
@@ -310,8 +323,10 @@ function SettingsPageContent() {
   }
 
   function resetToDefault(key: NumericKey) {
+    // Le bouton « Rétablir » disparaît avec l'écart : le focus irait sur la page. Il revient
+    // au champ rétabli.
+    document.getElementById(FIELD_IDS[key])?.focus();
     if (key === "changeover_day") {
-      setSaved(false);
       setDrafts((prev) => (prev ? { ...prev, changeover_day: defaultDrafts.changeover_day } : prev));
       set("mandate_changeover", defaults.mandate_changeover);
       return;
@@ -325,14 +340,20 @@ function SettingsPageContent() {
     return <DefaultHint onReset={() => resetToDefault(key)}>{label}</DefaultHint>;
   }
 
+  /** Une saisie après un enregistrement efface « Enregistré », même si elle revient aux valeurs
+   *  enregistrées. */
+  function forgetSaved() {
+    if (updateMutation.isSuccess) updateMutation.reset();
+  }
+
   function set<K extends keyof AppSettingsValues>(key: K, value: AppSettingsValues[K]) {
-    setSaved(false);
+    forgetSaved();
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
   }
 
   /** Record what was typed, and promote it into `form` only once it is valid. */
   function setDraft(key: NumericKey, raw: string) {
-    setSaved(false);
+    forgetSaved();
     setDrafts((prev) => (prev ? { ...prev, [key]: raw } : prev));
 
     switch (key) {
@@ -368,211 +389,220 @@ function SettingsPageContent() {
         const { defaults: _d, ...values } = data;
         setForm(values);
         setDrafts(draftsFrom(values));
-        setSaved(true);
       },
     });
   }
 
+  const changeoverReset = defaultAction(
+    "changeover_day",
+    formatMmddLabel(defaults.mandate_changeover),
+  );
+
   return (
-    <form className="page settings-form" onSubmit={handleSubmit}>
-      <PageHeader title="Paramètres" subtitle={PAGE_SUBTITLE} />
+    <PageContainer largeur="xl">
+      <form className="flex flex-col gap-6" onSubmit={handleSubmit} noValidate>
+        <PageHeader titre="Paramètres" description={PAGE_SUBTITLE} />
 
-      {updateMutation.isError ? <ErrorBanner error={updateMutation.error} /> : null}
+        <ErrorBanner erreur={updateMutation.error} />
 
-      <div className="settings-grid">
         {/* Les deux sauvegardes se règlent exactement de la même façon : deux cartes
             jumelles obligeaient à comparer de loin des champs identiques. Une seule carte,
             deux colonnes séparées d'un filet, et ce que chacune sauvegarde se dit en
             qualificatif du titre plutôt qu'en ligne d'introduction. */}
-        <SectionCard title="Sauvegardes">
-          <div className="settings-subgrid">
-            <div className="subsection">
-              <h3 className="subsection-title">
-                Base de données
-                <span className="subsection-note">comptes, droits, mandats, journal…</span>
-              </h3>
-              <div className="field-row">
-                <CronField
-                  idPrefix="db-cron"
-                  value={form.db_backup_cron}
-                  defaultValue={defaults.db_backup_cron}
-                  onChange={(v) => set("db_backup_cron", v)}
-                />
-                <Field
-                  label="Copies conservées"
-                  htmlFor="db-max"
-                  help={
-                    <FieldHelp error={errors.db_backup_max_count}>
-                      {defaultAction("db_backup_max_count", defaults.db_backup_max_count)}
-                    </FieldHelp>
-                  }
-                >
-                  <NumericInput
-                    id="db-max"
-                    className="input-count"
-                    value={drafts.db_backup_max_count}
-                    error={errors.db_backup_max_count}
-                    onChange={(raw) => setDraft("db_backup_max_count", raw)}
-                  />
-                </Field>
-              </div>
-            </div>
-
-            <div className="subsection">
-              <h3 className="subsection-title">
-                Médias
-                <span className="subsection-note">photos de profil, bulletins d'adhésion</span>
-              </h3>
-              <div className="field-row">
-                <CronField
-                  idPrefix="media-cron"
-                  value={form.media_backup_cron}
-                  defaultValue={defaults.media_backup_cron}
-                  onChange={(v) => set("media_backup_cron", v)}
-                />
-                <Field
-                  label="Copies conservées"
-                  htmlFor="media-max"
-                  help={
-                    <FieldHelp error={errors.media_backup_max_count}>
-                      {defaultAction("media_backup_max_count", defaults.media_backup_max_count)}
-                    </FieldHelp>
-                  }
-                >
-                  <NumericInput
-                    id="media-max"
-                    className="input-count"
-                    value={drafts.media_backup_max_count}
-                    error={errors.media_backup_max_count}
-                    onChange={(raw) => setDraft("media_backup_max_count", raw)}
-                  />
-                </Field>
-              </div>
-            </div>
-          </div>
-        </SectionCard>
-
-        {/* Les trois plafonds se lisent ensemble : le global encadre les deux autres. */}
-        <SectionCard title="Taille maximale des envois">
-          <div className="field-row">
-            <SizeField
-              id="max-photo"
-              label="Photo de profil"
-              value={drafts.max_photo_size_bytes}
-              error={errors.max_photo_size_bytes}
-              action={defaultAction("max_photo_size_bytes", formatBytes(defaults.max_photo_size_bytes))}
-              onChange={(raw) => setDraft("max_photo_size_bytes", raw)}
-            />
-            <SizeField
-              id="max-form"
-              label="Bulletin d'adhésion (PDF)"
-              value={drafts.max_membership_form_size_bytes}
-              error={errors.max_membership_form_size_bytes}
-              action={defaultAction("max_membership_form_size_bytes", formatBytes(defaults.max_membership_form_size_bytes))}
-              onChange={(raw) => setDraft("max_membership_form_size_bytes", raw)}
-            />
-            <SizeField
-              id="max-body"
-              label="Plafond global d'une requête"
-              value={drafts.max_request_body_bytes}
-              error={errors.max_request_body_bytes}
-              action={defaultAction("max_request_body_bytes", formatBytes(defaults.max_request_body_bytes))}
-              onChange={(raw) => setDraft("max_request_body_bytes", raw)}
-            />
-          </div>
-        </SectionCard>
-
-        <SectionCard title="Mandat">
-          <div className="field-row">
-            <Field
-              label="Date de changement de mandat"
-              help={
-                <FieldHelp error={errors.changeover_day}>
-                  {defaultAction("changeover_day", formatMmddLabel(defaults.mandate_changeover))}
-                </FieldHelp>
-              }
+        <SectionCard titre="Sauvegardes">
+          <div className="grid gap-6 md:grid-cols-2 md:divide-x md:[&>*:last-child]:pl-6 md:[&>*:first-child]:pr-6">
+            <BackupSubsection
+              titre="Base de données"
+              note="comptes, droits, mandats, journal…"
             >
-              <div className="control-row">
-                <label className="sr-only" htmlFor="changeover-day">
-                  Jour
-                </label>
-                <NumericInput
-                  id="changeover-day"
-                  className="input-day"
-                  value={drafts.changeover_day}
-                  error={errors.changeover_day}
-                  onChange={(raw) => setDraft("changeover_day", raw)}
-                />
-                <label className="sr-only" htmlFor="changeover-month">
-                  Mois
-                </label>
-                <select
-                  id="changeover-month"
-                  name="changeover-month"
-                  value={month}
-                  onChange={(e) => setMonth(Number(e.target.value))}
-                >
-                  {MONTHS.map((name, i) => (
-                    <option key={name} value={i + 1}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </Field>
-            <Field
-              label="Première année de mandat"
-              htmlFor="mandate-start-year"
-              help={
-                <FieldHelp error={errors.mandate_start_year}>
-                  {defaultAction("mandate_start_year", defaults.mandate_start_year)}
-                </FieldHelp>
-              }
-            >
-              <NumericInput
-                id="mandate-start-year"
-                className="input-count"
-                value={drafts.mandate_start_year}
-                error={errors.mandate_start_year}
-                onChange={(raw) => setDraft("mandate_start_year", raw)}
+              <CronField
+                idPrefix="db-cron"
+                value={form.db_backup_cron}
+                defaultValue={defaults.db_backup_cron}
+                onChange={(v) => set("db_backup_cron", v)}
               />
-            </Field>
+              <FormField
+                id="db-max"
+                libelle="Copies conservées"
+                {...helpProps(
+                  errors.db_backup_max_count,
+                  defaultAction("db_backup_max_count", defaults.db_backup_max_count),
+                )}
+              >
+                <NumericInput
+                  className="max-w-24"
+                  value={drafts.db_backup_max_count}
+                  onChange={(raw) => setDraft("db_backup_max_count", raw)}
+                />
+              </FormField>
+            </BackupSubsection>
+
+            <BackupSubsection
+              titre="Médias"
+              note="photos de profil, bulletins d'adhésion"
+            >
+              <CronField
+                idPrefix="media-cron"
+                value={form.media_backup_cron}
+                defaultValue={defaults.media_backup_cron}
+                onChange={(v) => set("media_backup_cron", v)}
+              />
+              <FormField
+                id="media-max"
+                libelle="Copies conservées"
+                {...helpProps(
+                  errors.media_backup_max_count,
+                  defaultAction("media_backup_max_count", defaults.media_backup_max_count),
+                )}
+              >
+                <NumericInput
+                  className="max-w-24"
+                  value={drafts.media_backup_max_count}
+                  onChange={(raw) => setDraft("media_backup_max_count", raw)}
+                />
+              </FormField>
+            </BackupSubsection>
           </div>
-          {/* Ce que la date produit, plutôt qu'une phrase qui explique la règle : elle suit
-              la saisie et se vérifie d'un coup d'œil. */}
-          <p className="settings-effect">
-            Année de mandat en cours : <strong>{getCurrentMandateYear(new Date(), form.mandate_changeover)}</strong>
-          </p>
         </SectionCard>
-      </div>
 
-      <div className="form-actions-bar">
-        {/* La barre est collée en bas d'un formulaire plus haut que l'écran : elle dit
-            pourquoi « Enregistrer » est actif, au lieu de flotter seule sur le contenu. */}
-        {dirty ? <span className="form-actions-hint">Modifications non enregistrées</span> : null}
-        {saved && !dirty ? <span className="settings-saved">
-            <CheckIcon size={14} />
-            Enregistré
-          </span> : null}
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={!dirty || hasErrors || updateMutation.isPending}
-        >
-          {updateMutation.isPending ? "Enregistrement…" : "Enregistrer"}
-        </Button>
-      </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          {/* Les trois plafonds se lisent ensemble : le global encadre les deux autres. */}
+          <SectionCard titre="Taille maximale des envois">
+            <div className="flex flex-col gap-5">
+              <SizeField
+                id="max-photo"
+                label="Photo de profil"
+                value={drafts.max_photo_size_bytes}
+                error={errors.max_photo_size_bytes}
+                action={defaultAction(
+                  "max_photo_size_bytes",
+                  formaterOctets(defaults.max_photo_size_bytes),
+                )}
+                onChange={(raw) => setDraft("max_photo_size_bytes", raw)}
+              />
+              <SizeField
+                id="max-form"
+                label="Bulletin d'adhésion (PDF)"
+                value={drafts.max_membership_form_size_bytes}
+                error={errors.max_membership_form_size_bytes}
+                action={defaultAction(
+                  "max_membership_form_size_bytes",
+                  formaterOctets(defaults.max_membership_form_size_bytes),
+                )}
+                onChange={(raw) => setDraft("max_membership_form_size_bytes", raw)}
+              />
+              <SizeField
+                id="max-body"
+                label="Plafond global d'une requête"
+                value={drafts.max_request_body_bytes}
+                error={errors.max_request_body_bytes}
+                action={defaultAction(
+                  "max_request_body_bytes",
+                  formaterOctets(defaults.max_request_body_bytes),
+                )}
+                onChange={(raw) => setDraft("max_request_body_bytes", raw)}
+              />
+            </div>
+          </SectionCard>
 
-      {blocker.state === "blocked" ? (
-        <ConfirmDialog
-          title="Modifications non enregistrées"
-          confirmLabel="Quitter sans enregistrer"
-          message="Les paramètres modifiés ne sont pas enregistrés. Si vous quittez la page, ils seront perdus."
-          onConfirm={() => blocker.proceed()}
-          onCancel={() => blocker.reset()}
+          <SectionCard titre="Mandat">
+            <div className="flex flex-col gap-5">
+              {/* Deux contrôles pour une date : un groupe nommé par sa légende, chaque contrôle
+                  nommé à part (Jour, Mois), l'erreur et le retour au défaut sous les deux. */}
+              <FieldSet className="gap-2">
+                <FieldLegend variant="label">Date de changement de mandat</FieldLegend>
+                <div className="flex items-center gap-2">
+                  <NumericInput
+                    id={FIELD_IDS.changeover_day}
+                    aria-label="Jour"
+                    className="w-16"
+                    value={drafts.changeover_day}
+                    aria-invalid={errors.changeover_day ? true : undefined}
+                    aria-describedby={errors.changeover_day ? "changeover-error" : undefined}
+                    onChange={(raw) => setDraft("changeover_day", raw)}
+                  />
+                  <Select
+                    items={MONTH_ITEMS}
+                    value={String(month)}
+                    onValueChange={(value) => setMonth(Number(value))}
+                  >
+                    <SelectTrigger aria-label="Mois" className="w-36">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {MONTH_ITEMS.map((item) => (
+                        <SelectItem key={item.value} value={item.value}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {errors.changeover_day ? (
+                  <FieldError id="changeover-error">{errors.changeover_day}</FieldError>
+                ) : null}
+                {changeoverReset ? <FieldDescription>{changeoverReset}</FieldDescription> : null}
+              </FieldSet>
+              <FormField
+                id="mandate-start-year"
+                libelle="Première année de mandat"
+                {...helpProps(
+                  errors.mandate_start_year,
+                  defaultAction("mandate_start_year", defaults.mandate_start_year),
+                )}
+              >
+                <NumericInput
+                  className="max-w-24"
+                  value={drafts.mandate_start_year}
+                  onChange={(raw) => setDraft("mandate_start_year", raw)}
+                />
+              </FormField>
+              {/* Ce que la date produit, plutôt qu'une phrase qui explique la règle : elle suit
+                  la saisie et se vérifie d'un coup d'œil. */}
+              <p className="text-sm text-muted-foreground">
+                Année de mandat en cours :{" "}
+                <strong className="font-semibold text-foreground">
+                  {getCurrentMandateYear(new Date(), form.mandate_changeover)}
+                </strong>
+              </p>
+            </div>
+          </SectionCard>
+        </div>
+
+        <SaveBar
+          collante
+          modifie={dirty}
+          enCours={updateMutation.isPending}
+          desactive={!dirty || hasErrors}
+          enregistre={updateMutation.isSuccess && !dirty}
         />
-      ) : null}
-    </form>
+      </form>
+
+      <UnsavedChangesDialog
+        blocage={blocker}
+        description="Les paramètres modifiés ne sont pas enregistrés. Si vous quittez la page, ils seront perdus."
+      />
+    </PageContainer>
+  );
+}
+
+/** Une moitié de la carte « Sauvegardes » : ce qui est sauvegardé, sa cadence, sa rétention. */
+function BackupSubsection({
+  titre,
+  note,
+  children,
+}: {
+  titre: string;
+  note: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-5">
+      <h3 className="text-sm font-semibold">
+        {titre} <span className="font-normal text-muted-foreground">— {note}</span>
+      </h3>
+      {children}
+    </section>
   );
 }
 
@@ -588,19 +618,19 @@ interface SizeFieldProps {
 
 function SizeField({ id, label, value, error, action, onChange }: SizeFieldProps) {
   return (
-    <Field label={label} htmlFor={id} help={<FieldHelp error={error}>{action}</FieldHelp>}>
-      <div className="control-row">
-        <NumericInput
-          id={id}
-          className="input-size"
+    <FormField id={id} libelle={label} {...helpProps(error, action)}>
+      <InputGroup className="max-w-36">
+        <InputGroupInput
+          type="text"
           inputMode="decimal"
+          autoComplete="off"
           value={value}
-          error={error}
-          onChange={onChange}
+          onChange={(e) => onChange(e.target.value)}
         />
-        <span className="input-suffix">Mo</span>
-      </div>
-    </Field>
+        <InputGroupAddon align="inline-end">
+          <InputGroupText>Mo</InputGroupText>
+        </InputGroupAddon>
+      </InputGroup>
+    </FormField>
   );
 }
-

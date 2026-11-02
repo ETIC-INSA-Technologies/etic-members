@@ -1,7 +1,5 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
-import { FormModal } from "../../components/FormModal";
-import { Field } from "../../components/Field";
+import { FormDialog, FormField, Input, Textarea } from "@etic-insa/ui";
 import { PermissionPicker } from "../../components/PermissionPicker";
 import { toSnakeCode } from "../../utils/slug";
 import type { Group } from "../../types/api";
@@ -10,30 +8,40 @@ export interface GroupFormValues {
   code: string;
   name: string;
   description: string;
-  /** Permission codes the group should end up with. */
+  /** Codes des droits que le groupe doit avoir à l'issue de l'enregistrement. */
   permissions: string[];
 }
 
 interface GroupFormModalProps {
   mode: "create" | "edit";
   initial?: Group;
-  /** Codes already granted to the group, pre-checked in the picker. */
+  /** Codes déjà accordés au groupe, cochés à l'ouverture. */
   initialPermissions?: string[];
-  busy: boolean;
-  error: unknown;
-  onSubmit: (values: GroupFormValues) => void;
+  /**
+   * Enregistrement. Le dialogue attend la promesse (`mutateAsync`) : champs figés pendant
+   * l'envoi, erreur affichée en tête s'il échoue, fermeture (`onClose`) s'il aboutit.
+   */
+  onSubmit: (values: GroupFormValues) => Promise<unknown>;
   onClose: () => void;
 }
 
-/** Wildcard permission of the superadmin group: revoking it would lock everyone out. */
+/** Droit joker du groupe superadministrateur : le retirer fermerait la porte à tout le monde. */
 const WILDCARD = "*";
+
+function permissionsHelp(count: number, isCreate: boolean) {
+  if (count > 0) {
+    const s = count > 1 ? "s" : "";
+    return `${count} droit${s} sélectionné${s}.`;
+  }
+  return isCreate
+    ? "Les droits peuvent aussi être associés après la création, depuis la fiche du groupe."
+    : "Ce groupe n'accorde aucun droit.";
+}
 
 export function GroupFormModal({
   mode,
   initial,
   initialPermissions,
-  busy,
-  error,
   onSubmit,
   onClose,
 }: GroupFormModalProps) {
@@ -45,75 +53,54 @@ export function GroupFormModal({
   const isCreate = mode === "create";
   const lockWildcard = !isCreate && !!initial?.is_core;
 
-  function togglePermission(permissionCode: string) {
-    setPermissions((prev) =>
-      prev.includes(permissionCode)
-        ? prev.filter((c) => c !== permissionCode)
-        : [...prev, permissionCode],
-    );
-  }
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    onSubmit({ code, name, description, permissions });
-  }
-
   return (
-    <FormModal
-      title={isCreate ? "Créer un groupe" : "Modifier le groupe"}
-      formId="group-form"
-      busy={busy}
-      error={error}
-      onSubmit={handleSubmit}
-      onClose={onClose}
+    <FormDialog
+      titre={isCreate ? "Créer un groupe" : "Modifier le groupe"}
+      taille="lg"
+      ouvert
+      onOuvertChange={(ouvert) => {
+        if (!ouvert) onClose();
+      }}
+      onEnvoyer={() => onSubmit({ code, name, description, permissions })}
     >
-      <div className="field-row">
-        <Field
-          label="Code"
-          htmlFor="code"
-          required
-          help="Snake case, non modifiable après création."
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField
+          libelle="Code"
+          obligatoire
+          description="Snake case, non modifiable après création."
         >
-          <input
-            id="code"
+          <Input
+            name="code"
             value={code}
             onChange={(e) => setCode(toSnakeCode(e.target.value))}
-            disabled={mode === "edit"}
-            required
+            disabled={!isCreate}
             pattern="[a-z0-9_]+"
           />
-        </Field>
-        <Field label="Nom affiché" htmlFor="name" required>
-          <input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
-        </Field>
+        </FormField>
+        <FormField libelle="Nom affiché" obligatoire>
+          <Input name="name" value={name} onChange={(e) => setName(e.target.value)} />
+        </FormField>
       </div>
-      <Field label="Description" htmlFor="description">
-        <textarea
-          id="description"
+      <FormField libelle="Description">
+        <Textarea
+          name="description"
           rows={3}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
         />
-      </Field>
+      </FormField>
       <PermissionPicker
-        id="group"
         label="Droits du groupe"
-        help={
-          permissions.length > 0
-            ? `${permissions.length} droit${permissions.length > 1 ? "s" : ""} sélectionné${permissions.length > 1 ? "s" : ""}.`
-            : isCreate
-              ? "Les droits peuvent aussi être associés après la création, depuis la fiche du groupe."
-              : "Ce groupe n'accorde aucun droit."
-        }
+        help={permissionsHelp(permissions.length, isCreate)}
         selected={permissions}
-        onToggle={togglePermission}
-        // The group cannot exist without the wildcard, so its box stays locked.
+        onSelectedChange={setPermissions}
+        // Le groupe ne peut pas exister sans le joker : sa case reste figée.
         lockReason={(p) =>
           lockWildcard && p.code === WILDCARD
             ? "Droit indispensable au groupe superadministrateur : retrait impossible"
             : undefined
         }
       />
-    </FormModal>
+    </FormDialog>
   );
 }

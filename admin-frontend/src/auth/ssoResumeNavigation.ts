@@ -1,6 +1,31 @@
 import type { NavigateFunction } from "react-router-dom";
-import { ApiError } from "../api/client";
+import {
+  CODE_DELAI_DEPASSE,
+  CODE_REPONSE_NON_JSON,
+  CODE_RESEAU,
+  ErreurApi,
+} from "@etic-insa/auth";
 import { ssoApi } from "../api/sso";
+
+/**
+ * Échecs de `establishSession` qui disent que l'API elle-même est hors d'atteinte : l'endpoint
+ * d'autorisation, sur la même API, ne répondrait pas mieux. On reste donc sur place avec le
+ * message du client commun, et l'appelant peut réessayer.
+ *
+ * - `network_error` : aucune réponse (comportement d'avant le client commun) ;
+ * - `delai_depasse` : rien en 30 s, la navigation pendrait autant puis finirait sur une page
+ *   d'erreur du navigateur (avant, sans délai, l'appel attendait indéfiniment) ;
+ * - `reponse_non_json` : `/api` sert l'`index.html` du proxy, défaut de déploiement qui doit se
+ *   voir ; l'endpoint aboutirait sur la même page.
+ *
+ * `redirection_refusee` n'en est pas : l'API a répondu (redirection d'un proxy, barre oblique),
+ * une navigation complète suit la redirection et l'endpoint tranche comme sur un 401.
+ */
+const API_INJOIGNABLE: ReadonlySet<string> = new Set([
+  CODE_RESEAU,
+  CODE_DELAI_DEPASSE,
+  CODE_REPONSE_NON_JSON,
+]);
 
 /**
  * Le retour vers l'endpoint d'autorisation SSO de l'API après un login (ou une invite de
@@ -28,7 +53,7 @@ export interface ResumeSsoOptions {
  *
  * `resume` doit déjà être validé (`utils/ssoResume.ts`). Un échec de `establishSession` en 401
  * n'empêche pas de partir : l'endpoint constatera lui-même l'absence de cookie et renverra vers
- * /login, une seule fois. Une **erreur réseau** (status 0), elle, est rejetée à l'appelant : y
+ * /login, une seule fois. Les échecs de `API_INJOIGNABLE`, eux, sont rejetés à l'appelant : y
  * naviguer n'aboutirait qu'à une page d'erreur du navigateur, autant l'afficher ici.
  */
 export async function resumeSso(
@@ -39,8 +64,8 @@ export async function resumeSso(
     try {
       await ssoApi.establishSession();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 0) throw err;
-      /* 401 et autres : l'endpoint serveur le dira, une fois */
+      if (err instanceof ErreurApi && API_INJOIGNABLE.has(err.code)) throw err;
+      /* 401, redirection refusée et autres : l'endpoint serveur le dira, une fois */
     }
   }
   if (replace) window.location.replace(resume);

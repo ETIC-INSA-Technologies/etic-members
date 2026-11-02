@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link, RouterProvider, createMemoryRouter } from "react-router-dom";
+import { ErreurApi } from "@etic-insa/auth";
+import { DRAFT_CONFLICT } from "../types/api";
 import { useDraftUtility } from "./useDraftUtility";
 import type { DraftLike } from "./useDraftUtility";
 
@@ -183,6 +185,26 @@ describe("useDraftUtility — garde de navigation", () => {
     );
   });
 
+  it("reste sur la page quand l'admin choisit de rester", async () => {
+    const save = vi.fn(async () => {
+      throw new Error("réseau injoignable");
+    });
+    renderUtility(save);
+
+    fireEvent.change(screen.getByLabelText("ligne"), { target: { value: "camille@etic" } });
+    fireEvent.click(screen.getByText("Comptes membres"));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Brouillon non enregistré" });
+    expect(within(dialog).getByText(/réseau injoignable/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Annuler" }));
+
+    await waitFor(() =>
+      expect(screen.queryByText("Brouillon non enregistré")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("heading", { name: "Comptes membres" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("ligne")).toHaveValue("camille@etic");
+  });
+
   it("ne retient pas une navigation quand tout est déjà écrit", async () => {
     const save = vi.fn(async (_payload: TestPayload, version: number) => ({
       draft: { version: version + 1, completed_at: null, updated_by_label: null } as TestDraft,
@@ -195,5 +217,69 @@ describe("useDraftUtility — garde de navigation", () => {
       expect(screen.getByRole("heading", { name: "Comptes membres" })).toBeInTheDocument(),
     );
     expect(save).not.toHaveBeenCalled();
+  });
+});
+
+type Save = (payload: TestPayload, version: number) => Promise<{ draft: TestDraft | null }>;
+
+/** Écriture réussie : la version suivante. */
+const saved: Save = async (_payload, version) => ({
+  draft: { version: version + 1, completed_at: null, updated_by_label: null, payload: { text: "" } },
+});
+
+describe("useDraftUtility — échecs d'écriture de fond", () => {
+  it("dit qu'une écriture a échoué et la rejoue sur « Réessayer »", async () => {
+    const save = vi
+      .fn<Save>()
+      .mockRejectedValueOnce(new Error("réseau injoignable"))
+      .mockImplementation(saved);
+    renderUtility(save);
+
+    fireEvent.change(screen.getByLabelText("ligne"), { target: { value: "camille@etic" } });
+
+    // Après le debounce (1,2 s).
+    const banner = await screen.findByRole("alert", {}, { timeout: 3000 });
+    expect(banner).toHaveTextContent(
+      "Le brouillon n'a pas pu être enregistré : réseau injoignable",
+    );
+    expect(banner).toHaveTextContent("Vos modifications sont toujours à l'écran.");
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Réessayer" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
+
+  it("propose recharger ou écraser sur un conflit, et écrase à la version du serveur", async () => {
+    const save = vi
+      .fn<Save>()
+      .mockRejectedValueOnce(
+        new ErreurApi(409, DRAFT_CONFLICT, "Brouillon modifié.", {
+          current_version: 7,
+          updated_by_label: "Camille Durand",
+        }),
+      )
+      .mockImplementation(saved);
+    renderUtility(save);
+
+    fireEvent.change(screen.getByLabelText("ligne"), { target: { value: "camille@etic" } });
+
+    const dialog = await screen.findByRole(
+      "dialog",
+      { name: "Brouillon modifié ailleurs" },
+      { timeout: 3000 },
+    );
+    expect(dialog).toHaveTextContent(
+      "Camille Durand a modifié ce brouillon depuis que vous l'avez ouvert.",
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Recharger le brouillon" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Écraser avec ma version" }));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]).toEqual([{ text: "camille@etic" }, 7]);
+    await waitFor(() =>
+      expect(screen.queryByText("Brouillon modifié ailleurs")).not.toBeInTheDocument(),
+    );
   });
 });

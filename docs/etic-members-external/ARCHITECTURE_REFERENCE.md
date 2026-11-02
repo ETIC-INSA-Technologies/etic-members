@@ -220,9 +220,10 @@ l'état final.
   changement de route : une page qui plante garde la navigation) → les pages.
 - **TanStack Query** pour tout le serveur-state (`retry: 1`, `refetchOnWindowFocus: false`),
   un hook par ressource (`useMembers`, `usePoles`…) au-dessus d'un module `api/*.ts`.
-- Un **client HTTP unique** (`api/client.ts`) : ajoute le `Bearer`, parse l'enveloppe d'erreur
-  et lève une `ApiError { status, code, message, details }`, émet un événement global sur 401.
-  Les médias authentifiés passent par `apiFetchBlob` + object URL (un `<img src>` ne peut pas
+- Un **client HTTP unique** (`api/client.ts`), configuré sur `creerClientHttp` de
+  `@etic-insa/auth` : ajoute le `Bearer`, parse l'enveloppe d'erreur et lève une
+  `ErreurApi { status, code, message, details }`, émet un événement global sur 401.
+  Les médias authentifiés passent par `api.lireBlob` + object URL (un `<img src>` ne peut pas
   porter d'en-tête `Authorization`).
 - **Types dérivés de l'OpenAPI** : `npm run gen:api` interroge `create_app().openapi()` *sans
   démarrer de serveur* et produit `src/types/openapi.gen.ts`, **commité** ; `src/types/api.ts`
@@ -347,7 +348,7 @@ Backend :
   `grant_permission`, `auth_headers`) : un test lisible ne construit pas ses lignes à la main.
 - Les tests visent la **couche service et l'API**, pas les détails d'implémentation.
 
-Frontend : `vitest` (jsdom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
+Frontend : `vitest` (happy-dom) sur les utilitaires et hooks, `oxlint`, `tsc -b`.
 
 CI (GitHub Actions), deux jobs — un par écosystème, pour n'installer les dépendances qu'une
 fois — dont chaque contrôle **bloque** (et s'exécute même si un précédent a échoué) :
@@ -400,7 +401,7 @@ Dependabot est branché sur les deux écosystèmes.
 - `models/base.py` (types portables, `TimestampMixin`, `uuid_pk`) et la stratégie de test
   SQLite en mémoire ;
 - la génération des types front depuis l'OpenAPI + le job CI de contrat ;
-- le client HTTP unique, `ApiError`, `AuthContext` / `hasPermission` / `RequirePermission` ;
+- le client HTTP unique (`creerClientHttp`, `ErreurApi` de `@etic-insa/auth`), `AuthContext` / `hasPermission` / `RequirePermission` ;
 - la trilogie permission → transaction → audit, et `server_events` séparé du journal d'actions ;
 - les middlewares de sécurité, la garde de démarrage sur les secrets, la désactivation de
   `/docs` en production ;

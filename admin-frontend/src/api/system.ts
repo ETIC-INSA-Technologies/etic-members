@@ -1,4 +1,5 @@
-import { api } from "./client";
+import { api, apiLong, chemin } from "./client";
+import { lireFichier } from "./files";
 import type {
   BackupRun,
   BackupTarget,
@@ -17,22 +18,19 @@ import type {
 export const systemApi = {
   // Network prefix "/system" (not "/errors"/"/logs") to avoid ad-blocker /
   // privacy filters that block those path substrings. UI label stays "Gestion serveur".
-  metrics: (signal?: AbortSignal) => api.get<SystemMetrics>("/system/metrics", undefined, signal),
+  metrics: (signal?: AbortSignal) => api.get<SystemMetrics>("/system/metrics", { signal }),
 
-  backups: (signal?: AbortSignal) =>
-    api.get<BackupsOverview>("/system/backups", undefined, signal),
+  backups: (signal?: AbortSignal) => api.get<BackupsOverview>("/system/backups", { signal }),
 
   // Queues a forced backup: the backup service performs it, so the run comes back
   // "pending" and its outcome shows up in the overview a few seconds later.
   runBackup: (target: BackupTarget) => api.post<BackupRun>("/system/backups/run", { target }),
 
-  storage: (signal?: AbortSignal) =>
-    api.get<StorageOverview>("/system/storage", undefined, signal),
+  storage: (signal?: AbortSignal) => api.get<StorageOverview>("/system/storage", { signal }),
 
   listEvents: (params: ServerEventsListParams = {}, signal?: AbortSignal) =>
-    api.get<PaginatedServerEvents>(
-      "/system/events",
-      {
+    api.get<PaginatedServerEvents>("/system/events", {
+      query: {
         level: params.level,
         source: params.source,
         resolved: params.resolved,
@@ -40,10 +38,12 @@ export const systemApi = {
         offset: params.offset ?? 0,
       },
       signal,
-    ),
+    }),
 
   resolveEvent: (id: string, resolved: boolean) =>
-    api.patch<ServerEvent>(`/system/events/${id}/resolve?resolved=${resolved}`),
+    api.patch<ServerEvent>(chemin`/system/events/${id}/resolve`, undefined, {
+      query: { resolved },
+    }),
 
   bulkResolveEvents: (ids: string[], resolved: boolean) =>
     api.post<ServerEventBulkResolveOut>("/system/events/resolve", { ids, resolved }),
@@ -52,10 +52,15 @@ export const systemApi = {
   // forme ci-dessous vient donc de `system_service.delete_storage_file` et ne peut pas
   // être vérifiée par le typecheck. L'UI ne lit pas ce corps (elle recharge l'inventaire).
   deleteStorageFile: (kind: StoredFileKind, memberId: string) =>
-    api.delete<{ deleted: boolean; was_referenced: boolean }>(
-      `/system/storage/file?kind=${kind}&member_id=${memberId}`,
-    ),
+    api.delete<{ deleted: boolean; was_referenced: boolean }>("/system/storage/file", {
+      query: { kind, member_id: memberId },
+    }),
 
+  /** Les octets d'un fichier de l'inventaire (aperçu), désigné comme pour la suppression. */
+  readStorageFile: (kind: StoredFileKind, memberId: string, signal?: AbortSignal) =>
+    lireFichier("/system/storage/file", signal, { kind, member_id: memberId }),
+
+  // Suppression définitive de fichiers en masse (stockage puis références) : délai long.
   bulkDeleteStorageFiles: (files: StorageFileRef[]) =>
-    api.post<StorageBulkDeleteOut>("/system/storage/delete", { files }),
+    apiLong.post<StorageBulkDeleteOut>("/system/storage/delete", { files }),
 };

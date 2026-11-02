@@ -1,11 +1,12 @@
 import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
 import { authorizeUrl, buildEnvSnippet } from "./envSnippet";
 import { applicationsApi } from "../../api/applications";
-import { ApiError } from "../../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import type { ApplicationCreatedResponse } from "../../types/api";
 
 vi.mock("../../api/applications", () => ({
@@ -41,10 +42,11 @@ const APP: ApplicationCreatedResponse = {
   secret: "s3cr3t-en-clair",
 };
 
-/** Le presse-papier n'existe pas sous jsdom : on l'installe et on lit ce qui y est écrit. */
+/** Un presse-papier factice, pour lire ce qui y est écrit. */
 function stubClipboard() {
   const writeText = vi.fn((_text: string) => Promise.resolve());
-  Object.assign(navigator, { clipboard: { writeText } });
+  // `userEvent.setup()` installe son propre presse-papier en lecture seule : on le remplace.
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   return writeText;
 }
 
@@ -178,7 +180,7 @@ describe("ApplicationSecretDialog — invalidation de l'ancien secret", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Invalider l'ancien secret maintenant" }));
     expect(revoke()).not.toHaveBeenCalled();
-    const confirm = screen.getByRole("dialog", { name: "Invalider l'ancien secret" });
+    const confirm = screen.getByRole("alertdialog", { name: "Invalider l'ancien secret" });
     expect(confirm).toHaveTextContent(/recevra des 401/);
 
     fireEvent.click(screen.getByRole("button", { name: "Invalider l'ancien secret" }));
@@ -200,12 +202,12 @@ describe("ApplicationSecretDialog — invalidation de l'ancien secret", () => {
   });
 
   it("affiche l'échec de l'API dans la confirmation", async () => {
-    revoke().mockReset().mockRejectedValue(new ApiError(403, "forbidden", "Permission refusée", null));
+    revoke().mockReset().mockRejectedValue(new ErreurApi(403, "forbidden", "Permission refusée", null));
     render(<ApplicationSecretDialog application={ROTATED} mode="rotated" onClose={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Invalider l'ancien secret maintenant" }));
     fireEvent.click(screen.getByRole("button", { name: "Invalider l'ancien secret" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Permission refusée");
-    expect(screen.getByRole("dialog", { name: "Invalider l'ancien secret" })).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: "Invalider l'ancien secret" })).toBeInTheDocument();
   });
 });
 
@@ -220,19 +222,21 @@ describe("ApplicationSecretDialog — fermeture implicite", () => {
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
-    const confirm = screen.getByRole("dialog", { name: "Fermer sans copier le secret ?" });
+    const confirm = screen.getByRole("alertdialog", { name: "Fermer sans copier le secret ?" });
     expect(confirm).toHaveTextContent(/il faudra en régénérer un nouveau/);
 
     fireEvent.click(screen.getByRole("button", { name: "Fermer sans copier" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("revient au secret quand on annule la confirmation", () => {
+  it("revient au secret quand on annule la confirmation", async () => {
+    const user = userEvent.setup();
     const onClose = vi.fn();
     render(<ApplicationSecretDialog application={APP} mode="created" onClose={onClose} />);
 
-    fireEvent.mouseDown(document.querySelector(".modal-overlay") as HTMLElement);
-    expect(screen.getByRole("dialog", { name: "Fermer sans copier le secret ?" })).toBeInTheDocument();
+    // Clic à côté du dialogue, sur le voile.
+    await user.click(document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement);
+    expect(screen.getByRole("alertdialog", { name: "Fermer sans copier le secret ?" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
     expect(onClose).not.toHaveBeenCalled();
@@ -244,7 +248,7 @@ describe("ApplicationSecretDialog — fermeture implicite", () => {
     render(<ApplicationSecretDialog application={APP} mode="created" onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Fermer sans copier le secret ?" })).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: "Fermer sans copier le secret ?" })).toBeInTheDocument();
   });
 
   it("ferme directement une fois le secret copié", async () => {
@@ -254,14 +258,13 @@ describe("ApplicationSecretDialog — fermeture implicite", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copier le secret" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Terminé" })).toBeInTheDocument());
-    // La copie arrive hors de tout événement React : on laisse l'effet du Modal réabonner
-    // Échap sur la closure qui sait que le secret est copié (le navigateur le fait avant tout
-    // événement discret ; jsdom, lui, n'attend rien).
+    // La copie arrive hors de tout événement React : on laisse les effets en attente se jouer
+    // (le navigateur le fait avant tout événement discret ; happy-dom, lui, n'attend rien).
     await act(async () => {});
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog", { name: "Fermer sans copier le secret ?" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog", { name: "Fermer sans copier le secret ?" })).not.toBeInTheDocument();
   });
 
   it("le bouton « Fermer sans copier » du pied, lui, porte déjà la conséquence : pas de confirmation", () => {

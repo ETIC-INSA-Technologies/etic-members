@@ -1,7 +1,12 @@
 import { useState } from "react";
-import { Field } from "../../components/Field";
-import { SegmentedControl } from "../../components/SegmentedControl";
-import { ChevronIcon } from "../../components/Icons";
+import {
+  Disclosure,
+  FieldDescription,
+  FieldLegend,
+  FieldSet,
+  Input,
+  SegmentedControl,
+} from "@etic-insa/ui";
 
 /**
  * Common cadence presets offered instead of the raw CRON expression, each with the moment
@@ -13,6 +18,8 @@ const CRON_PRESETS: { label: string; value: string; plain: string }[] = [
   { label: "Hebdomadaire", value: "0 3 * * 0", plain: "Tous les dimanches à 3 h (UTC)" },
   { label: "Mensuel", value: "0 3 1 * *", plain: "Le 1er de chaque mois à 3 h (UTC)" },
 ];
+
+const CRON_OPTIONS = CRON_PRESETS.map(({ label, value }) => ({ valeur: value, libelle: label }));
 
 function cronPreset(value: string): string | null {
   return CRON_PRESETS.find((preset) => preset.value === value.trim())?.value ?? null;
@@ -42,40 +49,49 @@ interface CronFieldProps {
 export function CronField({ idPrefix, value, defaultValue, onChange }: CronFieldProps) {
   // À l'ouverture seulement : si l'état suivait la valeur, taper une expression égale à
   // un préréglage refermerait le dépliant sous le curseur.
-  const [openAdvanced] = useState(() => cronPreset(value) === null);
+  const [openAdvanced, setOpenAdvanced] = useState(() => cronPreset(value) === null);
+  const legendId = `${idPrefix}-legend`;
 
   return (
-    <Field label="Cadence">
+    <FieldSet className="gap-2">
+      <FieldLegend id={legendId} variant="label">
+        Cadence
+      </FieldLegend>
       <SegmentedControl
-        ariaLabel="Cadence prédéfinie"
-        value={cronPreset(value)}
-        options={CRON_PRESETS}
-        onChange={onChange}
+        aria-labelledby={legendId}
+        valeur={cronPreset(value)}
+        options={CRON_OPTIONS}
+        onValeurChange={onChange}
+        className="self-start"
       />
-      <details className="form-more" open={openAdvanced || undefined}>
-        <summary>
-          <ChevronIcon size={14} className="form-more-chevron" />
-          {cronPlain(value) ?? (
+      <Disclosure
+        ouvert={openAdvanced}
+        onOuvertChange={setOpenAdvanced}
+        titre={
+          cronPlain(value) ?? (
             <>
-              Expression CRON : <span className="mono">{value.trim() || "—"}</span>
+              Expression CRON :&nbsp;<span className="font-mono">{value.trim() || "—"}</span>
             </>
-          )}
-        </summary>
-        <label className="sr-only" htmlFor={`${idPrefix}-input`}>
-          Expression CRON
-        </label>
-        <input
+          )
+        }
+        // La phrase de cadence peut être longue : elle passe à la ligne sur téléphone.
+        classNameDeclencheur="self-start whitespace-normal text-left"
+        classNameContenu="gap-2 pl-5"
+      >
+        <Input
           id={`${idPrefix}-input`}
-          className="input-cron mono"
+          aria-label="Expression CRON"
+          aria-describedby={`${idPrefix}-aide`}
+          className="w-60 max-w-full font-mono"
           placeholder="0 3 * * 0"
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
-        <p className="help-text">
+        <FieldDescription id={`${idPrefix}-aide`}>
           Interprétée en UTC, prise en compte au prochain cycle du service de sauvegarde.
-          Défaut&nbsp;: <span className="mono">{defaultValue}</span>
-        </p>
-      </details>
-    </Field>
+          Défaut&nbsp;: <span className="font-mono">{defaultValue}</span>
+        </FieldDescription>
+      </Disclosure>
+    </FieldSet>
   );
 }

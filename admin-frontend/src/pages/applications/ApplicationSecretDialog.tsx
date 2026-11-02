@@ -1,12 +1,25 @@
 import { useState } from "react";
-import { Modal } from "../../components/Modal";
-import { Button } from "../../components/Button";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { CopyButton } from "../../components/CopyButton";
-import { Field } from "../../components/Field";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  ConfirmDialog,
+  CopyButton,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  FormField,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupTextarea,
+  formaterDateHeure,
+} from "@etic-insa/ui";
 import { API_BASE_URL } from "../../config";
 import { useRevokePreviousSecret } from "../../hooks/useApplications";
-import { formatDateTime } from "../../utils/date";
 import { buildEnvSnippet } from "./envSnippet";
 import { previousSecretDeadline, revokePreviousSecretMessage } from "./previousSecret";
 import type { ApplicationCreatedResponse } from "../../types/api";
@@ -48,25 +61,24 @@ export function ApplicationSecretDialog({
   const previousDeadline = mode === "rotated" ? previousSecretDeadline(application) : null;
   const adminOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const envSnippet = buildEnvSnippet(application, API_BASE_URL, adminOrigin);
-
-  function requestClose() {
-    if (copied) onClose();
-    else setConfirmClose(true);
-  }
+  const markCopied = () => setCopied(true);
 
   if (confirmClose) {
     return (
       <ConfirmDialog
-        title="Fermer sans copier le secret ?"
-        message={
+        ouvert
+        onOuvertChange={(ouvert) => {
+          if (!ouvert) setConfirmClose(false);
+        }}
+        titre="Fermer sans copier le secret ?"
+        description={
           <>
             Le secret de « {application.name} » ne sera plus jamais affiché. Si vous le fermez
             maintenant sans l'avoir copié, il faudra en régénérer un nouveau.
           </>
         }
-        confirmLabel="Fermer sans copier"
-        onConfirm={onClose}
-        onCancel={() => setConfirmClose(false)}
+        libelleConfirmer="Fermer sans copier"
+        onConfirmer={onClose}
       />
     );
   }
@@ -74,96 +86,111 @@ export function ApplicationSecretDialog({
   if (confirmRevoke) {
     return (
       <ConfirmDialog
-        title="Invalider l'ancien secret"
-        message={revokePreviousSecretMessage(application.name)}
-        confirmLabel="Invalider l'ancien secret"
-        busy={revokePrevious.isPending}
-        error={revokePrevious.error}
-        onConfirm={() =>
-          revokePrevious.mutate(application.id, {
-            onSuccess: () => {
-              setPreviousRevoked(true);
-              setConfirmRevoke(false);
-            },
-          })
-        }
-        onCancel={() => {
-          setConfirmRevoke(false);
-          revokePrevious.reset();
+        ouvert
+        onOuvertChange={(ouvert) => {
+          if (!ouvert) {
+            setConfirmRevoke(false);
+            revokePrevious.reset();
+          }
         }}
+        titre="Invalider l'ancien secret"
+        description={revokePreviousSecretMessage(application.name)}
+        libelleConfirmer="Invalider l'ancien secret"
+        onConfirmer={() =>
+          revokePrevious.mutateAsync(application.id).then(() => setPreviousRevoked(true))
+        }
       />
     );
   }
 
   return (
-    <Modal
-      title={mode === "created" ? "Application déclarée" : "Nouveau secret d'application"}
-      onClose={requestClose}
-      footer={
-        // Le libellé porte la conséquence : fermer sans avoir copié rend le secret
-        // irrécupérable, et c'est le seul endroit où le dire avant que ce soit fait.
-        <Button variant="primary" onClick={onClose}>
-          {copied ? "Terminé" : "Fermer sans copier"}
-        </Button>
-      }
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (open) return;
+        if (copied) onClose();
+        else setConfirmClose(true);
+      }}
     >
-      <div className="alert alert-warning" role="alert">
-        <strong>Ce secret n'est affiché qu'une seule fois.</strong> ETIC Members n'en conserve
-        que l'empreinte : en cas de perte, il faudra en régénérer un nouveau.
-        {mode === "rotated" ? (
-          previousRevoked ? (
-            " L'ancien secret est invalidé."
-          ) : previousDeadline ? (
-            <>
-              {` L'ancien secret reste accepté jusqu'au ${formatDateTime(previousDeadline)} : déployez le nouveau avant cette échéance, le satellite recevra ensuite des 401. Si l'ancien secret a fuité, invalidez-le immédiatement :`}
-              <div style={{ marginTop: 8 }}>
-                <Button size="sm" variant="danger" onClick={() => setConfirmRevoke(true)}>
-                  Invalider l'ancien secret maintenant
-                </Button>
-              </div>
-            </>
-          ) : (
-            " L'ancien est déjà invalide — le satellite recevra des 401 jusqu'à la mise à jour de sa configuration."
-          )
-        ) : null}
-      </div>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {mode === "created" ? "Application déclarée" : "Nouveau secret d'application"}
+          </DialogTitle>
+        </DialogHeader>
 
-      <Field label={`Secret de « ${application.name} »`} htmlFor="app-secret">
-        <div className="control-row">
-          <input
-            id="app-secret"
-            className="mono"
-            spellCheck={false}
-            autoComplete="off"
-            value={application.secret}
-            readOnly
-            onFocus={(e) => e.currentTarget.select()}
-          />
-          <CopyButton
-            value={application.secret}
-            label="Copier le secret"
-            size="md"
-            onCopied={() => setCopied(true)}
-          />
-        </div>
-      </Field>
+        <Alert variant="warning">
+          <AlertTitle>Ce secret n'est affiché qu'une seule fois.</AlertTitle>
+          <AlertDescription>
+            <p>
+              ETIC Members n'en conserve que l'empreinte : en cas de perte, il faudra en régénérer
+              un nouveau.
+              {mode === "rotated"
+                ? previousRevoked
+                  ? " L'ancien secret est invalidé."
+                  : previousDeadline
+                    ? ` L'ancien secret reste accepté jusqu'au ${formaterDateHeure(previousDeadline)} : déployez le nouveau avant cette échéance, le satellite recevra ensuite des 401. Si l'ancien secret a fuité, invalidez-le immédiatement :`
+                    : " L'ancien est déjà invalide — le satellite recevra des 401 jusqu'à la mise à jour de sa configuration."
+                : null}
+            </p>
+            {mode === "rotated" && !previousRevoked && previousDeadline ? (
+              <Button
+                size="sm"
+                variant="destructive"
+                className="mt-2"
+                onClick={() => setConfirmRevoke(true)}
+              >
+                Invalider l'ancien secret maintenant
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
 
-      <Field
-        label="Configuration du satellite"
-        help="À stocker côté serveur du satellite uniquement : le secret ne doit jamais atteindre un navigateur, un bundle frontend ni un dépôt Git."
-      >
-        <div className="code-block-row">
-          <pre className="mono code-block">
-            {envSnippet}
-          </pre>
-          <CopyButton
-            value={envSnippet}
-            label="Copier le bloc .env"
-            size="md"
-            onCopied={() => setCopied(true)}
-          />
-        </div>
-      </Field>
-    </Modal>
+        <FormField libelle={`Secret de « ${application.name} »`}>
+          <InputGroup>
+            <InputGroupInput
+              className="font-mono"
+              spellCheck={false}
+              autoComplete="off"
+              value={application.secret}
+              readOnly
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            <InputGroupAddon align="inline-end">
+              <CopyButton
+                valeur={application.secret}
+                libelle="Copier le secret"
+                onCopie={markCopied}
+              />
+            </InputGroupAddon>
+          </InputGroup>
+        </FormField>
+
+        <FormField
+          libelle="Configuration du satellite"
+          description="À stocker côté serveur du satellite uniquement : le secret ne doit jamais atteindre un navigateur, un bundle frontend ni un dépôt Git."
+        >
+          <InputGroup>
+            <InputGroupTextarea
+              className="font-mono text-xs"
+              spellCheck={false}
+              rows={envSnippet.split("\n").length}
+              wrap="off"
+              value={envSnippet}
+              readOnly
+            />
+            <InputGroupAddon align="block-end" className="justify-end">
+              <CopyButton valeur={envSnippet} libelle="Copier le bloc .env" onCopie={markCopied} />
+            </InputGroupAddon>
+          </InputGroup>
+        </FormField>
+
+        <DialogFooter>
+          {/* Le libellé porte la conséquence : fermer sans avoir copié rend le secret
+              irrécupérable, et c'est le seul endroit où le dire avant que ce soit fait. */}
+          <Button onClick={onClose}>{copied ? "Terminé" : "Fermer sans copier"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

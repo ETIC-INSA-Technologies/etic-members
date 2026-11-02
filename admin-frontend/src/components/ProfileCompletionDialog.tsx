@@ -1,17 +1,26 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import {
+  DatePicker,
+  ErrorBanner,
+  FormDialog,
+  FormField,
+  Input,
+  NO_AUTOFILL,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  ecrireDateIso,
+  lireDateIso,
+} from "@etic-insa/ui";
 
 import { meApi } from "../api/me";
 import { filesApi } from "../api/files";
 import { useAuth } from "../auth/AuthContext";
 import { AvatarEditor } from "./AvatarEditor";
-import { Button } from "./Button";
-import { ErrorBanner } from "./ErrorBanner";
-import { Field } from "./Field";
-import { Modal } from "./Modal";
-import { PhoneField } from "./PhoneField";
-import { NO_AUTOFILL } from "../utils/noAutofill";
+import { PHONE_INVALID_MESSAGE, PhoneField } from "./PhoneField";
 import { dismissProfilePrompt } from "../utils/profileCompletion";
 import { meInitials } from "../utils/memberName";
 import { GENDER_OPTIONS } from "../types/api";
@@ -34,21 +43,28 @@ function nullify(value: string): string | null {
  * holds the SSO round-trip on `/profile?resume=…` until the prompt is answered, see Layout).
  * All expected fields are shown (not only the missing ones): a person fills name, phone
  * and birth date — plus an optional profile photo; a functional account fills its role.
- * Three exits: save, ignore (asks again next login), or log out.
+ * Three exits: save, ignore (« Plus tard » : asks again next login), or log out (the
+ * `actionSecondaire` of `FormDialog`, set apart on the left of the footer).
+ *
+ * The required fields are checked by `FormDialog` (`required` set by `FormField`, the
+ * `Select`, `PhoneInput` and `DatePicker`, which also refuses an unreadable date); an
+ * incomplete phone number locks saving, as in the member form.
  */
 export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogProps) {
-  const { me, refresh, logout } = useAuth();
+  const { me, refresh, logout, photoVersion, bumpPhotoVersion } = useAuth();
 
   const isFunctional = me?.account_type === "functional";
   const [gender, setGender] = useState<Gender | "">(me?.profile?.gender ?? "");
   const [firstName, setFirstName] = useState(me?.profile?.first_name ?? "");
   const [lastName, setLastName] = useState(me?.profile?.last_name ?? "");
   const [phone, setPhone] = useState(me?.profile?.phone ?? "");
-  const [birthDate, setBirthDate] = useState(me?.profile?.birth_date ?? "");
+  const [phoneValid, setPhoneValid] = useState(true);
+  const [birthDate, setBirthDate] = useState<Date | undefined>(() =>
+    lireDateIso(me?.profile?.birth_date),
+  );
   const [role, setRole] = useState(me?.profile?.role ?? "");
-
-  // The photo URL is stable, so bump this to force the avatar to re-fetch after an upload.
-  const [photoVersion, setPhotoVersion] = useState(0);
+  // A successful save closes the dialog too: that closing is not an « ignore ».
+  const saved = useRef(false);
 
   const save = useMutation({
     mutationFn: () =>
@@ -60,10 +76,11 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
               first_name: nullify(firstName),
               last_name: nullify(lastName),
               phone: nullify(phone),
-              birth_date: nullify(birthDate),
+              birth_date: ecrireDateIso(birthDate),
             },
       ),
     onSuccess: async () => {
+      saved.current = true;
       await refresh();
       onContinue();
     },
@@ -74,7 +91,7 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
   const uploadPhoto = useMutation({
     mutationFn: (file: File) => filesApi.uploadPhoto(me!.member_id, file),
     onSuccess: async () => {
-      setPhotoVersion((v) => v + 1);
+      bumpPhotoVersion();
       await refresh();
     },
   });
@@ -82,145 +99,135 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
   const deletePhoto = useMutation({
     mutationFn: () => filesApi.deletePhoto(me!.member_id),
     onSuccess: async () => {
-      setPhotoVersion((v) => v + 1);
+      bumpPhotoVersion();
       await refresh();
     },
   });
 
   if (!me) return null;
 
-  const busy = save.isPending;
-
-  function handleIgnore() {
-    if (busy) return;
-    dismissProfilePrompt();
-    onContinue();
-  }
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    save.mutate();
-  }
-
   return (
-    <Modal
-      title="Complétez votre profil"
-      onClose={handleIgnore}
-      footer={
-        <>
-          {/* Se déconnecter quitte la session : rangé à gauche, loin des deux boutons qui
-              répondent à l'invite, et sans le cadre qui en faisait leur égal. */}
-          <Button variant="ghost" onClick={logout} disabled={busy}>
-            Se déconnecter
-          </Button>
-          <span className="spacer" />
-          <Button onClick={handleIgnore} disabled={busy}>
-            Plus tard
-          </Button>
-          <Button type="submit" form="profile-completion-form" variant="primary" disabled={busy}>
-            {busy ? "Enregistrement…" : "Enregistrer"}
-          </Button>
-        </>
-      }
+    <FormDialog
+      titre="Complétez votre profil"
+      taille="lg"
+      ouvert
+      onOuvertChange={(ouvert) => {
+        // « Plus tard », Échap ou la croix : l'invite reviendra à la prochaine connexion.
+        if (ouvert || saved.current) return;
+        dismissProfilePrompt();
+        onContinue();
+      }}
+      libelleAnnuler="Plus tard"
+      // Se déconnecter quitte la session : rangé à gauche, loin des deux boutons qui
+      // répondent à l'invite, et sans le cadre qui en faisait leur égal.
+      actionSecondaire={{ libelle: "Se déconnecter", onChoisir: logout }}
+      verrouEnvoi={!isFunctional && !phoneValid ? PHONE_INVALID_MESSAGE : undefined}
+      onEnvoyer={() => save.mutateAsync()}
     >
-      <form id="profile-completion-form" onSubmit={handleSubmit}>
-        <ErrorBanner error={save.error ?? uploadPhoto.error ?? deletePhoto.error} />
-        {isFunctional ? (
-          <p className="help-text completion-lede">
+      <ErrorBanner erreur={uploadPhoto.error ?? deletePhoto.error} />
+      {isFunctional ? (
+        <>
+          <p className="text-muted-foreground">
             Ce compte apparaît dans l'annuaire sous son rôle. Vous pourrez le modifier ensuite
             depuis votre profil.
           </p>
-        ) : null}
-        {isFunctional ? (
-          <Field label="Rôle" htmlFor="completion-role" required help="Intitulé du poste rattaché à ce compte.">
-            <input
-              id="completion-role"
+          <FormField
+            libelle="Rôle"
+            id="completion-role"
+            obligatoire
+            description="Intitulé du poste rattaché à ce compte."
+          >
+            <Input
               value={role}
               onChange={(e) => setRole(e.target.value)}
               placeholder="ex. Responsable DSI"
+            />
+          </FormField>
+        </>
+      ) : (
+        <>
+          {/* La photo est facultative : à la fin du formulaire, ce grand rond pesait plus
+              lourd que les champs obligatoires qu'il suivait. En tête, à côté du mot
+              d'introduction, il se lit pour ce qu'il est — une invitation, pas une étape. */}
+          <div className="flex items-center gap-4">
+            <AvatarEditor
+              src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
+              initials={meInitials(me)}
+              refreshKey={photoVersion}
+              canEdit
+              uploading={uploadPhoto.isPending}
+              deleting={deletePhoto.isPending}
+              onSelect={(file) => uploadPhoto.mutate(file)}
+              onDelete={() => deletePhoto.mutate()}
+              editLabel="Ajouter ma photo de profil"
+              deleteLabel="Supprimer ma photo de profil"
+            />
+            <div className="flex flex-col gap-1.5 text-muted-foreground">
+              <p>
+                Ces informations alimentent l'annuaire de l'association. Vous pourrez les
+                modifier ensuite depuis votre profil.
+              </p>
+              <p>Photo facultative : cliquez sur l'avatar pour en ajouter une.</p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-[8rem_1fr_1fr]">
+            <FormField libelle="Civilité" id="completion-gender" obligatoire>
+              <Select<Gender>
+                items={GENDER_OPTIONS}
+                value={gender || null}
+                onValueChange={(value) => setGender(value ?? "")}
+                required
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="—" />
+                </SelectTrigger>
+                <SelectContent>
+                  {GENDER_OPTIONS.map((g) => (
+                    <SelectItem key={g.value} value={g.value}>
+                      {g.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FormField>
+            <FormField libelle="Prénom" id="completion-first-name" obligatoire>
+              <Input
+                type="search"
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                {...NO_AUTOFILL}
+              />
+            </FormField>
+            <FormField libelle="Nom" id="completion-last-name" obligatoire>
+              <Input
+                type="search"
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                {...NO_AUTOFILL}
+              />
+            </FormField>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <PhoneField
+              id="completion-phone"
+              value={phone}
+              onChange={(value, valid) => {
+                setPhone(value);
+                setPhoneValid(valid);
+              }}
               required
             />
-          </Field>
-        ) : (
-          <>
-            {/* La photo est facultative : à la fin du formulaire, ce grand rond pesait plus
-                lourd que les champs obligatoires qu'il suivait. En tête, à côté du mot
-                d'introduction, il se lit pour ce qu'il est — une invitation, pas une étape. */}
-            <div className="completion-head">
-              <AvatarEditor
-                src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
-                initials={meInitials(me)}
-                refreshKey={photoVersion}
-                canEdit
-                uploading={uploadPhoto.isPending}
-                deleting={deletePhoto.isPending}
-                onSelect={(file) => uploadPhoto.mutate(file)}
-                onDelete={() => deletePhoto.mutate()}
-                editLabel="Ajouter ma photo de profil"
-                deleteLabel="Supprimer ma photo de profil"
+            <FormField libelle="Date de naissance" id="completion-birth-date" obligatoire>
+              <DatePicker
+                valeur={birthDate}
+                onValeurChange={(date) => setBirthDate(date)}
+                listesMoisAnnee
               />
-              <div>
-                <p className="help-text">
-                  Ces informations alimentent l'annuaire de l'association. Vous pourrez les
-                  modifier ensuite depuis votre profil.
-                </p>
-                <p className="help-text">Photo facultative : cliquez sur l'avatar pour en ajouter une.</p>
-              </div>
-            </div>
-
-            <div className="field-row">
-              <Field label="Civilité" htmlFor="completion-gender" required className="field-narrow">
-                <select
-                  id="completion-gender"
-                  value={gender}
-                  onChange={(e) => setGender(e.target.value as Gender | "")}
-                  required
-                >
-                  <option value="">—</option>
-                  {GENDER_OPTIONS.map((g) => (
-                    <option key={g.value} value={g.value}>
-                      {g.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Prénom" htmlFor="completion-first-name" required>
-                <input
-                  id="completion-first-name"
-                  type="search"
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  required
-                  {...NO_AUTOFILL}
-                />
-              </Field>
-              <Field label="Nom" htmlFor="completion-last-name" required>
-                <input
-                  id="completion-last-name"
-                  type="search"
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  required
-                  {...NO_AUTOFILL}
-                />
-              </Field>
-            </div>
-            <div className="field-row">
-              <PhoneField id="completion-phone" value={phone} onChange={setPhone} required />
-              <Field label="Date de naissance" htmlFor="completion-birth-date" required>
-                <input
-                  id="completion-birth-date"
-                  type="date"
-                  className={birthDate ? undefined : "date-empty"}
-                  value={birthDate}
-                  onChange={(e) => setBirthDate(e.target.value)}
-                  required
-                />
-              </Field>
-            </div>
-          </>
-        )}
-      </form>
-    </Modal>
+            </FormField>
+          </div>
+        </>
+      )}
+    </FormDialog>
   );
 }

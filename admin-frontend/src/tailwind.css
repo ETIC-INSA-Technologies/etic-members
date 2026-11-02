@@ -1,0 +1,38 @@
+/*
+ * Feuille unique de l'interface : Tailwind et @etic-insa/ui (thème complet, neutres « gray » de
+ * la suite, `color-scheme`, polices Geist, base). Les pages s'écrivent avec les composants de la
+ * bibliothèque et des utilitaires Tailwind ; ce fichier ne porte que ce qui est propre à Members :
+ * sa couleur d'accent et le violet du super administrateur. Un défaut de la bibliothèque se
+ * corrige dans etic-packages, pas ici.
+ */
+@import "tailwindcss";
+@import "@etic-insa/ui/styles.css";
+
+/* Classes employées par les composants de la bibliothèque installée. En développement, quand
+   les sources d'etic-packages sont à côté, vite.config.ts ajoute aussi leur @source. */
+@source "../node_modules/@etic-insa/ui/dist";
+
+/* Thème de Members, clair puis sombre (le reste du thème vient de la bibliothèque) :
+   - le contrat d'accent (`--primary…`, `--ring` ; voir le README d'@etic-insa/ui), contrastes
+     vérifiés par le test de thème d'etic-packages, où ces valeurs servent d'exemple ;
+   - `--superadmin` : violet propre à Members, réservé au super administrateur, voisin du bleu de
+     l'accent (il appartient à la palette) sans se confondre avec lui. Utilitaires
+     `text-superadmin`, `bg-superadmin/10`… (badge sur le modèle des variantes
+     `success`/`warning` de la bibliothèque). */
+:root {
+  --primary: #2f5fdb;
+  --primary-foreground: #ffffff;
+  --primary-text: #2f5fdb;
+  --ring: #2f5fdb;
+  --superadmin: #6d3fc4;
+}
+.dark {
+  --primary: #6d92f2;
+  --primary-foreground: #0e1116;
+  --primary-text: #6d92f2;
+  --ring: #6d92f2;
+  --superadmin: #b79bf0;
+}
+@theme inline {
+  --color-superadmin: var(--superadmin);
+}

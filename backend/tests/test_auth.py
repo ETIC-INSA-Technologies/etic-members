@@ -33,6 +33,7 @@ from app.core.config import (
 )
 from app.core.db import SessionLocal
 from app.models import Member
+from app.services import members as members_service
 from tests.conftest import SSO_SESSION_SECRET, auth_headers, mock_token
 
 # --------------------------------------------------------------------------- #
@@ -450,6 +451,25 @@ def test_disabled_member_refused_despite_valid_session(client, make_member, sess
     token, _ = mint_session_token(_identity(), settings, remember_me=True)
     resp = client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 403
+
+
+def test_disabling_ends_the_open_session_with_a_401(client, make_member, session_secret):
+    """The session open when the member is disabled gets a 401, not a 403: the admin then
+    ends it (« Session expirée »), whichever path disabled them — a 403 left it stuck."""
+    member = make_member(sub="google-sub-123", email="jean@etic-insa.com")
+    token, _ = mint_session_token(_identity(), settings, remember_me=True)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/v1/me", headers=headers).status_code == 200
+
+    session = SessionLocal()
+    try:
+        members_service.set_status(session, session.get(Member, member.id), "disabled")
+        session.commit()
+    finally:
+        session.close()
+
+    resp = client.get("/api/v1/me", headers=headers)
+    assert resp.status_code == 401, resp.text
 
 
 # --------------------------------------------------------------------------- #
@@ -1123,6 +1143,22 @@ def test_logout_revokes_every_session_of_the_caller(client, make_member, session
     # de deps.get_current_member vérifie à chaque requête.
     with pytest.raises(TokenVerificationError):
         check_token_version(token, _reload(member).token_version, settings)
+
+
+def test_logout_with_a_revoked_session_revokes_nothing_more(client, make_member, session_secret):
+    """A token already revoked still logs out (204, SSO cookie cleared) but cannot bump the
+    version again: it would cut the member's newer sessions on other devices."""
+    member = make_member(sub="google-sub-123", email="jean@etic-insa.com")
+    stale, _ = mint_session_token(_identity(), settings, remember_me=True, token_version=1)
+    assert (
+        client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {stale}"}).status_code
+        == 204
+    )
+    assert _reload(member).token_version == 2
+
+    resp = client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {stale}"})
+    assert resp.status_code == 204
+    assert _reload(member).token_version == 2
 
 
 def test_logout_requires_authentication(client):

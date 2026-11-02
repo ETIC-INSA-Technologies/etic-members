@@ -1,150 +1,80 @@
-import { useId, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import { useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { NO_AUTOFILL, SearchSelect, correspondance } from "@etic-insa/ui";
+import type { SearchSelectProps } from "@etic-insa/ui";
 import { usePoles } from "../hooks/usePoles";
-import { usePositions } from "../hooks/usePositions";
-import { NO_AUTOFILL } from "../utils/noAutofill";
+import { positionsQueryOptions, usePositions } from "../hooks/usePositions";
 import type { Position } from "../types/api";
 
-interface PositionSearchSelectProps {
-  id: string;
-  /** Currently selected position id, or empty string. */
+type PositionSearchSelectProps = Omit<
+  SearchSelectProps<Position>,
+  | "valeur"
+  | "onValeurChange"
+  | "rechercher"
+  | "libelleElement"
+  | "idElement"
+  | "rendreOption"
+  | "vide"
+> & {
+  /** Identifiant du poste choisi, ou chaîne vide. */
   value: string;
   onChange: (positionId: string) => void;
-  placeholder?: string;
-  required?: boolean;
-}
+};
 
-/** Substring matching, accent- and case-insensitive (same idea as the member search). */
-function normalize(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase();
-}
+/** Nombre de suggestions affichées. */
+const SUGGESTION_LIMIT = 8;
 
 /**
- * Type-ahead picker for a position ("poste"). The positions list is small enough to be
- * fully loaded (usePositions), so the search filters client-side on name, code and pole —
- * unlike MemberSearchSelect which must query the server. Used where a native <select>
- * slows bulk entry down, e.g. the handover utility's table.
+ * Choix d'un poste par recherche. La liste des postes est assez courte pour être chargée en
+ * entier (`usePositions`) : la recherche filtre côté client sur le nom, le code et le pôle —
+ * contrairement à `MemberSearchSelect`, qui interroge le serveur. Sert là où un `<select>`
+ * ralentirait la saisie en série, comme le tableau de l'outil de passation.
  */
 export function PositionSearchSelect({
-  id,
   value,
   onChange,
   placeholder = "Rechercher un poste…",
-  required,
+  ...props
 }: PositionSearchSelectProps) {
+  const queryClient = useQueryClient();
   const positionsQuery = usePositions();
   const polesQuery = usePoles();
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listId = useId();
 
-  const positions = useMemo(() => positionsQuery.data?.items ?? [], [positionsQuery.data]);
   const poleNameByCode = useMemo(
     () => new Map((polesQuery.data?.items ?? []).map((p) => [p.code, p.name])),
     [polesQuery.data],
   );
-  const selected = positions.find((p) => p.id === value) ?? null;
+  const poleLabel = (position: Position) => poleNameByCode.get(position.pole) ?? position.pole;
+  const selected = positionsQuery.data?.items.find((p) => p.id === value) ?? null;
 
-  const suggestions = useMemo(() => {
-    if (!open) return [];
-    const needle = normalize(query.trim());
-    const matches = needle
-      ? positions.filter((p) =>
-          normalize(`${p.name} ${p.code} ${poleNameByCode.get(p.pole) ?? p.pole}`).includes(
-            needle,
-          ),
-        )
-      : positions;
-    return matches.slice(0, 8);
-  }, [open, query, positions, poleNameByCode]);
-
-  function select(position: Position) {
-    onChange(position.id);
-    setQuery("");
-    setOpen(false);
-    inputRef.current?.blur();
+  async function rechercher(texte: string): Promise<Position[]> {
+    // Les postes déjà en cache, ou leur lecture si la liste s'ouvre avant leur arrivée.
+    const { items } = await queryClient.ensureQueryData(positionsQueryOptions);
+    // Une seule chaîne : une recherche à cheval sur le nom et le pôle trouve encore le poste.
+    const correspond = correspondance(texte);
+    const matches = items.filter((p) => correspond(`${p.name} ${p.code} ${poleLabel(p)}`));
+    return matches.slice(0, SUGGESTION_LIMIT);
   }
-
-  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Escape") {
-      setOpen(false);
-      return;
-    }
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (!open) {
-        setOpen(true);
-        return;
-      }
-      const delta = e.key === "ArrowDown" ? 1 : -1;
-      const count = suggestions.length;
-      if (count > 0) setActiveIndex((prev) => (prev + delta + count) % count);
-      return;
-    }
-    if (e.key === "Enter" && open && suggestions[activeIndex]) {
-      e.preventDefault();
-      select(suggestions[activeIndex]);
-    }
-  }
-
-  const inputValue = selected ? selected.name : query;
 
   return (
-    <div className="combobox">
-      <input
-        id={id}
-        ref={inputRef}
-        type="search"
-        role="combobox"
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        required={required && !selected}
-        placeholder={placeholder}
-        value={inputValue}
-        onChange={(e) => {
-          if (selected) onChange("");
-          setQuery(e.target.value);
-          setActiveIndex(0);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 120)}
-        onKeyDown={handleKeyDown}
-        {...NO_AUTOFILL}
-      />
-      {open ? (
-        <ul className="combobox-list" id={listId} role="listbox">
-          {suggestions.map((position, index) => (
-            <li
-              key={position.id}
-              role="option"
-              aria-selected={index === activeIndex}
-              className={`combobox-option${index === activeIndex ? " is-active" : ""}`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                select(position);
-              }}
-              onMouseEnter={() => setActiveIndex(index)}
-            >
-              <span>{position.name}</span>
-              <span className="text-muted">
-                {poleNameByCode.get(position.pole) ?? position.pole}
-              </span>
-            </li>
-          ))}
-          {suggestions.length === 0 ? (
-            <li className="combobox-empty text-muted">
-              {positionsQuery.isPending ? "Chargement…" : "Aucun poste trouvé."}
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
-    </div>
+    <SearchSelect<Position>
+      {...NO_AUTOFILL}
+      {...props}
+      placeholder={placeholder}
+      valeur={selected}
+      onValeurChange={(position) => onChange(position?.id ?? "")}
+      rechercher={rechercher}
+      libelleElement={(position) => position.name}
+      idElement={(position) => position.id}
+      rendreOption={(position) => (
+        <span className="flex min-w-0 flex-col">
+          <span>{position.name}</span>
+          <span className="truncate text-xs text-muted-foreground">{poleLabel(position)}</span>
+        </span>
+      )}
+      // Filtrage local : rien à attendre entre deux frappes.
+      delai={0}
+      vide="Aucun poste trouvé."
+    />
   );
 }

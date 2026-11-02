@@ -1,33 +1,53 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Badge,
+  Button,
+  ButtonLink,
+  ConfirmDialog,
+  DataTable,
+  DataTableBulkActions,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  DataTablePagination,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  DeleteButton,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  ExplainedBadge,
+  Loading,
+  QueryBoundary,
+  SkeletonCard,
+  StatGrid,
+  StatTile,
+  StatusBadge,
+  createDataTableColumnHelper,
+  dataTableActionsColumn,
+  dataTableSelectionColumn,
+  compte,
+  formaterAnciennete,
+  formaterDateHeure,
+  formaterOctets,
+  useAuthObjectUrlEtat,
+  useDataTable,
+} from "@etic-insa/ui";
+import type {
+  AuthImageCharger,
+  DataTableUnite,
+  RowSelectionState,
+  SortingState,
+} from "@etic-insa/ui";
+import { DownloadIcon, TrashIcon } from "lucide-react";
 import { useStorage } from "../../hooks/useSystem";
-import { api } from "../../api/client";
 import { systemApi } from "../../api/system";
 import { useAuth } from "../../auth/AuthContext";
-import { Badge } from "../../components/Badge";
-import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
-import { DownloadIcon, TrashIcon } from "../../components/Icons";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { Loading } from "../../components/Loading";
-import { Modal } from "../../components/Modal";
-import { ListControls } from "../../components/ListControls";
-import { RowActions } from "../../components/RowActions";
-import { BulkActionBar } from "../../components/BulkActionBar";
-import { RowCheckbox } from "../../components/RowCheckbox";
-import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
-import { SortableHeader } from "../../components/SortableHeader";
-import { Pagination } from "../../components/Pagination";
-import { usePagination } from "../../hooks/usePagination";
-import { useRowSelection } from "../../hooks/useRowSelection";
-import { formatAge, formatBytes } from "./format";
-import { formatDateTime } from "../../utils/date";
+import { MONO } from "../../utils/classes";
 import type { StoredFile, StoredFileKind, StoredFileStatus } from "../../types/api";
-import { EmptyState } from "../../components/EmptyState";
-import { StatTile } from "../../components/StatTile";
-import { SkeletonCard } from "../../components/Skeleton";
 
 const KIND_LABELS: Record<StoredFileKind, string> = {
   photo: "Photo de profil",
@@ -41,28 +61,23 @@ const CONTENT_TYPE_LABELS: Record<string, string> = {
   "application/pdf": "PDF",
 };
 
-type SortDir = "asc" | "desc";
-type SortKey = "kind" | "member" | "filename" | "size" | "modified";
+const KIND_OPTIONS = [
+  { valeur: "photo", libelle: "Photos de profil" },
+  { valeur: "membership_form", libelle: "Bulletins d'adhésion" },
+];
 
-function compareFiles(a: StoredFile, b: StoredFile, key: SortKey): number {
-  switch (key) {
-    case "kind":
-      return KIND_LABELS[a.kind].localeCompare(KIND_LABELS[b.kind], "fr");
-    case "member":
-      return (a.member_label ?? "").localeCompare(b.member_label ?? "", "fr");
-    case "filename":
-      return a.filename.localeCompare(b.filename);
-    case "size":
-      return a.size_bytes - b.size_bytes;
-    case "modified":
-      return a.modified_at.localeCompare(b.modified_at);
-  }
-}
+const STATUS_OPTIONS = [
+  { valeur: "referenced", libelle: "Référencés" },
+  { valeur: "orphan", libelle: "Orphelins" },
+  { valeur: "temp", libelle: "Temporaires" },
+];
 
-function StatusBadge({ status }: { status: StoredFileStatus }) {
-  if (status === "referenced") return <Badge variant="success">Référencé</Badge>;
-  if (status === "orphan") return <Badge variant="warning">Orphelin</Badge>;
-  return <Badge>Temporaire</Badge>;
+const DEFAULT_SORT: SortingState = [{ id: "modified", desc: true }];
+
+function FileStatusBadge({ status }: { status: StoredFileStatus }) {
+  if (status === "referenced") return <StatusBadge ton="success">Référencé</StatusBadge>;
+  if (status === "orphan") return <StatusBadge ton="warning">Orphelin</StatusBadge>;
+  return <StatusBadge>Temporaire</StatusBadge>;
 }
 
 /** A file can be previewed when we can locate it on disk (member id) and it is an
@@ -73,68 +88,67 @@ function isPreviewable(f: StoredFile): boolean {
   return ct.startsWith("image/") || ct === "application/pdf";
 }
 
-/** Deletable via the storage endpoint (keyed by member id). Temp files have no stable
- * id and are cleaned automatically, so they get no delete button. */
-function isDeletable(f: StoredFile): boolean {
-  return !!f.member_id && f.status !== "temp";
+/** Identifiant d'une ligne : le type et le membre, ou le nom d'un fichier sans membre. */
+function rowId(f: StoredFile): string {
+  return `${f.kind}/${f.member_id ?? f.filename}`;
 }
 
-/** Stable selection key for a file. Deletable files always have a member id, and
- * neither the kind nor a uuid contains ":", so this is unambiguous. */
-function fileKey(f: StoredFile): string {
-  return `${f.kind}:${f.member_id}`;
+const UNITE: DataTableUnite = { singulier: "fichier", pluriel: "fichiers" };
+const AUCUN: StoredFile[] = [];
+const aide = createDataTableColumnHelper<StoredFile>();
+
+function deleteMessage(f: StoredFile): string {
+  return f.status === "referenced"
+    ? `Supprimer définitivement ${KIND_LABELS[f.kind].toLowerCase()} de ${
+        f.member_label ?? "ce membre"
+      } ? La référence du membre sera également retirée. Cette action est irréversible.`
+    : `Supprimer définitivement ce fichier (${f.filename}) ? Cette action est irréversible.`;
 }
 
-function StoragePreviewModal({ file, onClose }: { file: StoredFile; onClose: () => void }) {
-  const [objectUrl, setObjectUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    let created: string | null = null;
-    const controller = new AbortController();
-    const path = `/system/storage/file?kind=${file.kind}&member_id=${file.member_id}`;
-    api
-      .getBlob(path, controller.signal)
-      .then((blob) => {
-        if (!active) return;
-        created = URL.createObjectURL(blob);
-        setObjectUrl(created);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
-    return () => {
-      active = false;
-      controller.abort();
-      if (created) URL.revokeObjectURL(created);
-    };
-  }, [file]);
+function StoragePreviewDialog({ file, onClose }: { file: StoredFile; onClose: () => void }) {
+  // Les octets par l'appel authentifié de l'API ; `rowId` identifie le fichier pour le hook.
+  // Seul un fichier rattaché à un membre est prévisualisable (`isPreviewable`).
+  const charger: AuthImageCharger = (_id, signal) =>
+    systemApi.readStorageFile(file.kind, file.member_id as string, signal);
+  // L'échec se distingue du chargement : l'aperçu dit alors « indisponible ».
+  const { url: objectUrl, echec: failed } = useAuthObjectUrlEtat(rowId(file), charger);
 
   const isPdf = file.content_type === "application/pdf";
   const title = `${KIND_LABELS[file.kind]} — ${file.member_label ?? file.filename}`;
 
-  const footer = objectUrl ? (
-    <a className="btn btn-icon" href={objectUrl} download={file.filename}>
-      <DownloadIcon />
-      Télécharger
-    </a>
-  ) : null;
-
   return (
-    <Modal title={title} onClose={onClose} className="modal-wide" footer={footer}>
-      <div className="media-preview">
-        {failed ? (
-          <EmptyState title="Aperçu indisponible pour ce fichier." />
-        ) : !objectUrl ? (
-          <Loading />
-        ) : isPdf ? (
-          <iframe title={title} src={objectUrl} />
-        ) : (
-          <img src={objectUrl} alt={title} />
-        )}
-      </div>
-    </Modal>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        <div className="flex min-h-48 items-center justify-center">
+          {failed ? (
+            <EmptyState titre="Aperçu indisponible pour ce fichier." />
+          ) : !objectUrl ? (
+            <Loading />
+          ) : isPdf ? (
+            <iframe title={title} src={objectUrl} className="h-[70vh] w-full rounded-md border" />
+          ) : (
+            <img src={objectUrl} alt={title} className="max-h-[70vh] rounded-md object-contain" />
+          )}
+        </div>
+        {objectUrl ? (
+          <DialogFooter>
+            {/* `lien="a"` : une adresse `blob:` à télécharger, pas une page du routeur. */}
+            <ButtonLink lien="a" variant="outline" href={objectUrl} download={file.filename}>
+              <DownloadIcon data-icon="inline-start" />
+              Télécharger
+            </ButtonLink>
+          </DialogFooter>
+        ) : null}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -142,24 +156,18 @@ export function StorageTab() {
   const storageQuery = useStorage();
   const [kind, setKind] = useState<"" | StoredFileKind>("");
   const [status, setStatus] = useState<"" | StoredFileStatus>("");
-  const [sort, setSort] = useState<{ by: SortKey; dir: SortDir }>({
-    by: "modified",
-    dir: "desc",
-  });
-  const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
+  const [tri, setTri] = useState<SortingState>(DEFAULT_SORT);
   const [preview, setPreview] = useState<StoredFile | null>(null);
-  const [toDelete, setToDelete] = useState<StoredFile | null>(null);
-  const { count, isSelected, toggle, setPageSelection, clear, selectionState, filterSelected } =
-    useRowSelection<StoredFile>(fileKey);
+  const [selection, setSelection] = useState<RowSelectionState>({});
   const [confirmBulk, setConfirmBulk] = useState(false);
 
   const { hasPermission } = useAuth();
+  const canManageMembers = hasPermission("eticmembers.members.manage");
   const queryClient = useQueryClient();
   const deleteMutation = useMutation({
     mutationFn: (f: StoredFile) => systemApi.deleteStorageFile(f.kind, f.member_id as string),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["system-storage"] });
-      setToDelete(null);
     },
   });
 
@@ -170,331 +178,291 @@ export function StorageTab() {
       ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["system-storage"] });
-      clear();
+      setSelection({});
       setConfirmBulk(false);
     },
   });
 
-  // Selection is scoped to the rows on screen; a filter/sort/page change makes it
-  // meaningless, so drop it.
-  useEffect(() => {
-    clear();
-  }, [clear, kind, status, sort, offset, pageSize]);
+  // Deletable via the storage endpoint, keyed by member id: temp files have no stable id
+  // and are cleaned automatically. system.manage (already required to see the page) lets
+  // one delete orphan files; deleting a file a member still references also edits that
+  // member, so it additionally needs members.manage (the server enforces it). Mirrors the
+  // backend rule so we don't show a button that would 403.
+  const deleteBlocker = useCallback(
+    (f: StoredFile): string | undefined => {
+      if (f.status === "temp") return "Fichier temporaire : il est nettoyé automatiquement.";
+      if (!f.member_id) return "Fichier sans membre : il ne peut pas être supprimé d'ici.";
+      if (f.status === "referenced" && !canManageMembers) {
+        return "Supprimer un fichier encore référencé par un membre requiert la gestion des membres.";
+      }
+      return undefined;
+    },
+    [canManageMembers],
+  );
+  const canDelete = useCallback((f: StoredFile) => deleteBlocker(f) === undefined, [deleteBlocker]);
 
-  // system.manage (already required to see the page) lets one delete orphan files;
-  // deleting a file a member still references also edits that member, so it additionally
-  // needs members.manage (the server enforces it). Mirrors the backend rule so we don't
-  // show a button that would 403.
-  function canDelete(f: StoredFile): boolean {
-    if (!isDeletable(f)) return false;
-    return f.status === "referenced" ? hasPermission("eticmembers.members.manage") : true;
-  }
+  const deleteFile = deleteMutation.mutateAsync;
 
-  function openPreview(file: StoredFile, target: EventTarget) {
-    // Preserve copy/paste: if the user just selected text in the row, a click that
-    // ends a selection must NOT open the modal. Also let clicks on the member link
-    // (or any other link/button) do their own thing.
-    if (window.getSelection()?.toString()) return;
-    if (target instanceof Element && target.closest("a, button, input, label")) return;
-    if (isPreviewable(file)) setPreview(file);
-  }
-
-  function sortBy(key: SortKey) {
-    setSort((prev) =>
-      prev.by === key
-        ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
-        : { by: key, dir: "asc" },
-    );
-    resetOffset();
-  }
+  const colonnes = useMemo(
+    () =>
+      aide.columns([
+        dataTableSelectionColumn<StoredFile>({
+          libelleLigne: (f) => `Sélectionner ${f.filename}`,
+          libelleTout: "Sélectionner tous les fichiers supprimables de la page",
+          verrouLigne: deleteBlocker,
+        }),
+        aide.accessor((f) => KIND_LABELS[f.kind], {
+          id: "kind",
+          header: ({ column }) => <DataTableColumnHeader column={column} libelle="Type" />,
+          meta: { libelle: "Type" },
+          sortFn: "texteFr",
+          filterFn: "equals",
+          cell: ({ row }) => (
+            <Badge variant={row.original.kind === "photo" ? "secondary" : "default"}>
+              {KIND_LABELS[row.original.kind]}
+            </Badge>
+          ),
+        }),
+        aide.accessor((f) => f.member_label ?? "", {
+          id: "member",
+          header: ({ column }) => <DataTableColumnHeader column={column} libelle="Membre" />,
+          meta: { libelle: "Membre" },
+          sortFn: "texteFr",
+          cell: ({ row }) => {
+            const f = row.original;
+            return f.member_label && f.member_id ? (
+              <DataTableCellLink href={`/members/${f.member_id}`}>{f.member_label}</DataTableCellLink>
+            ) : (
+              <span className="text-muted-foreground">
+                {f.status === "temp" ? "—" : "Membre supprimé"}
+              </span>
+            );
+          },
+        }),
+        aide.accessor("filename", {
+          header: ({ column }) => <DataTableColumnHeader column={column} libelle="Fichier" />,
+          meta: { libelle: "Fichier" },
+          sortFn: "texteFr",
+          // Le nom ouvre l'aperçu : le clic de ligne n'est qu'un raccourci à la souris.
+          cell: ({ row }) =>
+            isPreviewable(row.original) ? (
+              <DataTableCellLink className={MONO} onClick={() => setPreview(row.original)}>
+                {row.original.filename}
+              </DataTableCellLink>
+            ) : (
+              <span className={MONO}>{row.original.filename}</span>
+            ),
+        }),
+        aide.accessor("content_type", {
+          header: "Format",
+          enableSorting: false,
+          cell: ({ row }) => {
+            const ct = row.original.content_type;
+            return ct ? (CONTENT_TYPE_LABELS[ct] ?? ct) : "—";
+          },
+        }),
+        aide.accessor("size_bytes", {
+          id: "size",
+          header: ({ column }) => <DataTableColumnHeader column={column} libelle="Taille" />,
+          meta: { libelle: "Taille", className: "tabular-nums" },
+          cell: ({ row }) => formaterOctets(row.original.size_bytes),
+        }),
+        aide.accessor("modified_at", {
+          id: "modified",
+          header: ({ column }) => <DataTableColumnHeader column={column} libelle="Modifié" />,
+          meta: { libelle: "Modifié" },
+          // L'âge se lit d'un coup d'œil ; la date exacte, au survol ou au focus.
+          cell: ({ row }) => {
+            const exacte = formaterDateHeure(row.original.modified_at);
+            return (
+              <ExplainedBadge
+                explication={exacte}
+                texteLu={` (${exacte})`}
+                render={<time dateTime={row.original.modified_at} />}
+                className="rounded-sm"
+              >
+                {formaterAnciennete(row.original.modified_at)}
+              </ExplainedBadge>
+            );
+          },
+        }),
+        aide.accessor("status", {
+          header: "Statut",
+          enableSorting: false,
+          filterFn: "equals",
+          cell: ({ row }) => <FileStatusBadge status={row.original.status} />,
+        }),
+        dataTableActionsColumn<StoredFile>({
+          actions: (f) =>
+            deleteBlocker(f) === undefined ? (
+              <DeleteButton
+                libelle="ce fichier"
+                onSupprimer={() => deleteFile(f)}
+                confirmation={{
+                  titre: "Supprimer le fichier",
+                  description: deleteMessage(f),
+                  libelleConfirmer: "Supprimer",
+                }}
+              />
+            ) : null,
+        }),
+      ]),
+    [deleteBlocker, deleteFile],
+  );
 
   const data = storageQuery.data;
 
-  // The endpoint returns the whole inventory at once (bounded by the member count),
-  // so filtering, sorting and paging are all done client-side — same list controls
-  // as the members/permissions tables, just fed from an in-memory slice.
-  const files = useMemo(() => {
-    if (!data) return [];
-    const filtered = data.files.filter(
-      (f) => (!kind || f.kind === kind) && (!status || f.status === status),
-    );
-    const factor = sort.dir === "asc" ? 1 : -1;
-    return [...filtered].sort((a, b) => factor * compareFiles(a, b, sort.by));
-  }, [data, kind, status, sort]);
+  // The endpoint returns the whole inventory at once (bounded by the member count): the
+  // table filters, sorts and pages it client-side, and goes back to page 1 on a new filter.
+  const filtres = useMemo(
+    () => [
+      ...(kind ? [{ id: "kind", value: KIND_LABELS[kind] }] : []),
+      ...(status ? [{ id: "status", value: status }] : []),
+    ],
+    [kind, status],
+  );
 
-  const pageFiles = files.slice(offset, offset + pageSize);
-  const pageDeletable = pageFiles.filter(canDelete);
-  const { allSelected, someSelected } = selectionState(pageDeletable);
-  const selectedFiles = filterSelected(files);
+  const table = useDataTable({
+    donnees: data?.files ?? AUCUN,
+    colonnes,
+    idLigne: rowId,
+    paginationClient: true,
+    filtresColonnes: filtres,
+    tri,
+    onTriChange: (maj) => {
+      const suivant = typeof maj === "function" ? maj(tri) : maj;
+      // Pas de « sans tri » : l'ordre par défaut reprend.
+      setTri(suivant.length > 0 ? suivant : DEFAULT_SORT);
+    },
+    selection,
+    onSelectionChange: setSelection,
+    ligneSelectionnable: canDelete,
+  });
 
-  if (storageQuery.isLoading) return <SkeletonCard lines={4} />;
-  if (storageQuery.isError) return <ErrorBanner error={storageQuery.error} />;
-  if (!data) return null;
-
-  if (!data.available) {
-    return (
-      <div className="card">
-        <EmptyState
-          title="Aucun média stocké sur ce serveur"
-          description={
-            <>
-              Répertoire de stockage introuvable : <span className="mono">{data.directory}</span>
-            </>
-          }
-        />
-      </div>
-    );
-  }
+  // La sélection ne garde que des lignes affichées (changer de page ou de filtre la réduit).
+  const selectedFiles = (data?.files ?? AUCUN).filter(
+    (f) => selection[rowId(f)] && canDelete(f),
+  );
 
   return (
-    <div className="stack-gap">
-      <div className="stat-grid" style={{ marginBottom: 0 }}>
+    <div className="flex flex-col gap-4">
+      <QueryBoundary requete={storageQuery} squelette={<SkeletonCard lignes={4} />}>
+        {(data) =>
+          data.available ? (
+            <>
+      <StatGrid>
         <StatTile
-          label="Fichiers stockés"
-          value={data.total_count}
-          hint={`${formatBytes(data.total_size_bytes)} au total`}
-        />
-        <StatTile label="Photos de profil" value={data.photos.count} hint={formatBytes(data.photos.size_bytes)} />
-        <StatTile
-          label="Bulletins d'adhésion"
-          value={data.membership_forms.count}
-          hint={formatBytes(data.membership_forms.size_bytes)}
+          libelle="Fichiers stockés"
+          valeur={data.total_count}
+          indication={`${formaterOctets(data.total_size_bytes)} au total`}
         />
         <StatTile
-          label="Espace disque libre"
-          value={formatBytes(data.disk.free_bytes)}
-          hint={`sur ${formatBytes(data.disk.total_bytes)}`}
+          libelle="Photos de profil"
+          valeur={data.photos.count}
+          indication={formaterOctets(data.photos.size_bytes)}
         />
-      </div>
+        <StatTile
+          libelle="Bulletins d'adhésion"
+          valeur={data.membership_forms.count}
+          indication={formaterOctets(data.membership_forms.size_bytes)}
+        />
+        <StatTile
+          libelle="Espace disque libre"
+          valeur={formaterOctets(data.disk.free_bytes)}
+          indication={`sur ${formaterOctets(data.disk.total_bytes)}`}
+        />
+      </StatGrid>
 
-      <ListControls
-        total={files.length}
-        offset={offset}
-        count={pageFiles.length}
-        pageSize={pageSize}
-        onPageSizeChange={setPageSize}
-        filters={
+      <DataTableToolbar
+        filtres={
           <>
-            <label className="sr-only" htmlFor="storage-kind">
-              Filtrer par type
-            </label>
-            <select
-              id="storage-kind"
-              name="kind-filter"
-              value={kind}
-              onChange={(e) => {
-                setKind(e.target.value as "" | StoredFileKind);
-                resetOffset();
-              }}
-            >
-              <option value="">Tous les types</option>
-              <option value="photo">Photos de profil</option>
-              <option value="membership_form">Bulletins d'adhésion</option>
-            </select>
-            <label className="sr-only" htmlFor="storage-status">
-              Filtrer par statut
-            </label>
-            <select
-              id="storage-status"
-              name="status-filter"
-              value={status}
-              onChange={(e) => {
-                setStatus(e.target.value as "" | StoredFileStatus);
-                resetOffset();
-              }}
-            >
-              <option value="">Tous les statuts</option>
-              <option value="referenced">Référencés</option>
-              <option value="orphan">Orphelins</option>
-              <option value="temp">Temporaires</option>
-            </select>
+            <DataTableSelectFilter
+              libelle="Filtrer par type"
+              libelleTous="Tous les types"
+              valeur={kind || null}
+              onValeurChange={(valeur) => setKind((valeur ?? "") as "" | StoredFileKind)}
+              options={KIND_OPTIONS}
+            />
+            <DataTableSelectFilter
+              libelle="Filtrer par statut"
+              libelleTous="Tous les statuts"
+              valeur={status || null}
+              onValeurChange={(valeur) => setStatus((valeur ?? "") as "" | StoredFileStatus)}
+              options={STATUS_OPTIONS}
+            />
           </>
         }
+        filtresActifs={[kind, status].filter(Boolean).length}
+        onReinitialiser={() => {
+          setKind("");
+          setStatus("");
+        }}
+        compteur={{ table, unite: UNITE }}
       />
 
-      <div className="card">
-        {files.length === 0 ? (
-          <EmptyState title="Aucun fichier pour ces critères." />
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th className="col-checkbox">
-                    <SelectAllCheckbox
-                      checked={allSelected}
-                      indeterminate={someSelected && !allSelected}
-                      disabled={pageDeletable.length === 0}
-                      onChange={(checked) => setPageSelection(pageDeletable, checked)}
-                      ariaLabel="Sélectionner tous les fichiers supprimables de la page"
-                    />
-                  </th>
-                  <SortableHeader label="Type" sortKey="kind" sort={sort} onSort={sortBy} />
-                  <SortableHeader label="Membre" sortKey="member" sort={sort} onSort={sortBy} />
-                  <SortableHeader
-                    label="Fichier"
-                    sortKey="filename"
-                    sort={sort}
-                    onSort={sortBy}
-                  />
-                  <th>Format</th>
-                  <SortableHeader label="Taille" sortKey="size" sort={sort} onSort={sortBy} />
-                  <SortableHeader
-                    label="Modifié"
-                    sortKey="modified"
-                    sort={sort}
-                    onSort={sortBy}
-                  />
-                  <th>Statut</th>
-                  <th aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {pageFiles.map((f) => {
-                  const previewable = isPreviewable(f);
-                  const selectable = canDelete(f);
-                  const selected = isSelected(f);
-                  return (
-                  <tr
-                    key={`${f.kind}/${f.member_id ?? f.filename}`}
-                    className={`${previewable ? "is-clickable" : ""}${selected ? " is-selected" : ""}`.trim() || undefined}
-                    onClick={previewable ? (e) => openPreview(f, e.target) : undefined}
-                    onKeyDown={
-                      previewable
-                        ? (e) => {
-                            if (e.key === "Enter") setPreview(f);
-                          }
-                        : undefined
-                    }
-                    tabIndex={previewable ? 0 : undefined}
-                    title={previewable ? "Cliquer pour prévisualiser" : undefined}
-                  >
-                    <td className="col-checkbox">
-                      {selectable ? (
-                        <RowCheckbox
-                          checked={selected}
-                          onToggle={(extend) => toggle(f, extend ? pageDeletable : undefined)}
-                          label={`Sélectionner ${f.filename}`}
-                        />
-                      ) : null}
-                    </td>
-                    <td>
-                      <Badge variant={f.kind === "photo" ? "neutral" : "primary"}>
-                        {KIND_LABELS[f.kind]}
-                      </Badge>
-                    </td>
-                    <td>
-                      {f.member_label && f.member_id ? (
-                        <Link to={`/members/${f.member_id}`}>{f.member_label}</Link>
-                      ) : (
-                        <span className="text-muted">
-                          {f.status === "temp" ? "—" : "Membre supprimé"}
-                        </span>
-                      )}
-                    </td>
-                    <td className="mono">{f.filename}</td>
-                    <td>
-                      {f.content_type
-                        ? (CONTENT_TYPE_LABELS[f.content_type] ?? f.content_type)
-                        : "—"}
-                    </td>
-                    <td className="num">{formatBytes(f.size_bytes)}</td>
-                    <td title={formatDateTime(f.modified_at)}>{formatAge(f.modified_at)}</td>
-                    <td>
-                      <StatusBadge status={f.status} />
-                    </td>
-                    <RowActions>
-                      {canDelete(f) ? (
-                        <DeleteButton label="ce fichier" onClick={() => setToDelete(f)} />
-                      ) : null}
-                    </RowActions>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <Pagination
-        total={files.length}
-        limit={pageSize}
-        offset={offset}
-        onOffsetChange={setOffset}
+      <DataTable
+        table={table}
+        libelle="Fichiers stockés"
+        vide="Aucun fichier pour ces critères."
+        unite={UNITE}
+        onActiverLigne={(f) => {
+          if (isPreviewable(f)) setPreview(f);
+        }}
       />
 
-      <p className="page-footnote">
-        répertoire : <span className="mono">{data.directory}</span>
+      <DataTablePagination table={table} />
+
+      <p className="text-sm text-muted-foreground">
+        Répertoire{" "}: <span className={MONO}>{data.directory}</span>
       </p>
 
-      <BulkActionBar
-        count={count}
-        onClear={clear}
-        label={count > 1 ? "fichiers sélectionnés" : "fichier sélectionné"}
-      >
+      <DataTableBulkActions table={table} unite={UNITE}>
         {/* Keeps its label, unlike the per-row buttons: this one acts on a selection whose
             size the wording carries, and an unlabelled bin in a toolbar would not say what
             it deletes. */}
         <Button
-          className="btn-icon"
-          variant="danger"
+          variant="destructive"
           size="sm"
           disabled={bulkDeleteMutation.isPending}
           onClick={() => setConfirmBulk(true)}
         >
-          <TrashIcon size={14} />
+          <TrashIcon data-icon="inline-start" />
           Supprimer la sélection
         </Button>
-      </BulkActionBar>
+      </DataTableBulkActions>
 
-      {preview ? (
-        <StoragePreviewModal file={preview} onClose={() => setPreview(null)} />
-      ) : null}
+      {preview ? <StoragePreviewDialog file={preview} onClose={() => setPreview(null)} /> : null}
 
-      {toDelete ? (
-        <ConfirmDialog
-          title="Supprimer le fichier"
-          message={
-            toDelete.status === "referenced"
-              ? `Supprimer définitivement ${KIND_LABELS[toDelete.kind].toLowerCase()} de ${
-                  toDelete.member_label ?? "ce membre"
-                } ? La référence du membre sera également retirée. Cette action est irréversible.`
-              : `Supprimer définitivement ce fichier (${toDelete.filename}) ? Cette action est irréversible.`
-          }
-          confirmLabel="Supprimer"
-          error={deleteMutation.error}
-          busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate(toDelete)}
-          onCancel={() => {
-            deleteMutation.reset();
-            setToDelete(null);
-          }}
-        />
-      ) : null}
-
-      {confirmBulk ? (
-        <ConfirmDialog
-          title="Supprimer les fichiers sélectionnés"
-          message={
-            `Supprimer définitivement ${selectedFiles.length} fichier${
-              selectedFiles.length > 1 ? "s" : ""
-            } ? Cette action est irréversible.` +
-            (selectedFiles.some((f) => f.status === "referenced")
-              ? " Les références des membres concernés seront également retirées."
-              : "")
-          }
-          confirmLabel="Supprimer"
-          error={bulkDeleteMutation.error}
-          busy={bulkDeleteMutation.isPending}
-          onConfirm={() => bulkDeleteMutation.mutate(selectedFiles)}
-          onCancel={() => {
-            bulkDeleteMutation.reset();
-            setConfirmBulk(false);
-          }}
-        />
-      ) : null}
-
+      <ConfirmDialog
+        ouvert={confirmBulk && selectedFiles.length > 0}
+        onOuvertChange={(ouvert) => {
+          setConfirmBulk(ouvert);
+          if (!ouvert) bulkDeleteMutation.reset();
+        }}
+        titre="Supprimer les fichiers sélectionnés"
+        description={
+          `Supprimer définitivement ${compte(selectedFiles.length, "fichier")} ? Cette action est irréversible.` +
+          (selectedFiles.some((f) => f.status === "referenced")
+            ? " Les références des membres concernés seront également retirées."
+            : "")
+        }
+        libelleConfirmer="Supprimer"
+        onConfirmer={() => bulkDeleteMutation.mutateAsync(selectedFiles)}
+      />
+            </>
+          ) : (
+            <EmptyState
+              titre="Aucun média stocké sur ce serveur"
+              description={
+                <>
+                  Répertoire de stockage introuvable :{" "}
+                  <span className={MONO}>{data.directory}</span>
+                </>
+              }
+            />
+          )
+        }
+      </QueryBoundary>
     </div>
   );
 }

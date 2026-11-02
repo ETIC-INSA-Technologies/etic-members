@@ -1,5 +1,7 @@
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { LienProvider } from "@etic-insa/ui";
+import { RouterLink } from "./components/RouterLink";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ProtectedRoute } from "./components/ProtectedRoute";
@@ -46,12 +48,17 @@ function HomeRedirect() {
   return <Navigate to={home} replace />;
 }
 
-/** Les fournisseurs qui doivent voir le routeur (l'authentification navigue). */
+/**
+ * Les fournisseurs qui doivent voir le routeur : l'authentification navigue, et les liens de la
+ * bibliothèque (`ButtonLink`, `DetailHeader`…) passent par le routeur au lieu de recharger la page.
+ */
 function Root() {
   return (
-    <AuthProvider>
-      <Outlet />
-    </AuthProvider>
+    <LienProvider lien={RouterLink}>
+      <AuthProvider>
+        <Outlet />
+      </AuthProvider>
+    </LienProvider>
   );
 }
 

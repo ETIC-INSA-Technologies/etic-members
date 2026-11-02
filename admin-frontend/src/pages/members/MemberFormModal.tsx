@@ -1,12 +1,32 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
-import { FormModal } from "../../components/FormModal";
-import { FormSection } from "../../components/FormSection";
-import { Field } from "../../components/Field";
-import { PhoneField } from "../../components/PhoneField";
-import { NO_AUTOFILL } from "../../utils/noAutofill";
-import { ChevronIcon } from "../../components/Icons";
-import { GENDER_OPTIONS, MEMBER_STATUS_LABELS, NOTES_MAX_LENGTH } from "../../types/api";
+import {
+  DatePicker,
+  Disclosure,
+  Field,
+  FieldDescription,
+  FormDialog,
+  FormField,
+  FormSection,
+  Input,
+  NO_AUTOFILL,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+  ecrireDateIso,
+  lireDateIso,
+} from "@etic-insa/ui";
+import { PHONE_INVALID_MESSAGE, PhoneField } from "../../components/PhoneField";
+import { selfLock } from "../../utils/ownAccount";
+import { MemberStatusSelectContent } from "../../components/MemberStatusSelectContent";
+import {
+  ACCOUNT_TYPE_OPTIONS,
+  GENDER_OPTIONS,
+  MEMBER_STATUS_OPTIONS,
+  NOTES_MAX_LENGTH,
+} from "../../types/api";
 import type { AccountType, Gender, MemberDetail, MemberStatus } from "../../types/api";
 
 export interface MemberFormValues {
@@ -29,17 +49,16 @@ interface MemberFormModalProps {
   initial?: MemberDetail;
   /** Default account type for a new member (drives which tab opened the modal). */
   defaultAccountType?: AccountType;
-  busy: boolean;
-  error: unknown;
-  onSubmit: (values: MemberFormValues) => void;
+  /** Editing one's own record: « Désactivé » is not offered (the server refuses it). */
+  ownAccount?: boolean;
+  /**
+   * Enregistrement. Le dialogue attend la promesse (`mutateAsync`) : champs figés et fermeture
+   * impossible pendant l'envoi, erreur affichée en tête s'il échoue, fermeture (`onClose`) s'il
+   * aboutit.
+   */
+  onSubmit: (values: MemberFormValues) => Promise<unknown>;
   onClose: () => void;
 }
-
-const STATUS_OPTIONS: MemberStatus[] = ["active", "alumni", "disabled"];
-const ACCOUNT_TYPE_OPTIONS: Array<{ value: AccountType; label: string }> = [
-  { value: "person", label: "Personne" },
-  { value: "functional", label: "Compte fonctionnel" },
-];
 
 /** Empty string -> null, so we never send "" (which fails backend validation). */
 function nullify(value: string): string | null {
@@ -85,18 +104,18 @@ function withEticDomain(value: string): string {
   return value + ETIC_DOMAIN;
 }
 
+/** Création et modification d'un membre, dans le `FormDialog` d'@etic-insa/ui. */
 export function MemberFormModal({
   mode,
   initial,
   defaultAccountType,
-  busy,
-  error,
+  ownAccount = false,
   onSubmit,
   onClose,
 }: MemberFormModalProps) {
   const [email, setEmail] = useState(initial?.email ?? "");
-  // "" = pas de civilité renseignée. C'est un état valide : le champ est facultatif (voir le
-  // <select> plus bas) et la valeur vide est envoyée comme `null`.
+  // "" = pas de civilité renseignée. C'est un état valide : le champ est facultatif (voir la
+  // liste plus bas) et la valeur vide est envoyée comme `null`.
   const [gender, setGender] = useState<Gender | "">(initial?.gender ?? "");
   const [firstName, setFirstName] = useState(initial?.first_name ?? "");
   const [lastName, setLastName] = useState(initial?.last_name ?? "");
@@ -104,7 +123,11 @@ export function MemberFormModal({
   const [firstNameTouched, setFirstNameTouched] = useState(false);
   const [lastNameTouched, setLastNameTouched] = useState(false);
   const [phone, setPhone] = useState(initial?.phone ?? "");
-  const [birthDate, setBirthDate] = useState(initial?.birth_date ?? "");
+  const [phoneValid, setPhoneValid] = useState(true);
+  const [birthDate, setBirthDate] = useState<Date | undefined>(() =>
+    lireDateIso(initial?.birth_date),
+  );
+  const [birthDateInvalid, setBirthDateInvalid] = useState(false);
   const [role, setRole] = useState(initial?.role ?? "");
   const [status, setStatus] = useState<MemberStatus>(initial?.status ?? "active");
   const [accountType, setAccountType] = useState<AccountType>(
@@ -116,6 +139,16 @@ export function MemberFormModal({
 
   const isFunctional = accountType === "functional";
 
+  // Un numéro incomplet ou une date illisible bloquent l'envoi (le bouton dit pourquoi), même
+  // repliés à la création. Un compte fonctionnel n'envoie ni l'un ni l'autre.
+  const lock = isFunctional
+    ? undefined
+    : !phoneValid
+      ? PHONE_INVALID_MESSAGE
+      : birthDateInvalid
+        ? "Date de naissance invalide."
+        : undefined;
+
   /** Fill first/last name from the e-mail, but only fields the user hasn't touched. */
   function handleEmailChange(raw: string) {
     const value = withEticDomain(raw);
@@ -126,11 +159,10 @@ export function MemberFormModal({
     if (!lastNameTouched) setLastName(parsed.lastName);
   }
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  function handleSubmit() {
     // Send only the fields that belong to the chosen type; the backend also nulls the rest,
     // which is what lets a conversion succeed without filling the other type's fields.
-    onSubmit({
+    return onSubmit({
       email,
       status,
       account_type: accountType,
@@ -138,7 +170,7 @@ export function MemberFormModal({
       first_name: isFunctional ? null : nullify(firstName),
       last_name: isFunctional ? null : nullify(lastName),
       phone: isFunctional ? null : nullify(phone),
-      birth_date: isFunctional ? null : nullify(birthDate),
+      birth_date: isFunctional ? null : ecrireDateIso(birthDate),
       role: isFunctional ? nullify(role) : null,
       hubspot_id: isFunctional ? null : nullify(hubspotId),
       slack_id: isFunctional ? null : nullify(slackId),
@@ -151,30 +183,34 @@ export function MemberFormModal({
     <>
       {!isFunctional ? (
         <>
-          <FormSection title="Contact">
-            <div className="field-row">
-              <PhoneField id="phone" value={phone} onChange={setPhone} />
-              <Field label="Date de naissance" htmlFor="birth_date">
-                <input
-                  id="birth_date"
-                  type="date"
-                  className={birthDate ? undefined : "date-empty"}
-                  value={birthDate}
-                  onChange={(e) => setBirthDate(e.target.value)}
+          <FormSection titre="Contact">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <PhoneField
+                id="phone"
+                value={phone}
+                onChange={(value, valid) => {
+                  setPhone(value);
+                  setPhoneValid(valid);
+                }}
+              />
+              <FormField libelle="Date de naissance" id="birth_date">
+                <DatePicker
+                  valeur={birthDate}
+                  onValeurChange={(date, { invalide }) => {
+                    setBirthDate(date);
+                    setBirthDateInvalid(invalide);
+                  }}
+                  listesMoisAnnee
+                  effacable
                 />
-              </Field>
+              </FormField>
             </div>
           </FormSection>
 
-          <FormSection title="Intégrations">
-            <div className="field-row">
-              <Field
-                label="Identifiant HubSpot"
-                htmlFor="hubspot_id"
-                help="Identifiant d'utilisateur HubSpot (numérique), pas un identifiant de contact. Unique par membre."
-              >
-                <input
-                  id="hubspot_id"
+          <FormSection titre="Intégrations">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField libelle="Identifiant HubSpot" id="hubspot_id">
+                <Input
                   type="search"
                   inputMode="numeric"
                   value={hubspotId}
@@ -182,172 +218,190 @@ export function MemberFormModal({
                   placeholder="ex. 83871199"
                   {...NO_AUTOFILL}
                 />
-              </Field>
-              <Field label="Identifiant Slack" htmlFor="slack_id">
-                <input
-                  id="slack_id"
+              </FormField>
+              <FormField libelle="Identifiant Slack" id="slack_id">
+                <Input
                   type="search"
                   value={slackId}
                   onChange={(e) => setSlackId(e.target.value)}
                   placeholder="ex. U09BG3TKT32"
                   {...NO_AUTOFILL}
                 />
-              </Field>
+              </FormField>
             </div>
           </FormSection>
         </>
       ) : null}
 
-      <FormSection title="Notes">
-        <Field
-          label="Notes"
-          htmlFor="notes"
-          help={`Informations diverses sur ce compte. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
-        >
-          <textarea
+      {/* Une section, titrée comme Contact et Intégrations ; un libellé « Notes » de plus
+          sous ce titre ferait doublon : la zone porte le nom par `aria-label`. */}
+      <FormSection titre="Notes">
+        <Field>
+          <Textarea
             id="notes"
+            aria-label="Notes"
+            aria-describedby="notes-description"
             rows={4}
             value={notes}
             maxLength={NOTES_MAX_LENGTH}
             onChange={(e) => setNotes(e.target.value)}
           />
+          <FieldDescription id="notes-description">
+            {`Informations diverses sur ce compte. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
+          </FieldDescription>
         </Field>
       </FormSection>
     </>
   );
 
   return (
-    <FormModal
-      title={mode === "create" ? "Ajouter un membre" : "Modifier le membre"}
-      formId="member-form"
-      size="lg"
-      busy={busy}
-      error={error}
-      onSubmit={handleSubmit}
-      onClose={onClose}
+    <FormDialog
+      titre={mode === "create" ? "Ajouter un membre" : "Modifier le membre"}
+      taille="lg"
+      ouvert
+      onOuvertChange={(open) => {
+        if (!open) onClose();
+      }}
+      onEnvoyer={handleSubmit}
+      verrouEnvoi={lock}
+      description={
+        mode === "create"
+          ? "La personne est ajoutée par son adresse e-mail. Son compte Google est lié automatiquement à sa première connexion."
+          : undefined
+      }
     >
-      {mode === "create" ? (
-        <p className="help-text" style={{ marginBottom: 16 }}>
-          La personne est ajoutée par son adresse e-mail. Son compte Google est lié
-          automatiquement à sa première connexion.
-        </p>
-      ) : null}
-      <FormSection title="Identité">
-        <Field label="E-mail" htmlFor="email" required>
-          <input
-            id="email"
-            type="search"
-            inputMode="email"
-            value={email}
-            onChange={(e) => handleEmailChange(e.target.value)}
-            required
-            {...NO_AUTOFILL}
-          />
-        </Field>
-        <div className="field-row">
-          <Field label="Type de compte" htmlFor="account_type">
-            <select
-              id="account_type"
-              value={accountType}
-              onChange={(e) => setAccountType(e.target.value as AccountType)}
-            >
-              {ACCOUNT_TYPE_OPTIONS.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {mode === "edit" ? (
-            <Field label="Statut" htmlFor="status">
-              <select
-                id="status"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as MemberStatus)}
-              >
-                {STATUS_OPTIONS.map((s) => (
-                  <option key={s} value={s}>
-                    {MEMBER_STATUS_LABELS[s]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          ) : null}
-          {/* La civilité n'a de sens que pour une personne : un compte fonctionnel n'en a pas.
-              Elle n'est pas obligatoire ici : elle peut manquer à la création — un fichier de
-              recrutement ne la porte pas toujours, et l'import l'accepte vide — puis être
-              réclamée à l'intéressé à sa première connexion (complétion de profil). L'exiger
-              ici et pas là faisait diverger les deux façons de créer un membre. */}
-          {isFunctional ? null : (
-            <Field label="Civilité" htmlFor="gender">
-              <select
-                id="gender"
-                value={gender}
-                onChange={(e) => setGender(e.target.value as Gender | "")}
-              >
-                <option value="">—</option>
-                {GENDER_OPTIONS.map((g) => (
-                  <option key={g.value} value={g.value}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
-        </div>
-        {isFunctional ? (
-          <Field label="Rôle" htmlFor="role" help="Intitulé du poste rattaché à ce compte.">
-            <input
-              id="role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              placeholder="ex. Responsable DSI"
+      <>
+        <FormSection titre="Identité">
+          <FormField libelle="E-mail" id="email" obligatoire>
+            <Input
+              type="search"
+              inputMode="email"
+              value={email}
+              onChange={(e) => handleEmailChange(e.target.value)}
+              {...NO_AUTOFILL}
             />
-          </Field>
-        ) : (
-          <div className="field-row">
-            <Field label="Prénom" htmlFor="first_name">
-              <input
-                id="first_name"
-                type="search"
-                value={firstName}
-                onChange={(e) => {
-                  setFirstNameTouched(true);
-                  setFirstName(e.target.value);
-                }}
-                {...NO_AUTOFILL}
-              />
-            </Field>
-            <Field label="Nom" htmlFor="last_name">
-              <input
-                id="last_name"
-                type="search"
-                value={lastName}
-                onChange={(e) => {
-                  setLastNameTouched(true);
-                  setLastName(e.target.value);
-                }}
-                {...NO_AUTOFILL}
-              />
-            </Field>
+          </FormField>
+          {/* Autant de colonnes que de champs (le statut n'existe qu'en modification, la
+              civilité que pour une personne), à deux au plus près : alignées sur Prénom / Nom
+              en dessous, sans colonne vide à droite. */}
+          <div
+            className={
+              mode === "edit" && !isFunctional
+                ? "grid gap-4 sm:grid-cols-3"
+                : "grid gap-4 sm:grid-cols-2"
+            }
+          >
+            <Select<AccountType>
+              items={ACCOUNT_TYPE_OPTIONS}
+              value={accountType}
+              onValueChange={(value) => value && setAccountType(value)}
+            >
+              <FormField libelle="Type de compte" id="account_type">
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+              </FormField>
+              <SelectContent>
+                {ACCOUNT_TYPE_OPTIONS.map((t) => (
+                  <SelectItem key={t.value} value={t.value}>
+                    {t.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {mode === "edit" ? (
+              <Select<MemberStatus>
+                items={MEMBER_STATUS_OPTIONS}
+                value={status}
+                onValueChange={(value) => value && setStatus(value)}
+              >
+                <FormField libelle="Statut" id="status">
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                </FormField>
+                <MemberStatusSelectContent verrouDesactive={selfLock("disable", ownAccount)} />
+              </Select>
+            ) : null}
+            {/* La civilité n'a de sens que pour une personne : un compte fonctionnel n'en a pas.
+                Elle n'est pas obligatoire ici : elle peut manquer à la création — un fichier de
+                recrutement ne la porte pas toujours, et l'import l'accepte vide — puis être
+                réclamée à l'intéressé à sa première connexion (complétion de profil). L'exiger
+                ici et pas là faisait diverger les deux façons de créer un membre. */}
+            {isFunctional ? null : (
+              <Select<Gender | "">
+                items={[{ value: "", label: "—" }, ...GENDER_OPTIONS]}
+                value={gender}
+                onValueChange={(value) => setGender(value ?? "")}
+              >
+                <FormField libelle="Civilité" id="gender">
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                </FormField>
+                <SelectContent>
+                  <SelectItem value="">—</SelectItem>
+                  {GENDER_OPTIONS.map((g) => (
+                    <SelectItem key={g.value} value={g.value}>
+                      {g.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
-        )}
-      </FormSection>
+          {isFunctional ? (
+            <FormField libelle="Rôle" id="role" description="Intitulé du poste rattaché à ce compte.">
+              <Input
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="ex. Responsable DSI"
+              />
+            </FormField>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField libelle="Prénom" id="first_name">
+                <Input
+                  type="search"
+                  value={firstName}
+                  onChange={(e) => {
+                    setFirstNameTouched(true);
+                    setFirstName(e.target.value);
+                  }}
+                  {...NO_AUTOFILL}
+                />
+              </FormField>
+              <FormField libelle="Nom" id="last_name">
+                <Input
+                  type="search"
+                  value={lastName}
+                  onChange={(e) => {
+                    setLastNameTouched(true);
+                    setLastName(e.target.value);
+                  }}
+                  {...NO_AUTOFILL}
+                />
+              </FormField>
+            </div>
+          )}
+        </FormSection>
 
-      {mode === "create" ? (
-        // À la création, seul l'e-mail compte (le reste se complète plus tard, et la personne
-        // est invitée à compléter son profil à sa première connexion) : le formulaire ne
-        // montre que l'identité, les autres sections restent à un clic.
-        <details className="form-more">
-          <summary>
-            <ChevronIcon size={14} className="form-more-chevron" />
-            {isFunctional ? "Ajouter une note" : "Plus de champs : contact, intégrations, notes"}
-          </summary>
-          {optionalSections}
-        </details>
-      ) : (
-        optionalSections
-      )}
-    </FormModal>
+        {mode === "create" ? (
+          // À la création, seul l'e-mail compte (le reste se complète plus tard, et la personne
+          // est invitée à compléter son profil à sa première connexion) : le formulaire ne
+          // montre que l'identité, les autres sections restent à un clic.
+          <Disclosure
+            titre={
+              isFunctional ? "Ajouter une note" : "Plus de champs : contact, intégrations, notes"
+            }
+            classNameContenu="gap-4 pt-4"
+          >
+            {optionalSections}
+          </Disclosure>
+        ) : (
+          optionalSections
+        )}
+      </>
+    </FormDialog>
   );
 }

@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from app.core.db import SessionLocal
-from app.models import HandoverDraft, Log, Mandate, Member, ScheduledStatusChange
+from app.models import HandoverDraft, Log, Mandate, Member, ScheduledStatusChange, ServerEvent
 from app.services import handover as handover_service
 from tests.conftest import auth_headers
 
@@ -688,6 +688,110 @@ def test_moving_the_changeover_setting_reschedules_pending_status_changes(
         session.close()
 
 
+def test_commit_may_schedule_disabling_ones_own_account(
+    client, make_member, grant_permission, make_position
+):
+    """Unlike the record, the handover may schedule the admin's own deactivation: an outgoing
+    admin plans their own departure for the changeover day."""
+    admin = _admin(make_member, grant_permission)
+    pos = make_position(code="membre_si", name="Membre SI", pole="si")
+    ctx = _context(client, admin)
+    _mandate_row(admin.id, pos.id, ctx["current_year"])
+    ctx = _context(client, admin)
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={
+            "target_year": ctx["next_year"],
+            "decisions": [
+                {
+                    "mandate_id": ctx["rows"][0]["mandate_id"],
+                    "decision": "leave",
+                    "planned_status": "disabled",
+                }
+            ],
+            "additions": [],
+        },
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 200, resp.text
+    session = SessionLocal()
+    try:
+        change = session.query(ScheduledStatusChange).one()
+        assert (change.member_id, change.target_status) == (admin.id, "disabled")
+    finally:
+        session.close()
+
+
+def test_commit_never_schedules_disabling_every_active_superadmin(
+    client, make_member, grant_permission, make_position
+):
+    """Checked for the whole plan, not row by row: each deactivation alone left the other
+    superadmin active, yet together they would lock the instance on the changeover day."""
+    admin = _admin(make_member, grant_permission)
+    grant_permission("superadministrateur", "*")
+    sa_actor = make_member(groups=["admin", "superadministrateur"], email="sa1@etic-insa.com")
+    sa_other = make_member(groups=["superadministrateur"], email="sa2@etic-insa.com")
+    pos = make_position(code="membre_si", name="Membre SI", pole="si")
+    ctx = _context(client, admin)
+    _mandate_row(sa_actor.id, pos.id, ctx["current_year"])
+    _mandate_row(sa_other.id, pos.id, ctx["current_year"])
+    ctx = _context(client, admin)
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={
+            "target_year": ctx["next_year"],
+            "decisions": [
+                {"mandate_id": r["mandate_id"], "decision": "leave", "planned_status": "disabled"}
+                for r in ctx["rows"]
+            ],
+            "additions": [],
+        },
+        headers=auth_headers(sa_actor.google_sub, sa_actor.email),
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["error"]["details"]["reason"] == "last_superadmin"
+    session = SessionLocal()
+    try:
+        assert session.query(ScheduledStatusChange).count() == 0
+    finally:
+        session.close()
+
+
+def test_commit_counts_a_superadmin_the_plan_reactivates(
+    client, make_member, grant_permission, make_position
+):
+    """Same verdict as the sweep, which applies the plan's reactivations first: disabling
+    the only active superadmin is fine when the plan brings another one back."""
+    admin = _admin(make_member, grant_permission)
+    grant_permission("superadministrateur", "*")
+    sa_leaving = make_member(groups=["admin", "superadministrateur"], email="sa1@etic-insa.com")
+    sa_back = make_member(groups=["superadministrateur"], email="sa2@etic-insa.com")
+    pos = make_position(code="membre_si", name="Membre SI", pole="si")
+    ctx = _context(client, admin)
+    _mandate_row(sa_leaving.id, pos.id, ctx["current_year"])
+    _mandate_row(sa_back.id, pos.id, ctx["current_year"])
+    session = SessionLocal()
+    try:
+        session.get(Member, sa_back.id).status = "disabled"
+        session.commit()
+    finally:
+        session.close()
+    ctx = _context(client, admin)
+    decisions = [
+        {"mandate_id": r["mandate_id"], "decision": "leave", "planned_status": "disabled"}
+        if r["member_id"] == str(sa_leaving.id)
+        else {"mandate_id": r["mandate_id"], "decision": "keep", "planned_status": "active"}
+        for r in ctx["rows"]
+    ]
+    resp = client.post(
+        "/api/v1/mandate/handover/commit",
+        json={"target_year": ctx["next_year"], "decisions": decisions, "additions": []},
+        headers=auth_headers(sa_leaving.google_sub, sa_leaving.email),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status_scheduled"] == 2
+
+
 def test_commit_refuses_stale_target_year(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     resp = client.post(
@@ -739,6 +843,84 @@ def test_apply_due_status_changes(make_member):
         session.close()
 
 
+def test_apply_keeps_the_last_superadmins_active(make_member, grant_permission):
+    """Invariant 4 rechecked on the changeover day: the commit allowed these deactivations,
+    but the other superadmin was disabled since. The superadmins stay active, the rest of
+    the day applies, and the skip is told (audit log, server incident) — once. Their row
+    stays pending and applies as soon as another superadmin is active."""
+    grant_permission("superadministrateur", "*")
+    sa_kept = make_member(groups=["superadministrateur"], email="sa1@etic-insa.com")
+    sa_gone = make_member(groups=["superadministrateur"], email="sa2@etic-insa.com")
+    plain = make_member(email="plain@etic-insa.com")
+    session = SessionLocal()
+    try:
+        for member in (sa_kept, plain):
+            session.add(
+                ScheduledStatusChange(
+                    member_id=member.id, target_status="disabled", apply_on=date.today()
+                )
+            )
+        session.get(Member, sa_gone.id).status = "disabled"
+        session.commit()
+
+        assert handover_service.apply_due_status_changes(session) == 1
+        session.commit()
+
+        assert session.get(Member, sa_kept.id).status == "active"
+        assert session.get(Member, plain.id).status == "disabled"
+        pending = session.query(ScheduledStatusChange).one()
+        assert pending.member_id == sa_kept.id
+        skipped = session.query(Log).filter_by(action="member.status_skipped").one()
+        assert skipped.resource_id == sa_kept.id
+        assert session.query(ServerEvent).filter_by(source="handover").count() == 1
+
+        # The next hourly sweep: still blocked, nothing told twice.
+        assert handover_service.apply_due_status_changes(session) == 0
+        session.commit()
+        assert session.query(Log).filter_by(action="member.status_skipped").count() == 1
+        assert session.query(ServerEvent).filter_by(source="handover").count() == 1
+
+        # Another superadmin is back: the deferred deactivation finally applies.
+        session.get(Member, sa_gone.id).status = "active"
+        session.commit()
+        assert handover_service.apply_due_status_changes(session) == 1
+        session.commit()
+        assert session.get(Member, sa_kept.id).status == "disabled"
+        assert session.query(ScheduledStatusChange).count() == 0
+    finally:
+        session.close()
+
+
+def test_apply_counts_a_superadmin_reactivated_the_same_day(make_member, grant_permission):
+    """A superadmin coming back on the changeover day lets the others go."""
+    grant_permission("superadministrateur", "*")
+    leaving = make_member(groups=["superadministrateur"], email="sa1@etic-insa.com")
+    returning = make_member(groups=["superadministrateur"], email="sa2@etic-insa.com")
+    session = SessionLocal()
+    try:
+        session.get(Member, returning.id).status = "disabled"
+        session.add(
+            ScheduledStatusChange(
+                member_id=leaving.id, target_status="disabled", apply_on=date.today()
+            )
+        )
+        session.add(
+            ScheduledStatusChange(
+                member_id=returning.id, target_status="active", apply_on=date.today()
+            )
+        )
+        session.commit()
+
+        assert handover_service.apply_due_status_changes(session) == 2
+        session.commit()
+
+        assert session.get(Member, leaving.id).status == "disabled"
+        assert session.get(Member, returning.id).status == "active"
+        assert session.query(ServerEvent).filter_by(source="handover").count() == 0
+    finally:
+        session.close()
+
+
 def test_apply_due_noop_when_status_already_matches(make_member):
     member = make_member(email="already@etic-insa.com", status="alumni")
     session = SessionLocal()
@@ -757,3 +939,98 @@ def test_apply_due_noop_when_status_already_matches(make_member):
         assert session.query(Log).filter_by(action="member.status_applied").count() == 0
     finally:
         session.close()
+
+
+def _schedule(member_id, target_status="disabled", apply_on=None) -> None:
+    session = SessionLocal()
+    try:
+        session.add(
+            ScheduledStatusChange(
+                member_id=member_id, target_status=target_status, apply_on=apply_on or date.today()
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+
+def test_member_record_shows_and_cancels_the_scheduled_status(
+    client, make_member, grant_permission
+):
+    """The record says what the handover scheduled, and an admin can cancel it there —
+    the only way out of a deactivation the sweep keeps waiting."""
+    grant_permission("admin", "eticmembers.members.read")
+    admin = _admin(make_member, grant_permission)
+    target = make_member(email="leaving@etic-insa.com")
+    headers = auth_headers(admin.google_sub, admin.email)
+    assert (
+        client.get(f"/api/v1/members/{target.id}", headers=headers).json()["scheduled_status"]
+        is None
+    )
+
+    _schedule(target.id, apply_on=date(2027, 9, 1))
+    body = client.get(f"/api/v1/members/{target.id}", headers=headers).json()
+    assert body["scheduled_status"] == {"target_status": "disabled", "apply_on": "2027-09-01"}
+
+    resp = client.delete(f"/api/v1/members/{target.id}/scheduled-status", headers=headers)
+    assert resp.status_code == 204, resp.text
+    assert (
+        client.get(f"/api/v1/members/{target.id}", headers=headers).json()["scheduled_status"]
+        is None
+    )
+    session = SessionLocal()
+    try:
+        assert session.query(ScheduledStatusChange).count() == 0
+        entry = session.query(Log).filter_by(action="member.status_schedule_cancelled").one()
+        assert entry.resource_id == target.id
+        assert entry.old_value == {"status": "disabled", "apply_on": "2027-09-01"}
+    finally:
+        session.close()
+
+    # Nothing left to cancel.
+    resp = client.delete(f"/api/v1/members/{target.id}/scheduled-status", headers=headers)
+    assert resp.status_code == 404
+
+    # A row whose status the member already has announces nothing: not shown.
+    _schedule(target.id, target_status="active")
+    assert (
+        client.get(f"/api/v1/members/{target.id}", headers=headers).json()["scheduled_status"]
+        is None
+    )
+
+
+def test_cancelling_a_superadmins_scheduled_status_needs_the_critical_authority(
+    client, make_member, grant_permission
+):
+    admin = _admin(make_member, grant_permission)
+    grant_permission("superadministrateur", "*")
+    superadmin = make_member(groups=["superadministrateur"], email="sa@etic-insa.com")
+    # Nothing scheduled: 403 too, not 404 — the answer must not tell whether there is.
+    resp = client.delete(
+        f"/api/v1/members/{superadmin.id}/scheduled-status",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 403
+    _schedule(superadmin.id)
+    resp = client.delete(
+        f"/api/v1/members/{superadmin.id}/scheduled-status",
+        headers=auth_headers(admin.google_sub, admin.email),
+    )
+    assert resp.status_code == 403
+    session = SessionLocal()
+    try:
+        assert session.query(ScheduledStatusChange).count() == 1
+    finally:
+        session.close()
+
+
+def test_cancelling_a_scheduled_status_needs_members_manage(client, make_member, grant_permission):
+    grant_permission("lecteurs", "eticmembers.members.read")
+    reader = make_member(groups=["lecteurs"])
+    target = make_member(email="leaving@etic-insa.com")
+    _schedule(target.id)
+    resp = client.delete(
+        f"/api/v1/members/{target.id}/scheduled-status",
+        headers=auth_headers(reader.google_sub, reader.email),
+    )
+    assert resp.status_code == 403

@@ -8,9 +8,12 @@ request transaction (``flush``, never ``commit``) -> ``audit.record(...)``.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,7 +24,14 @@ from app.core.query import order_by_nulls_lowest
 from app.models import Group, Mandate, Member, MemberGroup, Position, PositionGroup
 from app.models.member import MEMBER_STATUSES
 from app.schemas.me import MeUpdate
-from app.schemas.member import MemberCreate, MemberUpdate
+from app.schemas.member import (
+    BulkAction,
+    BulkStatus,
+    MemberBulkFilters,
+    MemberCreate,
+    MemberListFilters,
+    MemberUpdate,
+)
 from app.services import audit, rbac
 from app.services.groups import get_group_by_code_or_404
 from app.services.mandates import current_mandate_year
@@ -91,14 +101,16 @@ def _clear_foreign_type_fields(member: Member) -> dict[str, object]:
     return cleared
 
 
-def set_status(member: Member, status: str) -> str:
+def set_status(db: Session, member: Member, status: str) -> str:
     """Move ``member`` to ``status``, keeping the ``disabled_at`` bookkeeping straight.
 
     The single place that knows what a status change *means* (cahier §12.4): disabling cuts
     access — sessions are stateless and re-read the status on every request, so the moment
-    ``disabled_at`` is stamped the member is out — and reactivating clears the stamp. Every
-    path that moves a status goes through here: the admin edit, the disable and delete
-    endpoints, and the handover applying a status it deferred to the changeover day.
+    ``disabled_at`` is stamped the member is out; their token version is bumped too, so the
+    tokens already issued die even where the status is not re-read — and reactivating clears
+    the stamp. Every path that moves a status goes through here: the admin edit, the disable
+    endpoints (single and bulk), and the handover applying a status it deferred to the
+    changeover day.
 
     Returns the previous status (what the callers audit as ``old_value``).
     """
@@ -108,6 +120,8 @@ def set_status(member: Member, status: str) -> str:
     elif member.status == "disabled":
         member.disabled_at = None
     member.status = status
+    if status == "disabled" and old_status != "disabled":
+        bump_token_version(db, member)
     return old_status
 
 
@@ -254,53 +268,53 @@ def _position_members_of_group(db: Session, group_code: str):
     )
 
 
+def _list_filters(db: Session, filters: MemberListFilters) -> list:
+    """WHERE conditions of the listing's filters — the ONE definition shared by
+    :func:`list_members` and the bulk actions by filters (:func:`plan_matching`), so the
+    rows changed are exactly the rows the list showed."""
+    conditions: list = []
+    if filters.account_type:
+        conditions.append(Member.account_type == filters.account_type)
+    if group := filters.group:
+        # "Belongs to the group" means *effectively*: directly assigned, or inherited from a
+        # position held on the current mandate year — the same two sources as
+        # ``rbac.effective_group_ids``. Expressed as two ``IN`` subqueries rather than joins,
+        # so a member never appears twice when both sources match.
+        conditions.append(
+            or_(
+                Member.id.in_(_direct_members_of_group(group)),
+                Member.id.in_(_position_members_of_group(db, group)),
+            )
+        )
+    if filters.status:
+        conditions.append(Member.status == filters.status)
+    if filters.search:
+        like = f"%{filters.search}%"
+        conditions.append(
+            or_(
+                Member.first_name.ilike(like),
+                Member.last_name.ilike(like),
+                # Functional accounts have no name; their role is their human label.
+                Member.role.ilike(like),
+                Member.email.ilike(like),
+            )
+        )
+    return conditions
+
+
 def list_members(
     db: Session,
     *,
-    status: str | None = None,
-    group: str | None = None,
-    account_type: str | None = None,
-    search: str | None = None,
+    filters: MemberListFilters,
     sort_by: str = "created_at",
     sort_dir: str = "desc",
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[Member], int]:
     """Filtered, sorted, paginated member listing (cahier §12.1)."""
-    stmt = select(Member)
-    count_stmt = select(Member.id)
-
-    if account_type:
-        stmt = stmt.where(Member.account_type == account_type)
-        count_stmt = count_stmt.where(Member.account_type == account_type)
-
-    if group:
-        # "Belongs to the group" means *effectively*: directly assigned, or inherited from a
-        # position held on the current mandate year — the same two sources as
-        # ``rbac.effective_group_ids``. Expressed as two ``IN`` subqueries rather than joins,
-        # so a member never appears twice when both sources match.
-        cond = or_(
-            Member.id.in_(_direct_members_of_group(group)),
-            Member.id.in_(_position_members_of_group(db, group)),
-        )
-        stmt = stmt.where(cond)
-        count_stmt = count_stmt.where(cond)
-
-    if status:
-        stmt = stmt.where(Member.status == status)
-        count_stmt = count_stmt.where(Member.status == status)
-
-    if search:
-        like = f"%{search}%"
-        cond = or_(
-            Member.first_name.ilike(like),
-            Member.last_name.ilike(like),
-            # Functional accounts have no name; their role is their human label.
-            Member.role.ilike(like),
-            Member.email.ilike(like),
-        )
-        stmt = stmt.where(cond)
-        count_stmt = count_stmt.where(cond)
+    conditions = _list_filters(db, filters)
+    stmt = select(Member).where(*conditions)
+    count_stmt = select(Member.id).where(*conditions)
 
     total = db.execute(select(func.count()).select_from(count_stmt.subquery())).scalar_one()
 
@@ -499,8 +513,13 @@ def update_member(
     data: MemberUpdate,
     actor: Member,
     request=None,
+    allow_self_disable: bool = False,
 ) -> Member:
     """Apply a partial update (cahier §12.4). Journalises changed fields only.
+
+    ``allow_self_disable``: the CSV import may disable the actor's own account (a file states
+    everyone's status, the admin's included — wanted); the record's edit may not
+    (:func:`require_not_self`).
 
     Editing a *protected* member (holder of ``*`` or of the system-override authority) requires
     the system-override authority: their e-mail is an identity anchor and their status is what
@@ -580,13 +599,12 @@ def update_member(
         if data.status not in MEMBER_STATUSES:
             raise AppError("validation_error", "Statut invalide.", 422, {"field": "status"})
         if data.status == "disabled":
+            if not allow_self_disable:
+                require_not_self(actor.id, [member.id], action="disable")
             rbac.require_not_last_superadmin(db, member, action="member.updated")
         new_value["status"] = data.status
-        old_value["status"] = set_status(member, data.status)
-        if data.status == "disabled":
-            # Couper l'accès, c'est aussi tuer les sessions en cours : sans ce bump, le jeton
-            # du membre désactivé resterait signé et non expiré (jusqu'à 30 jours).
-            bump_token_version(db, member)
+        # Désactiver tue aussi les sessions en cours (set_status relève la version de jeton).
+        old_value["status"] = set_status(db, member, data.status)
 
     if "account_type" in provided and data.account_type != member.account_type:
         # A functional account is a role/position mailbox: it must have neither a mandate
@@ -802,19 +820,43 @@ def link_hubspot_id(db: Session, *, member: Member, app, hubspot_id: str, reques
     return member
 
 
+_SELF_REFUSALS = {
+    "delete": ("Vous ne pouvez pas supprimer votre propre compte.", "self_delete"),
+    "disable": ("Vous ne pouvez pas désactiver votre propre compte.", "self_disable"),
+}
+
+
+def require_not_self(
+    actor_id: uuid.UUID,
+    member_ids: Collection[uuid.UUID],
+    *,
+    action: Literal["delete", "disable"],
+) -> None:
+    """Nobody deletes or disables their own account from the record, an edit or a batch: a
+    mis-click would lock the admin out with nobody to notice, and a delete would leave the
+    next journal entries pointing at a vanished actor. 409, the same on each of these paths.
+
+    Two deliberate exceptions, for disabling only: the handover (a status scheduled for the
+    changeover day — an outgoing admin plans their own departure) and the CSV import (a file
+    states everyone's status, the admin's own included: ``update_member(allow_self_disable)``)."""
+    if actor_id in member_ids:
+        message, reason = _SELF_REFUSALS[action]
+        raise conflict(message, reason=reason)
+
+
 def disable_member(db: Session, *, member: Member, actor: Member, request=None) -> Member:
     """``POST /members/{id}/disable`` (cahier §12.6).
 
     Disabling cuts access, so it is the shortest way to disarm an administrator: it needs the
     system-override authority on a protected member, and never applies to the last active
-    superadministrateur (rbac §Invariants 3 & 4)."""
+    superadministrateur (rbac §Invariants 3 & 4) — nor to one's own account."""
+    require_not_self(actor.id, [member.id], action="disable")
     rbac.require_authority_over_member(db, actor, member, action="member.disabled")
     rbac.require_not_last_superadmin(db, member, action="member.disabled")
 
     old_status = member.status
     if member.status != "disabled":
-        set_status(member, "disabled")
-        bump_token_version(db, member)  # les sessions en cours du membre meurent immédiatement
+        set_status(db, member, "disabled")  # ses sessions en cours meurent immédiatement
         db.flush()
 
     audit.record(
@@ -838,9 +880,16 @@ def delete_member(db: Session, *, member: Member, actor: Member, request=None) -
 
     Même garde-fous que :func:`disable_member` : c'est la version irréversible du même
     geste, elle ne doit pas être plus facile à déclencher que la simple désactivation."""
+    require_not_self(actor.id, [member.id], action="delete")
     rbac.require_authority_over_member(db, actor, member, action="member.deleted")
     rbac.require_not_last_superadmin(db, member, action="member.deleted")
+    _delete_member_unchecked(db, member=member, actor=actor, request=request)
+    db.flush()
 
+
+def _delete_member_unchecked(db: Session, *, member: Member, actor: Member, request) -> None:
+    """Journal + suppression, SANS les garde-fous : réservé à :func:`delete_member` et
+    aux suppressions groupées, qui les ont vérifiés avant (pour tout le lot à la fois)."""
     member_id = member.id
     old_value = {
         "email": member.email,
@@ -858,34 +907,253 @@ def delete_member(db: Session, *, member: Member, actor: Member, request=None) -
         request=request,
     )
     db.delete(member)
-    db.flush()
+
+
+# What a bulk action changes among the members it targets: a status change leaves alone the
+# members already in the status it sets — nothing to write, nothing to journal.
+_BULK_ACTION_CONDITIONS: dict[BulkAction, tuple] = {
+    "delete": (),
+    "disable": (Member.status != "disabled",),
+    "enable": (Member.status == "disabled",),
+}
+# The journal action of the per-member route: what the bulk one records, and what its
+# guards report on a refusal.
+_BULK_AUDIT_ACTIONS: dict[BulkAction, str] = {
+    "delete": "member.deleted",
+    "disable": "member.disabled",
+    # Reactivating has no route of its own: it is a status edit (PATCH /members/{id}).
+    "enable": "member.updated",
+}
+_BULK_ACTION_OF_STATUS: dict[BulkStatus, BulkAction] = {"disabled": "disable", "active": "enable"}
+
+
+def _bulk_targets(
+    db: Session, *, member_ids: list[uuid.UUID], action: BulkAction, actor: Member
+) -> list[Member]:
+    """The members a bulk action by ids changes, its guards held for the whole batch at
+    once — all or nothing: a single refusal (own account, protected member without the
+    system-override authority, last active superadministrateur) fails the batch and nothing
+    changes. For an irreversible delete, a partial result would be harder to undo than a
+    clear refusal; a status change follows the same rule so that both read alike.
+
+    Ids not found (stale selection, member deleted elsewhere) and members already in the
+    status the action sets are skipped. Ordered by creation then id, like the by-filters
+    mode: the journal entries are written in a deterministic order."""
+    unique_ids = set(member_ids)
+    # Refusé explicitement, pas seulement signalé côté admin. Pas de cas « enable » : un
+    # compte connecté n'est jamais désactivé.
+    if action != "enable":
+        require_not_self(actor.id, unique_ids, action=action)
+    members = list(
+        db.execute(
+            select(Member)
+            .where(Member.id.in_(unique_ids), *_BULK_ACTION_CONDITIONS[action])
+            .order_by(Member.created_at, Member.id)
+        ).scalars()
+    )
+    rbac.require_authority_over_members(
+        db, actor, {m.id for m in members}, action=_BULK_AUDIT_ACTIONS[action]
+    )
+    _require_superadmin_remains(db, members, action)
+    return members
+
+
+def _require_superadmin_remains(db: Session, members: list[Member], action: BulkAction) -> None:
+    """Whatever cuts access (delete, disable) never takes the last active
+    superadministrateur — one read for the whole batch."""
+    if action != "enable":
+        rbac.require_superadmin_remains(
+            db, {m.id for m in members}, action=_BULK_AUDIT_ACTIONS[action]
+        )
+
+
+def _set_status_unchecked(
+    db: Session, *, member: Member, status: BulkStatus, actor: Member, request
+) -> None:
+    """Statut + journal, SANS les garde-fous : réservé aux changements groupés, qui les ont
+    vérifiés pour tout le lot."""
+    old_status = set_status(db, member, status)
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action=_BULK_AUDIT_ACTIONS[_BULK_ACTION_OF_STATUS[status]],
+        resource_type="member",
+        resource_id=member.id,
+        old_value={"status": old_status},
+        new_value={"status": status},
+        request=request,
+    )
 
 
 def delete_members(db: Session, *, member_ids: list[uuid.UUID], actor: Member, request=None) -> int:
-    """Suppression groupée : :func:`delete_member` appliquée à chaque id, dans la transaction
-    unique de la requête — tout ou rien. Un refus sur un seul membre (membre protégé, dernier
-    superadministrateur) fait échouer le lot entier et rien n'est supprimé : pour un geste
-    irréversible, une suppression partielle serait plus difficile à rattraper qu'un refus net.
+    """Suppression groupée par ids, dans la transaction unique de la requête — tout ou rien
+    (:func:`_bulk_targets`). Retourne le nombre de membres effectivement supprimés."""
+    members = _bulk_targets(db, member_ids=member_ids, action="delete", actor=actor)
+    for member in members:
+        _delete_member_unchecked(db, member=member, actor=actor, request=request)
+    db.flush()
+    return len(members)
 
-    Les ids introuvables (sélection périmée, membre déjà supprimé ailleurs) sont ignorés.
-    Retourne le nombre de membres effectivement supprimés."""
-    unique_ids = list(dict.fromkeys(member_ids))
-    # Refusé explicitement, pas seulement masqué côté admin : supprimer son propre compte en
-    # plein lot couperait la session au milieu du geste, et les entrées de journal suivantes
-    # référenceraient un acteur déjà supprimé.
-    if actor.id in unique_ids:
-        raise conflict(
-            "Vous ne pouvez pas supprimer votre propre compte dans une suppression groupée.",
-            reason="self_delete",
+
+def set_members_status(
+    db: Session,
+    *,
+    member_ids: list[uuid.UUID],
+    status: BulkStatus,
+    actor: Member,
+    request=None,
+) -> int:
+    """Désactivation ou réactivation groupée par ids — tout ou rien (:func:`_bulk_targets`).
+    Un seul sens par lot : les membres déjà dans ce statut restent tels quels, jamais
+    basculés. Retourne le nombre de membres qui ont changé de statut."""
+    members = _bulk_targets(
+        db, member_ids=member_ids, action=_BULK_ACTION_OF_STATUS[status], actor=actor
+    )
+    for member in members:
+        _set_status_unchecked(db, member=member, status=status, actor=actor, request=request)
+    db.flush()
+    return len(members)
+
+
+@dataclass(frozen=True)
+class MatchingPlan:
+    """What a bulk action by filters would do: ``affected`` is exactly what it changes."""
+
+    matched: int
+    affected: int
+    excluded_self: bool
+    excluded_protected: int
+
+
+@dataclass(frozen=True)
+class _MatchingScope:
+    matched: list  # WHERE of the list's filters: what the list shows
+    changed: list  # of those, the members the action would change (not already in its status)
+    candidates: list  # the same, minus the actor's own account
+    protected: set[uuid.UUID]  # among the candidates, those out of the actor's authority
+
+
+def _matching_scope(
+    db: Session, filters: MemberBulkFilters, action: BulkAction, actor: Member
+) -> _MatchingScope:
+    """The ONE definition of what a bulk action by filters targets, shared by the preview
+    and the action.
+
+    The actor's own account and the protected members out of their authority are *excluded*
+    here — not refused, as in the ids mode: the admin cannot uncheck rows they never see
+    (other pages). Same rules as :func:`_bulk_targets`, so the result is what the ids mode
+    would accept. The last-active-superadmin invariant is not an exclusion: it still fails
+    the whole batch."""
+    matched = _list_filters(db, filters)
+    changed = list(_BULK_ACTION_CONDITIONS[action])
+    candidates = [*matched, *changed, Member.id != actor.id]
+    protected = rbac.protected_out_of_reach(db, actor, select(Member.id).where(*candidates))
+    return _MatchingScope(matched, changed, candidates, protected)
+
+
+def plan_matching(
+    db: Session, *, filters: MemberBulkFilters, action: BulkAction, actor: Member
+) -> MatchingPlan:
+    """What a bulk action by filters would change, as counts — one counting query over the
+    list's filters, nothing read back but the (few) protected ids."""
+    scope = _matching_scope(db, filters, action, actor)
+    changed = and_(true(), *scope.changed)
+    matched, targeted, self_targeted = db.execute(
+        select(
+            func.count(),
+            func.count().filter(changed),
+            func.count().filter(changed, Member.id == actor.id),
         )
-    deleted = 0
-    for member_id in unique_ids:
-        member = db.get(Member, member_id)
-        if member is None:
-            continue
-        delete_member(db, member=member, actor=actor, request=request)
-        deleted += 1
-    return deleted
+        .select_from(Member)
+        .where(*scope.matched)
+    ).one()
+    return MatchingPlan(
+        matched=matched,
+        affected=targeted - self_targeted - len(scope.protected),
+        excluded_self=self_targeted > 0,
+        excluded_protected=len(scope.protected),
+    )
+
+
+def _matching_members(
+    db: Session,
+    *,
+    filters: MemberBulkFilters,
+    action: BulkAction,
+    expected_count: int,
+    actor: Member,
+) -> list[Member]:
+    """The members of :func:`plan_matching`, read back for the action, its guards held for
+    the whole batch.
+
+    ``expected_count`` est le nombre annoncé à l'admin : s'il ne vaut plus le nombre
+    réellement visé — un membre ajouté, modifié ou supprimé entre l'affichage et la
+    confirmation —, 409 et rien n'est fait."""
+    scope = _matching_scope(db, filters, action, actor)
+    members = [
+        m
+        for m in db.execute(
+            select(Member).where(*scope.candidates).order_by(Member.created_at, Member.id)
+        ).scalars()
+        if m.id not in scope.protected
+    ]
+    if len(members) != expected_count:
+        raise conflict(
+            "La liste a changé depuis l'affichage : le nombre de comptes visés ne correspond "
+            f"plus. Rien n'a été {'supprimé' if action == 'delete' else 'modifié'} ; vérifiez "
+            "la liste et recommencez.",
+            reason="count_mismatch",
+            expected_count=expected_count,
+            actual_count=len(members),
+        )
+    # Les membres protégés hors d'autorité sont déjà écartés : reste le dernier superadmin.
+    _require_superadmin_remains(db, members, action)
+    return members
+
+
+def delete_matching(
+    db: Session,
+    *,
+    filters: MemberBulkFilters,
+    expected_count: int,
+    actor: Member,
+    request=None,
+) -> int:
+    """Suppression groupée « par filtres » (tous les éléments de la liste, toutes pages),
+    dans la transaction unique de la requête — tout ou rien, une entrée de journal par
+    membre comme le mode par ids. ``expected_count`` : le nombre saisi par l'admin pour
+    confirmer (:func:`_matching_members`)."""
+    members = _matching_members(
+        db, filters=filters, action="delete", expected_count=expected_count, actor=actor
+    )
+    for member in members:
+        _delete_member_unchecked(db, member=member, actor=actor, request=request)
+    db.flush()
+    return len(members)
+
+
+def set_matching_status(
+    db: Session,
+    *,
+    filters: MemberBulkFilters,
+    status: BulkStatus,
+    expected_count: int,
+    actor: Member,
+    request=None,
+) -> int:
+    """Désactivation ou réactivation « par filtres » (toutes pages), même règles que
+    :func:`delete_matching` ; les membres déjà dans ce statut ne sont pas comptés."""
+    members = _matching_members(
+        db,
+        filters=filters,
+        action=_BULK_ACTION_OF_STATUS[status],
+        expected_count=expected_count,
+        actor=actor,
+    )
+    for member in members:
+        _set_status_unchecked(db, member=member, status=status, actor=actor, request=request)
+    db.flush()
+    return len(members)
 
 
 def assign_group(

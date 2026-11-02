@@ -3,9 +3,21 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { startGoogleLogin } from "../auth/googleAuth";
 import { devAdminToken } from "../auth/mockAuth";
 import { useAuth } from "../auth/AuthContext";
-import { Button } from "../components/Button";
-import { ErrorBanner } from "../components/ErrorBanner";
-import { Loading } from "../components/Loading";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CenteredScreen,
+  Checkbox,
+  ErrorBanner,
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  Loading,
+} from "@etic-insa/ui";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
 import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
 import { readLoginNext, readSsoResume } from "../utils/ssoResume";
@@ -82,79 +94,81 @@ export function LoginPage() {
   }
 
   return (
-    <div className="login-screen">
-      <div className="login-card">
-        {/* Le logo est large (202×109) : en bandeau au-dessus du titre il laissait une bande
-            vide à sa droite. En haut à droite, il équilibre le bloc de titre. */}
-        <div className="login-head">
-          <div>
-            <h1>ETIC Members</h1>
-            <p className="subtitle">Interface d'administration</p>
+    <CenteredScreen>
+      {/* Carte d'accueil, un peu plus large et aérée que les cartes des pages : marges de 20 px
+          sur téléphone, 24 au-delà de `sm`. */}
+      <Card className="w-full max-w-md gap-6 [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]">
+        <CardHeader>
+          {/* Le logo est large (202×109) : en haut à droite, il équilibre le bloc de titre. */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <h1 className="text-2xl font-semibold tracking-tight">ETIC Members</h1>
+              <CardDescription>Interface d'administration</CardDescription>
+            </div>
+            <img src={logoUrl} alt="" width={74} height={40} className="h-10 w-auto shrink-0" />
           </div>
-          <img className="brand-logo login-logo" src={logoUrl} alt="" width={59} height={32} />
-        </div>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
+          <ErrorBanner erreur={error ?? urlError} />
 
-        <ErrorBanner error={error ?? urlError} />
-
-        {isLoading ? (
-          // Handshake cross-onglets en cours (AuthContext) : un autre onglet tient peut-être la
-          // session. Pas de bouton tant qu'on ne sait pas — il ferait repartir vers Google un
-          // utilisateur déjà connecté.
-          <Loading label="Vérification de la session…" />
-        ) : isAuthenticated && urlError ? (
-          <Button
-            variant="primary"
-            style={{ width: "100%" }}
-            onClick={() => navigate("/", { replace: true })}
-          >
-            Continuer vers ETIC Members
-          </Button>
-        ) : (
-          <>
-            <button type="button" className="google-btn" onClick={handleGoogleLogin} disabled={busy}>
-              <GoogleIcon />
-              Se connecter avec Google
-            </button>
-
-            <label className="login-remember" htmlFor="remember-me">
-              <input
-                id="remember-me"
-                type="checkbox"
-                checked={rememberMe}
-                onChange={(event) => setRememberMe(event.target.checked)}
-                disabled={busy}
-                aria-describedby="remember-me-hint"
-              />
-              Rester connecté
-            </label>
-            <p className="login-remember-hint" id="remember-me-hint">
-              Garde la session ouverte 30 jours sur cet appareil, au lieu de deux heures. À éviter
-              sur un ordinateur partagé.
-            </p>
-
-            {import.meta.env.DEV && (
-              // Dev uniquement (jamais dans un build de production) : connexion mock sans Google,
-              // adossée à `AUTH_MODE=mock` côté backend. Voir auth/mockAuth.ts.
+          {isLoading ? (
+            // Handshake cross-onglets en cours (AuthContext) : un autre onglet tient peut-être la
+            // session. Pas de bouton tant qu'on ne sait pas — il ferait repartir vers Google un
+            // utilisateur déjà connecté.
+            <Loading libelle="Vérification de la session…" />
+          ) : isAuthenticated && urlError ? (
+            <Button size="lg" className="h-11 w-full text-base" onClick={() => navigate("/", { replace: true })}>
+              Continuer vers ETIC Members
+            </Button>
+          ) : (
+            <>
               <Button
-                variant="default"
-                size="sm"
-                style={{ width: "100%", marginTop: 12 }}
-                onClick={handleMockLogin}
+                variant="outline"
+                size="lg"
+                className="h-11 w-full gap-3 text-base"
+                onClick={handleGoogleLogin}
                 disabled={busy}
               >
-                Connexion développeur (mock)
+                <GoogleIcon />
+                Se connecter avec Google
               </Button>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="remember-me"
+                  checked={rememberMe}
+                  onCheckedChange={(checked) => setRememberMe(checked === true)}
+                  disabled={busy}
+                  aria-describedby="remember-me-hint"
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="remember-me">Rester connecté</FieldLabel>
+                  {/* Court, et en 12 px sur téléphone : deux lignes jusqu'à 360 px de large. */}
+                  <FieldDescription className="text-xs sm:text-sm" id="remember-me-hint">
+                    30&nbsp;jours sur cet appareil au lieu de 2&nbsp;heures. À&nbsp;éviter sur un
+                    ordinateur partagé.
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+
+              {import.meta.env.DEV && (
+                // Dev uniquement (jamais dans un build de production) : connexion mock sans Google,
+                // adossée à `AUTH_MODE=mock` côté backend. Voir auth/mockAuth.ts.
+                <Button size="lg" className="h-11 w-full text-base" onClick={handleMockLogin} disabled={busy}>
+                  Connexion développeur (mock)
+                </Button>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
+    </CenteredScreen>
   );
 }
 
 function GoogleIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+    <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" className="size-5">
       <path
         fill="#FFC107"
         d="M43.6 20.5H42V20H24v8h11.3c-1.6 4.6-6 8-11.3 8-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l6-6C33.6 5.1 29 3 24 3 12.4 3 3 12.4 3 24s9.4 21 21 21 21-9.4 21-21c0-1.4-.1-2.5-.4-3.5z"

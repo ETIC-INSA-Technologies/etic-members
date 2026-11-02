@@ -2,12 +2,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { usePersistedState } from "@etic-insa/ui";
 import { AuthProvider, useAuth } from "./AuthContext";
 import { clearToken, setToken } from "./tokenStorage";
 import { meApi } from "../api/me";
-import { AUTH_EVENT } from "../api/client";
-import { THEME_STORAGE_KEY } from "../utils/theme";
+import { signalerNonAuthentifie } from "@etic-insa/auth";
 import type { MeResponse, ThemePreference } from "../types/api";
+
+/** Clé de la copie locale du thème, celle d'@etic-insa/ui (`useThemeApplique`, `theme-boot.js`),
+ *  que la bibliothèque n'exporte pas. */
+const THEME_STORAGE_KEY = "etic-theme";
 
 vi.mock("../api/me", () => ({
   meApi: { get: vi.fn(), logout: vi.fn(), updatePreferences: vi.fn() },
@@ -38,7 +42,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.mocked(meApi.get).mockReset();
   vi.mocked(meApi.updatePreferences).mockReset();
-  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.classList.remove("dark");
 });
 
 afterEach(() => {
@@ -101,7 +105,8 @@ function renderWithSession(me: MeResponse) {
   );
 }
 
-const dataTheme = () => document.documentElement.getAttribute("data-theme");
+/** Le thème peint : la classe `dark` d'@etic-insa/ui (le système des tests est clair). */
+const dataTheme = () => (document.documentElement.classList.contains("dark") ? "dark" : "light");
 
 describe("AuthProvider — thème du compte", () => {
   it("applique le thème du compte dès le chargement et le mémorise pour le prochain rendu", async () => {
@@ -111,11 +116,11 @@ describe("AuthProvider — thème du compte", () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
   });
 
-  it("« système » retire l'attribut : le CSS suit alors prefers-color-scheme", async () => {
-    document.documentElement.setAttribute("data-theme", "dark");
+  it("« système » suit prefers-color-scheme", async () => {
+    document.documentElement.classList.add("dark");
     renderWithSession(meWithTheme("system"));
 
-    await waitFor(() => expect(dataTheme()).toBeNull());
+    await waitFor(() => expect(dataTheme()).toBe("light"));
   });
 
   it("peint le nouveau thème aussitôt et l'enregistre sur le compte", async () => {
@@ -195,11 +200,47 @@ describe("AuthProvider — session expirée", () => {
     await screen.findByText("authenticated");
 
     act(() => {
-      window.dispatchEvent(new CustomEvent(AUTH_EVENT));
+      signalerNonAuthentifie();
     });
     fireEvent.click(await screen.findByRole("button", { name: "Se reconnecter" }));
 
     expect(screen.getByText(`login?next=${encodeURIComponent("/members/12?tab=groups")}`)).toBeInTheDocument();
     expect(screen.queryByText("Session expirée")).not.toBeInTheDocument();
+  });
+});
+
+function PersistedProbe() {
+  const { me } = useAuth();
+  const [valeur, setValeur] = usePersistedState("filtre", "actif");
+  return (
+    <button type="button" onClick={() => setValeur("alumni")}>
+      {me ? `réglage:${valeur}` : "no-me"}
+    </button>
+  );
+}
+
+/**
+ * Les réglages gardés dans le navigateur (colonnes, filtres) sont rangés par membre : sur un poste
+ * partagé, la personne suivante ne reprend pas ceux de la précédente.
+ */
+describe("AuthProvider — réglages du navigateur par membre", () => {
+  it("range un réglage sous l'identifiant du membre connecté", async () => {
+    vi.mocked(meApi.get).mockResolvedValue({
+      ...ME,
+      member_id: "membre-a",
+    } as unknown as MeResponse);
+    setToken("session");
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthProvider>
+          <PersistedProbe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "réglage:actif" }));
+
+    await waitFor(() => expect(localStorage.getItem("membre-a:filtre")).toBe('"alumni"'));
+    expect(localStorage.getItem("anon:filtre")).toBeNull();
   });
 });

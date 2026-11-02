@@ -12,11 +12,11 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import ColumnElement, Select, or_, select, union
+from sqlalchemy import ColumnElement, Select, func, or_, select, union
 from sqlalchemy.orm import Session
 
 from app.core.constants import WILDCARD_PERMISSION
-from app.core.errors import forbidden
+from app.core.errors import AppError, forbidden
 from app.models import (
     Application,
     ApplicationPermission,
@@ -195,14 +195,18 @@ def _actor_id(actor: Member | uuid.UUID) -> uuid.UUID:
     return actor if isinstance(actor, uuid.UUID) else actor.id
 
 
+def _system_authority_refused(**details: object) -> AppError:
+    return forbidden(
+        "Cette action nécessite une autorisation d'administration système.",
+        required_permission=SYSTEM_OVERRIDE_PERMISSION,
+        **details,
+    )
+
+
 def require_system_authority(db: Session, actor: Member | uuid.UUID, **details: object) -> None:
     """Raise 403 unless ``actor`` holds the special system-override permission."""
     if not has_permission(db, _actor_id(actor), SYSTEM_OVERRIDE_PERMISSION):
-        raise forbidden(
-            "Cette action nécessite une autorisation d'administration système.",
-            required_permission=SYSTEM_OVERRIDE_PERMISSION,
-            **details,
-        )
+        raise _system_authority_refused(**details)
 
 
 def require_authority_over_groups(
@@ -342,10 +346,42 @@ def require_authority_over_member(
         )
 
 
-def active_superadmin_ids(db: Session) -> set[uuid.UUID]:
-    """Ids of the superadministrateurs who can still log in (status != disabled)."""
-    ids = db.execute(select(Member.id).where(Member.status != "disabled")).scalars().all()
-    return superadmin_member_ids(db, ids)
+def protected_out_of_reach(
+    db: Session, actor: Member | uuid.UUID, member_ids: Iterable[uuid.UUID] | Select
+) -> set[uuid.UUID]:
+    """Of the given members, the protected ones ``actor`` has no authority over (Invariant 3,
+    batch form) — none for a holder of the system-override authority, checked first so that
+    they never pay the read of the protected members. ``member_ids`` may be a one-column
+    ``SELECT`` of ids, as for :func:`protected_member_ids`."""
+    if has_permission(db, _actor_id(actor), SYSTEM_OVERRIDE_PERMISSION):
+        return set()
+    return protected_member_ids(db, member_ids)
+
+
+def require_authority_over_members(
+    db: Session, actor: Member | uuid.UUID, target_ids: Iterable[uuid.UUID], *, action: str
+) -> None:
+    """Batch form of :func:`require_authority_over_member`: refused if the batch holds any
+    protected member out of the actor's authority."""
+    protected = protected_out_of_reach(db, actor, target_ids)
+    if protected:
+        raise _system_authority_refused(
+            reason="protected_member",
+            action=action,
+            target_member_ids=sorted(str(i) for i in protected),
+        )
+
+
+def active_superadmin_ids(db: Session, *, also: Iterable[uuid.UUID] = ()) -> set[uuid.UUID]:
+    """Ids of the superadministrateurs who can still log in (status != disabled), plus those
+    of ``also`` whatever their status — members a batch is about to reactivate."""
+    also = list(also)
+    can_log_in = Member.status != "disabled"
+    return _member_ids_holding(
+        db,
+        select(Member.id).where(or_(can_log_in, Member.id.in_(also)) if also else can_log_in),
+        {WILDCARD_PERMISSION},
+    )
 
 
 def require_not_last_superadmin(
@@ -359,14 +395,72 @@ def require_not_last_superadmin(
     to grant anything, the wildcard being the only way back in. Refused for everyone,
     superadmins included: this is a liveness invariant, not a permission check."""
     target_id = _actor_id(target)
-    actives = active_superadmin_ids(db)
-    if actives == {target_id}:
+    require_superadmin_remains(db, {target_id}, action=action, member_id=str(target_id), **details)
+
+
+LAST_SUPERADMIN_MESSAGE = (
+    "Cette action retirerait le dernier superadministrateur actif : l'application deviendrait "
+    "inadministrable. Désignez d'abord un autre superadministrateur."
+)
+
+
+# Clé du verrou consultatif de l'invariant 4 (« ETICSA » en ASCII) : constante, partagée par
+# tous les processus de l'API et par le balayage.
+_SUPERADMIN_LOCK_KEY = 0x455449435341
+
+
+def lock_superadmin_invariant(db: Session) -> bool:
+    """Take the invariant-4 lock until the end of the transaction; False off PostgreSQL
+    (the tests' SQLite runs one transaction at a time), where there is nothing to re-read."""
+    if db.get_bind().dialect.name != "postgresql":
+        return False
+    db.execute(select(func.pg_advisory_xact_lock(_SUPERADMIN_LOCK_KEY)))
+    return True
+
+
+def superadmins_none_would_remain(
+    db: Session,
+    removed_ids: Iterable[uuid.UUID],
+    *,
+    also: Iterable[uuid.UUID] = (),
+    lock: bool = True,
+) -> set[uuid.UUID]:
+    """Invariant 4, without raising: the active superadministrateurs — counting ``also``,
+    members the same batch reactivates — when removing ``removed_ids`` all at once would
+    leave none of them; empty when one remains (or there is none to protect). The batch
+    refusal (:func:`require_superadmin_remains`), the handover sweep (which keeps them) and
+    the import preview (which flags their rows) share this verdict.
+
+    Serialized (PostgreSQL): two transactions each disabling one of the last two
+    superadministrateurs would both read the other as still active, and both pass. The
+    transaction-scoped lock makes the second wait for the first to end, then read what it
+    committed. Every path that can remove a superadministrateur checks here, before writing,
+    in the transaction that writes. Only a removal that touches an active superadministrateur
+    takes it (the others cannot break the invariant), and a read-only caller (the import
+    preview) passes ``lock=False``."""
+    removed = set(removed_ids)
+    actives = active_superadmin_ids(db, also=also)
+    if lock and actives & removed and lock_superadmin_invariant(db):
+        actives = active_superadmin_ids(db, also=also)  # what the lock holder committed
+    return actives if actives and actives <= removed else set()
+
+
+def require_superadmin_remains(
+    db: Session,
+    removed_ids: Iterable[uuid.UUID],
+    *,
+    action: str,
+    also: Iterable[uuid.UUID] = (),
+    **details: object,
+) -> None:
+    """Batch form of :func:`require_not_last_superadmin`: refused when removing
+    ``removed_ids`` all at once would leave no active superadministrateur — one read of the
+    active superadmins for the whole batch, counting ``also`` (members it reactivates)."""
+    if superadmins_none_would_remain(db, removed_ids, also=also):
         raise forbidden(
-            "Cette action retirerait le dernier superadministrateur actif : l'application "
-            "deviendrait inadministrable. Désignez d'abord un autre superadministrateur.",
+            LAST_SUPERADMIN_MESSAGE,
             reason="last_superadmin",
             action=action,
-            member_id=str(target_id),
             **details,
         )
 
@@ -378,7 +472,12 @@ def remains_superadmin_without_group(
 
     Lets the callers of :func:`require_not_last_superadmin` fire only on a removal that really
     strips the wildcard — a member holding it through a second group (or through their current
-    mandate's position) loses nothing."""
+    mandate's position) loses nothing.
+
+    Under the invariant-4 lock (see :func:`superadmins_none_would_remain`): two concurrent
+    removals of the last superadministrateur's two wildcard groups would otherwise each see
+    the other group still there, and skip the check."""
+    lock_superadmin_invariant(db)
     group_ids = effective_group_ids(db, member_id) - {group_id}
     if not group_ids:
         return False
@@ -409,9 +508,32 @@ def superadmin_member_ids(db: Session, member_ids: Iterable[uuid.UUID]) -> set[u
 
     Considers both directly assigned groups and groups inherited from the current mandate's
     position. Two queries for the whole page instead of a per-row check."""
-    ids = list(member_ids)
-    if not ids:
-        return set()
+    return _member_ids_holding(db, member_ids, {WILDCARD_PERMISSION})
+
+
+def protected_member_ids(db: Session, member_ids: Iterable[uuid.UUID] | Select) -> set[uuid.UUID]:
+    """Of the given member ids, return the *protected members* — batch counterpart of
+    :func:`holds_protected_rights` (``*`` or the system-override permission)."""
+    return _member_ids_holding(db, member_ids, PROTECTED_MEMBER_PERMISSIONS)
+
+
+def _member_ids_holding(
+    db: Session, member_ids: Iterable[uuid.UUID] | Select, codes: Iterable[str]
+) -> set[uuid.UUID]:
+    """Of the given member ids, those holding at least one of ``codes`` through their
+    effective groups (direct ∪ inherited from the current mandate) — two queries in all.
+
+    ``member_ids`` may also be a one-column ``SELECT`` of member ids, embedded as an ``IN``
+    subquery: the ids are then never read back. It goes in as a CTE, not as a correlated
+    subquery: its own subqueries (``mandates``, ``position_groups``…) must not bind to the
+    tables of the queries below."""
+    if isinstance(member_ids, Select):
+        ids = select(member_ids.cte().c[0])
+    else:
+        ids = list(member_ids)
+        if not ids:
+            return set()
+    codes = list(codes)
 
     explicit = (
         select(MemberGroup.member_id)
@@ -419,7 +541,7 @@ def superadmin_member_ids(db: Session, member_ids: Iterable[uuid.UUID]) -> set[u
         .join(Permission, Permission.id == GroupPermission.permission_id)
         .where(
             MemberGroup.member_id.in_(ids),
-            Permission.code == WILDCARD_PERMISSION,
+            Permission.code.in_(codes),
         )
     )
     inherited_groups = (
@@ -434,7 +556,7 @@ def superadmin_member_ids(db: Session, member_ids: Iterable[uuid.UUID]) -> set[u
             GroupPermission.group_id == inherited_groups.c.group_id,
         )
         .join(Permission, Permission.id == GroupPermission.permission_id)
-        .where(Permission.code == WILDCARD_PERMISSION)
+        .where(Permission.code.in_(codes))
     )
     result = {mid for (mid,) in db.execute(explicit).all()}
     result |= {mid for (mid,) in db.execute(inherited).all()}

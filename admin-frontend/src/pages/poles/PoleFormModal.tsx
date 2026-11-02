@@ -1,62 +1,50 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
-import { FormModal } from "../../components/FormModal";
-import { Field } from "../../components/Field";
+import { FormDialog, FormField, Input } from "@etic-insa/ui";
 
 export interface PoleFormValues {
   name: string;
 }
 
 interface PoleFormModalProps {
-  busy: boolean;
-  error: unknown;
   mode: "create" | "edit";
   initial?: Partial<PoleFormValues>;
-  onSubmit: (values: PoleFormValues) => void;
+  /**
+   * Enregistrement. Le dialogue attend la promesse (`mutateAsync`) : champ figé pendant
+   * l'envoi, erreur affichée en tête s'il échoue, fermeture (`onClose`) s'il aboutit.
+   */
+  onSubmit: (values: PoleFormValues) => Promise<unknown>;
   onClose: () => void;
 }
 
-export function PoleFormModal({
-  busy,
-  error,
-  mode,
-  initial,
-  onSubmit,
-  onClose,
-}: PoleFormModalProps) {
+export function PoleFormModal({ mode, initial, onSubmit, onClose }: PoleFormModalProps) {
   const [name, setName] = useState(initial?.name ?? "");
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    onSubmit({ name: name.trim() });
-  }
-
   return (
-    <FormModal
-      title={mode === "edit" ? "Modifier le pôle" : "Créer un pôle"}
-      formId="pole-form"
-      size="sm"
-      busy={busy}
-      error={error}
-      submitLabel={mode === "edit" ? "Enregistrer" : "Créer"}
-      submitDisabled={!name.trim()}
-      onSubmit={handleSubmit}
-      onClose={onClose}
+    <FormDialog
+      titre={mode === "edit" ? "Modifier le pôle" : "Créer un pôle"}
+      taille="sm"
+      libelleEnvoyer={mode === "edit" ? "Enregistrer" : "Créer"}
+      envoiDesactive={!name.trim()}
+      ouvert
+      onOuvertChange={(ouvert) => {
+        if (!ouvert) onClose();
+      }}
+      onEnvoyer={() => onSubmit({ name: name.trim() })}
     >
-      <Field
-        label="Nom du pôle"
-        htmlFor="pole-name"
-        required
-        help={mode === "create" ? "Le code interne est dérivé automatiquement du nom." : undefined}
+      <FormField
+        libelle="Nom du pôle"
+        obligatoire
+        description={
+          mode === "create" ? "Le code interne est dérivé automatiquement du nom." : undefined
+        }
       >
-        <input
-          id="pole-name"
+        <Input
+          name="name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Ex. Marketing"
-          required
         />
-      </Field>
-    </FormModal>
+      </FormField>
+    </FormDialog>
   );
 }

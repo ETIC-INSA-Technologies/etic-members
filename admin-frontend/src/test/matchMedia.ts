@@ -1,8 +1,9 @@
-import { MOBILE_MEDIA_QUERY } from "../hooks/useIsMobile";
+import { MOBILE_MEDIA_QUERY } from "@etic-insa/ui";
 
 /**
- * Doublure de `window.matchMedia` pour jsdom, qui ne l'implémente pas. Une seule requête est
- * connue, celle de `useIsMobile` ; toute autre est réputée ne pas correspondre.
+ * Doublure de `window.matchMedia`, pilotable (celui de happy-dom suit une fenêtre fixe de
+ * 1 024 px, donc mobile pour @etic-insa/ui). Une seule requête est
+ * connue, celle de `useIsMobile` d'@etic-insa/ui ; toute autre est réputée ne pas correspondre.
  *
  * Installée une fois pour toutes par `setup.ts`, qui remet l'affichage « ordinateur » avant
  * chaque test. Un test qui veut le téléphone appelle {@link setMobileViewport}(true) — dans un
@@ -26,8 +27,8 @@ export function installMatchMedia(): void {
     const isMobileQuery = media === MOBILE_MEDIA_QUERY;
     return {
       media,
-      // Un accesseur, pas une valeur : le MediaQueryList est mis en cache par le hook, il doit
-      // refléter l'état courant à chaque lecture.
+      // Un accesseur, pas une valeur : un MediaQueryList gardé doit refléter l'état courant à
+      // chaque lecture.
       get matches() {
         return isMobileQuery && mobile;
       },

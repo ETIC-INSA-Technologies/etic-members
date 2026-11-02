@@ -12,7 +12,8 @@
       src/config.ts falls back to the Vite build-time env in that case.
     -->
     <script src="/env-config.js" onerror="this.remove()"></script>
-    <!-- Thème mémorisé, appliqué avant le premier rendu (voir src/utils/theme.ts). -->
+    <!-- Thème mémorisé, appliqué avant le premier rendu : script d'@etic-insa/ui, copié dans
+         public/ par `npm run theme-boot` (predev, prebuild ; voir useThemeApplique). -->
     <script src="/theme-boot.js"></script>
   </head>
   <body>

@@ -157,10 +157,18 @@ export const MEMBER_STATUS_LABELS: Record<MemberStatus, string> = {
   disabled: "Désactivé",
 };
 
+export const MEMBER_STATUS_OPTIONS: { value: MemberStatus; label: string }[] = (
+  Object.keys(MEMBER_STATUS_LABELS) as MemberStatus[]
+).map((value) => ({ value, label: MEMBER_STATUS_LABELS[value] }));
+
 export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   person: "Personne",
   functional: "Compte fonctionnel",
 };
+
+export const ACCOUNT_TYPE_OPTIONS: { value: AccountType; label: string }[] = (
+  Object.keys(ACCOUNT_TYPE_LABELS) as AccountType[]
+).map((value) => ({ value, label: ACCOUNT_TYPE_LABELS[value] }));
 
 export const MANDATE_TYPE_LABELS: Record<MandateType, string> = {
   president: "Président",
@@ -258,6 +266,19 @@ export type MemberUpdateRequest = NarrowFields<
 
 /** Suppression groupée de membres : nombre de comptes effectivement supprimés. */
 export type MemberBulkDeleteResponse = Res<Schemas["MemberBulkDeleteOut"]>;
+/** Filtres de la liste, pour viser tous ses membres (toutes pages) d'un coup. */
+export type MemberBulkFilters = NarrowFields<
+  Schemas["MemberBulkFilters"],
+  { account_type: AccountType; status?: MemberStatus | null }
+>;
+/** Action groupée : supprimer, désactiver ou réactiver. */
+export type MemberBulkAction = Schemas["MemberMatchingPreviewIn"]["action"];
+/** Statut posé par un changement groupé : jamais « alumni ». */
+export type MemberBulkStatus = Schemas["MemberBulkStatusIn"]["status"];
+/** Ce qu'une action par filtres changerait : `affected` est le nombre exact. */
+export type MemberMatchingPreview = Res<Schemas["MemberMatchingPreview"]>;
+/** Changement de statut groupé : nombre de comptes qui ont changé de statut. */
+export type MemberBulkStatusResponse = Res<Schemas["MemberBulkStatusOut"]>;
 
 export type MemberDisableResponse = NarrowFields<
   Res<Schemas["MemberDisableResponse"]>,
@@ -596,15 +617,6 @@ export type SkippedReason = SkippedRow["reason"];
 // schéma « qui ressemble » produirait un type qui compile et qui ment — exactement ce que
 // cette façade cherche à éliminer.
 // ===========================================================================
-
-/**
- * L'enveloppe d'erreur de l'API (ARCHITECTURE.md §8), désormais **dérivée du serveur** : les
- * routeurs la déclarent dans leur `responses` (cf. `main._ERROR_RESPONSES`), elle est donc dans
- * l'OpenAPI. Elle était auparavant recopiée à la main ici — alors que c'est sur `error.code` que
- * l'UI branche sa logique (`draft_conflict` → proposer de recharger, `plan_changed` → revalider).
- * Un code renommé côté serveur ne cassait donc rien à la compilation ; il casse maintenant.
- */
-export type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
 
 /**
  * Codes d'erreur 409 des utilitaires à brouillon (import CSV, passation). Les trois disent la

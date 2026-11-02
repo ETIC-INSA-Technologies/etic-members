@@ -1,21 +1,43 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Button,
+  DataTable,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  DeleteButton,
+  EmptyState,
+  QueryBoundary,
+  SectionCard,
+  createDataTableColumnHelper,
+  dataTableActionsColumn,
+  useDataTable,
+} from "@etic-insa/ui";
+import { PlusIcon } from "lucide-react";
 import { usePoles } from "../../hooks/usePoles";
 import { usePositions } from "../../hooks/usePositions";
 import { polesApi } from "../../api/poles";
-import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
-import { PlusIcon } from "../../components/Icons";
-import { RowActions } from "../../components/RowActions";
-import { QueryBoundary } from "../../components/QueryBoundary";
-import { EmptyState } from "../../components/EmptyState";
 import { PermissionGate } from "../../components/PermissionGate";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useAuth } from "../../auth/AuthContext";
 import { toSnakeCode } from "../../utils/slug";
 import type { Pole } from "../../types/api";
 import { PoleFormModal } from "./PoleFormModal";
 import type { PoleFormValues } from "./PoleFormModal";
+
+const AUCUN: Pole[] = [];
+const aide = createDataTableColumnHelper<Pole>();
+
+/** Bouton d'ajout, dans l'en-tête de la carte. */
+function AddPoleButton({ onClick }: { onClick: () => void }) {
+  return (
+    <PermissionGate permission="eticmembers.org.manage">
+      <Button onClick={onClick}>
+        <PlusIcon data-icon="inline-start" />
+        Ajouter un pôle
+      </Button>
+    </PermissionGate>
+  );
+}
 
 export function PolesSection() {
   const polesQuery = usePoles();
@@ -27,8 +49,9 @@ export function PolesSection() {
   // Positions per pole: shown in the table, and a pole still holding positions cannot be
   // deleted (the API answers 409), so its delete button is locked up front.
   const positionCountByPole = useMemo(() => {
+    if (!positionsQuery.data) return null;
     const counts = new Map<string, number>();
-    for (const p of positionsQuery.data?.items ?? []) {
+    for (const p of positionsQuery.data.items) {
       counts.set(p.pole, (counts.get(p.pole) ?? 0) + 1);
     }
     return counts;
@@ -36,7 +59,6 @@ export function PolesSection() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Pole | null>(null);
-  const [toDelete, setToDelete] = useState<Pole | null>(null);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["poles"] });
 
@@ -50,8 +72,7 @@ export function PolesSection() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: (values: PoleFormValues) =>
-      polesApi.update(editing!.code, { name: values.name }),
+    mutationFn: (values: PoleFormValues) => polesApi.update(editing!.code, { name: values.name }),
     onSuccess: () => {
       setEditing(null);
       invalidate();
@@ -60,129 +81,117 @@ export function PolesSection() {
 
   const deleteMutation = useMutation({
     mutationFn: (code: string) => polesApi.remove(code),
-    onSuccess: () => {
-      setToDelete(null);
-      invalidate();
-    },
+    onSuccess: invalidate,
+  });
+  // Méthodes stables d'une mutation (l'objet renvoyé, lui, change à chaque rendu).
+  const { mutateAsync: removePole, reset: resetRemove } = deleteMutation;
+
+  // Liste chargée en entier : tri côté client.
+  const colonnes = useMemo(() => {
+    const countOf = (p: Pole) => positionCountByPole?.get(p.code) ?? 0;
+    const actions = dataTableActionsColumn<Pole>({
+      actions: (p) => (
+        <DeleteButton
+          libelle="ce pôle"
+          verrou={
+            // Postes pas encore chargés : on ne sait pas, donc pas de suppression.
+            !positionCountByPole
+              ? "Vérification des postes du pôle en cours"
+              : countOf(p) > 0
+                ? "Pôle utilisé par des postes : déplacez ou supprimez-les d'abord"
+                : undefined
+          }
+          confirmation={{
+            titre: "Supprimer le pôle",
+            description: `Supprimer le pôle « ${p.name} » ?`,
+          }}
+          onOuvertChange={(ouvert) => {
+            if (!ouvert) resetRemove();
+          }}
+          onSupprimer={() => removePole(p.code)}
+        />
+      ),
+    });
+    return aide.columns([
+      aide.accessor("name", {
+        header: ({ column }) => <DataTableColumnHeader column={column} libelle="Nom" />,
+        meta: { libelle: "Nom" },
+        sortFn: "texteFr",
+        // Le clic de ligne n'est qu'un raccourci à la souris : le nom ouvre aussi la
+        // modification au clavier.
+        cell: ({ row }) =>
+          canManage ? (
+            <DataTableCellLink aria-haspopup="dialog" onClick={() => setEditing(row.original)}>
+              {row.original.name}
+            </DataTableCellLink>
+          ) : (
+            row.original.name
+          ),
+      }),
+      aide.accessor("code", {
+        header: ({ column }) => <DataTableColumnHeader column={column} libelle="Code" />,
+        meta: { libelle: "Code" },
+        cell: ({ getValue }) => <span className="font-mono text-xs">{getValue()}</span>,
+      }),
+      // Indéfini (« — ») tant que les postes ne sont pas chargés.
+      aide.accessor((p) => (positionCountByPole ? countOf(p) : undefined), {
+        id: "positions",
+        header: ({ column }) => <DataTableColumnHeader column={column} libelle="Postes" />,
+        meta: { libelle: "Postes", className: "text-right tabular-nums" },
+        cell: ({ getValue }) => getValue() ?? "—",
+      }),
+      ...(canManage ? [actions] : []),
+    ]);
+  },[canManage, positionCountByPole, removePole, resetRemove]);
+
+  const table = useDataTable({
+    donnees: polesQuery.data?.items ?? AUCUN,
+    colonnes,
+    idLigne: (p) => p.id,
+    etatInitial: { tri: [{ id: "name", desc: false }] },
   });
 
   return (
-    <>
-      <div className="card-header">
-        <h2>Pôles</h2>
-        <PermissionGate permission="eticmembers.org.manage">
-          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
-            <PlusIcon />
-            Ajouter un pôle
-          </Button>
-        </PermissionGate>
+    <SectionCard titre="Pôles" actions={<AddPoleButton onClick={() => setShowCreate(true)} />}>
+      <div className="flex flex-col gap-4">
+        <QueryBoundary
+          requete={polesQuery}
+          // Sans bouton : celui de l'en-tête de la carte est juste au-dessus.
+          vide={<EmptyState titre="Aucun pôle défini." />}
+        >
+          {() => (
+            <DataTable
+              table={table}
+              libelle="Pôles"
+              unite={{ singulier: "pôle", pluriel: "pôles" }}
+              onActiverLigne={canManage ? (p) => setEditing(p) : undefined}
+            />
+          )}
+        </QueryBoundary>
       </div>
-
-      <QueryBoundary query={polesQuery} empty={
-          <EmptyState
-            title="Aucun pôle défini."
-            action={
-              <PermissionGate permission="eticmembers.org.manage">
-                <Button className="btn-icon" onClick={() => setShowCreate(true)}>
-                  <PlusIcon />
-                  Ajouter un pôle
-                </Button>
-              </PermissionGate>
-            }
-          />
-        }
-      >
-        {(data) => (
-          <div className="table-wrap">
-            <table className="table-cards">
-              <thead>
-                <tr>
-                  <th>Nom</th>
-                  <th className="col-code">Code</th>
-                  <th className="col-num">Postes</th>
-                  <PermissionGate permission="eticmembers.org.manage">
-                    <th className="col-actions" aria-label="Actions" />
-                  </PermissionGate>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((p) => {
-                  const positionCount = positionCountByPole.get(p.code) ?? 0;
-                  return (
-                  <tr
-                    key={p.id}
-                    className={canManage ? "clickable-row" : undefined}
-                    onClick={canManage ? () => setEditing(p) : undefined}
-                  >
-                    <td>{p.name}</td>
-                    <td className="mono col-code" data-label="Code">{p.code}</td>
-                    <td className="col-num" data-label="Postes">
-                      {positionsQuery.data ? positionCount : "—"}
-                    </td>
-                    <PermissionGate permission="eticmembers.org.manage">
-                      <RowActions>
-                        <DeleteButton
-                          label="ce pôle"
-                          disabled={positionCount > 0}
-                          lockedReason={
-                            positionCount > 0
-                              ? "Pôle utilisé par des postes : déplacez ou supprimez-les d'abord"
-                              : undefined
-                          }
-                          onClick={() => setToDelete(p)}
-                        />
-                      </RowActions>
-                    </PermissionGate>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </QueryBoundary>
 
       {showCreate ? (
         <PoleFormModal
           mode="create"
-          busy={createMutation.isPending}
-          error={createMutation.error}
           onClose={() => {
             setShowCreate(false);
             createMutation.reset();
           }}
-          onSubmit={(values) => createMutation.mutate(values)}
+          onSubmit={(values) => createMutation.mutateAsync(values)}
         />
       ) : null}
 
       {editing ? (
         <PoleFormModal
           mode="edit"
-          busy={updateMutation.isPending}
-          error={updateMutation.error}
           initial={{ name: editing.name }}
           onClose={() => {
             setEditing(null);
             updateMutation.reset();
           }}
-          onSubmit={(values) => updateMutation.mutate(values)}
+          onSubmit={(values) => updateMutation.mutateAsync(values)}
         />
       ) : null}
-
-      {toDelete ? (
-        <ConfirmDialog
-          title="Supprimer le pôle"
-          message={`Supprimer le pôle « ${toDelete.name} » ?`}
-          confirmLabel="Supprimer"
-          error={deleteMutation.error}
-          busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate(toDelete.code)}
-          onCancel={() => {
-            setToDelete(null);
-            deleteMutation.reset();
-          }}
-        />
-      ) : null}
-    </>
+    </SectionCard>
   );
 }

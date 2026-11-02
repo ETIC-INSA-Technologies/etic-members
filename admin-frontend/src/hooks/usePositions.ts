@@ -12,4 +12,7 @@ export function usePositions(enabled = true) {
 export const positionsQueryOptions = {
   queryKey: ["positions"],
   queryFn: () => positionsApi.list(),
+  // Les postes changent rarement (leurs mutations invalident la clé) : chaque
+  // `PositionSearchSelect` d'une page relancerait sinon la lecture à son montage.
+  staleTime: 5 * 60_000,
 };

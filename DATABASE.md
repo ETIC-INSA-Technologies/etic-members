@@ -372,7 +372,8 @@ forcent. Préférence d'interface et non donnée de profil : elle est servie dan
 `GET /me → preferences` quelles que soient les permissions, modifiable par le membre via
 `PATCH /me/preferences` sans permission, et non journalisée. Stockée sur le compte pour suivre le
 membre d'un navigateur à l'autre ; le navigateur n'en garde qu'une copie (`localStorage`
-`etic-theme`, relue par `public/theme-boot.js`) pour peindre la première image sans flash.
+`etic-theme`, écrite par `useThemeApplique` d'`@etic-insa/ui` et relue par son script
+`theme-boot.js`, copié dans `admin-frontend/public/`) pour peindre la première image sans flash.
 
 ### 2.2 `groups` — groupes métier (RBAC)
 

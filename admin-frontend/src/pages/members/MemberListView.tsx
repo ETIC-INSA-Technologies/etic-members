@@ -1,40 +1,55 @@
-import { useEffect, useState } from "react";
-import type { MouseEvent, ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Button,
+  DataTable,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  DataTablePagination,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  DataTableViewOptions,
+  PageContainer,
+  PageHeader,
+  createDataTableColumnHelper,
+  dataTableSelectionColumn,
+  formaterDate,
+  formaterDateHeure,
+  formaterTelephone,
+  useColumnPrefs,
+  useDataTable,
+  useDebouncedValue,
+  usePersistedState,
+} from "@etic-insa/ui";
+import type {
+  DataTableColumnDef,
+  DataTableUnite,
+  RowSelectionState,
+  SortingState,
+} from "@etic-insa/ui";
+import { PlusIcon } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 import { useMembers } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
-import { useDebouncedValue } from "../../hooks/useDebouncedValue";
-import { membersApi } from "../../api/members";
-import { StatusBadge, BoolBadge, SuperadminBadge } from "../../components/StatusBadge";
-import { memberDisplayName } from "../../utils/memberName";
-import { formatDate, formatDateTime } from "../../utils/date";
-import { isRowActivation } from "../../utils/rowActivation";
-import { formatPhoneDisplay } from "../../utils/phone";
-import { Button } from "../../components/Button";
-import { PageHeader } from "../../components/PageHeader";
-import { QueryBoundary } from "../../components/QueryBoundary";
-import { Pagination } from "../../components/Pagination";
-import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
-import { useRowSelection } from "../../hooks/useRowSelection";
-import { useColumnPrefs } from "../../hooks/useColumnPrefs";
-import { usePersistedState } from "../../hooks/usePersistedState";
-import { ColumnPicker } from "../../components/ColumnPicker";
-import { SortableHeader } from "../../components/SortableHeader";
-import { NO_AUTOFILL } from "../../utils/noAutofill";
+import { membersApi } from "../../api/members";
+import { BoolBadge, MemberStatusBadge, SuperadminBadge } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
-import { PlusIcon, TrashIcon } from "../../components/Icons";
-import { BulkActionBar } from "../../components/BulkActionBar";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { RowCheckbox } from "../../components/RowCheckbox";
-import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
+import { memberDisplayName } from "../../utils/memberName";
+import { MemberBulkActions } from "./MemberBulkActions";
 import { MemberFormModal } from "./MemberFormModal";
-import { GENDER_LABELS } from "../../types/api";
-import type { AccountType, Member, MemberStatus, SortDir } from "../../types/api";
+import { GENDER_LABELS, MEMBER_STATUS_OPTIONS } from "../../types/api";
+import type {
+  AccountType,
+  Member,
+  MemberBulkFilters,
+  MemberStatus,
+  SortDir,
+} from "../../types/api";
 
-/** Columns the user can add next to the always-present Nom / E-mail / Statut. */
+/** Columns the user can add next to the always-present name (or role). */
 interface OptionalColumn {
   key: string;
   label: string;
@@ -43,7 +58,9 @@ interface OptionalColumn {
   sortable?: boolean;
 }
 
-// Every column is optional and reorderable — only the name and the action link are fixed.
+const MONO = "font-mono text-xs";
+
+// Every column is optional and reorderable — only the name is fixed.
 const OPTIONAL_COLUMNS: OptionalColumn[] = [
   { key: "first_name", label: "Prénom", render: (m) => m.first_name || "—" },
   { key: "last_name", label: "Nom de famille", render: (m) => m.last_name || "—" },
@@ -60,36 +77,35 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
     // alphabétique. Les membres sans poste ferment la liste dans les deux sens (services/members).
     render: (m) => (m.current_positions.length > 0 ? m.current_positions.join(", ") : "—"),
   },
-  { key: "status", label: "Statut", render: (m) => <StatusBadge status={m.status} /> },
+  { key: "status", label: "Statut", render: (m) => <MemberStatusBadge status={m.status} /> },
   {
     key: "email_verified",
     label: "E-mail vérifié",
     render: (m) => <BoolBadge value={m.email_verified} trueLabel="Vérifié" falseLabel="Non vérifié" />,
   },
-  { key: "phone", label: "Téléphone", render: (m) => formatPhoneDisplay(m.phone) || "—" },
-  { key: "birth_date", label: "Date de naissance", render: (m) => formatDate(m.birth_date) },
+  { key: "phone", label: "Téléphone", render: (m) => formaterTelephone(m.phone) || "—" },
+  { key: "birth_date", label: "Date de naissance", render: (m) => formaterDate(m.birth_date) },
   {
     key: "hubspot_id",
     label: "ID HubSpot",
     sortable: false,
-    render: (m) => (m.hubspot_id ? <span className="mono">{m.hubspot_id}</span> : "—"),
+    render: (m) => (m.hubspot_id ? <span className={MONO}>{m.hubspot_id}</span> : "—"),
   },
   {
     key: "slack_id",
     label: "ID Slack",
     sortable: false,
-    render: (m) => (m.slack_id ? <span className="mono">{m.slack_id}</span> : "—"),
+    render: (m) => (m.slack_id ? <span className={MONO}>{m.slack_id}</span> : "—"),
   },
-  { key: "created_at", label: "Création du compte", render: (m) => formatDateTime(m.created_at) },
+  { key: "created_at", label: "Création du compte", render: (m) => formaterDateHeure(m.created_at) },
   {
     key: "last_login_at",
     label: "Dernière connexion",
-    render: (m) => formatDateTime(m.last_login_at, "Jamais"),
+    render: (m) => formaterDateHeure(m.last_login_at, "Jamais"),
   },
 ];
 
 const ALL_KEYS = OPTIONAL_COLUMNS.map((c) => c.key);
-const COLUMN_BY_KEY = new Map(OPTIONAL_COLUMNS.map((c) => [c.key, c]));
 // Shown by default: how to reach them (e-mail), what they do (poste), where they stand
 // (statut) and whether the account is used (dernière connexion). Civilité and date de
 // naissance, rarely filled at creation, were mostly columns of dashes: they are opt-in, like
@@ -117,12 +133,17 @@ function isStatusFilter(value: unknown): value is MemberStatus | "" {
   return typeof value === "string" && (STATUS_FILTERS as string[]).includes(value);
 }
 
-function availableKeysFor(accountType: AccountType): Set<string> {
-  if (accountType === "functional") {
-    return new Set(ALL_KEYS.filter((k) => !FUNCTIONAL_HIDDEN_KEYS.has(k)));
-  }
-  return new Set(ALL_KEYS);
-}
+const STATUS_OPTIONS = MEMBER_STATUS_OPTIONS.map(({ value, label }) => ({
+  valeur: value,
+  libelle: label,
+}));
+
+// Toujours en tête, hors préférences : la case de sélection, puis le nom (ou le rôle).
+const LEADING_PERSON = ["select", "name"];
+const LEADING_FUNCTIONAL = ["select", "role"];
+
+const AUCUN: Member[] = [];
+const aide = createDataTableColumnHelper<Member>();
 
 interface MemberListViewProps {
   /** Fixed account type this view lists and creates. */
@@ -152,7 +173,7 @@ export function MemberListView({
   const [status, setStatus] = usePersistedState<MemberStatus | "">(
     `member-status-filter:${accountType}`,
     "active",
-    isStatusFilter,
+    { accepter: isStatusFilter },
   );
   const [group, setGroup] = useState("");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
@@ -160,107 +181,142 @@ export function MemberListView({
     by: "created_at",
     dir: "desc",
   });
+  const [selection, setSelection] = useState<RowSelectionState>({});
+  const [toutSelectionne, setToutSelectionne] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const navigate = useNavigate();
-  const { me, hasPermission } = useAuth();
+  const { hasPermission } = useAuth();
   // Bulk actions are all "manage" ones: a read-only viewer gets no checkbox column at all.
   const canManage = hasPermission("eticmembers.members.manage");
-  const { count, isSelected, toggle, setPageSelection, clear, selectionState, filterSelected } =
-    useRowSelection<Member>((m) => m.id);
-
-  function openMember(e: MouseEvent<HTMLTableRowElement>, id: string) {
-    if (!isRowActivation(e)) return;
-    navigate(`/members/${id}`);
-  }
-
-  // Click a header: toggle direction if it's already the sort key, else sort ascending on it.
-  function sortBy(key: string) {
-    setSort((prev) =>
-      prev.by === key
-        ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
-        : { by: key, dir: "asc" },
-    );
-    setOffset(0);
-  }
 
   const debouncedSearch = useDebouncedValue(search);
   const groupsQuery = useGroups();
   const queryClient = useQueryClient();
-  // Per account type, so each tab keeps its own layout.
-  const { prefs, toggle: toggleColumn, reorder } = useColumnPrefs(
-    `member-columns:${accountType}`,
-    ALL_KEYS,
-    DEFAULT_VISIBLE,
-  );
 
   // A functional account has no name — its primary column is the role.
   const isFunctional = accountType === "functional";
-  const primaryLabel = isFunctional ? "Rôle" : "Nom";
-  const primarySortKey = isFunctional ? "role" : "name";
-  const availableKeys = availableKeysFor(accountType);
-  const pickerOrder = prefs.order.filter((key) => availableKeys.has(key));
-  const pickerVisible = prefs.visible.filter((key) => availableKeys.has(key));
+  const noun = isFunctional ? "compte" : "membre";
+  const unite: DataTableUnite = { singulier: noun, pluriel: `${noun}s` };
 
-  // Render visible columns in the user's chosen order, keeping only the ones this
-  // account type may display (older stored prefs may still list hidden keys).
-  const activeColumns = prefs.order
-    .filter((key) => prefs.visible.includes(key) && availableKeys.has(key))
-    .map((key) => COLUMN_BY_KEY.get(key))
-    .filter((c): c is OptionalColumn => c !== undefined);
-
+  // The list's filters, built once: the same object feeds the list and the bulk actions on
+  // « tous les éléments » (sent to the server instead of ids), and resets the selection.
+  const filters: MemberBulkFilters = useMemo(
+    () => ({
+      account_type: accountType,
+      search: debouncedSearch || undefined,
+      status: status || undefined,
+      group: group || undefined,
+    }),
+    [accountType, debouncedSearch, status, group],
+  );
   const membersQuery = useMembers({
-    search: debouncedSearch || undefined,
-    status: status || undefined,
-    group: group || undefined,
-    account_type: accountType,
+    ...filters,
     sort_by: sort.by,
     sort_dir: sort.dir,
     limit: pageSize,
     offset,
   });
+  const pageItems = membersQuery.data?.items ?? AUCUN;
 
   // Selection is scoped to the rows on screen (server-side paging): any change of filter, sort
-  // or page makes it stale, so drop it.
+  // or page makes it stale, so drop it — « tous les éléments » too.
   useEffect(() => {
-    clear();
-  }, [clear, accountType, debouncedSearch, status, group, sort, offset, pageSize]);
+    // Rien à vider : même objet, pas de rendu de plus.
+    setSelection((s) => (Object.keys(s).length > 0 ? {} : s));
+    setToutSelectionne(false);
+  }, [filters, sort, offset, pageSize]);
 
-  const noun = isFunctional ? "compte" : "membre";
-  const nouns = (n: number) => `${noun}${n > 1 ? "s" : ""}`;
-
-  /** Why a row cannot be picked for deletion — mirrors the server's refusals, which stay the
-   * authority (a member holding the critical permission without `*` is not flagged here). */
-  function selectionBlocker(m: Member): string | null {
-    if (m.id === me?.member_id) {
-      return "Votre propre compte ne peut pas faire partie d'une suppression groupée.";
-    }
-    if (m.is_superadmin && !hasPermission("eticmembers.critical.manage")) {
-      return "Supprimer un superadministrateur requiert la permission critique.";
-    }
-    return null;
-  }
-
-  const pageItems = membersQuery.data?.items ?? [];
-  const selectable = pageItems.filter((m) => selectionBlocker(m) === null);
-  const selectedMembers = filterSelected(pageItems);
-  const { allSelected, someSelected } = selectionState(selectable);
-
-  const bulkDeleteMutation = useMutation({
-    mutationFn: (ids: string[]) => membersApi.bulkRemove(ids),
-    onSuccess: (_result, ids) => {
-      setConfirmBulkDelete(false);
-      clear();
-      // The whole page is gone: step back rather than land on an empty page past the end.
-      if (offset > 0 && ids.length >= pageItems.length) setOffset(Math.max(0, offset - pageSize));
-      queryClient.invalidateQueries({ queryKey: ["members"] });
-    },
+  const availableKeys = useMemo(
+    () => ALL_KEYS.filter((k) => !isFunctional || !FUNCTIONAL_HIDDEN_KEYS.has(k)),
+    [isFunctional],
+  );
+  // Per account type, so each tab keeps its own layout.
+  const { optionsTableau } = useColumnPrefs({
+    cle: `member-columns:${accountType}`,
+    colonnes: ALL_KEYS,
+    visiblesParDefaut: DEFAULT_VISIBLE,
+    disponibles: availableKeys,
+    fixesEnTete: isFunctional ? LEADING_FUNCTIONAL : LEADING_PERSON,
   });
 
-  function closeBulkDelete() {
-    setConfirmBulkDelete(false);
-    bulkDeleteMutation.reset();
-  }
+  const colonnes = useMemo(() => {
+    // Des accesseurs, même si le serveur trie : sans eux, TanStack tient la colonne pour non triable.
+    const primary: DataTableColumnDef<Member> = aide.accessor((m): unknown => memberDisplayName(m), {
+      id: isFunctional ? "role" : "name",
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} libelle={isFunctional ? "Rôle" : "Nom"} />
+      ),
+      meta: { libelle: isFunctional ? "Rôle" : "Nom" },
+      enableHiding: false,
+      // Un vrai lien : le clic de ligne n'est qu'un raccourci à la souris.
+      cell: ({ row }) => (
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <DataTableCellLink href={`/members/${row.original.id}`}>
+            {memberDisplayName(row.original)}
+          </DataTableCellLink>
+          {row.original.is_superadmin ? <SuperadminBadge /> : null}
+        </span>
+      ),
+    });
+    const optional = OPTIONAL_COLUMNS.filter((c) => availableKeys.includes(c.key)).map(
+      (c): DataTableColumnDef<Member> =>
+        aide.accessor((m): unknown => m[c.key as keyof Member], {
+          id: c.key,
+          header:
+            c.sortable === false
+              ? c.label
+              : ({ column }) => <DataTableColumnHeader column={column} libelle={c.label} />,
+          meta: { libelle: c.label },
+          enableSorting: c.sortable !== false,
+          cell: ({ row }) => c.render(row.original),
+        }),
+    );
+    // Every row can be checked, one's own account and protected members included: each bulk
+    // action then refuses what it cannot do, and says why (MemberBulkActions).
+    return [
+      ...(canManage
+        ? [
+            dataTableSelectionColumn<Member>({
+              libelleLigne: (m) => `Sélectionner ${memberDisplayName(m)}`,
+              libelleTout: `Sélectionner tous les ${noun}s de la page`,
+            }),
+          ]
+        : []),
+      primary,
+      ...optional,
+    ];
+  }, [availableKeys, canManage, isFunctional, noun]);
+
+  const tri: SortingState = useMemo(() => [{ id: sort.by, desc: sort.dir === "desc" }], [sort]);
+  const table = useDataTable({
+    donnees: pageItems,
+    colonnes,
+    idLigne: (m) => m.id,
+    tri,
+    onTriChange: (maj) => {
+      const [suivant] = typeof maj === "function" ? maj(tri) : maj;
+      // Pas de « sans tri » : l'ordre par défaut de la liste reprend.
+      setSort(
+        suivant
+          ? { by: suivant.id, dir: suivant.desc ? "desc" : "asc" }
+          : { by: "created_at", dir: "desc" },
+      );
+      setOffset(0);
+    },
+    triManuel: true,
+    ...optionsTableau,
+    selection,
+    onSelectionChange: setSelection,
+    // « Sélectionner les N éléments » : the list's total — what each action really changes
+    // (exclusions, members already in the status) is told by its own preview.
+    total: membersQuery.data?.total,
+    toutSelectionne,
+    onToutSelectionneChange: setToutSelectionne,
+  });
+
+  const selectedMembers = pageItems.filter((m) => selection[m.id]);
+  // « Tous » only counts once the table confirms it (the page still entirely checked).
+  const allMatching = table.options.meta?.toutSelectionne === true;
 
   const createMutation = useMutation({
     mutationFn: membersApi.create,
@@ -270,256 +326,131 @@ export function MemberListView({
     },
   });
 
+  const activeFilterCount = [search.trim(), status, group].filter(Boolean).length;
+
   return (
-    <div className="page">
+    <PageContainer>
       <PageHeader
-        title={title}
-        subtitle={subtitle}
+        titre={title}
+        description={subtitle}
         actions={
           <PermissionGate permission="eticmembers.members.manage">
             {extraActions}
-            <Button
-              className="btn-icon"
-              variant="primary"
-              onClick={() => setShowCreate(true)}
-            >
-              <PlusIcon />
+            <Button onClick={() => setShowCreate(true)}>
+              <PlusIcon data-icon="inline-start" />
               {createLabel}
             </Button>
           </PermissionGate>
         }
       />
 
-      <PaginatedListControls
-          data={membersQuery.data}
-          offset={offset}
-          pageSize={pageSize}
-          onPageSizeChange={setPageSize}
-          activeFilterCount={[search.trim(), status, group].filter(Boolean).length}
-          filters={
+      <div className="flex flex-col gap-4">
+        <DataTableToolbar
+          recherche={{
+            valeur: search,
+            onValeurChange: (valeur) => {
+              setSearch(valeur);
+              setOffset(0);
+            },
+            placeholder: isFunctional
+              ? "Rechercher rôle, e-mail…"
+              : "Rechercher nom, prénom, e-mail…",
+          }}
+          filtres={
             <>
-              <label className="sr-only" htmlFor="members-search">
-                Rechercher
-              </label>
-              <input
-                id="members-search"
-                type="search"
-                name="member-search"
-                {...NO_AUTOFILL}
-                placeholder={
-                  isFunctional ? "Rechercher rôle, e-mail…" : "Rechercher nom, prénom, e-mail…"
-                }
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
+              <DataTableSelectFilter
+                libelle="Filtrer par statut"
+                libelleTous="Tous les statuts"
+                valeur={status || null}
+                onValeurChange={(valeur) => {
+                  setStatus((valeur ?? "") as MemberStatus | "");
                   setOffset(0);
                 }}
+                options={STATUS_OPTIONS}
               />
-              <label className="sr-only" htmlFor="members-status">
-                Filtrer par statut
-              </label>
-              <select
-                id="members-status"
-                name="status-filter"
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value as MemberStatus | "");
+              <DataTableSelectFilter
+                libelle="Filtrer par groupe"
+                libelleTous="Tous les groupes"
+                valeur={group || null}
+                onValeurChange={(valeur) => {
+                  setGroup(valeur ?? "");
                   setOffset(0);
                 }}
-              >
-                <option value="">Tous les statuts</option>
-                <option value="active">Actif</option>
-                <option value="alumni">Alumni</option>
-                <option value="disabled">Désactivé</option>
-              </select>
-              <label className="sr-only" htmlFor="members-group">
-                Filtrer par groupe
-              </label>
-              <select
-                id="members-group"
-                name="group-filter"
-                value={group}
-                onChange={(e) => {
-                  setGroup(e.target.value);
-                  setOffset(0);
-                }}
-              >
-                <option value="">Tous les groupes</option>
-                {groupsQuery.data?.items.map((g) => (
-                  <option key={g.id} value={g.code}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
+                options={(groupsQuery.data?.items ?? []).map((g) => ({
+                  valeur: g.code,
+                  libelle: g.name,
+                }))}
+              />
             </>
           }
+          filtresActifs={activeFilterCount}
+          onReinitialiser={() => {
+            setSearch("");
+            setStatus("");
+            setGroup("");
+            setOffset(0);
+          }}
+          compteur={
+            membersQuery.data
+              ? {
+                  total: membersQuery.data.total,
+                  decalage: offset,
+                  nombre: pageItems.length,
+                  unite,
+                }
+              : undefined
+          }
         >
-          <ColumnPicker
-            order={pickerOrder}
-            visible={pickerVisible}
-            labelOf={(key) => COLUMN_BY_KEY.get(key)?.label}
-            onToggle={toggleColumn}
-            onReorder={reorder}
-          />
-        </PaginatedListControls>
+          <DataTableViewOptions table={table} />
+        </DataTableToolbar>
 
-      <div className="card">
-        <QueryBoundary query={membersQuery} empty="Aucun compte ne correspond à ces critères.">
-          {(data) => (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    {canManage ? (
-                      <th className="col-checkbox">
-                        <SelectAllCheckbox
-                          checked={allSelected}
-                          indeterminate={someSelected && !allSelected}
-                          disabled={selectable.length === 0}
-                          onChange={(checked) => setPageSelection(selectable, checked)}
-                          ariaLabel={`Sélectionner tous les ${noun}s de la page`}
-                        />
-                      </th>
-                    ) : null}
-                    <SortableHeader
-                      label={primaryLabel}
-                      sortKey={primarySortKey}
-                      sort={sort}
-                      onSort={sortBy}
-                    />
-                    {activeColumns.map((c) =>
-                      c.sortable === false ? (
-                        <th key={c.key}>{c.label}</th>
-                      ) : (
-                        <SortableHeader
-                          key={c.key}
-                          label={c.label}
-                          sortKey={c.key}
-                          sort={sort}
-                          onSort={sortBy}
-                        />
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((m) => {
-                    const selected = isSelected(m);
-                    const blocker = selectionBlocker(m);
-                    return (
-                    <tr
-                      key={m.id}
-                      className={`clickable-row${selected ? " is-selected" : ""}`}
-                      onClick={(e) => openMember(e, m.id)}
-                    >
-                      {canManage ? (
-                        <td className="col-checkbox">
-                          <RowCheckbox
-                            checked={selected}
-                            onToggle={(extend) => toggle(m, extend ? selectable : undefined)}
-                            label={`Sélectionner ${memberDisplayName(m)}`}
-                            disabled={blocker !== null}
-                            disabledReason={blocker ?? undefined}
-                          />
-                        </td>
-                      ) : null}
-                      <td>
-                        {memberDisplayName(m)} {m.is_superadmin ? <SuperadminBadge /> : null}
-                      </td>
-                      {activeColumns.map((c) => (
-                        <td key={c.key}>
-                          {c.render(m)}
-                        </td>
-                      ))}
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </QueryBoundary>
+        <DataTable
+          table={table}
+          libelle={title}
+          requete={membersQuery}
+          lignesChargement={pageSize}
+          vide="Aucun compte ne correspond à ces critères."
+          unite={unite}
+          onActiverLigne={(m) => navigate(`/members/${m.id}`)}
+        />
+
+        {membersQuery.data ? (
+          <DataTablePagination
+            total={membersQuery.data.total}
+            decalage={offset}
+            limite={pageSize}
+            onDecalageChange={setOffset}
+            onLimiteChange={setPageSize}
+          />
+        ) : null}
       </div>
 
-      {membersQuery.data ? (
-        <Pagination
-          total={membersQuery.data.total}
-          limit={pageSize}
-          offset={offset}
-          onOffsetChange={setOffset}
-        />
-      ) : null}
-
       {canManage ? (
-        <BulkActionBar
-          count={count}
-          onClear={clear}
-          label={`${nouns(count)} sélectionné${count > 1 ? "s" : ""}`}
-        >
-          <Button
-            className="btn-icon"
-            variant="danger"
-            size="sm"
-            disabled={bulkDeleteMutation.isPending}
-            onClick={() => setConfirmBulkDelete(true)}
-          >
-            <TrashIcon size={14} />
-            Supprimer la sélection
-          </Button>
-        </BulkActionBar>
-      ) : null}
-
-      {confirmBulkDelete && selectedMembers.length === 1 ? (
-        <ConfirmDialog
-          title={`Supprimer le ${noun}`}
-          message={
-            <>
-              Supprimer définitivement <strong>{memberDisplayName(selectedMembers[0])}</strong> ?
-              <br />
-              Cette action est irréversible : ce compte et son historique (mandats, groupes, codes
-              de connexion) seront supprimés de la base de données.
-            </>
-          }
-          confirmLabel="Supprimer"
-          error={bulkDeleteMutation.error}
-          busy={bulkDeleteMutation.isPending}
-          onConfirm={() => bulkDeleteMutation.mutate([selectedMembers[0].id])}
-          onCancel={closeBulkDelete}
-        />
-      ) : null}
-
-      {/* Several at once: the strongest gate in the app. The dialog never states how many
-          accounts are selected — the user must type that number from what they selected (the
-          bar, the list below), so a mis-click on « Tout sélectionner » cannot go through on
-          reflex. */}
-      {confirmBulkDelete && selectedMembers.length > 1 ? (
-        <ConfirmDialog
-          title={`Supprimer plusieurs ${noun}s`}
-          message={
-            <>
-              Supprimer définitivement les {noun}s suivants ?<br />
-              Cette action est irréversible : ces comptes et leur historique (mandats, groupes,
-              codes de connexion) seront supprimés de la base de données.
-            </>
-          }
-          details={
-            <ul className="confirm-item-list" aria-label={`${noun}s à supprimer`}>
-              {selectedMembers.map((m) => (
-                <li key={m.id}>{memberDisplayName(m)}</li>
-              ))}
-            </ul>
-          }
-          typedConfirmation={{
-            expected: String(selectedMembers.length),
-            label: `Pour confirmer, saisissez en chiffres le nombre de ${noun}s à supprimer`,
-            mismatchMessage: `Ce n'est pas le nombre de ${noun}s sélectionnés.`,
-            numeric: true,
+        <MemberBulkActions
+          table={table}
+          unite={unite}
+          noun={noun}
+          filters={filters}
+          selected={selectedMembers}
+          allMatching={allMatching}
+          groupName={(code) => groupsQuery.data?.items.find((g) => g.code === code)?.name ?? code}
+          onDeselect={(ids) => table.options.meta?.deselectionner(ids)}
+          onDone={(action, target) => {
+            setSelection({});
+            setToutSelectionne(false);
+            if (!("ids" in target)) {
+              // Every listed member may have left the list: back to the first page.
+              setOffset(0);
+            } else if (
+              // The whole page left the list (deleted, or out of the status filter): step back
+              // rather than land on an empty page past the end.
+              (action === "delete" || status !== "") &&
+              offset > 0 &&
+              target.ids.length >= pageItems.length
+            ) {
+              setOffset(Math.max(0, offset - pageSize));
+            }
           }}
-          confirmLabel="Supprimer définitivement"
-          error={bulkDeleteMutation.error}
-          busy={bulkDeleteMutation.isPending}
-          onConfirm={() => bulkDeleteMutation.mutate(selectedMembers.map((m) => m.id))}
-          onCancel={closeBulkDelete}
         />
       ) : null}
 
@@ -527,15 +458,13 @@ export function MemberListView({
         <MemberFormModal
           mode="create"
           defaultAccountType={accountType}
-          busy={createMutation.isPending}
-          error={createMutation.error}
           onClose={() => {
             setShowCreate(false);
             createMutation.reset();
           }}
-          onSubmit={(values) => createMutation.mutate(values)}
+          onSubmit={(values) => createMutation.mutateAsync(values)}
         />
       ) : null}
-    </div>
+    </PageContainer>
   );
 }

@@ -647,6 +647,46 @@ def _check_update_authority(db: Session, *, actor: Member, row: _PlanRow) -> Non
             row.field_errors["hubspot_id"] = exc.message
 
 
+def _check_superadmin_remains(db: Session, rows: list[_PlanRow]) -> None:
+    """The rows disabling members, taken together — the commit applies them in one
+    transaction — must leave an active superadministrateur (rbac §Invariant 4). Without this,
+    a file disabling the last one passed the preview, then ``update_member`` failed the whole
+    commit on a 403 naming no line. Same function as the commit, so the same verdict and
+    message; said on the rows that disable an active superadministrateur.
+
+    A superadministrateur the same file reactivates counts as active: the commit applies
+    the deactivations last (:func:`_commit_order`), so ``update_member`` sees them back."""
+    disabling = {
+        row.existing.id: row
+        for row in rows
+        if row.existing is not None and row.changes.get("status") == "disabled"
+    }
+    if not disabling:
+        return
+    reactivating = [
+        row.existing.id
+        for row in rows
+        if row.existing is not None
+        and row.existing.status == "disabled"
+        and row.changes.get("status") not in (None, "disabled")
+    ]
+    # Read-only preview: no lock (the commit's ``update_member`` takes it before writing).
+    for member_id in rbac.superadmins_none_would_remain(
+        db, disabling, also=reactivating, lock=False
+    ):
+        disabling[member_id].field_errors["status"] = rbac.LAST_SUPERADMIN_MESSAGE
+
+
+def _commit_order(rows: list[_PlanRow]) -> list[_PlanRow]:
+    """The file's order, applied deactivations last: a superadministrateur the file
+    reactivates must be back before ``update_member`` checks that another one may go
+    (Invariant 4). Skipped and unchanged rows keep their place, the report lists them in
+    the file's order."""
+    return sorted(
+        rows, key=lambda row: row.action == "update" and row.changes.get("status") == "disabled"
+    )
+
+
 def _check_officer_seats(db: Session, rows: list[_PlanRow], mandate_year: str) -> None:
     """One holder per year for each officer seat (président, trésorier, secrétaire général).
 
@@ -844,6 +884,7 @@ def _build_plan(db: Session, payload: Any, *, actor: Member) -> _Plan:
             )
         elif row.existing is not None and row.changes:
             _check_update_authority(db, actor=actor, row=row)
+    _check_superadmin_remains(db, considered)
 
     with_position = [
         row for row in considered if row.position_id is not None or row.position_name is not None
@@ -996,7 +1037,12 @@ def commit(
     # and actor. The commit entry therefore names them.
     touched: list[dict[str, str]] = []
 
-    for row in plan.rows:
+    # Invariant-4 lock before the first write, when the file disables anyone: each
+    # ``update_member`` takes it, but only after the earlier rows' writes — an order that could
+    # deadlock with a request holding it and writing one of those members.
+    if any(row.action == "update" and row.changes.get("status") == "disabled" for row in plan.rows):
+        rbac.lock_superadmin_invariant(db)
+    for row in _commit_order(plan.rows):
         if row.action == "skip":
             skipped_rows.append(
                 {
@@ -1045,6 +1091,9 @@ def commit(
                     data=MemberUpdate(**row.changes),  # type: ignore[arg-type]
                     actor=actor,
                     request=request,
+                    # A file states everyone's status, the admin's own included: allowed here,
+                    # unlike from the record (and like the handover's scheduled statuses).
+                    allow_self_disable=True,
                 )
             updated += 1
             entry = {
@@ -1093,6 +1142,11 @@ def commit(
         "skipped": sum(1 for row in plan.rows if row.action == "skip"),
         "mandates_created": mandates_created,
         "skipped_rows": skipped_rows,
+        # The file may disable the admin's own account (allowed here), which revokes their
+        # session: the page logs them out at once and says why, rather than letting the next
+        # request's 401 open « Session expirée ». ``actor`` is the live instance
+        # ``update_member`` just changed.
+        "self_disabled": actor.status == "disabled",
     }
     audit.record(
         db,

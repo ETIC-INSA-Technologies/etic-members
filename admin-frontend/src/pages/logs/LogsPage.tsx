@@ -1,15 +1,28 @@
-import { Fragment, useState } from "react";
+import { useMemo, useState } from "react";
+import {
+  DataTable,
+  DataTablePagination,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  DetailItem,
+  DetailList,
+  PageContainer,
+  PageHeader,
+  SearchSelect,
+  createDataTableColumnHelper,
+  dataTableExpandColumn,
+  formaterHorodatage,
+  normaliser,
+  normaliserRecherche,
+  useDataTable,
+} from "@etic-insa/ui";
+import type { DataTableUnite } from "@etic-insa/ui";
 import { useLogs, useLogFacets } from "../../hooks/useLogs";
-import { PageHeader } from "../../components/PageHeader";
-import { QueryBoundary } from "../../components/QueryBoundary";
-import { Pagination } from "../../components/Pagination";
-import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
 import { RequirePermission } from "../../components/RequirePermission";
-import { useExpandedRow } from "../../hooks/useExpandedRow";
-import { formatTimestamp } from "../../utils/date";
 import { auditActionLabel } from "../../utils/auditActions";
-import { ChevronIcon } from "../../components/Icons";
+import { MONO } from "../../utils/classes";
+import type { LogEntry } from "../../types/api";
 
 export function LogsPage() {
   return (
@@ -19,159 +32,211 @@ export function LogsPage() {
   );
 }
 
+const UNITE: DataTableUnite = { singulier: "événement", pluriel: "événements" };
+const AUCUN: LogEntry[] = [];
+const AUCUNE_ACTION: string[] = [];
+const aide = createDataTableColumnHelper<LogEntry>();
+
+// Le serveur ne trie pas le journal (du plus récent au plus ancien) : aucune colonne triable.
+const COLONNES = aide.columns([
+  dataTableExpandColumn<LogEntry>({
+    libelleLigne: (log) => `Détail de l'événement du ${formaterHorodatage(log.created_at)}`,
+  }),
+  aide.accessor("created_at", {
+    header: "Date",
+    enableSorting: false,
+    cell: ({ row }) => (
+      <span className="whitespace-nowrap">{formaterHorodatage(row.original.created_at)}</span>
+    ),
+  }),
+  aide.accessor((log) => log.actor_label, {
+    id: "actor",
+    header: "Acteur",
+    enableSorting: false,
+    cell: ({ row }) =>
+      row.original.actor_label ?? (row.original.actor_member_id ? "Inconnu" : "—"),
+  }),
+  aide.accessor("action", {
+    header: "Action",
+    enableSorting: false,
+    // Le code technique à la suite du libellé, pas en dessous : des lignes denses, pour qu'il
+    // en tienne le plus possible à l'écran.
+    cell: ({ row }) => (
+      <>
+        {auditActionLabel(row.original.action)}
+        <span className={`${MONO} ml-2 text-muted-foreground`}>{row.original.action}</span>
+      </>
+    ),
+  }),
+  aide.accessor((log) => log.resource_label ?? log.resource_type, {
+    id: "resource",
+    header: "Ressource",
+    enableSorting: false,
+  }),
+]);
+
+function JsonValue({ libelle, value }: { libelle: string; value: unknown }) {
+  return (
+    <figure className="flex min-w-0 flex-col gap-1.5">
+      <figcaption className="text-sm font-medium">{libelle}</figcaption>
+      <pre className={`${MONO} max-h-80 overflow-auto rounded-md bg-muted p-3`}>
+        {JSON.stringify(value ?? {}, null, 2)}
+      </pre>
+    </figure>
+  );
+}
+
+function LogDetail({ log }: { log: LogEntry }) {
+  return (
+    <div className="flex flex-col gap-4 py-2">
+      <div className="grid gap-4 md:grid-cols-2">
+        <JsonValue libelle="Ancienne valeur" value={log.old_value} />
+        <JsonValue libelle="Nouvelle valeur" value={log.new_value} />
+      </div>
+      {/* Métadonnées secondaires, après les valeurs : en ligne et discrètes. */}
+      <DetailList disposition="ligne">
+        <DetailItem libelle="Acteur (id)">
+          {log.actor_member_id ? <span className={MONO}>{log.actor_member_id}</span> : null}
+        </DetailItem>
+        <DetailItem libelle="Ressource">
+          {log.resource_type}
+          {log.resource_id ? (
+            <>
+              {" "}
+              (id : <span className={MONO}>{log.resource_id}</span>)
+            </>
+          ) : null}
+        </DetailItem>
+        <DetailItem libelle="User-Agent">{log.user_agent}</DetailItem>
+      </DetailList>
+    </div>
+  );
+}
+
+// Hors du composant : une fonction neuve à chaque rendu redessinerait la ligne dépliée.
+const rendreDetail = (log: LogEntry) => <LogDetail log={log} />;
+
 function LogsPageContent() {
-  const [action, setAction] = useState("");
-  const [resourceType, setResourceType] = useState("");
+  const [action, setAction] = useState<string | null>(null);
+  const [resourceType, setResourceType] = useState<string | null>(null);
   const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
-  const { expanded, toggleRow } = useExpandedRow();
 
   const logsQuery = useLogs({
-    action: action || undefined,
-    resource_type: resourceType || undefined,
+    action: action ?? undefined,
+    resource_type: resourceType ?? undefined,
     limit: pageSize,
     offset,
   });
   const facetsQuery = useLogFacets();
+  const actions = facetsQuery.data?.actions ?? AUCUNE_ACTION;
+
+  // Les actions sont connues d'avance (facettes) : la recherche se fait sur place, sur le
+  // libellé comme sur le code, dans un index normalisé une fois.
+  const actionIndex = useMemo(
+    () =>
+      actions.map((a) => ({ action: a, texte: `${normaliser(a)} ${normaliser(auditActionLabel(a))}` })),
+    [actions],
+  );
+  const rechercherAction = (texte: string) => {
+    const cherche = normaliserRecherche(texte);
+    return Promise.resolve(
+      actionIndex.filter((entree) => entree.texte.includes(cherche)).map((entree) => entree.action),
+    );
+  };
+
+  const resourceTypeOptions = useMemo(
+    () => (facetsQuery.data?.resource_types ?? []).map((t) => ({ valeur: t, libelle: t })),
+    [facetsQuery.data?.resource_types],
+  );
+
+  const table = useDataTable({
+    donnees: logsQuery.data?.items ?? AUCUN,
+    colonnes: COLONNES,
+    idLigne: (log) => log.id,
+    uneSeuleLigneDepliee: true,
+  });
 
   return (
-    <div className="page">
-      <PageHeader title="Logs" />
+    <PageContainer>
+      <PageHeader titre="Logs" />
 
-      <PaginatedListControls
-        data={logsQuery.data}
-        offset={offset}
-        pageSize={pageSize}
-        onPageSizeChange={setPageSize}
-        activeFilterCount={[action.trim(), resourceType.trim()].filter(Boolean).length}
-        filters={
-          <>
-            <label className="sr-only" htmlFor="logs-action">
-              Filtrer par action
-            </label>
-            <input
-              id="logs-action"
-              name="action-filter"
-              list="log-actions"
-              placeholder="Filtrer par action"
-              value={action}
-              onChange={(e) => {
-                setAction(e.target.value);
-                setOffset(0);
-              }}
-            />
-            <datalist id="log-actions">
-              {(facetsQuery.data?.actions ?? []).map((a) => (
-                <option key={a} value={a}>
-                  {auditActionLabel(a)}
-                </option>
-              ))}
-            </datalist>
-            <label className="sr-only" htmlFor="logs-resource-type">
-              Filtrer par type de ressource
-            </label>
-            <input
-              id="logs-resource-type"
-              name="resource-type-filter"
-              list="log-resource-types"
-              placeholder="Filtrer par type de ressource"
-              value={resourceType}
-              onChange={(e) => {
-                setResourceType(e.target.value);
-                setOffset(0);
-              }}
-            />
-            <datalist id="log-resource-types">
-              {(facetsQuery.data?.resource_types ?? []).map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
-          </>
-        }
-      />
-
-      <div className="card">
-        <QueryBoundary query={logsQuery} empty="Aucun événement pour ces critères.">
-          {(data) => (
-            <div className="table-wrap">
-              <table className="table-cards logs-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Acteur</th>
-                    <th>Action</th>
-                    <th>Ressource</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((log) => {
-                    const isExpanded = expanded === log.id;
-                    return (
-                  <Fragment key={log.id}>
-                    <tr
-                      className={`clickable-row${isExpanded ? " is-expanded" : ""}`}
-                      aria-expanded={isExpanded}
-                      onClick={(e) => toggleRow(e, log.id)}
-                    >
-                      <td>
-                        <span className="row-expand-toggle">
-                          <ChevronIcon size={14} className="row-expand-chevron" />
-                          {formatTimestamp(log.created_at)}
-                        </span>
-                      </td>
-                      <td data-label="Acteur">{log.actor_label ?? (log.actor_member_id ? "Inconnu" : "—")}</td>
-                      <td data-label="Action">
-                        {auditActionLabel(log.action)}
-                        <span className="cell-sub mono">{log.action}</span>
-                      </td>
-                      <td data-label="Ressource">{log.resource_label ?? log.resource_type}</td>
-                    </tr>
-                    {isExpanded ? (
-                      <tr className="row-detail">
-                        <td colSpan={4}>
-                          <div className="field-row">
-                            <div className="field" style={{ flex: 1 }}>
-                              <label>Ancienne valeur</label>
-                              <pre className="mono">{JSON.stringify(log.old_value ?? {}, null, 2)}</pre>
-                            </div>
-                            <div className="field" style={{ flex: 1 }}>
-                              <label>Nouvelle valeur</label>
-                              <pre className="mono">{JSON.stringify(log.new_value ?? {}, null, 2)}</pre>
-                            </div>
-                          </div>
-                          <p className="help-text">
-                            Acteur (id) : <span className="mono">{log.actor_member_id ?? "—"}</span>
-                          </p>
-                          <p className="help-text">
-                            Ressource : {log.resource_type}
-                            {log.resource_id ? (
-                              <>
-                                {" "}
-                                (id : <span className="mono">{log.resource_id}</span>)
-                              </>
-                            ) : null}
-                          </p>
-                          <p className="help-text">User-Agent : {log.user_agent ?? "—"}</p>
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </QueryBoundary>
-      </div>
-
-      {logsQuery.data ? (
-        <Pagination
-          total={logsQuery.data.total}
-          limit={pageSize}
-          offset={offset}
-          onOffsetChange={setOffset}
+      <div className="flex flex-col gap-4">
+        <DataTableToolbar
+          filtres={
+            <>
+              <SearchSelect<string>
+                aria-label="Filtrer par action"
+                placeholder="Filtrer par action"
+                className="w-full sm:w-72"
+                valeur={action}
+                onValeurChange={(valeur) => {
+                  setAction(valeur);
+                  setOffset(0);
+                }}
+                rechercher={rechercherAction}
+                libelleElement={auditActionLabel}
+                idElement={(a) => a}
+                rendreOption={(a) => (
+                  <span className="flex flex-col">
+                    <span>{auditActionLabel(a)}</span>
+                    <span className={`${MONO} text-muted-foreground`}>{a}</span>
+                  </span>
+                )}
+                delai={0}
+                vide="Aucune action."
+                effacable
+              />
+              <DataTableSelectFilter
+                libelle="Filtrer par type de ressource"
+                libelleTous="Tous les types de ressource"
+                valeur={resourceType}
+                onValeurChange={(valeur) => {
+                  setResourceType(valeur);
+                  setOffset(0);
+                }}
+                options={resourceTypeOptions}
+              />
+            </>
+          }
+          filtresActifs={[action, resourceType].filter(Boolean).length}
+          onReinitialiser={() => {
+            setAction(null);
+            setResourceType(null);
+            setOffset(0);
+          }}
+          compteur={
+            logsQuery.data
+              ? {
+                  total: logsQuery.data.total,
+                  decalage: offset,
+                  nombre: logsQuery.data.items.length,
+                  unite: UNITE,
+                }
+              : undefined
+          }
         />
-      ) : null}
-    </div>
+
+        <DataTable
+          table={table}
+          libelle="Journal des événements"
+          // En échec, le bandeau d'erreur s'affiche et l'état vide se tait.
+          requete={logsQuery}
+          lignesChargement={pageSize}
+          vide="Aucun événement pour ces critères."
+          unite={UNITE}
+          rendreDetail={rendreDetail}
+        />
+
+        {logsQuery.data ? (
+          <DataTablePagination
+            total={logsQuery.data.total}
+            decalage={offset}
+            limite={pageSize}
+            onDecalageChange={setOffset}
+            onLimiteChange={setPageSize}
+          />
+        ) : null}
+      </div>
+    </PageContainer>
   );
 }

@@ -1,13 +1,22 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
-import { FormModal } from "../../components/FormModal";
-import { Field } from "../../components/Field";
-import { CheckboxPicker } from "../../components/CheckboxPicker";
-import { CriticalLock } from "../../components/StatusBadge";
+import {
+  CheckboxList,
+  FormDialog,
+  FormField,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+} from "@etic-insa/ui";
+import { groupOptionLabel } from "../../components/MemberBadges";
 import { useGroups } from "../../hooks/useGroups";
 import { usePoles } from "../../hooks/usePoles";
 import { MANDATE_TYPE_OPTIONS } from "../../types/api";
 import type { MandateType } from "../../types/api";
+import { CHECKBOX_LIST_CLASS } from "../../utils/checkboxList";
 
 // Categories whose holder sits on the board — mirrors backend BOARD_CATEGORIES so the UI can
 // preview the derived "fait partie du CA" flag before saving.
@@ -28,22 +37,19 @@ export interface PositionFormValues {
 }
 
 interface PositionFormModalProps {
-  busy: boolean;
-  error: unknown;
   mode: "create" | "edit";
   initial?: Partial<PositionFormValues>;
-  onSubmit: (values: PositionFormValues) => void;
+  /**
+   * Enregistrement. Le dialogue attend la promesse (`mutateAsync`) : champs figés pendant
+   * l'envoi, erreur affichée en tête s'il échoue, fermeture (`onClose`) s'il aboutit.
+   */
+  onSubmit: (values: PositionFormValues) => Promise<unknown>;
   onClose: () => void;
 }
 
-export function PositionFormModal({
-  busy,
-  error,
-  mode,
-  initial,
-  onSubmit,
-  onClose,
-}: PositionFormModalProps) {
+const CATEGORY_ITEMS = MANDATE_TYPE_OPTIONS.map((t) => ({ value: t.value, label: t.label }));
+
+export function PositionFormModal({ mode, initial, onSubmit, onClose }: PositionFormModalProps) {
   const groupsQuery = useGroups();
   const polesQuery = usePoles();
   const [name, setName] = useState(initial?.name ?? "");
@@ -54,93 +60,95 @@ export function PositionFormModal({
 
   const isBoard = BOARD_CATEGORIES.has(category);
   const availableGroups = groupsQuery.data?.items ?? [];
-
-  function toggleGroup(code: string) {
-    setGroups((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
-    );
-  }
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    onSubmit({ name: name.trim(), category, pole, description: description.trim(), groups });
-  }
+  const poleItems = (polesQuery.data?.items ?? []).map((p) => ({ value: p.code, label: p.name }));
 
   return (
-    <FormModal
-      title={mode === "edit" ? "Modifier le poste" : "Créer un poste"}
-      formId="position-form"
-      busy={busy}
-      error={error}
-      submitLabel={mode === "edit" ? "Enregistrer" : "Créer"}
-      submitDisabled={!name.trim() || !pole}
-      onSubmit={handleSubmit}
-      onClose={onClose}
+    <FormDialog
+      titre={mode === "edit" ? "Modifier le poste" : "Créer un poste"}
+      libelleEnvoyer={mode === "edit" ? "Enregistrer" : "Créer"}
+      envoiDesactive={!name.trim() || !pole}
+      ouvert
+      onOuvertChange={(ouvert) => {
+        if (!ouvert) onClose();
+      }}
+      onEnvoyer={() =>
+        onSubmit({ name: name.trim(), category, pole, description: description.trim(), groups })
+      }
     >
-      <Field label="Nom du poste" htmlFor="pos-name" required>
-        <input
-          id="pos-name"
+      <FormField libelle="Nom du poste" obligatoire>
+        <Input
+          name="name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Ex. Responsable DSI"
-          required
         />
-      </Field>
-      <Field label="Pôle" htmlFor="pos-pole" required help="Le pôle auquel ce poste appartient.">
-        <select id="pos-pole" value={pole} onChange={(e) => setPole(e.target.value)} required>
-          <option value="">Sélectionner…</option>
-          {polesQuery.data?.items.map((p) => (
-            <option key={p.id} value={p.code}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field
-        label="Catégorie"
-        htmlFor="pos-category"
-        help={
-          isBoard
-            ? "Ce poste fait partie du conseil d'administration (CA)."
-            : "Ce poste ne fait pas partie du CA."
-        }
+      </FormField>
+      <Select
+        name="pole"
+        required
+        items={poleItems}
+        value={pole || null}
+        onValueChange={(value) => setPole(value ?? "")}
       >
-        <select
-          id="pos-category"
-          value={category}
-          onChange={(e) => setCategory(e.target.value as MandateType)}
-        >
-          {MANDATE_TYPE_OPTIONS.map((t) => (
-            <option key={t.value} value={t.value}>
-              {t.label}
-            </option>
+        <FormField libelle="Pôle" obligatoire description="Le pôle auquel ce poste appartient.">
+          <SelectTrigger className="w-full">
+            <SelectValue placeholder="Sélectionner…" />
+          </SelectTrigger>
+        </FormField>
+        <SelectContent>
+          {poleItems.map((p) => (
+            <SelectItem key={p.value} value={p.value}>
+              {p.label}
+            </SelectItem>
           ))}
-        </select>
-      </Field>
-      <Field label="Groupes de droits obligatoires" htmlFor="pos-groups">
-        <CheckboxPicker
+        </SelectContent>
+      </Select>
+      <Select
+        name="category"
+        items={CATEGORY_ITEMS}
+        value={category}
+        onValueChange={(value) => setCategory(value as MandateType)}
+      >
+        <FormField
+          libelle="Catégorie"
+          description={
+            isBoard
+              ? "Ce poste fait partie du conseil d'administration (CA)."
+              : "Ce poste ne fait pas partie du CA."
+          }
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+        </FormField>
+        <SelectContent>
+          {CATEGORY_ITEMS.map((t) => (
+            <SelectItem key={t.value} value={t.value}>
+              {t.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <FormField libelle="Groupes de droits obligatoires">
+        <CheckboxList
+          className={CHECKBOX_LIST_CLASS}
           options={availableGroups.map((g) => ({
-            key: g.code,
-            label: (
-              <>
-                {g.name}
-                {g.is_system ? <CriticalLock title="Groupe critique" /> : null}
-              </>
-            ),
+            valeur: g.code,
+            libelle: groupOptionLabel(g),
           }))}
-          selected={groups}
-          onToggle={toggleGroup}
-          empty="Aucun groupe disponible."
+          valeurs={groups}
+          onValeursChange={setGroups}
+          vide="Aucun groupe disponible."
         />
-      </Field>
-      <Field label="Description (optionnelle)" htmlFor="pos-description">
-        <textarea
-          id="pos-description"
+      </FormField>
+      <FormField libelle="Description (optionnelle)">
+        <Textarea
+          name="description"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={2}
         />
-      </Field>
-    </FormModal>
+      </FormField>
+    </FormDialog>
   );
 }

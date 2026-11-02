@@ -13,13 +13,16 @@ Pour lancer l'ensemble (API + admin) en local, voir le [README racine](../README
 - React 19 + TypeScript, build Vite.
 - React Router (routage client, y compris le retour OAuth).
 - TanStack Query (lecture, cache, mutations).
-- Styles : CSS simple dans `src/index.css`.
-  - Jetons de design en variables CSS sur `:root`, thèmes clair/sombre, police Geist.
-  - Surcharges mobiles sous `.is-mobile`, ajoutées par `useIsMobile` ; elles ne dégradent jamais
-    le bureau.
-  - C'est l'état actuel, pas une contrainte : une bibliothèque reconnue (Tailwind, une
-    bibliothèque de composants…) est bienvenue quand elle convient mieux. La proposer avec ses
-    compromis plutôt que l'écarter.
+- Interface : Tailwind CSS 4 et `@etic-insa/ui` (composants shadcn/Base UI communs aux outils
+  ETIC : coquille, tableaux, formulaires, dialogues ; thème et police Geist).
+  - Les pages s'écrivent avec ces composants et des utilitaires Tailwind, sans CSS propre.
+  - `src/tailwind.css`, feuille unique, ne porte que ce qui est propre à Members (accent, violet
+    du super administrateur) ; un défaut de la bibliothèque se corrige dans etic-packages.
+  - Thème sombre : classe `dark` sur `<html>`, posée par `useThemeApplique` d'`@etic-insa/ui`
+    (dans `AuthContext`) et, avant le premier rendu, par son `theme-boot.js`, copié dans
+    `public/` par `npm run theme-boot` (`predev`, `prebuild`).
+  - Mobile : variantes Tailwind ; `useIsMobile` d'`@etic-insa/ui` seulement quand la structure
+    diffère.
 - Aucun secret dans le code : les seules valeurs de build sont la configuration publique `VITE_*`
   (URL de l'API, client OAuth Google), jamais un secret client.
 
@@ -184,8 +187,9 @@ seul point de contrôle. `src/api/client.ts` remonte telle quelle l'enveloppe d'
 src/
   api/         client fetch typé + un module par ressource
   auth/        stockage du jeton (partage entre onglets), PKCE, flux Google, jeton mock, AuthContext
-  components/  UI partagée (Modal, ConfirmDialog, RowActions, BulkActionBar, PermissionGate, …)
-  hooks/       hooks TanStack Query par ressource, useIsMobile…
+  components/  briques propres à Members, au-dessus d'@etic-insa/ui (Layout, PermissionGate,
+               MemberBadges, CriticalRowActions, RouterLink, Avatar, …)
+  hooks/       hooks TanStack Query par ressource…
   pages/       un dossier par domaine, composants de route
   types/       types de l'API, dont openapi.gen.ts (généré, versionné)
   utils/       petits utilitaires (années scolaires, conflits de suppression…)

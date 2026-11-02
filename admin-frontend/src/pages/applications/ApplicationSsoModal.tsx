@@ -1,7 +1,14 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
-import { FormModal } from "../../components/FormModal";
-import { Field } from "../../components/Field";
+import { useId, useState } from "react";
+import {
+  Alert,
+  AlertDescription,
+  Checkbox,
+  Field,
+  FieldLabel,
+  FormDialog,
+  FormField,
+  Textarea,
+} from "@etic-insa/ui";
 import type { Application } from "../../types/api";
 
 export interface ApplicationSsoValues {
@@ -11,76 +18,70 @@ export interface ApplicationSsoValues {
 
 interface ApplicationSsoModalProps {
   application: Application;
-  busy: boolean;
-  error: unknown;
-  onSubmit: (values: ApplicationSsoValues) => void;
+  /**
+   * Enregistrement. Le dialogue attend la promesse (`mutateAsync`) : champs figés pendant
+   * l'envoi, erreur affichée en tête s'il échoue, fermeture (`onClose`) s'il aboutit.
+   */
+  onSubmit: (values: ApplicationSsoValues) => Promise<unknown>;
   onClose: () => void;
 }
 
 /** La connexion des membres à une application via ETIC Members, et ses URLs de retour. */
-export function ApplicationSsoModal({
-  application,
-  busy,
-  error,
-  onSubmit,
-  onClose,
-}: ApplicationSsoModalProps) {
+export function ApplicationSsoModal({ application, onSubmit, onClose }: ApplicationSsoModalProps) {
   const [ssoEnabled, setSsoEnabled] = useState(application.sso_enabled);
   const [redirectUris, setRedirectUris] = useState(application.redirect_uris.join("\n"));
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    onSubmit({
-      sso_enabled: ssoEnabled,
-      redirect_uris: redirectUris
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-    });
-  }
+  const ssoId = useId();
 
   return (
-    <FormModal
-      title="Connexion SSO"
-      formId="app-sso-form"
-      busy={busy}
-      error={error}
-      onSubmit={handleSubmit}
-      onClose={onClose}
+    <FormDialog
+      titre="Connexion SSO"
+      ouvert
+      onOuvertChange={(ouvert) => {
+        if (!ouvert) onClose();
+      }}
+      onEnvoyer={() =>
+        onSubmit({
+          sso_enabled: ssoEnabled,
+          redirect_uris: redirectUris
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean),
+        })
+      }
     >
-      <div className="field">
-        <label className="checkbox-row" htmlFor="sso_enabled">
-          <input
-            id="sso_enabled"
-            type="checkbox"
-            checked={ssoEnabled}
-            onChange={(e) => setSsoEnabled(e.target.checked)}
-          />
-          <span>Autoriser la connexion des membres via ETIC Members (SSO)</span>
-        </label>
-      </div>
+      <Field orientation="horizontal">
+        <Checkbox
+          id={ssoId}
+          name="sso_enabled"
+          checked={ssoEnabled}
+          onCheckedChange={(checked) => setSsoEnabled(checked)}
+        />
+        <FieldLabel htmlFor={ssoId} className="font-normal">
+          Autoriser la connexion des membres via ETIC Members (SSO)
+        </FieldLabel>
+      </Field>
       {ssoEnabled ? (
-        <Field
-          label="URLs de retour SSO (une par ligne)"
-          htmlFor="redirect_uris"
-          help="Comparaison exacte : l'application doit présenter exactement l'une de ces URLs (https obligatoire hors localhost, sans query ni fragment)."
+        <FormField
+          libelle="URLs de retour SSO (une par ligne)"
+          description="Comparaison exacte : l'application doit présenter exactement l'une de ces URLs (https obligatoire hors localhost, sans query ni fragment)."
         >
-          <textarea
-            id="redirect_uris"
+          <Textarea
+            name="redirect_uris"
+            className="font-mono"
             rows={3}
             spellCheck={false}
             autoComplete="off"
             value={redirectUris}
             onChange={(e) => setRedirectUris(e.target.value)}
-            placeholder={"https://app.etic-insa.com/auth/callback"}
+            placeholder="https://app.etic-insa.com/auth/callback"
           />
-        </Field>
+        </FormField>
       ) : null}
       {ssoEnabled && redirectUris.trim() === "" ? (
-        <div className="alert alert-warning" role="status">
-          Sans URL de retour, toute connexion SSO sera refusée.
-        </div>
+        <Alert variant="warning" role="status">
+          <AlertDescription>Sans URL de retour, toute connexion SSO sera refusée.</AlertDescription>
+        </Alert>
       ) : null}
-    </FormModal>
+    </FormDialog>
   );
 }

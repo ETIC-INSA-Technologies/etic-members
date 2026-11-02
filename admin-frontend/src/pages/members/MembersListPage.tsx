@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
-import { Button } from "../../components/Button";
-import { UploadIcon } from "../../components/Icons";
+import { TooltipButton } from "@etic-insa/ui";
+import { UploadIcon } from "lucide-react";
 import { RequirePermission } from "../../components/RequirePermission";
 import { MemberListView } from "./MemberListView";
 
@@ -13,14 +13,14 @@ export function MembersListPage() {
         title="Comptes membres"
         createLabel="Ajouter un membre"
         extraActions={
-          <Button
-            className="btn-icon"
+          <TooltipButton
+            variant="outline"
+            infobulle="Ajouter plusieurs membres depuis un fichier CSV"
             onClick={() => navigate("/members/import")}
-            title="Ajouter plusieurs membres depuis un fichier CSV"
           >
-            <UploadIcon />
+            <UploadIcon data-icon="inline-start" />
             Importer un CSV
-          </Button>
+          </TooltipButton>
         }
       />
     </RequirePermission>

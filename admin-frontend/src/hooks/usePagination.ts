@@ -1,8 +1,5 @@
 import { useState } from "react";
 
-/** Page-size choices offered by the list controls, small → large. */
-export const PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
-
 /**
  * Offset/page-size state shared by every paginated list.
  *

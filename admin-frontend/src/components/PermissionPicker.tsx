@@ -1,101 +1,127 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { CheckboxPicker } from "./CheckboxPicker";
-import { ErrorBanner } from "./ErrorBanner";
-import { Field } from "./Field";
-import { Loading } from "./Loading";
-import { CriticalLock } from "./StatusBadge";
+import {
+  CheckboxList,
+  ErrorBanner,
+  FormField,
+  Loading,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@etic-insa/ui";
+import { CriticalLock } from "./MemberBadges";
 import { usePermissionPrefixes, usePermissions } from "../hooks/usePermissions";
 import { useAppLabel } from "../hooks/useAppLabel";
 import type { Permission } from "../types/api";
+import { CHECKBOX_LIST_CLASS } from "../utils/checkboxList";
 
 interface PermissionPickerProps {
-  /** Distinct per form, so two pickers never share a filter id. */
-  id: string;
   label: ReactNode;
   help?: ReactNode;
+  /** Codes cochés. */
   selected: string[];
-  onToggle: (code: string) => void;
-  /** Permissions left out of the grid entirely (e.g. ones that cannot be picked here). */
+  onSelectedChange: (codes: string[]) => void;
+  /** Droits absents de la grille (ceux qu'on ne peut pas choisir ici). */
   exclude?: (permission: Permission) => boolean;
-  /** A reason locks the box in its current state and is shown as its tooltip. */
+  /** Une raison fige la case dans son état actuel ; elle s'affiche sous le droit. */
   lockReason?: (permission: Permission) => string | undefined;
 }
 
 /**
- * A permission set as a checkbox grid filtered by application. Its own component so the
- * permission catalogue is only fetched while the form holding it is open.
+ * Un ensemble de droits : une grille de cases filtrée par application. Composant à part pour que
+ * le catalogue des droits ne soit chargé que pendant que le formulaire qui le contient est ouvert.
  */
-export function PermissionPicker({
+export function PermissionPicker({ label, help, ...grille }: PermissionPickerProps) {
+  return (
+    <FormField libelle={label} description={help}>
+      <GrilleDesDroits {...grille} />
+    </FormField>
+  );
+}
+
+/**
+ * Contrôle du champ : filtre et cases. Il reçoit de `FormField` l'`id` visé par le libellé, qu'il
+ * pose sur le groupe de cases ; `CheckboxList` lit lui-même le reste dans le contexte du champ
+ * (libellé cité, aide).
+ */
+function GrilleDesDroits({
   id,
-  label,
-  help,
   selected,
-  onToggle,
+  onSelectedChange,
   exclude,
   lockReason,
-}: PermissionPickerProps) {
-  // Narrows the checkbox list to one application. The selection is untouched by the filter,
-  // so permissions picked under one application stay selected while browsing another.
-  const [appFilter, setAppFilter] = useState("");
+}: Omit<PermissionPickerProps, "label" | "help"> & { id?: string }) {
+  // Restreint la grille à une application. La sélection ne dépend pas du filtre : un droit coché
+  // sous une application reste coché pendant qu'on en parcourt une autre.
+  const [appFilter, setAppFilter] = useState<string | null>(null);
   const appLabel = useAppLabel();
   const prefixesQuery = usePermissionPrefixes();
-  // The whole catalogue, not one page: this is a picker, not a browsable list.
-  const permissionsQuery = usePermissions({ limit: 200, app: appFilter || undefined });
+  // Le catalogue entier, pas une page : c'est un sélecteur, pas une liste à parcourir.
+  const permissionsQuery = usePermissions({ limit: 200, app: appFilter ?? undefined });
   const permissions = (permissionsQuery.data?.items ?? []).filter((p) => !exclude?.(p));
-  const filterId = `${id}-app-filter`;
+  const filtres = [
+    { value: null, label: "Toutes les applications" },
+    ...(prefixesQuery.data?.items ?? []).map((prefix) => ({
+      value: prefix,
+      label: appLabel(prefix),
+    })),
+  ];
 
   return (
-    <Field label={label} help={help}>
-      <label className="sr-only" htmlFor={filterId}>
-        Limiter aux droits d'une application
-      </label>
-      <select
-        id={filterId}
-        name="app-filter"
-        value={appFilter}
-        onChange={(e) => setAppFilter(e.target.value)}
-        style={{ marginBottom: 8 }}
-      >
-        <option value="">Toutes les applications</option>
-        {(prefixesQuery.data?.items ?? []).map((prefix) => (
-          <option key={prefix} value={prefix}>
-            {appLabel(prefix)}
-          </option>
-        ))}
-      </select>
+    <div className="flex flex-col gap-2">
+      <Select items={filtres} value={appFilter} onValueChange={setAppFilter}>
+        <SelectTrigger aria-label="Limiter aux droits d'une application" className="w-full sm:w-64">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {filtres.map((filtre) => (
+            <SelectItem key={filtre.value ?? ""} value={filtre.value}>
+              {filtre.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       {permissionsQuery.isError ? (
-        // Never "Aucun droit disponible." for a catalogue that failed to load.
-        <ErrorBanner error={permissionsQuery.error} />
+        // Jamais « Aucun droit disponible. » pour un catalogue qui n'a pas pu être chargé.
+        <ErrorBanner erreur={permissionsQuery.error} />
       ) : permissionsQuery.isLoading ? (
         <Loading />
       ) : (
-      <CheckboxPicker
-        className="checkbox-picker-permissions"
-        options={permissions.map((p) => {
-          const reason = lockReason?.(p);
-          return {
-            key: p.code,
-            disabled: Boolean(reason),
-            title: reason,
-            label: (
-              <span className="permission-option">
-                <span className="permission-option-code">
-                  <span className="mono">{p.code}</span>
-                  {p.is_system ? <CriticalLock title="Droit critique" /> : null}
+        <CheckboxList
+          id={id}
+          className={`${CHECKBOX_LIST_CLASS} sm:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]`}
+          options={permissions.map((p) => {
+            const reason = lockReason?.(p);
+            return {
+              valeur: p.code,
+              disabled: Boolean(reason),
+              description: reason,
+              libelle: (
+                <span className="flex min-w-0 flex-col">
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{p.code}</span>
+                    {/* L'espace sépare le code du nom du cadenas dans le nom de la case. */}
+                    {p.is_system ? (
+                      <>
+                        {" "}
+                        <CriticalLock title="Droit critique" infobulleNative={false} />
+                      </>
+                    ) : null}
+                  </span>
+                  {p.name && p.name !== p.code ? (
+                    <> <span className="text-xs text-muted-foreground">{p.name}</span></>
+                  ) : null}
                 </span>
-                {p.name && p.name !== p.code ? (
-                  <span className="permission-option-name">{p.name}</span>
-                ) : null}
-              </span>
-            ),
-          };
-        })}
-        selected={selected}
-        onToggle={onToggle}
-        empty="Aucun droit disponible."
-      />
+              ),
+            };
+          })}
+          valeurs={selected}
+          onValeursChange={onSelectedChange}
+          vide="Aucun droit disponible."
+        />
       )}
-    </Field>
+    </div>
   );
 }

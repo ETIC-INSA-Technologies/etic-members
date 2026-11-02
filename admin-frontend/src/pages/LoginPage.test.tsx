@@ -61,7 +61,7 @@ describe("LoginPage — reprise SSO", () => {
 
   it("transmet le resume (et « Rester connecté ») au départ vers Google", async () => {
     renderAt(LOGIN_WITH_RESUME);
-    fireEvent.click(screen.getByLabelText("Rester connecté"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Rester connecté" }));
     fireEvent.click(screen.getByRole("button", { name: /Se connecter avec Google/ }));
     await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(true, RESUME, null));
   });
@@ -206,7 +206,7 @@ describe("LoginPage — états", () => {
     const googleButton = screen.getByRole("button", { name: /Se connecter avec Google/ });
     fireEvent.click(googleButton);
     expect(googleButton).toBeDisabled();
-    expect(screen.getByLabelText("Rester connecté")).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Rester connecté" })).toHaveAttribute("aria-disabled", "true");
 
     const pageshow = new Event("pageshow");
     Object.defineProperty(pageshow, "persisted", { value: true });
@@ -214,7 +214,7 @@ describe("LoginPage — états", () => {
       window.dispatchEvent(pageshow);
     });
     expect(googleButton).toBeEnabled();
-    expect(screen.getByLabelText("Rester connecté")).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Rester connecté" })).not.toHaveAttribute("aria-disabled", "true");
   });
 
   it("affiche l'erreur du départ vers Google et rend le bouton", async () => {

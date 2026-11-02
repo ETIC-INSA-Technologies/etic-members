@@ -1,29 +1,34 @@
-import { useState } from "react";
-import type { MouseEvent } from "react";
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Button,
+  DataTable,
+  DataTableCellLink,
+  DataTablePagination,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  ErrorBanner,
+  PageContainer,
+  PageHeader,
+  createDataTableColumnHelper,
+  dataTableActionsColumn,
+  useDataTable,
+} from "@etic-insa/ui";
+import type { DataTableUnite } from "@etic-insa/ui";
+import { PlusIcon } from "lucide-react";
 import { usePermissionPrefixes, usePermissions } from "../../hooks/usePermissions";
 import { useAppLabel } from "../../hooks/useAppLabel";
 import { usePagination } from "../../hooks/usePagination";
 import { permissionsApi } from "../../api/permissions";
-import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
-import { PlusIcon } from "../../components/Icons";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { PageHeader } from "../../components/PageHeader";
-import { QueryBoundary } from "../../components/QueryBoundary";
-import { CoreShield, CriticalLock } from "../../components/StatusBadge";
-import { CriticalToggleButton } from "../../components/CriticalToggleButton";
-import { PaginatedListControls } from "../../components/PaginatedListControls";
-import { RowActions } from "../../components/RowActions";
-import { Pagination } from "../../components/Pagination";
+import { CriticalRowActions } from "../../components/CriticalRowActions";
+import type { CriticalRowConfig, CriticalRowState } from "../../components/CriticalRowActions";
+import { CoreShield, CriticalLock } from "../../components/MemberBadges";
 import { RequirePermission } from "../../components/RequirePermission";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
+import { useConfirmableDeleteAction } from "../../hooks/useConfirmableDelete";
 import { useCriticalToggle } from "../../hooks/useCriticalToggle";
 import { permissionDeleteConflictMessage } from "../../utils/deleteConflict";
 import { PermissionFormModal } from "./PermissionFormModal";
 import { useAuth } from "../../auth/AuthContext";
-import { isRowActivation } from "../../utils/rowActivation";
 import type { Permission } from "../../types/api";
 
 export function PermissionsListPage() {
@@ -33,6 +38,77 @@ export function PermissionsListPage() {
     </RequirePermission>
   );
 }
+
+const ROW_CONFIG: CriticalRowConfig<Permission> = {
+  nature: "Permission",
+  demonstratif: "cette permission",
+  titreSuppression: "Supprimer la permission",
+  nom: (p) => p.code,
+  question: (p, conflict) =>
+    conflict
+      ? permissionDeleteConflictMessage(conflict, p.code)
+      : `Supprimer « ${p.code} » ? Cette action est journalisée.`,
+};
+
+/** Ce que les cellules lisent de la page (voir `CriticalRowState`), plus la modification. */
+interface RowState extends CriticalRowState<Permission> {
+  canEdit: (permission: Permission) => boolean;
+  onEdit: (permission: Permission) => void;
+}
+
+const RowContext = createContext<RowState | null>(null);
+
+/** Le code ouvre la modification : un vrai bouton, le clic de ligne n'est qu'un raccourci. */
+function PermissionCode({ permission }: { permission: Permission }) {
+  const state = useContext(RowContext);
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {state?.canEdit(permission) ? (
+        <DataTableCellLink
+          aria-haspopup="dialog"
+          className="font-mono text-xs font-normal"
+          onClick={() => state.onEdit(permission)}
+        >
+          {permission.code}
+        </DataTableCellLink>
+      ) : (
+        <span className="font-mono text-xs">{permission.code}</span>
+      )}
+      {permission.is_system ? <CriticalLock /> : null}
+      {permission.is_core ? <CoreShield /> : null}
+    </span>
+  );
+}
+
+function PermissionRowActions({ permission }: { permission: Permission }) {
+  const state = useContext(RowContext);
+  return state ? (
+    <CriticalRowActions item={permission} state={state} config={ROW_CONFIG} />
+  ) : null;
+}
+
+const AUCUNE: Permission[] = [];
+const UNITE: DataTableUnite = { singulier: "permission", pluriel: "permissions" };
+const aide = createDataTableColumnHelper<Permission>();
+// Pas de tri : l'API n'en propose pas, et trier la seule page affichée tromperait.
+const COLONNES = aide.columns([
+  aide.accessor("code", {
+    header: "Code",
+    enableSorting: false,
+    cell: ({ row }) => <PermissionCode permission={row.original} />,
+  }),
+  aide.accessor("name", { header: "Nom", enableSorting: false }),
+  aide.accessor((p) => p.description ?? "", {
+    id: "description",
+    header: "Description",
+    enableSorting: false,
+    meta: { className: "min-w-48 whitespace-normal text-muted-foreground" },
+    cell: ({ row }) => row.original.description || "—",
+  }),
+  dataTableActionsColumn<Permission>({
+    actions: (p) => <PermissionRowActions permission={p} />,
+  }),
+]);
 
 function PermissionsListPageContent() {
   const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
@@ -55,17 +131,11 @@ function PermissionsListPageContent() {
     setOffset(0);
   }
 
-  // A row opens the edit modal, mirroring the "Modifier" button's own guard:
-  // a critique permission stays locked to super admins.
-  const canEdit = (p: Permission) => !(p.is_system && !isSuperadmin);
-
-  function openEdit(e: MouseEvent<HTMLTableRowElement>, p: Permission) {
-    if (!isRowActivation(e) || !canEdit(p)) return;
-    setEditing(p);
-  }
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Permission | null>(null);
-  const [toDelete, setToDelete] = useState<Permission | null>(null);
+
+  const items = permissionsQuery.data?.items ?? AUCUNE;
+  const table = useDataTable({ donnees: items, colonnes: COLONNES, idLigne: (p) => p.id });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["permissions"] });
 
@@ -86,146 +156,118 @@ function PermissionsListPageContent() {
     },
   });
 
-  const deleteMutation = useConfirmableDelete<Permission>({
-    mutationFn: (permission, confirm) => permissionsApi.remove(permission.id, confirm),
-    onSuccess: () => {
-      setToDelete(null);
-      invalidate();
-      // The cascade detached the permission from the groups and applications using it.
-      queryClient.invalidateQueries({ queryKey: ["groups"] });
-      queryClient.invalidateQueries({ queryKey: ["applications"] });
-    },
-  });
+  const deletion = useConfirmableDeleteAction((permission: Permission, confirm: boolean) =>
+    permissionsApi.remove(permission.id, confirm),
+  );
+  const onDeleted = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["permissions"] });
+    // The cascade detached the permission from the groups and applications using it.
+    queryClient.invalidateQueries({ queryKey: ["groups"] });
+    queryClient.invalidateQueries({ queryKey: ["applications"] });
+  }, [queryClient]);
 
   // Only a super administrateur may add/remove the "critique" (is_system) tag.
   const criticalMutation = useCriticalToggle<Permission>({
     queryKey: ["permissions"],
     mutationFn: (p, isCritical) => permissionsApi.update(p.id, { is_system: isCritical }),
   });
+  const toggleCritical = criticalMutation.mutate;
+  const pendingCriticalId = criticalMutation.isPending
+    ? criticalMutation.variables?.id
+    : undefined;
+
+  // A critique permission stays locked to super admins, for the row click as for its code.
+  const canEdit = useCallback((p: Permission) => !(p.is_system && !isSuperadmin), [isSuperadmin]);
+  const rowState = useMemo<RowState>(
+    () => ({
+      isSuperadmin,
+      pendingCriticalId,
+      canEdit,
+      onEdit: setEditing,
+      onToggleCritical: toggleCritical,
+      deletion,
+      onDeleted,
+    }),
+    [isSuperadmin, pendingCriticalId, canEdit, toggleCritical, deletion, onDeleted],
+  );
 
   return (
-    <div className="page">
+    <PageContainer>
       <PageHeader
-        title="Permissions"
+        titre="Permissions"
         actions={
-          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
-            <PlusIcon />
+          <Button onClick={() => setShowCreate(true)}>
+            <PlusIcon data-icon="inline-start" />
             Créer une permission
           </Button>
         }
       />
 
-      {criticalMutation.isError ? <ErrorBanner error={criticalMutation.error} /> : null}
+      <div className="flex flex-col gap-4">
+        <ErrorBanner erreur={criticalMutation.error} />
 
-      <PaginatedListControls
-        data={permissionsQuery.data}
-        offset={offset}
-        pageSize={pageSize}
-        onPageSizeChange={setPageSize}
-        filters={
-          <label className="page-size">
-            <span className="text-muted">Application</span>
-            <select name="app-filter" value={appFilter} onChange={(e) => changeAppFilter(e.target.value)}>
-              <option value="">Toutes</option>
-              {(prefixesQuery.data?.items ?? []).map((prefix) => (
-                <option key={prefix} value={prefix}>
-                  {appLabel(prefix)}
-                </option>
-              ))}
-            </select>
-          </label>
-        }
-      />
-
-      <div className="card">
-        <QueryBoundary query={permissionsQuery} empty="Aucune permission.">
-          {(data) => (
-            <div className="table-wrap">
-              <table className="table-cards">
-                <thead>
-                  <tr>
-                    <th className="col-code">Code</th>
-                    <th>Nom</th>
-                    <th>Description</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((p) => (
-                    <tr
-                      key={p.id}
-                      className={canEdit(p) ? "clickable-row" : undefined}
-                      onClick={(e) => openEdit(e, p)}
-                    >
-                      <td className="mono col-code">
-                        {p.code} {p.is_system ? <CriticalLock /> : null}
-                        {p.is_core ? <CoreShield /> : null}
-                      </td>
-                      <td data-label="Nom">{p.name}</td>
-                      <td
-                        className="text-muted col-description"
-                        data-label="Description"
-                        title={p.description || undefined}
-                      >
-                        {p.description || "—"}
-                      </td>
-                      <RowActions>
-                        {isSuperadmin ? (
-                          <CriticalToggleButton
-                            isCritical={!!p.is_system}
-                            busy={
-                              criticalMutation.isPending && criticalMutation.variables?.id === p.id
-                            }
-                            entityLabel="cette permission"
-                            lockedReason={
-                              p.is_core
-                                ? "Permission indispensable à l'application : tag critique inamovible"
-                                : undefined
-                            }
-                            onToggle={() => criticalMutation.mutate(p)}
-                          />
-                        ) : null}
-                        <DeleteButton
-                          label="cette permission"
-                          disabled={p.is_system || p.is_core}
-                          lockedReason={
-                            p.is_core
-                              ? "Permission indispensable à l'application : suppression impossible"
-                              : p.is_system
-                                ? "Permission critique : suppression bloquée"
-                                : undefined
-                          }
-                          onClick={() => setToDelete(p)}
-                        />
-                      </RowActions>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </QueryBoundary>
-      </div>
-
-      {permissionsQuery.data ? (
-        <Pagination
-          total={permissionsQuery.data.total}
-          limit={pageSize}
-          offset={offset}
-          onOffsetChange={setOffset}
+        <DataTableToolbar
+          filtres={
+            <DataTableSelectFilter
+              libelle="Filtrer par application"
+              libelleTous="Toutes les applications"
+              valeur={appFilter || null}
+              onValeurChange={(valeur) => changeAppFilter(valeur ?? "")}
+              options={(prefixesQuery.data?.items ?? []).map((prefix) => ({
+                valeur: prefix,
+                libelle: appLabel(prefix),
+              }))}
+            />
+          }
+          filtresActifs={appFilter ? 1 : 0}
+          onReinitialiser={() => changeAppFilter("")}
+          compteur={
+            permissionsQuery.data
+              ? {
+                  total: permissionsQuery.data.total,
+                  decalage: offset,
+                  nombre: items.length,
+                  unite: UNITE,
+                  feminin: true,
+                }
+              : undefined
+          }
         />
-      ) : null}
+
+        <RowContext.Provider value={rowState}>
+          <DataTable
+            table={table}
+            libelle="Permissions"
+            requete={permissionsQuery}
+            lignesChargement={pageSize}
+            vide="Aucune permission."
+            unite={UNITE}
+            feminin
+            onActiverLigne={(p) => {
+              if (canEdit(p)) setEditing(p);
+            }}
+          />
+        </RowContext.Provider>
+
+        {permissionsQuery.data ? (
+          <DataTablePagination
+            total={permissionsQuery.data.total}
+            decalage={offset}
+            limite={pageSize}
+            onDecalageChange={setOffset}
+            onLimiteChange={setPageSize}
+          />
+        ) : null}
+      </div>
 
       {showCreate ? (
         <PermissionFormModal
           mode="create"
-          busy={createMutation.isPending}
-          error={createMutation.error}
           onClose={() => {
             setShowCreate(false);
             createMutation.reset();
           }}
-          onSubmit={(values) => createMutation.mutate(values)}
+          onSubmit={(values) => createMutation.mutateAsync(values)}
         />
       ) : null}
 
@@ -233,36 +275,15 @@ function PermissionsListPageContent() {
         <PermissionFormModal
           mode="edit"
           initial={editing}
-          busy={updateMutation.isPending}
-          error={updateMutation.error}
           onClose={() => {
             setEditing(null);
             updateMutation.reset();
           }}
           onSubmit={(values) =>
-            updateMutation.mutate({ name: values.name, description: values.description })
+            updateMutation.mutateAsync({ name: values.name, description: values.description })
           }
         />
       ) : null}
-
-      {toDelete ? (
-        <ConfirmDialog
-          title="Supprimer la permission"
-          message={
-            deleteMutation.conflict
-              ? permissionDeleteConflictMessage(deleteMutation.conflict, toDelete.code)
-              : `Supprimer « ${toDelete.code} » ? Cette action est journalisée.`
-          }
-          confirmLabel={deleteMutation.conflict ? "Supprimer quand même" : "Confirmer"}
-          error={deleteMutation.error}
-          busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.confirm(toDelete)}
-          onCancel={() => {
-            setToDelete(null);
-            deleteMutation.reset();
-          }}
-        />
-      ) : null}
-    </div>
+    </PageContainer>
   );
 }

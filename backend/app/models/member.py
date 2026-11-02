@@ -133,6 +133,9 @@ class Member(Base, TimestampMixin):
         back_populates="member",
         foreign_keys="MemberGroup.member_id",
         cascade="all, delete-orphan",
+        # Deleting a member: the base removes the rows (``ON DELETE CASCADE``), no need to
+        # load the collection first.
+        passive_deletes=True,
     )
     groups: Mapped[list[Group]] = relationship(  # noqa: F821
         secondary="member_groups",
@@ -141,7 +144,7 @@ class Member(Base, TimestampMixin):
         viewonly=True,
     )
     mandates: Mapped[list[Mandate]] = relationship(  # noqa: F821
-        back_populates="member", cascade="all, delete-orphan"
+        back_populates="member", cascade="all, delete-orphan", passive_deletes=True
     )
 
     @property

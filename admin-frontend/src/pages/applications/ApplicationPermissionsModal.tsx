@@ -1,74 +1,61 @@
 import { useState } from "react";
-import type { FormEvent } from "react";
-import { FormModal } from "../../components/FormModal";
+import { FormDialog } from "@etic-insa/ui";
 import { PermissionPicker } from "../../components/PermissionPicker";
 import type { Application, Permission } from "../../types/api";
 
 interface ApplicationPermissionsModalProps {
   application: Application;
-  /** Codes already attached to the application, pre-checked in the picker. */
+  /** Codes déjà rattachés à l'application, cochés à l'ouverture. */
   initialPermissions: string[];
-  /** Without `critical.manage`, critical permissions can be neither attached nor detached. */
+  /** Sans `critical.manage`, un droit critique ne peut être ni rattaché ni retiré. */
   canManageCritical: boolean;
-  busy: boolean;
-  error: unknown;
-  onSubmit: (permissions: string[]) => void;
+  /**
+   * Enregistrement. Le dialogue attend la promesse (`mutateAsync`) : champs figés pendant
+   * l'envoi, erreur affichée en tête s'il échoue, fermeture (`onClose`) s'il aboutit.
+   */
+  onSubmit: (permissions: string[]) => Promise<unknown>;
   onClose: () => void;
 }
 
 /**
- * The permissions attached to an application (its scopes). `*` and the application's own
- * prefix are left out of the grid: the backend refuses both, since neither link would change
- * what the application sees.
+ * Les droits rattachés à une application (ses scopes). `*` et le préfixe propre de
+ * l'application sont absents de la grille : le backend refuse les deux, aucun de ces liens ne
+ * changerait ce que voit l'application.
  */
 export function ApplicationPermissionsModal({
   application,
   initialPermissions,
   canManageCritical,
-  busy,
-  error,
   onSubmit,
   onClose,
 }: ApplicationPermissionsModalProps) {
   const [permissions, setPermissions] = useState<string[]>(initialPermissions);
 
-  function toggle(code: string) {
-    setPermissions((prev) =>
-      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code],
-    );
-  }
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    onSubmit(permissions);
-  }
-
   const exclude = (p: Permission) => p.code === "*" || p.code.startsWith(`${application.code}.`);
+  const count = permissions.length;
+  const s = count > 1 ? "s" : "";
 
   return (
-    <FormModal
-      title="Droits de l'application"
-      formId="app-permissions-form"
-      size="wide"
-      busy={busy}
-      error={error}
-      onSubmit={handleSubmit}
-      onClose={onClose}
+    <FormDialog
+      titre="Droits de l'application"
+      taille="xl"
+      ouvert
+      onOuvertChange={(ouvert) => {
+        if (!ouvert) onClose();
+      }}
+      onEnvoyer={() => onSubmit(permissions)}
     >
       <PermissionPicker
-        id="app-permissions"
         label="Droits rattachés"
         help={
           <>
-            {permissions.length > 0
-              ? `${permissions.length} droit${permissions.length > 1 ? "s" : ""} sélectionné${permissions.length > 1 ? "s" : ""}. `
-              : "Aucun droit rattaché. "}
-            Les droits préfixés par <span className="mono">{application.code}.</span> lui sont
-            acquis sans rattachement.
+            {count > 0 ? `${count} droit${s} sélectionné${s}. ` : "Aucun droit rattaché. "}
+            Les droits préfixés par <span className="font-mono">{application.code}.</span> lui
+            sont acquis sans rattachement.
           </>
         }
         selected={permissions}
-        onToggle={toggle}
+        onSelectedChange={setPermissions}
         exclude={exclude}
         lockReason={(p) =>
           p.is_system && !canManageCritical
@@ -76,6 +63,6 @@ export function ApplicationPermissionsModal({
             : undefined
         }
       />
-    </FormModal>
+    </FormDialog>
   );
 }

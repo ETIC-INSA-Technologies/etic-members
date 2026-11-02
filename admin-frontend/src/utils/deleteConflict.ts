@@ -1,6 +1,6 @@
-import type { ApiError } from "../api/client";
+import type { ErreurApi } from "@etic-insa/auth";
 
-function count(details: ApiError["details"], key: string): number {
+function count(details: ErreurApi["details"], key: string): number {
   const value = details?.[key];
   return typeof value === "number" ? value : 0;
 }
@@ -10,8 +10,28 @@ function agree(n: number, noun: string, verb: [string, string]): string {
   return `${n} ${noun}${n > 1 ? "s" : ""} ${n > 1 ? verb[1] : verb[0]}`;
 }
 
+/** Ce qui protège un groupe ou une permission : indispensable (`is_core`), critique (`is_system`). */
+export interface Protectable {
+  is_core?: boolean | null;
+  is_system?: boolean | null;
+}
+
+/**
+ * Pourquoi la suppression est refusée d'avance, ou rien. `nature` commence la phrase
+ * (« Groupe », « Permission »). Le backend reste l'autorité.
+ */
+export function protectedDeleteLock(item: Protectable, nature: string): string | undefined {
+  if (item.is_core) return `${nature} indispensable à l'application : suppression impossible`;
+  if (item.is_system) return `${nature} critique : suppression bloquée`;
+  return undefined;
+}
+
+export function groupDeleteLock(group: Protectable): string | undefined {
+  return protectedDeleteLock(group, "Groupe");
+}
+
 /** Escalation shown when `DELETE /groups/{id}` reports members still attached. */
-export function groupDeleteConflictMessage(conflict: ApiError, groupName: string): string {
+export function groupDeleteConflictMessage(conflict: ErreurApi, groupName: string): string {
   const members = count(conflict.details, "member_count");
   return (
     `${agree(members, "membre", ["est", "sont"])} encore rattaché${members > 1 ? "s" : ""} ` +
@@ -22,7 +42,7 @@ export function groupDeleteConflictMessage(conflict: ApiError, groupName: string
 
 /** Escalation shown when `DELETE /permissions/{id}` reports the permission still in use. */
 export function permissionDeleteConflictMessage(
-  conflict: ApiError,
+  conflict: ErreurApi,
   permissionCode: string,
 ): string {
   const groups = count(conflict.details, "group_usage");

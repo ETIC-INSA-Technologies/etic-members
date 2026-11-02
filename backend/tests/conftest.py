@@ -21,6 +21,7 @@ os.environ.setdefault("GOOGLE_CLIENT_ID", "test-client-id")
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import event  # noqa: E402
 
 from app.auth import satellite  # noqa: E402
 from app.core.config import settings  # noqa: E402
@@ -59,6 +60,35 @@ def db():
         yield session
     finally:
         session.close()
+
+
+class SqlCounter:
+    """The SQL statements sent to the engine (``before_cursor_execute``) since the last
+    ``reset`` — to hold a route to a query budget."""
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def reset(self) -> None:
+        self.statements = []
+
+    @property
+    def count(self) -> int:
+        return len(self.statements)
+
+
+@pytest.fixture()
+def sql_counter():
+    counter = SqlCounter()
+
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        counter.statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        yield counter
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
 
 
 @pytest.fixture(autouse=True)

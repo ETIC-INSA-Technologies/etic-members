@@ -1,25 +1,35 @@
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Alert,
+  AlertDescription,
+  ConfirmDialog,
+  DataTable,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  DetailHeader,
+  ErrorBanner,
+  PageContainer,
+  QueryBoundary,
+  RemovableBadge,
+  SectionCard,
+  TooltipButton,
+  createDataTableColumnHelper,
+  useDataTable,
+} from "@etic-insa/ui";
 import { useGroup, useGroupMembers, useGroupPermissions } from "../../hooks/useGroups";
 import { groupsApi } from "../../api/groups";
-import { Button } from "../../components/Button";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { ArrowLeftIcon, CloseIcon } from "../../components/Icons";
-import { QueryBoundary } from "../../components/QueryBoundary";
-import { CoreShield, CriticalLock, StatusBadge } from "../../components/StatusBadge";
+import { DetailUnavailable } from "../../components/DetailUnavailable";
+import { CoreShield, CriticalLock, MemberStatusBadge } from "../../components/MemberBadges";
 import { RequirePermission } from "../../components/RequirePermission";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { useConfirmableDelete } from "../../hooks/useConfirmableDelete";
-import { groupDeleteConflictMessage } from "../../utils/deleteConflict";
-import { DetailHeader } from "../../components/DetailHeader";
+import { useConfirmableDeleteAction } from "../../hooks/useConfirmableDelete";
+import { groupDeleteConflictMessage, groupDeleteLock } from "../../utils/deleteConflict";
 import { GroupFormModal } from "./GroupFormModal";
 import type { GroupFormValues } from "./GroupFormModal";
 import { useAuth } from "../../auth/AuthContext";
-import { isRowActivation } from "../../utils/rowActivation";
 import { memberDisplayName } from "../../utils/memberName";
-import type { MouseEvent } from "react";
-import { SkeletonPage } from "../../components/Skeleton";
+import type { Member } from "../../types/api";
 
 export function GroupDetailPage() {
   return (
@@ -29,16 +39,37 @@ export function GroupDetailPage() {
   );
 }
 
+const AUCUN: Member[] = [];
+const aide = createDataTableColumnHelper<Member>();
+// Liste chargée en entier : tri côté client.
+const COLONNES = aide.columns([
+  aide.accessor((m) => memberDisplayName(m), {
+    id: "name",
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Nom" />,
+    meta: { libelle: "Nom" },
+    // Un vrai lien : le clic de ligne n'est qu'un raccourci à la souris.
+    cell: ({ row }) => (
+      <DataTableCellLink href={`/members/${row.original.id}`}>
+        {memberDisplayName(row.original)}
+      </DataTableCellLink>
+    ),
+  }),
+  aide.accessor("email", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="E-mail" />,
+    meta: { libelle: "E-mail" },
+  }),
+  aide.accessor("status", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Statut" />,
+    meta: { libelle: "Statut" },
+    cell: ({ row }) => <MemberStatusBadge status={row.original.status} />,
+  }),
+]);
+
 function GroupDetailPageContent() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { isSuperadmin } = useAuth();
-
-  function openMember(e: MouseEvent<HTMLTableRowElement>, memberId: string) {
-    if (!isRowActivation(e)) return;
-    navigate(`/members/${memberId}`);
-  }
 
   const groupQuery = useGroup(id);
   const membersQuery = useGroupMembers(groupQuery.data?.code);
@@ -46,6 +77,12 @@ function GroupDetailPageContent() {
 
   const [showEdit, setShowEdit] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
+
+  const membersTable = useDataTable({
+    donnees: membersQuery.data?.items ?? AUCUN,
+    colonnes: COLONNES,
+    idLigne: (m) => m.id,
+  });
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["groups"] });
@@ -73,37 +110,18 @@ function GroupDetailPageContent() {
     },
   });
 
-  const deleteMutation = useConfirmableDelete<string>({
-    mutationFn: (groupId, confirm) => groupsApi.remove(groupId, confirm),
-    onSuccess: () => {
-      // The cascade changed group membership; drop the members caches before leaving.
-      queryClient.invalidateQueries({ queryKey: ["members"] });
-      navigate("/groups");
-    },
-  });
+  const deletion = useConfirmableDeleteAction((groupId: string, confirm: boolean) =>
+    groupsApi.remove(groupId, confirm),
+  );
 
   const removePermissionMutation = useMutation({
     mutationFn: (code: string) => groupsApi.removePermission(id as string, code),
     onSuccess: invalidate,
   });
 
-  if (groupQuery.isLoading) {
-    return (
-      <div className="page">
-        <SkeletonPage />
-      </div>
-    );
-  }
-
   if (!groupQuery.data) {
     return (
-      <div className="page">
-        <div className="alert alert-error">Groupe introuvable.</div>
-        <Link className="btn btn-icon" to="/groups">
-          <ArrowLeftIcon size={14} />
-          Retour
-        </Link>
-      </div>
+      <DetailUnavailable requete={groupQuery} introuvable="Groupe introuvable." retour="/groups" />
     );
   }
 
@@ -112,162 +130,139 @@ function GroupDetailPageContent() {
   // Editing diffs against the group's current permissions: opening the modal before they
   // are known would pre-check nothing, and saving would then revoke every permission.
   const permissionsReady = groupPermissionsQuery.isSuccess;
+  const editLock =
+    group.is_system && !isSuperadmin ? "Groupe critique : modification bloquée" : undefined;
 
   return (
-    <div className="page">
+    <PageContainer>
       <DetailHeader
-        parent={{ label: "Groupes", to: "/groups" }}
-        title={group.name}
+        chemin={[{ libelle: "Groupes", href: "/groups" }]}
+        titre={group.name}
         badges={
           <>
             {group.is_system ? <CriticalLock /> : null}
             {group.is_core ? <CoreShield /> : null}
           </>
         }
-        meta={<span className="mono">{group.code}</span>}
+        meta={<span className="font-mono text-xs">{group.code}</span>}
+        tailleActions="lg"
         actions={
-          <Button
-            disabled={(group.is_system && !isSuperadmin) || !permissionsReady}
-            title={
-              group.is_system && !isSuperadmin
-                ? "Groupe critique : modification bloquée"
-                : undefined
-            }
+          <TooltipButton
+            variant="outline"
+            size="lg"
+            verrou={editLock}
+            disabled={!permissionsReady}
             onClick={() => setShowEdit(true)}
           >
             Modifier
-          </Button>
+          </TooltipButton>
         }
-        overflow={[
+        actionsSecondaires={[
           {
-            label: "Supprimer ce groupe",
-            danger: true,
-            disabled: group.is_system || group.is_core,
-            title: group.is_core
-              ? "Groupe indispensable à l'application : suppression impossible"
-              : group.is_system
-                ? "Groupe critique : suppression bloquée"
-                : undefined,
-            onSelect: () => setShowDelete(true),
+            libelle: "Supprimer ce groupe",
+            destructif: true,
+            verrou: groupDeleteLock(group),
+            onChoisir: () => setShowDelete(true),
           },
         ]}
       />
 
       {group.description ? (
-        <div className="card">
-          <div className="card-body text-muted">{group.description}</div>
-        </div>
+        <p className="-mt-2 max-w-prose text-sm text-muted-foreground">{group.description}</p>
       ) : null}
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Permissions du groupe</h2>
-        </div>
-        <div className="card-body">
+      <SectionCard titre="Permissions du groupe">
+        <div className="flex flex-col gap-3">
           {groupPermissionsQuery.isError ? (
-            <div className="alert alert-info">
-              Impossible de charger les permissions du groupe (endpoint `GET
-              /groups/{"{id}"}/permissions` à confirmer côté backend).
-            </div>
+            <Alert variant="info">
+              <AlertDescription>
+                Impossible de charger les permissions du groupe (endpoint `GET
+                /groups/{"{id}"}/permissions` à confirmer côté backend).
+              </AlertDescription>
+            </Alert>
+          ) : groupPermissionsQuery.data?.items.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Aucune permission associée.</p>
           ) : (
-            <div className="chip-list">
+            <ul className="flex flex-wrap gap-2" aria-label="Permissions du groupe">
               {groupPermissionsQuery.data?.items.map((p) => (
-                <span className="chip" key={p.code}>
-                  {p.code}
+                <li key={p.code}>
                   {/* Le joker du groupe superadministrateur est indétachable (le backend
                       le refuse aussi) : sans lui, plus aucun compte de secours. */}
-                  {group.is_core && p.code === "*" ? null : (
-                    <button
-                      type="button"
-                      aria-label={`Retirer ${p.code}`}
-                      onClick={() => removePermissionMutation.mutate(p.code)}
+                  {group.is_core && p.code === "*" ? (
+                    <RemovableBadge className="font-mono">{p.code}</RemovableBadge>
+                  ) : (
+                    <RemovableBadge
+                      className="font-mono"
+                      libelleRetirer={`Retirer ${p.code}`}
+                      enCours={
+                        removePermissionMutation.isPending &&
+                        removePermissionMutation.variables === p.code
+                      }
+                      // Un retrait à la fois : les autres attendent la fin du premier.
+                      onRetirer={() => {
+                        if (!removePermissionMutation.isPending)
+                          removePermissionMutation.mutate(p.code);
+                      }}
                     >
-                      <CloseIcon size={12} />
-                    </button>
+                      {p.code}
+                    </RemovableBadge>
                   )}
-                </span>
+                </li>
               ))}
-              {groupPermissionsQuery.data?.items.length === 0 ? (
-                <span className="text-muted">Aucune permission associée.</span>
-              ) : null}
-            </div>
+            </ul>
           )}
-          {removePermissionMutation.isError ? <ErrorBanner error={removePermissionMutation.error} /> : null}
+          <ErrorBanner erreur={removePermissionMutation.error} />
         </div>
-      </div>
+      </SectionCard>
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Membres du groupe</h2>
+      <SectionCard titre="Membres du groupe">
+        <div className="flex flex-col gap-4">
+          <QueryBoundary requete={membersQuery} enAttente={!group.code}>
+            {() => (
+              <DataTable
+                table={membersTable}
+                libelle="Membres du groupe"
+                vide="Aucun membre dans ce groupe."
+                onActiverLigne={(m) => navigate(`/members/${m.id}`)}
+              />
+            )}
+          </QueryBoundary>
         </div>
-        <QueryBoundary query={membersQuery}>
-          {(data) => (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Nom</th>
-                    <th>E-mail</th>
-                    <th>Statut</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((m) => (
-                    <tr key={m.id} className="clickable-row" onClick={(e) => openMember(e, m.id)}>
-                      <td>{memberDisplayName(m)}</td>
-                      <td>{m.email}</td>
-                      <td>
-                        <StatusBadge status={m.status} />
-                      </td>
-                    </tr>
-                  ))}
-                  {data.items.length === 0 ? (
-                    <tr>
-                      <td colSpan={3} className="text-muted">
-                        Aucun membre dans ce groupe.
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </QueryBoundary>
-      </div>
+      </SectionCard>
 
       {showEdit ? (
         <GroupFormModal
           mode="edit"
           initial={group}
           initialPermissions={currentPermissionCodes}
-          busy={updateMutation.isPending}
-          error={updateMutation.error}
           onClose={() => {
             setShowEdit(false);
             updateMutation.reset();
           }}
-          onSubmit={(values) => updateMutation.mutate(values)}
+          onSubmit={(values) => updateMutation.mutateAsync(values)}
         />
       ) : null}
 
-      {showDelete ? (
-        <ConfirmDialog
-          title="Supprimer le groupe"
-          message={
-            deleteMutation.conflict
-              ? groupDeleteConflictMessage(deleteMutation.conflict, group.name)
-              : `Supprimer « ${group.name} » ? Cette action est journalisée.`
-          }
-          confirmLabel={deleteMutation.conflict ? "Supprimer quand même" : "Confirmer"}
-          error={deleteMutation.error}
-          busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.confirm(id as string)}
-          onCancel={() => {
-            setShowDelete(false);
-            deleteMutation.reset();
-          }}
-        />
-      ) : null}
-    </div>
+      <ConfirmDialog
+        ouvert={showDelete}
+        onOuvertChange={(ouvert) => {
+          setShowDelete(ouvert);
+          if (!ouvert) deletion.reset();
+        }}
+        titre="Supprimer le groupe"
+        description={
+          deletion.conflict
+            ? groupDeleteConflictMessage(deletion.conflict, group.name)
+            : `Supprimer « ${group.name} » ? Cette action est journalisée.`
+        }
+        libelleConfirmer={deletion.conflict ? "Supprimer quand même" : "Confirmer"}
+        onConfirmer={async () => {
+          if ((await deletion.run(id as string)) === false) return false;
+          // The cascade changed group membership; drop the members caches before leaving.
+          queryClient.invalidateQueries({ queryKey: ["members"] });
+          navigate("/groups");
+        }}
+      />
+    </PageContainer>
   );
 }

@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
 import phonenumbers
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import get_settings
 from app.models.member import MEMBER_ACCOUNT_TYPES, MEMBER_GENDERS, MEMBER_STATUSES
+from app.schemas.handover import MemberStatus
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -134,6 +136,9 @@ class MemberListItem(BaseModel):
     last_login_at: datetime | None = None
     # True when the member holds the wildcard permission (super administrateur).
     is_superadmin: bool = False
+    # True for a *protected member* (``*`` or the system-override permission): only an admin
+    # holding the system-override authority may act on them. Computed for the whole page.
+    is_protected: bool = False
     # Positions held on the *current* mandate year, empty when the member holds none.
     # Computed for the whole page, like ``is_superadmin`` — not an ORM attribute.
     current_positions: list[str] = []
@@ -162,6 +167,13 @@ class InheritedGroupBrief(BaseModel):
     # The position that imposes the group, for the "imposé par le poste …" tooltip.
     position_code: str
     position_name: str
+
+
+class ScheduledStatusOut(BaseModel):
+    """A status the handover deferred to the changeover day (``scheduled_status_changes``)."""
+
+    target_status: MemberStatus
+    apply_on: date
 
 
 class MemberDetail(BaseModel):
@@ -200,6 +212,9 @@ class MemberDetail(BaseModel):
     last_login_at: datetime | None = None
     # True when the member holds the wildcard permission (super administrateur).
     is_superadmin: bool = False
+    # Status the handover scheduled for the changeover day, still pending — possibly past
+    # due when the sweep keeps it waiting (last superadministrateur).
+    scheduled_status: ScheduledStatusOut | None = None
 
 
 class MemberCreate(BaseModel):
@@ -358,6 +373,120 @@ class MemberBulkDeleteOut(BaseModel):
     """How many of the requested members were deleted (ids already gone are skipped)."""
 
     deleted: int
+
+
+class MemberListFilters(BaseModel):
+    """The filters of the member list — the ONE model shared by ``GET /members`` (query
+    string) and the bulk actions by filters (request body, :class:`MemberBulkFilters`), so both
+    validate them the same way and target the same rows."""
+
+    status: str | None = Field(None, description="Filtrer par statut")
+    group: str | None = Field(None, description="Filtrer par code de groupe")
+    account_type: str | None = Field(
+        None, description="Filtrer par type de compte (person | functional)"
+    )
+    search: str | None = Field(None, description="Recherche nom, prénom ou e-mail")
+
+    @field_validator("account_type")
+    @classmethod
+    def _check_account_type(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_account_type(v)
+
+    @field_validator("status")
+    @classmethod
+    def _check_status(cls, v: str | None) -> str | None:
+        return None if v is None else validate_status(v)
+
+
+class MemberListQuery(MemberListFilters):
+    """Query string of ``GET /members``: the filters, plus sorting and pagination. The sort
+    keys are checked by the route (their list lives in the service)."""
+
+    sort_by: str = Field("created_at", description="Champ de tri")
+    sort_dir: str = Field("desc", description="Sens du tri (asc | desc)")
+    limit: int = Field(50, ge=1, le=200)
+    offset: int = Field(0, ge=0)
+
+
+class MemberBulkFilters(MemberListFilters):
+    """The filters of ``GET /members``, same meaning, to target every listed member at once.
+
+    ``account_type`` is required: a bulk action by filters always stays within one tab of
+    the admin (persons or functional accounts), never "every account of the instance"."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    account_type: str
+
+
+BulkAction = Literal["delete", "disable", "enable"]
+
+
+class MemberMatchingPreviewIn(BaseModel):
+    """``POST /members/matching/preview``: what a bulk action by filters would do."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filters: MemberBulkFilters
+    action: BulkAction
+
+
+class MemberMatchingPreview(BaseModel):
+    """``matched`` = the list's total; ``affected`` = exactly the members the action would
+    change, once set aside those it leaves as they are (already disabled, for a disable;
+    not disabled, for an enable), the admin's own account (``excluded_self``) and the
+    protected members they have no authority over (``excluded_protected``) — the last two
+    counted only among the members the action would otherwise have changed."""
+
+    matched: int
+    affected: int
+    excluded_self: bool
+    excluded_protected: int
+
+
+class MemberDeleteMatchingIn(BaseModel):
+    """``POST /members/delete-matching``: permanently delete every member matching the list's
+    filters (all pages), in one transaction. ``expected_count`` is the ``affected`` count
+    shown to — and typed back by — the admin: any other count server-side is a 409 and
+    nothing is deleted."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filters: MemberBulkFilters
+    expected_count: int = Field(..., ge=1)
+
+
+# A bulk status change only disables or reactivates — never "alumni", which is a change of
+# membership, not of access, and is made member by member.
+BulkStatus = Literal["active", "disabled"]
+
+
+class MemberBulkStatusIn(BaseModel):
+    """``POST /members/status``: put several members in one status, in one transaction.
+    Same cap as :class:`MemberBulkDeleteIn`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[uuid.UUID] = Field(..., min_length=1, max_length=500)
+    status: BulkStatus
+
+
+class MemberStatusMatchingIn(BaseModel):
+    """``POST /members/status-matching``: put every member matching the list's filters (all
+    pages) in one status. ``expected_count`` is the preview's ``affected``: any other count
+    server-side is a 409 and nothing changes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filters: MemberBulkFilters
+    status: BulkStatus
+    expected_count: int = Field(..., ge=1)
+
+
+class MemberBulkStatusOut(BaseModel):
+    """How many members changed status (those already in it are left alone)."""
+
+    changed: int
 
 
 class GroupAssignRequest(BaseModel):

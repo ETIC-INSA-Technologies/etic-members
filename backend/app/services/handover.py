@@ -32,8 +32,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import MANDATE_TYPE_LABELS
-from app.core.errors import conflict
-from app.models import HandoverDraft, Mandate, Member, Position, ScheduledStatusChange
+from app.core.errors import conflict, not_found
+from app.models import (
+    HandoverDraft,
+    Mandate,
+    Member,
+    Position,
+    ScheduledStatusChange,
+    ServerEvent,
+)
 from app.models.member import MEMBER_STATUSES
 from app.services import audit, drafts, rbac
 from app.services import mandates as mandates_service
@@ -73,6 +80,43 @@ def board_member_ids(db: Session) -> list[uuid.UUID]:
 
 def pending_status_changes(db: Session) -> list[ScheduledStatusChange]:
     return list(db.execute(select(ScheduledStatusChange)).scalars().all())
+
+
+def scheduled_status_of(
+    db: Session, member_id: uuid.UUID, *, for_update: bool = False
+) -> ScheduledStatusChange | None:
+    """The member's pending status change (one at most), shown on their record."""
+    stmt = select(ScheduledStatusChange).where(ScheduledStatusChange.member_id == member_id)
+    return db.execute(stmt.with_for_update() if for_update else stmt).scalar_one_or_none()
+
+
+def cancel_scheduled_status(
+    db: Session, *, member: Member, actor: Member, request: Request | None = None
+) -> None:
+    """``DELETE /members/{id}/scheduled-status``: drop the status the handover deferred to
+    the changeover day — the only way to undo a deactivation the sweep keeps waiting (last
+    superadministrateur) short of re-committing a handover. Same authority as changing the
+    status on the spot (rbac §Invariant 3); cancelling one's own is allowed (it only keeps
+    the account as it is).
+
+    Authority first: a 404/403 split would tell an admin without it whether a protected
+    member has something scheduled. The row is locked, so a sweep applying it at the same
+    moment either waits for the cancellation or has already deleted it (404 then)."""
+    rbac.require_authority_over_member(db, actor, member, action="member.status_schedule_cancelled")
+    row = scheduled_status_of(db, member.id, for_update=True)
+    if row is None:
+        raise not_found("Aucun changement de statut programmé pour ce membre.")
+    audit.record(
+        db,
+        actor_member_id=actor.id,
+        action="member.status_schedule_cancelled",
+        resource_type="member",
+        resource_id=member.id,
+        old_value={"status": row.target_status, "apply_on": row.apply_on.isoformat()},
+        request=request,
+    )
+    db.delete(row)
+    db.flush()
 
 
 def get_draft(db: Session) -> HandoverDraft | None:
@@ -429,6 +473,8 @@ def _sync_status_changes(db: Session, *, plan: _Plan, actor_member_id: uuid.UUID
     # whom. The authorization is therefore anchored where an actor exists — here, at commit —
     # exactly as if the handover disabled the member on the spot: a protected member's status
     # takes the system-override authority, and no plan may disable the last superadministrateur.
+    to_disable: set[uuid.UUID] = set()
+    reactivating: set[uuid.UUID] = set()
     for item in plan.items:
         if item.planned_status == item.member.status:
             continue
@@ -436,7 +482,16 @@ def _sync_status_changes(db: Session, *, plan: _Plan, actor_member_id: uuid.UUID
             db, actor_member_id, item.member, action="handover.status_scheduled"
         )
         if item.planned_status == "disabled":
-            rbac.require_not_last_superadmin(db, item.member, action="handover.status_scheduled")
+            to_disable.add(item.member.id)
+        elif item.member.status == "disabled":
+            reactivating.add(item.member.id)
+    # All the plan's deactivations at once: checked one by one, each left the others active,
+    # and one plan could schedule every active superadministrateur. Its reactivations land
+    # the same day, applied first by the sweep: they count, as there.
+    if to_disable:
+        rbac.require_superadmin_remains(
+            db, to_disable, action="handover.status_scheduled", also=reactivating
+        )
 
     pending = {row.member_id: row for row in pending_status_changes(db)}
     planned_members = {item.member.id for item in plan.items}
@@ -520,24 +575,104 @@ def apply_due_status_changes(db: Session, today: date | None = None) -> int:
         .scalars()
         .all()
     )
-    applied = 0
+    due = [r for r in rows if r.member is not None and r.member.status != r.target_status]
+    disabling = [r for r in due if r.target_status == "disabled"]
+    if disabling:
+        # Before the first write, like every other remover: taken after the reactivations'
+        # row locks, it could deadlock with a request holding it and writing those members.
+        rbac.lock_superadmin_invariant(db)
+    # Reactivations first: a superadministrateur coming back the same day counts below.
+    for row in due:
+        if row.target_status != "disabled":
+            _apply_status_change(db, row)
+    db.flush()  # the session does not autoflush: the check below reads the reactivations
+    kept = _superadmins_kept_active(db, disabling)
+    for row in disabling:
+        if row.member_id not in kept:
+            _apply_status_change(db, row)
     for row in rows:
-        member = row.member
-        if member is not None and member.status != row.target_status:
-            # Same helper as the admin edit: it owns the ``disabled_at`` bookkeeping, so a
-            # status deferred to the changeover day cuts access exactly like a manual one.
-            old_status = members_service.set_status(member, row.target_status)
+        # A kept superadministrateur's row stays pending: retried each sweep, it applies as
+        # soon as another superadministrateur is active — the handover's decision is not lost.
+        if row.member_id not in kept:
+            db.delete(row)
+    if rows:
+        db.flush()
+    return len(due) - len(kept)
+
+
+def _apply_status_change(db: Session, row: ScheduledStatusChange) -> None:
+    # Same helper as the admin edit: it owns the ``disabled_at`` bookkeeping, so a status
+    # deferred to the changeover day cuts access exactly like a manual one.
+    old_status = members_service.set_status(db, row.member, row.target_status)
+    audit.record(
+        db,
+        actor_member_id=row.created_by,
+        action="member.status_applied",
+        resource_type="member",
+        resource_id=row.member_id,
+        old_value={"status": old_status},
+        new_value={"status": row.target_status, "apply_on": row.apply_on.isoformat()},
+    )
+
+
+_KEPT_SUPERADMIN_INCIDENT = "Désactivation programmée en attente : dernier superadministrateur"
+
+
+def _superadmins_kept_active(db: Session, disabling: list[ScheduledStatusChange]) -> set[uuid.UUID]:
+    """Invariant 4 at apply time: the commit checked it, but months pass before the
+    changeover day — another superadministrateur may have been disabled or removed from
+    the group since. When the day's deactivations would leave no active superadministrateur,
+    those who would be disabled stay active (all of them: none is a better pick than the
+    others) and their rows stay pending; the rest of the day's changes still apply. Nobody
+    is there to receive a 403, so it is told in the audit log and as an incident on the
+    server page — once, while that incident is open, not at every hourly retry."""
+    if not disabling:
+        return set()
+    actives = rbac.superadmins_none_would_remain(db, [row.member_id for row in disabling])
+    if not actives or _has_open_kept_superadmin_incident(db):
+        return actives
+    for row in disabling:
+        if row.member_id in actives:
             audit.record(
                 db,
                 actor_member_id=row.created_by,
-                action="member.status_applied",
+                action="member.status_skipped",
                 resource_type="member",
-                resource_id=member.id,
-                old_value={"status": old_status},
-                new_value={"status": row.target_status, "apply_on": row.apply_on.isoformat()},
+                resource_id=row.member_id,
+                old_value={"status": row.member.status},
+                new_value={
+                    "status": row.target_status,
+                    "apply_on": row.apply_on.isoformat(),
+                    "reason": "last_superadmin",
+                },
             )
-            applied += 1
-        db.delete(row)
-    if rows:
-        db.flush()
-    return applied
+    # In the sweep's transaction, not through ``server_events.record`` (own session): the
+    # incident must vanish with the rest if a concurrent sweep rolls this one back.
+    db.add(
+        ServerEvent(
+            level="critical",
+            source="handover",
+            message=_KEPT_SUPERADMIN_INCIDENT,
+            detail=(
+                "La passation devait désactiver tous les superadministrateurs actifs "
+                f"({len(actives)}) : l'application serait devenue inadministrable, ils restent "
+                "donc actifs. Leur désactivation reste programmée et s'appliquera dès qu'un "
+                "autre superadministrateur sera actif, à moins de l'annuler depuis leur fiche."
+            ),
+            context={"member_ids": sorted(str(i) for i in actives)},
+        )
+    )
+    return actives
+
+
+def _has_open_kept_superadmin_incident(db: Session) -> bool:
+    return (
+        db.execute(
+            select(ServerEvent.id)
+            .where(ServerEvent.source == "handover")
+            .where(ServerEvent.message == _KEPT_SUPERADMIN_INCIDENT)
+            .where(ServerEvent.resolved.is_(False))
+            .limit(1)
+        ).first()
+        is not None
+    )

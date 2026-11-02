@@ -3,9 +3,17 @@ import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { createPath, useLocation, useNavigate } from "react-router-dom";
 import { meApi } from "../api/me";
-import { AUTH_EVENT } from "../api/client";
-import { Button } from "../components/Button";
-import { Modal } from "../components/Modal";
+import { EVENEMENT_NON_AUTHENTIFIE } from "@etic-insa/auth";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  PorteeStockageLocal,
+  useThemeApplique,
+} from "@etic-insa/ui";
 import {
   broadcastLogout,
   clearToken,
@@ -16,7 +24,6 @@ import {
 } from "./tokenStorage";
 import { clearProfilePromptDismissal } from "../utils/profileCompletion";
 import { loginSearchForNext } from "../utils/ssoResume";
-import { applyAndRememberTheme, applyTheme, isThemePreference, THEME_STORAGE_KEY } from "../utils/theme";
 import type { MeResponse, ThemePreference } from "../types/api";
 
 interface AuthContextValue {
@@ -36,6 +43,12 @@ interface AuthContextValue {
   /** True when the connected member is a super administrateur (holds `*`). */
   isSuperadmin: boolean;
   refresh: () => Promise<void>;
+  /** Compteur de version de la photo du compte connecté. L'URL `/members/{id}/photo` ne change
+   *  pas quand on remplace ou supprime la photo : les `Avatar` qui l'affichent le prennent comme
+   *  `refreshKey` pour refaire la requête. */
+  photoVersion: number;
+  /** À appeler après un envoi ou une suppression de la photo **du compte connecté**. */
+  bumpPhotoVersion: () => void;
   /** Change le thème du compte : peint aussitôt, puis enregistré sur le compte. Si
    *  l'enregistrement échoue, le thème précédent est rétabli et la promesse rejette. */
   setTheme: (theme: ThemePreference) => Promise<void>;
@@ -56,33 +69,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const bumpPhotoVersion = useCallback(() => setPhotoVersion((v) => v + 1), []);
   // Trois états, pas deux drapeaux : fermer la fenêtre ne rend pas la session valide (« dismissed »
   // compte encore comme expirée pour la page de login et le rattrapage au focus), et le prochain
   // 401 la rouvre.
   const [expiry, setExpiry] = useState<"none" | "open" | "dismissed">("none");
   const sessionExpired = expiry !== "none";
 
-  // Le thème suit le compte : appliqué dès que /me est chargé, puis à chaque changement. Rien ne
-  // se passe à la déconnexion — l'écran de login garde le dernier thème de ce navigateur.
-  // `?.` sur `preferences` : un backend pas encore migré (déploiement décalé) ne doit pas faire
-  // tomber toute l'application pour une question de couleurs.
-  const theme = me?.preferences?.theme;
-  useEffect(() => {
-    if (theme) applyAndRememberTheme(theme);
-  }, [theme]);
-
-  // Un changement de thème dans un autre onglet (même compte : la session est partagée) arrive
-  // par l'événement `storage` de la copie locale ; on s'y aligne sans rappeler le serveur.
-  useEffect(() => {
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== THEME_STORAGE_KEY || !isThemePreference(event.newValue)) return;
-      const next = event.newValue;
-      applyTheme(next);
-      setMe((prev) => (prev ? withTheme(prev, next) : prev));
-    };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, []);
+  // Le thème suit le compte (`useThemeApplique` d'@etic-insa/ui) : peint et mémorisé dans ce
+  // navigateur dès que /me est chargé, puis à chaque changement. Rien ne se passe à la
+  // déconnexion (`me` nul : thème `undefined`) — l'écran de login garde le dernier thème de ce
+  // navigateur. `?.` sur `preferences` : un backend pas encore migré (déploiement décalé) ne doit
+  // pas faire tomber toute l'application pour une question de couleurs.
+  // Un changement de thème dans un autre onglet (même compte : la session est partagée) est
+  // peint par le hook, puis le rappel aligne `me` sans rappeler le serveur.
+  useThemeApplique(me?.preferences?.theme, (next) => {
+    setMe((prev) => (prev ? withTheme(prev, next) : prev));
+  });
 
   /** Charge /me. Rejette si la session n'est pas (ou plus) valide, en purgeant le jeton : les
    * appelants (démarrage, callback de login) affichent l'erreur ou repartent au login. */
@@ -169,8 +173,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // en cours — avec ses lignes, qui ne sont nulle part ailleurs. On lève juste le drapeau, la
     // fenêtre de reconnexion s'affiche par-dessus.
     const handleUnauthorized = () => setExpiry(me ? "open" : "none");
-    window.addEventListener(AUTH_EVENT, handleUnauthorized);
-    return () => window.removeEventListener(AUTH_EVENT, handleUnauthorized);
+    window.addEventListener(EVENEMENT_NON_AUTHENTIFIE, handleUnauthorized);
+    return () => window.removeEventListener(EVENEMENT_NON_AUTHENTIFIE, handleUnauthorized);
   }, [me]);
 
   // Filet de rattrapage quand la diffusion inter-onglets n'a pas lieu (canal indisponible) : au
@@ -253,6 +257,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasPermission,
       isSuperadmin,
       refresh: loadMe,
+      photoVersion,
+      bumpPhotoVersion,
       setTheme,
     }),
     [
@@ -264,13 +270,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       hasPermission,
       isSuperadmin,
       loadMe,
+      photoVersion,
+      bumpPhotoVersion,
       setTheme,
     ],
   );
 
   return (
     <AuthContext.Provider value={value}>
-      {children}
+      {/* Réglages gardés dans le navigateur (colonnes, filtres) : un jeu par membre, pas un par
+          navigateur — deux personnes qui se succèdent sur un poste partagé ne se les passent pas. */}
+      <PorteeStockageLocal portee={me?.member_id}>{children}</PorteeStockageLocal>
       {expiry === "open" && me ? (
         <SessionExpiredDialog onDismiss={() => setExpiry("dismissed")} />
       ) : null}
@@ -302,17 +312,32 @@ function SessionExpiredDialog({ onDismiss }: { onDismiss: () => void }) {
 
   const search = loginSearchForNext(createPath(location));
   return (
-    <Modal
-      title="Session expirée"
-      onClose={onDismiss}
-      footer={
-        <>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onDismiss();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Session expirée</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-3 text-sm">
+          <p>
+            Plus rien ne peut être enregistré. Reconnectez-vous : vous reviendrez ensuite sur
+            cette page.
+          </p>
+          <p>
+            Une saisie en cours non enregistrée serait perdue — pour la garder, reconnectez-vous
+            plutôt dans un nouvel onglet : cette page reprendra d'elle-même.
+          </p>
+        </div>
+        <DialogFooter>
           {/* Pas de `next` ici : le nouvel onglet n'a pas à rouvrir la page, celle-ci reprend seule. */}
-          <Button onClick={() => window.open("/login", "_blank", "noopener")}>
+          <Button variant="outline" onClick={() => window.open("/login", "_blank", "noopener")}>
             Nouvel onglet
           </Button>
           <Button
-            variant="primary"
             onClick={() => {
               onDismiss();
               navigate({ pathname: "/login", search }, { replace: true });
@@ -320,17 +345,9 @@ function SessionExpiredDialog({ onDismiss }: { onDismiss: () => void }) {
           >
             Se reconnecter
           </Button>
-        </>
-      }
-    >
-      <p>
-        Plus rien ne peut être enregistré. Reconnectez-vous : vous reviendrez ensuite sur cette page.
-      </p>
-      <p>
-        Une saisie en cours non enregistrée serait perdue — pour la garder, reconnectez-vous plutôt
-        dans un nouvel onglet : cette page reprendra d'elle-même.
-      </p>
-    </Modal>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

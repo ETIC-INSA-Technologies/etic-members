@@ -15,12 +15,11 @@ préfixe ET un code rattaché via ``application_permissions``.
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import event
 
-from app.core.db import SessionLocal, engine
+from app.core.db import SessionLocal
 from app.models import Mandate
 from app.services.mandates import current_mandate_year
-from tests.conftest import app_headers, attach_app_permission
+from tests.conftest import SqlCounter, app_headers, attach_app_permission
 from tests.test_sso import introspect, obtain_code, redeem
 
 AUTHZ_READ = "eticmembers.authz.read"
@@ -37,32 +36,6 @@ AUTHZ_BUDGET = 5
 
 
 pytestmark = pytest.mark.usefixtures("sso_secrets")
-
-
-class _Counter:
-    def __init__(self) -> None:
-        self.statements: list[str] = []
-
-    def reset(self) -> None:
-        self.statements = []
-
-    @property
-    def count(self) -> int:
-        return len(self.statements)
-
-
-@pytest.fixture()
-def sql_counter():
-    counter = _Counter()
-
-    def _record(conn, cursor, statement, parameters, context, executemany):
-        counter.statements.append(statement)
-
-    event.listen(engine, "before_cursor_execute", _record)
-    try:
-        yield counter
-    finally:
-        event.remove(engine, "before_cursor_execute", _record)
 
 
 def _seed(client, make_member, make_app, make_position, grant_permission, *, superadmin=False):
@@ -97,7 +70,7 @@ def _seed(client, make_member, make_app, make_position, grant_permission, *, sup
     return app, secret, member, token
 
 
-def _describe(counter: _Counter) -> str:
+def _describe(counter: SqlCounter) -> str:
     lines = (s.splitlines()[0][:110] for s in counter.statements)
     return "\n".join(f"  {i + 1}. {line}" for i, line in enumerate(lines))
 

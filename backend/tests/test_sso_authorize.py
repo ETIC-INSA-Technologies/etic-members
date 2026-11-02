@@ -28,6 +28,7 @@ from app.core.config import (
 )
 from app.core.db import SessionLocal
 from app.models import Member
+from app.services import members as members_service
 from tests.conftest import REDIRECT, app_headers, auth_headers, establish_cookie, pkce_pair
 
 ADMIN_URL = "https://admin.test"
@@ -233,7 +234,9 @@ def test_disabled_member_is_403(https, make_member, make_app):
     establish_cookie(https, member)
     session = SessionLocal()
     try:
-        session.get(Member, member.id).status = "disabled"
+        # Through the real path, which also revokes the session (``token_version``): the
+        # contract's 403 still wins over the 401 the admin API answers then.
+        members_service.set_status(session, session.get(Member, member.id), "disabled")
         session.commit()
     finally:
         session.close()
@@ -322,6 +325,35 @@ def test_logout_clears_the_cookie(https, make_member, make_app):
     assert "path=/api/v1/auth/sso" in header
     assert not https.cookies.get(COOKIE_NAME)
     assert authorize(https).headers["location"].startswith(f"{ADMIN_URL}/login?")
+
+
+def test_logout_of_a_disabled_member_still_clears_the_cookie(https, make_member, make_app):
+    """Disabling revoked the session: logout has nothing left to revoke (no bump, which a
+    revoked token must not be able to trigger), but the SSO cookie must not outlive it."""
+    make_app()
+    member = make_member()
+    establish_cookie(https, member)
+    session = SessionLocal()
+    try:
+        members_service.set_status(session, session.get(Member, member.id), "disabled")
+        session.commit()
+        version = session.get(Member, member.id).token_version
+    finally:
+        session.close()
+    resp = https.post("/api/v1/auth/logout", headers=auth_headers(member.google_sub, member.email))
+    assert resp.status_code == 204, resp.text
+    assert "max-age=0" in resp.headers["set-cookie"].lower()
+    assert not https.cookies.get(COOKIE_NAME)
+    session = SessionLocal()
+    try:
+        assert session.get(Member, member.id).token_version == version
+    finally:
+        session.close()
+
+
+def test_logout_with_a_forged_token_is_refused(https):
+    resp = https.post("/api/v1/auth/logout", headers={"Authorization": "Bearer pas-un-jeton"})
+    assert resp.status_code == 401
 
 
 # --- Google login sets the cookie -----------------------------------------------------------

@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { EmptyState, PageContainer } from "@etic-insa/ui";
+import { ShieldAlertIcon } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 
 interface RequirePermissionProps {
@@ -17,12 +19,13 @@ export function RequirePermission({ anyOf, children }: RequirePermissionProps) {
   const allowed = anyOf.length === 0 || anyOf.some((p) => hasPermission(p));
   if (!allowed) {
     return (
-      <div className="page">
-        <div className="alert alert-info">
-          Vous n'avez pas la permission nécessaire ({anyOf.join(" ou ")}) pour accéder à cette
-          section.
-        </div>
-      </div>
+      <PageContainer>
+        <EmptyState
+          icone={ShieldAlertIcon}
+          titre="Accès refusé"
+          description={`Vous n'avez pas la permission nécessaire (${anyOf.join(" ou ")}) pour accéder à cette section.`}
+        />
+      </PageContainer>
     );
   }
   return <>{children}</>;

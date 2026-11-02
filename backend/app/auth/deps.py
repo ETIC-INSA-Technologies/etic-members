@@ -130,17 +130,24 @@ def _try_bootstrap_relink(db: Session, identity: GoogleIdentity) -> Member | Non
     return member
 
 
-def resolve_member_from_token(db: Session, token: str) -> Member:
+def resolve_member_from_token(
+    db: Session, token: str, *, revoked_before_disabled: bool = False
+) -> Member:
     """Validate an ETIC session / Google / mock token and resolve the active member.
 
     The whole admin authentication chain, independent of HOW the token reached us: the
     ``Authorization`` header (:func:`get_current_member`) or, for the one navigation
     endpoint that needs it, the path-restricted SSO cookie (auth/sso_cookie.py,
-    ``GET /auth/sso/authorize``). Same checks, same order, in both cases.
+    ``GET /auth/sso/authorize``). Same checks in both cases.
 
     401 if the token is invalid/expired/wrong-audience/email-unverified/revoked.
     404 if no member is linked to the Google ``sub``.
     403 if the member is disabled.
+
+    A disabled member's open session is both revoked (disabling bumps ``token_version``) and
+    disabled: ``revoked_before_disabled`` picks which answer wins. The admin API asks for the
+    401 (see :func:`get_current_member`); the SSO cookie keeps the 403 its external contract
+    documents (docs/etic-members-external/AUTHENTICATION.md, ``/authorize``).
     """
     try:
         identity = verify_token(token, settings)
@@ -159,9 +166,8 @@ def resolve_member_from_token(db: Session, token: str) -> Member:
         else:
             raise not_found("Compte Google non associé à un membre.")
 
-    if member.status == "disabled":
-        raise forbidden("Compte désactivé.")
-
+    if not revoked_before_disabled:
+        _require_enabled(member)
     # Révocation de session : un jeton émis avant le dernier bump de ``members.token_version``
     # ne vaut plus rien (déconnexion, désactivation, jeton volé). Sans ce contrôle, un jeton
     # « rester connecté » resterait valide 30 jours sans aucun moyen de le révoquer autrement
@@ -170,9 +176,16 @@ def resolve_member_from_token(db: Session, token: str) -> Member:
         check_token_version(token, member.token_version, settings)
     except TokenVerificationError as exc:
         raise AppError("unauthenticated", exc.message, 401) from exc
+    if revoked_before_disabled:
+        _require_enabled(member)
 
     _touch_last_login(db, member)
     return member
+
+
+def _require_enabled(member: Member) -> None:
+    if member.status == "disabled":
+        raise forbidden("Compte désactivé.")
 
 
 def get_current_member(request: Request, db: Session = Depends(get_db)) -> Member:
@@ -180,8 +193,14 @@ def get_current_member(request: Request, db: Session = Depends(get_db)) -> Membe
 
     401 if the header is missing or the token is invalid/expired/revoked, 404 if no member
     is linked to the ``sub``, 403 if the member is disabled.
+
+    A session open when its member was disabled gets the 401 (revoked), not the 403: the
+    admin ends a session on a 401 (« Session expirée », then « Compte désactivé » at the
+    next login), whichever path disabled the member — a 403 left it open on failing pages.
     """
-    return resolve_member_from_token(db, _extract_bearer_token(request))
+    return resolve_member_from_token(
+        db, _extract_bearer_token(request), revoked_before_disabled=True
+    )
 
 
 def require_permission(code: str) -> Callable[..., Member]:

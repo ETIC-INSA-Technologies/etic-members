@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
-import { Modal } from "./Modal";
-import { Button } from "./Button";
-import { ErrorBanner } from "./ErrorBanner";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  ErrorBanner,
+  Slider,
+  fermerSaufEnCours,
+} from "@etic-insa/ui";
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -14,6 +22,7 @@ import {
   zoomTo,
 } from "../utils/avatarCrop";
 import type { CropState, ImageSize } from "../utils/avatarCrop";
+import { AVATAR_SIZE } from "./Avatar";
 
 interface AvatarCropDialogProps {
   file: File;
@@ -152,82 +161,99 @@ export function AvatarCropDialog({ file, onConfirm, onCancel }: AvatarCropDialog
 
   const style = framing ? imageStyle(framing.image, framing.crop) : undefined;
 
+  // Ouvert dès son montage : l'appelant le monte quand une photo est choisie. Rendu dans un
+  // autre dialogue (complétion du profil), il en devient le dialogue imbriqué de Base UI :
+  // Échap ne ferme que lui.
   return (
-    <Modal
-      title="Recadrer la photo"
-      className="modal-sm"
-      // Closing mid-export would not stop it: the photo would be sent after the cancel.
-      onClose={() => !exporting && onCancel()}
-      footer={
-        <>
-          <Button onClick={onCancel} disabled={exporting}>
+    <Dialog open onOpenChange={fermerSaufEnCours(exporting, onCancel)}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Recadrer la photo</DialogTitle>
+        </DialogHeader>
+        <ErrorBanner erreur={error} />
+        <div
+          ref={stageRef}
+          // Le cercle du milieu est le cercle inscrit du carré recadré ; le reste de l'image est
+          // grisé par l'ombre étendue du masque, rognée par la scène. Les positions dans le
+          // carré sont des pourcentages de son côté (voir `utils/avatarCrop.ts`).
+          className="relative mx-auto aspect-square w-full max-w-80 cursor-grab touch-none overflow-hidden rounded-lg bg-muted select-none outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing"
+          tabIndex={0}
+          role="group"
+          aria-label="Cadrage de la photo : faites glisser ou utilisez les flèches pour déplacer, + et - pour zoomer"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onKeyDown={onKeyDown}
+        >
+          <div ref={cropBoxRef} className="absolute inset-[10%]">
+            {url ? (
+              <img
+                ref={imgRef}
+                className={CROP_IMG}
+                src={url}
+                alt=""
+                draggable={false}
+                style={style ?? { visibility: "hidden" }}
+                onLoad={onLoad}
+                onError={() => setError(new Error("Impossible de lire cette image."))}
+              />
+            ) : null}
+            <span
+              className="pointer-events-none absolute inset-0 rounded-full border-2 border-white/90 shadow-[0_0_0_9999px_rgba(10,12,16,0.6)]"
+              aria-hidden="true"
+            />
+          </div>
+        </div>
+
+        <div className="mx-auto flex w-full max-w-80 items-center gap-3">
+          {/* Le nom va au curseur par `aria-label` (relayé par le Slider) : le texte visible
+              n'est là que pour l'œil. */}
+          <span aria-hidden="true">Zoom</span>
+          <Slider
+            aria-label="Zoom"
+            className="flex-1"
+            min={MIN_ZOOM}
+            max={MAX_ZOOM}
+            step={0.01}
+            value={framing?.crop.zoom ?? MIN_ZOOM}
+            disabled={!loaded}
+            onValueChange={(value) => {
+              const zoom = Array.isArray(value) ? value[0] : value;
+              update((image, crop) => zoomTo(image, crop, zoom));
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-center gap-3">
+          <span className="text-muted-foreground">Aperçu</span>
+          {[AVATAR_SIZE, 32].map((size) => (
+            <span
+              key={size}
+              className="relative shrink-0 overflow-hidden rounded-full border bg-muted"
+              style={{ width: size, height: size }}
+            >
+              {url && style ? <img className={CROP_IMG} src={url} alt="" style={style} /> : null}
+            </span>
+          ))}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onCancel} disabled={exporting} focusableWhenDisabled>
             Annuler
           </Button>
-          <Button variant="primary" onClick={confirm} disabled={!loaded || exporting}>
-            {exporting ? "…" : "Utiliser cette photo"}
+          <Button onClick={confirm} enCours={exporting} disabled={!loaded}>
+            Utiliser cette photo
           </Button>
-        </>
-      }
-    >
-      {error ? <ErrorBanner error={error} /> : null}
-      <div
-        ref={stageRef}
-        className="avatar-crop-stage"
-        tabIndex={0}
-        role="group"
-        aria-label="Cadrage de la photo : faites glisser ou utilisez les flèches pour déplacer, + et - pour zoomer"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        onKeyDown={onKeyDown}
-      >
-        <div ref={cropBoxRef} className="avatar-crop-box">
-          {url ? (
-            <img
-              ref={imgRef}
-              className="avatar-crop-img"
-              src={url}
-              alt=""
-              draggable={false}
-              style={style ?? { visibility: "hidden" }}
-              onLoad={onLoad}
-              onError={() => setError(new Error("Impossible de lire cette image."))}
-            />
-          ) : null}
-          <span className="avatar-crop-mask" aria-hidden="true" />
-        </div>
-      </div>
-
-      <div className="avatar-crop-zoom">
-        <label htmlFor="avatar-crop-zoom">Zoom</label>
-        <input
-          id="avatar-crop-zoom"
-          name="avatar-crop-zoom"
-          type="range"
-          min={MIN_ZOOM}
-          max={MAX_ZOOM}
-          step={0.01}
-          value={framing?.crop.zoom ?? MIN_ZOOM}
-          disabled={!loaded}
-          onChange={(e) => {
-            const zoom = Number(e.target.value);
-            update((image, crop) => zoomTo(image, crop, zoom));
-          }}
-        />
-      </div>
-
-      <div className="avatar-crop-previews">
-        <span className="help-text">Aperçu</span>
-        {[64, 32].map((size) => (
-          <span key={size} className="avatar" style={{ width: size, height: size }}>
-            {url && style ? <img className="avatar-crop-img" src={url} alt="" style={style} /> : null}
-          </span>
-        ))}
-      </div>
-    </Modal>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
+
+/** L'image placée par `imageStyle` (position et taille en %) : ni plafond de largeur (celui
+ *  du preflight de Tailwind la rognerait), ni clic (le glisser revient à la scène). */
+const CROP_IMG = "pointer-events-none absolute max-w-none";
 
 /**
  * Draws the framed square on a canvas. A PNG stays a PNG (it may be transparent); anything

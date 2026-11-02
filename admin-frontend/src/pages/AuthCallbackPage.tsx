@@ -4,11 +4,16 @@ import { clearLoginReturn, completeGoogleLogin, peekLoginNext, peekLoginResume }
 import { useAuth } from "../auth/AuthContext";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
 import { loginSearch, normalizeLoginNext, normalizeSsoResume } from "../utils/ssoResume";
-import { ErrorBanner } from "../components/ErrorBanner";
-import { Loading } from "../components/Loading";
-import { Button } from "../components/Button";
-
-const WAITING_TITLE = "Connexion en cours… | ETIC Members";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CenteredScreen,
+  ErrorBanner,
+  Loading,
+  useDocumentTitle,
+} from "@etic-insa/ui";
 
 export function AuthCallbackPage() {
   const { loginWithToken } = useAuth();
@@ -17,15 +22,8 @@ export function AuthCallbackPage() {
   const [error, setError] = useState<unknown>(null);
   const ran = useRef(false);
 
-  // Page d'attente : l'onglet le dit aussi (lecteurs d'écran, barre d'onglets) — et rend le
-  // titre de l'application en partant.
-  useEffect(() => {
-    const previous = document.title;
-    document.title = WAITING_TITLE;
-    return () => {
-      document.title = previous;
-    };
-  }, []);
+  // Page d'attente : l'onglet le dit aussi.
+  useDocumentTitle("Connexion en cours… | ETIC Members");
 
   useEffect(() => {
     if (ran.current) return;
@@ -70,18 +68,22 @@ export function AuthCallbackPage() {
     : "/login";
 
   return (
-    <div className="login-screen">
-      <div className="login-card">
-        <h1>Connexion en cours…</h1>
-        <ErrorBanner error={error} />
-        {!error ? (
-          <Loading label="Validation du jeton Google…" />
-        ) : (
-          <Button style={{ width: "100%" }} onClick={() => navigate(loginPath)}>
-            Retour à la connexion
-          </Button>
-        )}
-      </div>
-    </div>
+    <CenteredScreen>
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <h1 className="text-xl font-semibold">Connexion en cours…</h1>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <ErrorBanner erreur={error} />
+          {!error ? (
+            <Loading libelle="Validation du jeton Google…" />
+          ) : (
+            <Button variant="outline" className="w-full" onClick={() => navigate(loginPath)}>
+              Retour à la connexion
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    </CenteredScreen>
   );
 }

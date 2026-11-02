@@ -13,7 +13,7 @@ function renderField(value: string, onChange = vi.fn()) {
 
 describe("CronField", () => {
   it("marque le préréglage correspondant et replie l'expression", () => {
-    const { container } = render(
+    render(
       <CronField idPrefix="db-cron" value="0 3 * * 0" defaultValue="0 3 * * 0" onChange={vi.fn()} />,
     );
     expect(screen.getByRole("button", { name: "Hebdomadaire" })).toHaveAttribute(
@@ -24,14 +24,21 @@ describe("CronField", () => {
       "aria-pressed",
       "false",
     );
-    expect(container.querySelector("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: /Tous les dimanches/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    expect(screen.queryByLabelText("Expression CRON")).not.toBeInTheDocument();
   });
 
   it("ouvre l'expression quand la valeur ne correspond à aucun préréglage", () => {
-    const { container } = render(
+    render(
       <CronField idPrefix="db-cron" value="15 2 * * 3" defaultValue="0 3 * * 0" onChange={vi.fn()} />,
     );
-    expect(container.querySelector("details")).toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: /Expression CRON/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     expect(screen.getByLabelText("Expression CRON")).toHaveValue("15 2 * * 3");
     // Aucun préréglage n'est actif : la cadence est libre.
     for (const name of ["Quotidien", "Hebdomadaire", "Mensuel"]) {

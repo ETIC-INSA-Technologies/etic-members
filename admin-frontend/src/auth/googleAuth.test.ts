@@ -10,7 +10,7 @@ import {
 
 vi.mock("../api/client", () => ({ api: { post: vi.fn() } }));
 vi.mock("../config", () => ({ GOOGLE_CLIENT_ID: "client-id" }));
-// jsdom n'a pas de `crypto.subtle` : le PKCE est hors sujet ici, on fixe ses valeurs.
+// Le PKCE est hors sujet ici : on fixe ses valeurs.
 vi.mock("./pkce", () => ({
   generateCodeVerifier: () => "verifier",
   generateCodeChallenge: async () => "challenge",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
@@ -12,7 +13,6 @@ from app.core.constants import WILDCARD_PERMISSION
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.models import Member
-from app.models.member import MEMBER_ACCOUNT_TYPES
 from app.schemas.common import Paginated
 from app.schemas.member import (
     GroupAssignRequest,
@@ -22,11 +22,19 @@ from app.schemas.member import (
     MandateBrief,
     MemberBulkDeleteIn,
     MemberBulkDeleteOut,
+    MemberBulkStatusIn,
+    MemberBulkStatusOut,
     MemberCreate,
+    MemberDeleteMatchingIn,
     MemberDetail,
     MemberDisableResponse,
     MemberListItem,
+    MemberListQuery,
+    MemberMatchingPreview,
+    MemberMatchingPreviewIn,
+    MemberStatusMatchingIn,
     MemberUpdate,
+    ScheduledStatusOut,
 )
 from app.schemas.member_import import (
     ExistingMemberBrief,
@@ -42,6 +50,7 @@ from app.schemas.member_import import (
     MemberImportRowOut,
     MemberImportSchemaResponse,
 )
+from app.services import handover as handover_service
 from app.services import member_import as member_import_service
 from app.services import members as members_service
 from app.services import rbac
@@ -90,6 +99,7 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
     ]
     effective = rbac.effective_permissions(db, member.id)
     permissions = sorted(effective)
+    scheduled = handover_service.scheduled_status_of(db, member.id)
     return MemberDetail(
         id=member.id,
         google_sub=member.google_sub,
@@ -116,31 +126,23 @@ def _to_detail(db: Session, member: Member) -> MemberDetail:
         created_at=member.created_at,
         last_login_at=member.last_login_at,
         is_superadmin=WILDCARD_PERMISSION in effective,
+        # A row whose status the member already has announces nothing (the sweep will only
+        # consume it): not shown.
+        scheduled_status=(
+            ScheduledStatusOut(target_status=scheduled.target_status, apply_on=scheduled.apply_on)
+            if scheduled is not None and scheduled.target_status != member.status
+            else None
+        ),
     )
 
 
 @router.get("", response_model=Paginated[MemberListItem])
 def list_members(
-    status: str | None = Query(None, description="Filtrer par statut"),
-    group: str | None = Query(None, description="Filtrer par code de groupe"),
-    account_type: str | None = Query(
-        None, description="Filtrer par type de compte (person | functional)"
-    ),
-    search: str | None = Query(None, description="Recherche nom, prénom ou e-mail"),
-    sort_by: str = Query("created_at", description="Champ de tri"),
-    sort_dir: str = Query("desc", description="Sens du tri (asc | desc)"),
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    query: Annotated[MemberListQuery, Query()],
     current: Member = Depends(require_permission("eticmembers.members.read")),
     db: Session = Depends(get_db),
 ) -> Paginated[MemberListItem]:
-    if account_type is not None and account_type not in MEMBER_ACCOUNT_TYPES:
-        raise AppError(
-            "validation_error",
-            f"Type de compte invalide. Valeurs autorisées: {', '.join(MEMBER_ACCOUNT_TYPES)}.",
-            422,
-            {"field": "account_type"},
-        )
+    sort_by, sort_dir = query.sort_by, query.sort_dir
     if sort_by not in members_service.SORT_KEYS:
         raise AppError(
             "validation_error",
@@ -157,30 +159,31 @@ def list_members(
         )
     items, total = members_service.list_members(
         db,
-        status=status,
-        group=group,
-        account_type=account_type,
-        search=search,
+        filters=query,
         sort_by=sort_by,
         sort_dir=sort_dir,
-        limit=limit,
-        offset=offset,
+        limit=query.limit,
+        offset=query.offset,
     )
     member_ids = [m.id for m in items]
     superadmin_ids = rbac.superadmin_member_ids(db, member_ids)
+    protected_ids = rbac.protected_member_ids(db, member_ids)
     positions_by_member = current_positions_by_member(db, member_ids)
-    # ``is_superadmin`` and ``current_positions`` are computed, not ORM attributes, and each
-    # costs one query for the whole page: validate the ORM row, then overlay them.
+    # ``is_superadmin``, ``is_protected`` and ``current_positions`` are computed, not ORM
+    # attributes, each for the whole page at once: validate the ORM row, then overlay them.
     items_out = [
         MemberListItem.model_validate(m).model_copy(
             update={
                 "is_superadmin": m.id in superadmin_ids,
+                "is_protected": m.id in protected_ids,
                 "current_positions": positions_by_member.get(m.id, []),
             }
         )
         for m in items
     ]
-    return Paginated[MemberListItem](items=items_out, total=total, limit=limit, offset=offset)
+    return Paginated[MemberListItem](
+        items=items_out, total=total, limit=query.limit, offset=query.offset
+    )
 
 
 @router.get("/{member_id}", response_model=MemberDetail)
@@ -230,6 +233,18 @@ def delete_member(
     members_service.delete_member(db, member=member, actor=current, request=request)
 
 
+@router.delete("/{member_id}/scheduled-status", status_code=204)
+def cancel_scheduled_status(
+    member_id: uuid.UUID,
+    request: Request,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> None:
+    """Annule le changement de statut que la passation a programmé pour ce membre."""
+    member = members_service.get_member_or_404(db, member_id)
+    handover_service.cancel_scheduled_status(db, member=member, actor=current, request=request)
+
+
 @router.post("/delete", response_model=MemberBulkDeleteOut)
 def bulk_delete_members(
     payload: MemberBulkDeleteIn,
@@ -243,6 +258,82 @@ def bulk_delete_members(
         db, member_ids=payload.ids, actor=current, request=request
     )
     return MemberBulkDeleteOut(deleted=deleted)
+
+
+@router.post("/matching/preview", response_model=MemberMatchingPreview)
+def preview_matching_members(
+    payload: MemberMatchingPreviewIn,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberMatchingPreview:
+    """What a bulk action by filters (``POST /members/delete-matching`` or
+    ``/members/status-matching``) would change — nothing is written. Gives the admin the
+    exact count to confirm (and to send as ``expected_count``)."""
+    plan = members_service.plan_matching(
+        db, filters=payload.filters, action=payload.action, actor=current
+    )
+    return MemberMatchingPreview(
+        matched=plan.matched,
+        affected=plan.affected,
+        excluded_self=plan.excluded_self,
+        excluded_protected=plan.excluded_protected,
+    )
+
+
+@router.post("/delete-matching", response_model=MemberBulkDeleteOut)
+def delete_matching_members(
+    payload: MemberDeleteMatchingIn,
+    request: Request,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberBulkDeleteOut:
+    """Permanently delete every member the list's filters match (all pages) — all or
+    nothing, own account and untouchable protected members excluded, 409 when
+    ``expected_count`` no longer matches (see :func:`members_service.delete_matching`)."""
+    deleted = members_service.delete_matching(
+        db,
+        filters=payload.filters,
+        expected_count=payload.expected_count,
+        actor=current,
+        request=request,
+    )
+    return MemberBulkDeleteOut(deleted=deleted)
+
+
+@router.post("/status", response_model=MemberBulkStatusOut)
+def bulk_set_members_status(
+    payload: MemberBulkStatusIn,
+    request: Request,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberBulkStatusOut:
+    """Disable or reactivate several members at once — one direction per call, all or
+    nothing (see :func:`members_service.set_members_status`)."""
+    changed = members_service.set_members_status(
+        db, member_ids=payload.ids, status=payload.status, actor=current, request=request
+    )
+    return MemberBulkStatusOut(changed=changed)
+
+
+@router.post("/status-matching", response_model=MemberBulkStatusOut)
+def set_matching_members_status(
+    payload: MemberStatusMatchingIn,
+    request: Request,
+    current: Member = Depends(require_permission("eticmembers.members.manage")),
+    db: Session = Depends(get_db),
+) -> MemberBulkStatusOut:
+    """Disable or reactivate every member the list's filters match (all pages) — same
+    exclusions and 409 as ``POST /members/delete-matching`` (see
+    :func:`members_service.set_matching_status`)."""
+    changed = members_service.set_matching_status(
+        db,
+        filters=payload.filters,
+        status=payload.status,
+        expected_count=payload.expected_count,
+        actor=current,
+        request=request,
+    )
+    return MemberBulkStatusOut(changed=changed)
 
 
 @router.post("/{member_id}/disable", response_model=MemberDisableResponse)

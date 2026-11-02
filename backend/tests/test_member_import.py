@@ -372,6 +372,83 @@ def test_validate_normalises_values_and_writes_nothing(client, make_member, gran
     assert _count_members() == before
 
 
+def test_import_may_disable_ones_own_account(client, make_member, grant_permission):
+    """Unlike the record, the import may disable the admin's own account: a file states
+    everyone's status, theirs included."""
+    admin = _admin(make_member, grant_permission)
+    other = make_member(email="other@etic-insa.com")
+    resp = _commit(client, admin, [_row("r1", other.email, status="disabled")])
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["self_disabled"] is False
+
+    resp = _commit(client, admin, [_row("r1", admin.email, status="disabled")])
+    assert resp.status_code == 200, resp.text
+    # Their session is revoked (the admin API now answers 401): the page logs them out.
+    assert resp.json()["self_disabled"] is True
+    session = SessionLocal()
+    try:
+        assert session.get(Member, admin.id).status == "disabled"
+    finally:
+        session.close()
+
+
+def test_validate_flags_rows_disabling_the_last_superadmins(client, make_member, grant_permission):
+    """The rows disabling members, taken together, must leave an active superadmin: said on
+    the rows by the preview, rather than a commit failing on a 403 that names none."""
+    grant_permission("superadministrateur", "*")
+    actor = make_member(groups=["superadministrateur"], email="sa1@etic-insa.com")
+    other = make_member(groups=["superadministrateur"], email="sa2@etic-insa.com")
+
+    # One of the two disabled: the other remains.
+    body = _validate(client, actor, [_row("r1", other.email, status="disabled")])
+    assert "status" not in body["rows"][0]["field_errors"]
+    assert body["can_commit"] is True
+
+    # Both: neither may go, each row says why.
+    rows = [_row("r1", actor.email, status="disabled"), _row("r2", other.email, status="disabled")]
+    body = _validate(client, actor, rows)
+    for row in body["rows"]:
+        assert "dernier superadministrateur actif" in row["field_errors"]["status"]
+    assert body["can_commit"] is False
+    assert _commit(client, actor, rows).status_code != 200
+    session = SessionLocal()
+    try:
+        assert session.get(Member, actor.id).status == "active"
+        assert session.get(Member, other.id).status == "active"
+    finally:
+        session.close()
+
+
+def test_a_superadmin_reactivated_by_the_same_file_lets_the_other_go(
+    client, make_member, grant_permission
+):
+    """The file disables the only active superadmin *before* reactivating another: counted
+    by the preview, and the commit applies the deactivation last, so both agree."""
+    grant_permission("superadministrateur", "*")
+    actor = make_member(groups=["superadministrateur"], email="sa1@etic-insa.com")
+    returning = make_member(groups=["superadministrateur"], email="sa2@etic-insa.com")
+    session = SessionLocal()
+    try:
+        session.get(Member, returning.id).status = "disabled"
+        session.commit()
+    finally:
+        session.close()
+
+    rows = [
+        _row("r1", actor.email, status="disabled"),
+        _row("r2", returning.email, status="active"),
+    ]
+    body = _validate(client, actor, rows)
+    assert body["can_commit"] is True, body
+    assert _commit(client, actor, rows).status_code == 200
+    session = SessionLocal()
+    try:
+        assert session.get(Member, actor.id).status == "disabled"
+        assert session.get(Member, returning.id).status == "active"
+    finally:
+        session.close()
+
+
 def test_validate_reports_field_errors(client, make_member, grant_permission):
     admin = _admin(make_member, grant_permission)
     body = _validate(

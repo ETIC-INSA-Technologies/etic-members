@@ -1,33 +1,52 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { replaceEqualDeep, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError } from "../../../api/client";
+import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  ConfirmDialog,
+  DataTableBulkActions,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  DataTableViewOptions,
+  DraftResumeDialog,
+  ErrorBanner,
+  ExplainedBadge,
+  PageContainer,
+  PageHeader,
+  QueryBoundary,
+  QueryErrorBanner,
+  SectionCard,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  compte,
+  createDataTableColumnHelper,
+  formaterDateHeureLongue,
+  useColumnPrefs,
+  useDataTable,
+  useDebouncedValue,
+} from "@etic-insa/ui";
+import type {
+  DataTableColumnDef,
+  DataTableUnite,
+  DraftResumeDialogProps,
+  RowSelectionState,
+} from "@etic-insa/ui";
+import { ErreurApi } from "@etic-insa/auth";
 import { membersApi } from "../../../api/members";
 import { useMemberImportDraft, useMemberImportSchema } from "../../../hooks/useMemberImport";
 import { positionsQueryOptions, usePositions } from "../../../hooks/usePositions";
 import { usePoles } from "../../../hooks/usePoles";
 import { useMandateYears } from "../../../hooks/useMandate";
-import { useColumnPrefs } from "../../../hooks/useColumnPrefs";
-import { useDebouncedValue } from "../../../hooks/useDebouncedValue";
 import { useDraftUtility } from "../../../hooks/useDraftUtility";
 import { useAuth } from "../../../auth/AuthContext";
-import { Badge } from "../../../components/Badge";
-import { Button } from "../../../components/Button";
-import { DeleteButton } from "../../../components/DeleteButton";
-import { ColumnPicker } from "../../../components/ColumnPicker";
-import { BulkActionBar } from "../../../components/BulkActionBar";
-import { RowCheckbox } from "../../../components/RowCheckbox";
-import { SelectAllCheckbox } from "../../../components/SelectAllCheckbox";
-import { useRowSelection } from "../../../hooks/useRowSelection";
-import { ConfirmDialog } from "../../../components/ConfirmDialog";
-import { ErrorBanner } from "../../../components/ErrorBanner";
-import { ArrowRightIcon, DownloadIcon, FileIcon, UploadIcon } from "../../../components/Icons";
-import { Modal } from "../../../components/Modal";
-import { PageHeader } from "../../../components/PageHeader";
-import { QueryBoundary } from "../../../components/QueryBoundary";
-import { RequiredMark } from "../../../components/RequiredMark";
-import { NO_AUTOFILL } from "../../../utils/noAutofill";
 import {
   MAX_FILE_BYTES,
   mapColumns,
@@ -37,17 +56,27 @@ import {
   rowValues,
   toCsv,
 } from "./csv";
-import { duplicateKeys, duplicatedEmails, emailKey, rowSignature, validateRow } from "./validate";
+import { emailKey, findDuplicates, rowErrors, rowSignature } from "./validate";
 import { MemberImportSummaryDialog } from "./MemberImportSummaryDialog";
 import { MemberImportDoneDialog } from "./MemberImportDoneDialog";
-import { displayValue, displayValueOrEmpty } from "./fieldValue";
+import { ImportTable, PositionGroupOptions, positionName } from "./ImportTable";
+import { ImportDropZone } from "./ImportDropZone";
+import { ImportColumnsPanel } from "./ImportColumnsPanel";
+import {
+  CLEAR_POSITION_VALUE,
+  FILTER_STATES,
+  POSITION_COLUMN_KEY,
+  POSITION_COLUMN_LABEL,
+  STATE_BADGE_LABEL,
+  groupByPole,
+} from "./model";
+import type { ImportColumn, RowState } from "./model";
 import { PLAN_CHANGED } from "../../../types/api";
 import type {
   MemberImportCommitRequest,
   MemberImportCommitResponse,
   MemberImportDraft,
   MemberImportDraftPayload,
-  MemberImportFieldSpec,
   MemberImportMode,
   MemberImportPlanRequest,
   MemberImportPreviewResponse,
@@ -56,86 +85,6 @@ import type {
   MemberImportSchemaResponse,
   Position,
 } from "../../../types/api";
-
-/**
- * Visual state of a line, also used by the « état » filter and by the counters.
- *
- * `ready` vs `update` is not the admin's choice: the e-mail is the member's unique identifier, so
- * a line whose address is already in base updates, any other creates. Only the server knows which,
- * hence `pending` — defaulting to `ready` (green, « Création ») would announce a creation for a
- * line about to update an existing member.
- */
-type RowState = "pending" | "ready" | "update" | "duplicate" | "invalid" | "skipped";
-
-/** Spelled out in the badge's tooltip, the one place with room for an unambiguous wording. */
-const STATE_LABEL: Record<RowState, string> = {
-  pending: "En cours de vérification",
-  ready: "Nouveau membre à créer",
-  update: "Mise à jour d'un membre existant",
-  duplicate: "Doublon dans le fichier",
-  invalid: "Ligne invalide",
-  skipped: "Ligne ignorée",
-};
-
-/** One word per state for the in-table badge; the full wording stays in the badge's title. */
-const STATE_BADGE_LABEL: Record<RowState, string> = {
-  pending: "Vérification…",
-  ready: "Création",
-  update: "Mise à jour",
-  duplicate: "Doublon",
-  invalid: "Invalide",
-  skipped: "Ignorée",
-};
-
-/**
- * States offered by the « état » filter, in badge order. `pending` is left out: it is a transient
- * state of the *page* (a validation in flight), not a property of the line, so filtering on it
- * would empty itself as soon as the server answers. The filter reuses the badge wording so the
- * option and the column read the same.
- */
-const FILTER_STATES: RowState[] = ["ready", "update", "duplicate", "invalid", "skipped"];
-
-/** Clé et libellé de la colonne « poste d'affectation » dans le sélecteur de colonnes. Elle
- * s'y range comme une colonne de fiche, mais ne porte pas une valeur du fichier : d'où la
- * clé dédiée, distincte de celles de `FIELD_SPECS`. */
-const POSITION_COLUMN_KEY = "position";
-const POSITION_COLUMN_LABEL = "Poste d'affectation";
-
-/** Valeur sentinelle du sélecteur de la barre groupée : « retirer le poste des lignes ». */
-const CLEAR_POSITION_VALUE = "__clear__";
-
-/** Une colonne déplaçable du tableau : une colonne de fiche, ou le poste d'affectation. */
-type ImportColumn =
-  | { kind: "field"; key: string; field: MemberImportFieldSpec }
-  | { kind: "position"; key: typeof POSITION_COLUMN_KEY };
-
-/** The assignable positions grouped by pole: the dropdown reads « pôle → poste ». */
-interface PositionGroup {
-  pole: string;
-  poleName: string;
-  positions: Position[];
-}
-
-function groupByPole(positions: Position[], poleNameByCode: Map<string, string>): PositionGroup[] {
-  const groups = new Map<string, PositionGroup>();
-  for (const position of positions) {
-    const group = groups.get(position.pole) ?? {
-      pole: position.pole,
-      poleName: poleNameByCode.get(position.pole) ?? position.pole,
-      positions: [],
-    };
-    group.positions.push(position);
-    groups.set(position.pole, group);
-  }
-  // `GET /positions` ne trie que par nom : l'ordre « pôle puis poste » se fait ici, sinon les
-  // groupes se rangeaient derrière le premier poste de chaque pôle par ordre alphabétique — et
-  // se redistribuaient au moindre renommage.
-  const collator = new Intl.Collator("fr", { sensitivity: "base" });
-  for (const group of groups.values()) {
-    group.positions.sort((a, b) => collator.compare(a.name, b.name));
-  }
-  return [...groups.values()].sort((a, b) => collator.compare(a.poleName, b.poleName));
-}
 
 let rowSeq = 0;
 function nextRowKey(): string {
@@ -170,20 +119,59 @@ function toVerdict(
       plan.rows.map((row) => [row.key, replaceEqualDeep(previous?.rows.get(row.key), row)]),
     ),
     signatures: new Map(sent.map((row) => [row.key, rowSignature(row)])),
-    duplicated: duplicatedEmails(sent),
+    duplicated: findDuplicates(sent).emails,
   };
 }
+
+const VALIDATE_KEY = "member-import-validate";
+
+/**
+ * Clé de cache de la validation d'un tableau : son contenu, condensé. La chaîne JSON entière
+ * (cinq cents lignes) servait de clé — React Query la hache et la compare à chaque rendu, et la
+ * garde en mémoire pour chaque version du tableau. Un condensé de 53 bits (cyrb53), plus la
+ * longueur, rend une collision négligeable.
+ */
+function validationKey(json: string): readonly [string, number, number] {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < json.length; i++) {
+    const ch = json.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return [VALIDATE_KEY, json.length, 4294967296 * (2097151 & h2) + (h1 >>> 0)];
+}
+
+const LIGNES: DataTableUnite = { singulier: "ligne", pluriel: "lignes" };
+
+/** The bulk menu's « remove the position » option, also shown in its trigger once chosen. */
+const BULK_CLEAR_LABEL = "— (retirer le poste)";
+
+/** Toujours en tête, hors préférences : la case de sélection, puis l'état. */
+const LEADING = ["select", "state"] as const;
+
+/** Colonnes affichées tant que la personne n'a rien choisi : l'identité, puis le poste. */
+const DEFAULT_VISIBLE = ["email", "first_name", "last_name", POSITION_COLUMN_KEY, "phone"];
+
+/** An ignored line receives no position (its own menu is disabled): it is not selectable. */
+const notSkipped = (row: MemberImportRowIn) => row.mode !== "skip";
+
+const aide = createDataTableColumnHelper<MemberImportRowIn>();
 
 export function MemberImportPage() {
   const { hasPermission } = useAuth();
   if (!hasPermission("eticmembers.members.manage")) {
     return (
-      <div className="page">
-        <div className="alert alert-info">
-          Vous n'avez pas la permission nécessaire (eticmembers.members.manage) pour importer des
-          membres.
-        </div>
-      </div>
+      <PageContainer>
+        <Alert variant="info">
+          <AlertDescription>
+            Vous n'avez pas la permission nécessaire (eticmembers.members.manage) pour importer
+            des membres.
+          </AlertDescription>
+        </Alert>
+      </PageContainer>
     );
   }
   return <MemberImportLoader />;
@@ -193,7 +181,7 @@ export function MemberImportPage() {
 function MemberImportLoader() {
   const schemaQuery = useMemberImportSchema();
   return (
-    <QueryBoundary query={schemaQuery}>
+    <QueryBoundary requete={schemaQuery}>
       {(schema) => <MemberImportContent schema={schema} />}
     </QueryBoundary>
   );
@@ -202,7 +190,7 @@ function MemberImportLoader() {
 function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { hasPermission } = useAuth();
+  const { hasPermission, logout } = useAuth();
   const draftQuery = useMemberImportDraft();
   // Handing out a position is managing the organisation (`org.manage`, which the server checks
   // at plan and commit time); the column also reads the positions and poles (`org.read`).
@@ -244,16 +232,11 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   // Sélection de lignes : elle n'existe que pour attribuer un poste à plusieurs lignes d'un
   // coup, donc elle apparaît avec la colonne « poste d'affectation » et disparaît avec elle.
-  const {
-    count: selectedCount,
-    isSelected,
-    toggle: toggleSelected,
-    setPageSelection,
-    clear: clearSelection,
-    selectionState,
-    selectedKeys,
-    retain: retainSelection,
-  } = useRowSelection<MemberImportRowIn>((row) => row.key);
+  const [selection, setSelection] = useState<RowSelectionState>({});
+  const clearSelection = useCallback(
+    () => setSelection((s) => (Object.keys(s).length > 0 ? {} : s)),
+    [],
+  );
 
   const applyDraft = useCallback(
     (stored: MemberImportDraft) => {
@@ -286,11 +269,15 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     clearSelection();
   }, [clearSelection]);
 
+  // Mémoïsé : l'autosauvegarde sérialise ce payload, et ne le refait que s'il change d'identité.
+  const draftPayload = useMemo(
+    () =>
+      hasRows ? { rows, mapped_columns: mappedColumns, ignored_columns: ignoredColumns } : null,
+    [hasRows, rows, mappedColumns, ignoredColumns],
+  );
   const draft = useDraftUtility<MemberImportDraft, MemberImportDraftPayload>({
     draftQuery,
-    payload: hasRows
-      ? { rows, mapped_columns: mappedColumns, ignored_columns: ignoredColumns }
-      : null,
+    payload: draftPayload,
     save: (payload, version) => membersApi.saveImportDraft(fileName, payload, version),
     remove: () => membersApi.deleteImportDraft(),
     applyDraft,
@@ -321,13 +308,13 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // sélecteur et le poste en bout de tableau. Les reprendre aurait collé l'e-mail tout à droite
   // (une colonne inconnue y est ajoutée) et laissé le nouvel ordre par défaut sans effet pour
   // quiconque a déjà ouvert la page.
-  const { prefs, toggle, reorder } = useColumnPrefs("member-import-columns-v2", optionalKeys, [
-    "email",
-    "first_name",
-    "last_name",
-    POSITION_COLUMN_KEY,
-    "phone",
-  ]);
+  const { ordre, visibles, basculer, optionsTableau } = useColumnPrefs({
+    cle: "member-import-columns-v2",
+    colonnes: optionalKeys,
+    visiblesParDefaut: DEFAULT_VISIBLE,
+    fixesEnTete: LEADING,
+  });
+
   async function handleFile(file: File) {
     setFileError(null);
     // `accept` only constrains the file picker — a drag-and-drop bypasses it. Without this, a
@@ -420,7 +407,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     // « Poste » included when the picker offers it (`optionalKeys`): a file that names the
     // positions brings their column back too.
     for (const key of new Set(mapping.recognised.map((column) => column.field))) {
-      if (optionalKeys.includes(key) && !prefs.visible.includes(key)) toggle(key);
+      if (optionalKeys.includes(key) && !visibles.includes(key)) basculer(key);
     }
   }
 
@@ -445,8 +432,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     URL.revokeObjectURL(url);
   }
 
-  // These three are props of a memoised row, so their identity must be stable: a fresh closure
-  // each render would re-render all 500 lines at every keystroke. Hence `useCallback` + the
+  // These are props of a memoised row, so their identity must be stable: a fresh closure each
+  // render would re-render all 500 lines at every keystroke. Hence `useCallback` + the
   // functional `setRows`, which needs no dependency on the current rows.
   const setValue = useCallback((key: string, field: string, value: string) => {
     setRows((prev) =>
@@ -495,15 +482,18 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // Two layers: instant client-side checks while typing (formats, lengths, duplicates inside the
   // file), and the authoritative server validation — the only one that knows the members already
   // in base — replayed on a debounce and again at commit time.
+  // `rowErrors` est mis en cache par objet ligne : seule la ligne modifiée est revalidée.
   const clientErrors = useMemo(() => {
-    const map = new Map<string, Record<string, string>>();
-    for (const row of rows) {
-      map.set(row.key, row.mode === "skip" ? {} : validateRow(row.values, fields));
-    }
+    const map = new Map<string, Readonly<Record<string, string>>>();
+    for (const row of rows) map.set(row.key, rowErrors(row, fields));
     return map;
   }, [rows, fields]);
 
-  const duplicates = useMemo(() => duplicateKeys(rows), [rows]);
+  // Les lignes en double et les adresses qu'elles partagent, en un seul passage.
+  const { keys: duplicates, emails: currentDuplicated } = useMemo(
+    () => findDuplicates(rows),
+    [rows],
+  );
 
   // `file_name` travels with the rows: the commit audits the file the members actually came
   // from, which the stored draft cannot be trusted to still be holding.
@@ -512,6 +502,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // cinq cents lignes du tableau, qui n'ont pourtant pas bougé.
   const rowsJson = useMemo(() => JSON.stringify(rows), [rows]);
   const debouncedRowsJson = useDebouncedValue(rowsJson, 700);
+  const debouncedKey = useMemo(() => validationKey(debouncedRowsJson), [debouncedRowsJson]);
 
   /**
    * La validation serveur est une **lecture dérivée des lignes**, pas une mutation : sa clé de
@@ -540,7 +531,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   );
 
   const validationQuery = useQuery({
-    queryKey: ["member-import-validate", debouncedRowsJson],
+    queryKey: debouncedKey,
     queryFn: async () => {
       const sent = JSON.parse(debouncedRowsJson) as MemberImportRowIn[];
       return buildVerdict(sent, await membersApi.validateImport({ rows: sent }));
@@ -550,6 +541,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     enabled: initialized && debouncedRowsJson !== "[]",
     // Le contenu des lignes est la clé : une réponse ne peut pas se périmer sans changer de clé.
     staleTime: Infinity,
+    // Un verdict de cinq cents lignes par version du tableau : on ne garde en cache que de quoi
+    // revenir sur une correction annulée aussitôt, pas toute la séance.
+    gcTime: 30_000,
     // Sans cela, chaque nouvelle clé (un clic sur « Ignorer », une frappe) repartait d'un verdict
     // vide : les cinq cents lignes repassaient à « Vérification… » le temps de l'aller-retour,
     // puis se re-rendaient toutes à la réponse — la page semblait se recharger à chaque clic.
@@ -576,7 +570,6 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
    * doublon, celles qui partagent son adresse).
    */
   const validated = validationQuery.data ?? null;
-  const currentDuplicated = useMemo(() => duplicatedEmails(rows), [rows]);
 
   // L'ordre d'affichage des colonnes mobiles, poste d'affectation compris : il suit les
   // préférences du sélecteur de colonnes.
@@ -595,14 +588,14 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
 
   const columns = useMemo<ImportColumn[]>(() => {
     const ordered: ImportColumn[] = [];
-    for (const key of prefs.order) {
+    for (const key of ordre) {
       if (key === POSITION_COLUMN_KEY) {
         // Forcée, elle reprend sa place enregistrée plutôt que de filer en bout de tableau.
-        if (positionColumn && (forcePositionColumn || prefs.visible.includes(key)))
+        if (positionColumn && (forcePositionColumn || visibles.includes(key)))
           ordered.push({ kind: "position", key: POSITION_COLUMN_KEY });
         continue;
       }
-      if (!prefs.visible.includes(key)) continue;
+      if (!visibles.includes(key)) continue;
       const field = fieldByKey.get(key);
       if (field) ordered.push({ kind: "field", key, field });
     }
@@ -615,7 +608,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       ordered.push({ kind: "position", key: POSITION_COLUMN_KEY });
     }
     return ordered;
-  }, [prefs.order, prefs.visible, fieldByKey, positionColumn, forcePositionColumn]);
+  }, [ordre, visibles, fieldByKey, positionColumn, forcePositionColumn]);
 
   const serverRow = useCallback(
     (row: MemberImportRowIn): MemberImportRowOut | undefined => {
@@ -711,6 +704,24 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     return byColumn;
   }, [rows, clientErrors, serverByKey]);
 
+  /**
+   * Les colonnes **masquées** qui portent des erreurs, et le nombre de lignes concernées.
+   *
+   * Une colonne affichée n'y figure pas : ses cellules portent déjà le message, le répéter ici
+   * ferait croire à un second problème. Le sélecteur de colonnes le dit sur chaque entrée, et
+   * un badge à côté de son bouton le résume.
+   */
+  const flaggedColumns = useMemo(() => {
+    const flagged = new Map<string, number>();
+    for (const key of ordre) {
+      const count = visibles.includes(key) ? 0 : (errorCountByColumn.get(key) ?? 0);
+      if (count > 0 && fieldByKey.has(key)) flagged.set(key, count);
+    }
+    return flagged;
+  }, [ordre, visibles, errorCountByColumn, fieldByKey]);
+  // Clé stable du décompte : les colonnes du sélecteur ne se recalculent que s'il change.
+  const flaggedKey = [...flaggedColumns].map(([key, n]) => `${key}:${n}`).join(",");
+
   const blocking = counts.duplicate + counts.invalid;
   // A line still being checked counts as importable: it is not *known* to be a problem, and the
   // « Enregistrer » button revalidates the whole table against the database anyway — the server,
@@ -738,35 +749,84 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   // « poste d'affectation » column *as displayed* — hidden in the picker, no checkboxes, or the
   // admin would assign positions they cannot see.
   const selectable = columns.some((column) => column.kind === "position");
-  // What a selection may hold: the displayed lines that are imported. An ignored line receives
-  // no position (its own menu is disabled), so it is not selectable either.
-  const selectableRows = useMemo(
-    () => visibleRows.filter((row) => row.mode !== "skip"),
+
+  /*
+   * Le tableau est rendu à la main (voir `ImportRow`), mais le sélecteur de colonnes et la barre
+   * d'actions groupées de la bibliothèque lisent une instance de `useDataTable` : elle porte ici
+   * les colonnes (nom, visibilité, ordre) et la sélection, sans rien afficher elle-même.
+   *
+   * Elle ne lit des lignes que leur clé et leur mode (sélectionnable ou non) : ses données ne
+   * changent qu'avec eux. Lui passer les lignes à jour, c'était reconstruire ses cinq cents
+   * lignes TanStack (et élaguer la sélection) à chaque frappe dans une cellule.
+   */
+  const tableShape = useMemo(
+    () => visibleRows.map((row) => `${row.key}:${row.mode}`).join("\n"),
     [visibleRows],
   );
-  const { allSelected, someSelected } = useMemo(
-    () => selectionState(selectableRows),
-    [selectionState, selectableRows],
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const tableRows = useMemo(() => visibleRows, [tableShape]);
+  const tableColumns = useMemo<DataTableColumnDef<MemberImportRowIn>[]>(
+    () => [
+      aide.display({ id: "select", header: "Sélection", enableHiding: false }),
+      aide.display({ id: "state", header: "État", enableHiding: false }),
+      ...optionalKeys.map((key) => {
+        const label =
+          key === POSITION_COLUMN_KEY ? POSITION_COLUMN_LABEL : (fieldByKey.get(key)?.label ?? key);
+        const errors = flaggedColumns.get(key) ?? 0;
+        return aide.display({
+          id: key,
+          header: label,
+          // Masquée avec des erreurs : la seule place où elles se lisent, c'est ici.
+          meta: {
+            libelle:
+              errors > 0 ? `${label} — ${compte(errors, "ligne")} en erreur` : label,
+          },
+        });
+      }),
+      aide.display({ id: "actions", header: "Actions", enableHiding: false }),
+    ],
+    // `flaggedKey` résume `flaggedColumns`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [optionalKeys, fieldByKey, flaggedKey],
   );
-  // The selection never outlives what it designates: a deleted or newly ignored line leaves
-  // it, and it empties when the column goes away (the bar would otherwise act on lines that can
-  // no longer be unchecked).
-  useEffect(() => {
-    if (!selectable) clearSelection();
-    else retainSelection(rows.filter((row) => row.mode !== "skip"));
-  }, [selectable, rows, clearSelection, retainSelection]);
-  // Les lignes sélectionnables affichées au moment du clic : la portée d'un Maj+clic. Tenue
-  // dans une ref pour garder `onSelectRow` stable (prop des lignes mémoïsées), mise à jour
-  // après rendu — jamais pendant, un rendu abandonné y laisserait des lignes jamais affichées.
-  const selectableRowsRef = useRef(selectableRows);
-  useLayoutEffect(() => {
-    selectableRowsRef.current = selectableRows;
-  }, [selectableRows]);
+  const table = useDataTable({
+    donnees: tableRows,
+    colonnes: tableColumns,
+    idLigne: (row) => row.key,
+    ...optionsTableau,
+    selection,
+    onSelectionChange: setSelection,
+    ligneSelectionnable: notSkipped,
+  });
+  // Lu par `onSelectRow`, qui reste stable (prop des lignes mémoïsées).
+  const tableRef = useRef(table);
+  tableRef.current = table;
   const onSelectRow = useCallback(
-    (row: MemberImportRowIn, extendRange: boolean) =>
-      toggleSelected(row, extendRange ? selectableRowsRef.current : undefined),
-    [toggleSelected],
+    (row: MemberImportRowIn, checked: boolean, extendRange: boolean) => {
+      // Le gestionnaire de TanStack tient l'ancre de la plage (Maj+clic), sur les lignes
+      // affichées.
+      tableRef.current
+        .getRow(row.key, true)
+        ?.getToggleSelectedHandler()({ target: { checked }, shiftKey: extendRange });
+    },
+    [],
   );
+
+  // The selection never outlives what it designates: a newly ignored line leaves it (a deleted
+  // or filtered-out one is dropped by `useDataTable`), and it empties when the column goes away
+  // (the bar would otherwise act on lines that can no longer be unchecked).
+  useEffect(() => {
+    setSelection((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      if (!selectable) return {};
+      const skipped = new Set(rows.filter((row) => row.mode === "skip").map((row) => row.key));
+      if (!keys.some((key) => skipped.has(key))) return prev;
+      return Object.fromEntries(keys.filter((key) => !skipped.has(key)).map((key) => [key, true]));
+    });
+  }, [selectable, rows]);
+
+  const selectedCount = Object.values(selection).filter(Boolean).length;
   // "" = rien de choisi (bouton inactif) ; `CLEAR_POSITION_VALUE` = « retirer le poste ».
   const [bulkPosition, setBulkPosition] = useState("");
   // Une sélection vidée — par la barre, Échap, une attribution, un filtre — désarme aussi le
@@ -776,9 +836,8 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   }, [selectedCount]);
 
   /** Attribue (ou retire, avec « — ») le poste choisi à toutes les lignes sélectionnées. */
-  const applyBulkPosition = useCallback(() => {
-    // The hook's own key set: a key no longer in the table is simply matched by no line.
-    const keys = selectedKeys;
+  function applyBulkPosition() {
+    const keys = new Set(Object.keys(selection).filter((key) => selection[key]));
     if (keys.size === 0 || bulkPosition === "") return;
     const positionId = bulkPosition === CLEAR_POSITION_VALUE ? null : bulkPosition;
     setRows((prev) =>
@@ -790,7 +849,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       ),
     );
     clearSelection();
-  }, [bulkPosition, clearSelection, selectedKeys]);
+  }
 
   const [summaryPlan, setSummaryPlan] = useState<MemberImportPreviewResponse | null>(null);
   const [validationMessage, setValidationMessage] = useState<string | null>(null);
@@ -806,7 +865,7 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       // Le récapitulatif et le tableau parlent alors des mêmes lignes : on alimente le cache de
       // la validation avec cette réponse fraîche, plutôt que de la laisser refaire un tour.
       queryClient.setQueryData(
-        ["member-import-validate", JSON.stringify(variables.rows)],
+        validationKey(JSON.stringify(variables.rows)),
         buildVerdict(variables.rows, data),
       );
       setSummaryPlan(data);
@@ -821,6 +880,20 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       return membersApi.commitImport(request);
     },
     onSuccess: (data) => {
+      // The file disabled the admin's own account, which revoked their session: the next
+      // request would get a 401 and open « Session expirée » over the report. Logged out at
+      // once instead, the login page saying why (navigating first: an authenticated visit
+      // to /login with an `error` stays there).
+      if (data.self_disabled) {
+        draft.markCommitted(); // first: the draft guard would hold the navigation to save it
+        // Dropped rather than invalidated (a refetch would 401): the next login, maybe another
+        // admin's in this tab, must not be served the pre-import list or the purged draft.
+        queryClient.removeQueries({ queryKey: ["members"] });
+        queryClient.removeQueries({ queryKey: ["member-import-draft"] });
+        navigate("/login?error=self_disabled", { replace: true });
+        void logout();
+        return;
+      }
       queryClient.invalidateQueries({ queryKey: ["members"] });
       queryClient.invalidateQueries({ queryKey: ["member-import-draft"] });
       draft.markCommitted(); // committed: nothing left to autosave
@@ -831,9 +904,9 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
       // La base a bougé entre la vérification et le commit (un membre créé ailleurs) : rien n'a
       // été écrit, mais le tableau est périmé. On le revalide et on renvoie l'admin dessus
       // plutôt que de le laisser confirmer un récapitulatif qui ne décrit plus la réalité.
-      if (error instanceof ApiError && error.code === PLAN_CHANGED) {
+      if (error instanceof ErreurApi && error.code === PLAN_CHANGED) {
         setSummaryPlan(null);
-        queryClient.invalidateQueries({ queryKey: ["member-import-validate"] });
+        queryClient.invalidateQueries({ queryKey: [VALIDATE_KEY] });
         setValidationMessage(
           "La base a changé depuis la vérification : les lignes concernées ont été revérifiées. " +
             "Contrôlez le tableau, puis relancez l'enregistrement.",
@@ -845,9 +918,11 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   function openSummary() {
     if (!readyToSave) {
       setValidationMessage(
-        blocking > 0
-          ? `${blocking} ligne(s) bloquent l'import (invalides ou en double) : corrigez-les, ignorez-les ou supprimez-les.`
-          : "Aucune ligne à importer.",
+        blocking > 1
+          ? `${compte(blocking, "ligne")} bloquent l'import (invalides ou en double) : corrigez-les, ignorez-les ou supprimez-les.`
+          : blocking === 1
+            ? "1 ligne bloque l'import (invalide ou en double) : corrigez-la, ignorez-la ou supprimez-la."
+            : "Aucune ligne à importer.",
       );
       return;
     }
@@ -855,27 +930,42 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
     previewMutation.mutate(planRequest);
   }
 
+  // Ce que montrent les filtres change : la sélection, qui désignait ce qu'ils montraient, ne
+  // vaut plus (comme sur la liste des membres).
+  function changeSearch(value: string) {
+    setSearch(value);
+    clearSelection();
+  }
+  function changeStateFilter(value: "" | RowState) {
+    setStateFilter(value);
+    clearSelection();
+  }
+
+  const flaggedLabels = [...flaggedColumns.keys()].map((key) => fieldByKey.get(key)?.label ?? key);
+
   return (
-    <div className="page">
+    <PageContainer>
       <PageHeader
-        title="Importer des membres"
-        subtitle={
+        titre="Importer des membres"
+        description={
           fileName
             ? `Fichier « ${fileName} » — rien n'est enregistré avant votre confirmation.`
             : "Ajouter plusieurs membres à partir d'un fichier CSV."
         }
         actions={
           <>
-            <Button onClick={() => (hasRows ? setConfirmQuit(true) : navigate("/members"))}>
+            <Button
+              variant="outline"
+              onClick={() => (hasRows ? setConfirmQuit(true) : navigate("/members"))}
+            >
               Quitter
             </Button>
             {hasRows ? (
-              <Button variant="danger" onClick={() => setConfirmCancel(true)}>
+              <Button variant="destructive" onClick={() => setConfirmCancel(true)}>
                 Annuler
               </Button>
             ) : null}
             <Button
-              variant="primary"
               onClick={openSummary}
               disabled={!hasRows || previewMutation.isPending || !initialized}
             >
@@ -885,209 +975,183 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
         }
       />
 
-      {fileError ? <div className="alert alert-error">{fileError}</div> : null}
-      {positionColumnIgnored ? (
-        <div className="alert alert-info">
-          La colonne « Poste » du fichier est ignorée : attribuer un poste nécessite les permissions
-          eticmembers.org.read et eticmembers.org.manage. Les membres seront importés sans poste.
-        </div>
+      {fileError ? (
+        <Alert variant="destructive">
+          <AlertDescription>{fileError}</AlertDescription>
+        </Alert>
       ) : null}
-      {previewMutation.error ? <ErrorBanner error={previewMutation.error} /> : null}
-      {positionsQuery.error ? <ErrorBanner error={positionsQuery.error} /> : null}
+      {positionColumnIgnored ? (
+        <Alert variant="info">
+          <AlertDescription>
+            La colonne « Poste » du fichier est ignorée : attribuer un poste nécessite les
+            permissions eticmembers.org.read et eticmembers.org.manage. Les membres seront importés
+            sans poste.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <ErrorBanner erreur={previewMutation.error} />
+      <QueryErrorBanner requete={positionsQuery} />
       {/* Échec d'autosauvegarde et conflit d'écriture : rendus par l'utilitaire de brouillon. */}
       {draft.banners}
 
       {!hasRows ? (
-        <div className="card">
-          <DropZone onFile={handleFile} onDownloadSample={downloadSample} fields={csvColumns} />
-        </div>
+        <Card>
+          <CardContent>
+            <ImportDropZone onFile={handleFile} onDownloadSample={downloadSample} fields={csvColumns} />
+          </CardContent>
+        </Card>
       ) : (
-        <div className="card">
-          <div className="card-header">
-            <h2>
-              {rows.length} ligne(s){" "}
+        <SectionCard
+          titre={
+            <span className="flex flex-wrap items-center gap-2">
+              {compte(rows.length, "ligne")}
               {counts.ready > 0 ? (
-                <Badge variant="success">{counts.ready} création(s)</Badge>
-              ) : null}{" "}
-              {counts.update > 0 ? (
-                <Badge variant="primary">{counts.update} mise(s) à jour</Badge>
-              ) : null}{" "}
-              {blocking > 0 ? <Badge variant="danger">{blocking} à corriger</Badge> : null}{" "}
-              {counts.skipped > 0 ? (
-                <Badge variant="neutral">{counts.skipped} ignorée(s)</Badge>
+                <Badge variant="success">{compte(counts.ready, "création")}</Badge>
               ) : null}
-            </h2>
-            <span className="text-muted">{isStale ? "Vérification…" : null}</span>
-          </div>
-
-          <ColumnsPanel
-            mappedColumns={mappedColumns}
-            ignoredColumns={ignoredColumns}
-            missingFields={missingFields}
-            fieldByKey={columnByKey}
-          />
-
-          {validationMessage ? (
-            <div className="card-controls">
-              <div className="alert alert-error">{validationMessage}</div>
-            </div>
-          ) : null}
-
-          <div className="card-controls import-controls">
-            <input
-              type="search"
-              placeholder="Rechercher par nom ou e-mail…"
-              aria-label="Rechercher par nom ou e-mail"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                // Ce que montrent les filtres change : la sélection, qui désignait ce qu'ils
-                // montraient, ne vaut plus (comme sur la liste des membres).
-                clearSelection();
-              }}
+              {counts.update > 0 ? (
+                <Badge>{compte(counts.update, "mise à jour", "mises à jour")}</Badge>
+              ) : null}
+              {blocking > 0 ? <Badge variant="destructive">{blocking} à corriger</Badge> : null}
+              {counts.skipped > 0 ? (
+                <Badge variant="secondary">{compte(counts.skipped, "ignorée")}</Badge>
+              ) : null}
+            </span>
+          }
+          actions={
+            isStale ? <span className="text-sm text-muted-foreground">Vérification…</span> : null
+          }
+        >
+          <div className="flex flex-col gap-4">
+            <ImportColumnsPanel
+              mappedColumns={mappedColumns}
+              ignoredColumns={ignoredColumns}
+              missingFields={missingFields}
+              fieldByKey={columnByKey}
             />
-            <select
-              aria-label="Filtrer par état"
-              value={stateFilter}
-              onChange={(e) => {
-                setStateFilter(e.target.value as "" | RowState);
-                clearSelection();
+
+            {validationMessage ? (
+              <Alert variant="destructive">
+                <AlertDescription>{validationMessage}</AlertDescription>
+              </Alert>
+            ) : null}
+
+            <DataTableToolbar
+              recherche={{
+                valeur: search,
+                onValeurChange: changeSearch,
+                placeholder: "Rechercher par nom ou e-mail…",
+                libelle: "Rechercher par nom ou e-mail",
               }}
-            >
-              <option value="">Tous les états ({rows.length})</option>
-              {FILTER_STATES.map((state) => (
-                <option key={state} value={state}>
-                  {STATE_BADGE_LABEL[state]} ({counts[state]})
-                </option>
-              ))}
-            </select>
-            <ColumnPicker
-              order={prefs.order}
-              visible={prefs.visible}
-              labelOf={(key) =>
-                key === POSITION_COLUMN_KEY ? POSITION_COLUMN_LABEL : fieldByKey.get(key)?.label
+              filtres={
+                <DataTableSelectFilter
+                  libelle="Filtrer par état"
+                  libelleTous={`Tous les états (${rows.length})`}
+                  valeur={stateFilter || null}
+                  onValeurChange={(valeur) => changeStateFilter((valeur ?? "") as "" | RowState)}
+                  options={FILTER_STATES.map((state) => ({
+                    valeur: state,
+                    libelle: `${STATE_BADGE_LABEL[state]} (${counts[state]})`,
+                  }))}
+                />
               }
-              onToggle={toggle}
-              onReorder={reorder}
-              errorCounts={errorCountByColumn}
+              filtresActifs={[search.trim(), stateFilter].filter(Boolean).length}
+              onReinitialiser={() => {
+                setSearch("");
+                setStateFilter("");
+                clearSelection();
+              }}
+            >
+              {/* Le compte seul se lirait comme un nombre de colonnes choisies : l'étiquette dit
+                  en toutes lettres de quoi il s'agit, l'infobulle nomme lesquelles. */}
+              {flaggedColumns.size > 0 ? (
+                <ExplainedBadge
+                  explication={`Erreurs dans des colonnes masquées : ${flaggedLabels.join(", ")}. Affichez-les pour corriger les cellules.`}
+                  texteLu={` : ${flaggedLabels.join(", ")}. Affichez-les pour corriger les cellules.`}
+                >
+                  <Badge variant="destructive">
+                    {compte(flaggedColumns.size, "colonne")} en erreur
+                  </Badge>
+                </ExplainedBadge>
+              ) : null}
+              <DataTableViewOptions table={table} />
+            </DataTableToolbar>
+
+            <ImportTable
+              rows={visibleRows}
+              states={states}
+              serverByKey={serverByKey}
+              fields={fields}
+              columns={columns}
+              positionGroups={positionColumn}
+              mandateYear={mandateYear}
+              selection={selectable ? selection : null}
+              // Ce que les filtres montrent et qui est importé : la sélection de la table.
+              allSelected={table.getIsAllRowsSelected()}
+              someSelected={table.getIsSomeRowsSelected()}
+              noneSelectable={!visibleRows.some(notSkipped)}
+              onSelectAll={(checked) => table.toggleAllRowsSelected(checked)}
+              onSelectRow={onSelectRow}
+              onValue={setValue}
+              onMode={setMode}
+              onPosition={setPosition}
+              onRemove={removeRow}
+              racine={table.options.meta?.racine}
             />
           </div>
-
-          <div className="table-wrap">
-            <table className="import-table">
-              <thead>
-                <tr>
-                  {selectable ? (
-                    <th className="col-checkbox">
-                      <SelectAllCheckbox
-                        checked={allSelected}
-                        indeterminate={someSelected && !allSelected}
-                        onChange={(checked) => setPageSelection(selectableRows, checked)}
-                        ariaLabel="Sélectionner toutes les lignes affichées"
-                      />
-                    </th>
-                  ) : null}
-                  <th>État</th>
-                  {columns.map((column) =>
-                    column.kind === "position" ? (
-                      <th
-                        key={column.key}
-                        title={
-                          "Crée un mandat sur l'année de mandat en cours avec le poste choisi. " +
-                          "« — » ne crée ni ne modifie aucun mandat. Un poste du bureau (président, " +
-                          "trésorier, secrétaire général) n'a qu'un titulaire par an."
-                        }
-                      >
-                        {POSITION_COLUMN_LABEL}
-                        {mandateYear ? <span className="import-th-note">{mandateYear}</span> : null}
-                      </th>
-                    ) : (
-                      <th key={column.key} title={column.field.help ?? undefined}>
-                        {column.field.label}
-                        {column.field.required ? <RequiredMark /> : null}
-                      </th>
-                    ),
-                  )}
-                  {/* Pinned to the right edge: with a wide file the actions would otherwise sit
-                      past the end of a long horizontal scroll, out of reach of the line you are
-                      looking at. */}
-                  <th className="import-sticky import-col-actions">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((row) => (
-                  <ImportRow
-                    key={row.key}
-                    row={row}
-                    state={states.get(row.key) ?? "ready"}
-                    server={serverByKey.get(row.key)}
-                    fields={fields}
-                    columns={columns}
-                    positionGroups={positionColumn}
-                    selected={isSelected(row)}
-                    onSelect={selectable ? onSelectRow : undefined}
-                    onValue={setValue}
-                    onMode={setMode}
-                    onPosition={setPosition}
-                    onRemove={removeRow}
-                  />
-                ))}
-
-                {visibleRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={2 + columns.length + (selectable ? 1 : 0)} className="text-muted">
-                      Aucune ligne ne correspond aux filtres.
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Attribuer un poste ligne à ligne est tenable à trois, pas à cinquante : on coche
-              (Maj+clic pour une plage, « tout sélectionner » pour ce que les filtres montrent)
-              et on attribue d'un geste. « — » retire le poste de la sélection. */}
-          <BulkActionBar
-            count={selectedCount}
-            onClear={clearSelection}
-            label={selectedCount > 1 ? "lignes sélectionnées" : "ligne sélectionnée"}
-          >
-            <label className="bulk-bar-field">
-              <span>Poste d'affectation</span>
-              <select
-                value={bulkPosition}
-                onChange={(e) => setBulkPosition(e.target.value)}
-                aria-label="Poste à attribuer à la sélection"
-              >
-                {/* Tant que rien n'est choisi, le bouton reste inactif : « retirer le poste »
-                    est une action à part entière, pas ce que fait un clic distrait. */}
-                <option value="">Choisir un poste…</option>
-                <option value={CLEAR_POSITION_VALUE}>— (retirer le poste)</option>
-                <PositionGroupOptions groups={positionColumn ?? []} />
-              </select>
-            </label>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={bulkPosition === ""}
-              onClick={applyBulkPosition}
-            >
-              {bulkPosition === CLEAR_POSITION_VALUE
-                ? "Retirer le poste"
-                : "Attribuer à la sélection"}
-            </Button>
-          </BulkActionBar>
-        </div>
+        </SectionCard>
       )}
 
+      {/* Attribuer un poste ligne à ligne est tenable à trois, pas à cinquante : on coche
+          (Maj+clic pour une plage, la case d'en-tête pour ce que les filtres montrent) et on
+          attribue d'un geste. « — » retire le poste de la sélection. */}
+      {hasRows && selectable ? (
+        <DataTableBulkActions table={table} unite={LIGNES} feminin>
+          <div className="flex items-center gap-2 text-sm">
+            <span aria-hidden="true">Poste d'affectation</span>
+            {/* Tant que rien n'est choisi, le bouton reste inactif : « retirer le poste » est
+                une action à part entière, pas ce que fait un clic distrait. */}
+            <Select<string>
+              value={bulkPosition === "" ? null : bulkPosition}
+              onValueChange={(next) => setBulkPosition(next ?? "")}
+            >
+              <SelectTrigger
+                size="sm"
+                // Fixed width: a long position would otherwise widen the bar past a phone screen.
+                className="w-44 sm:w-64"
+                aria-label="Poste à attribuer à la sélection"
+              >
+                <SelectValue>
+                  {(value: string | null) =>
+                    value === null
+                      ? "Choisir un poste…"
+                      : value === CLEAR_POSITION_VALUE
+                        ? BULK_CLEAR_LABEL
+                        : positionName(positionColumn ?? [], value)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={CLEAR_POSITION_VALUE}>{BULK_CLEAR_LABEL}</SelectItem>
+                <PositionGroupOptions groups={positionColumn ?? []} />
+              </SelectContent>
+            </Select>
+          </div>
+          <Button size="sm" disabled={bulkPosition === ""} onClick={applyBulkPosition}>
+            {bulkPosition === CLEAR_POSITION_VALUE
+              ? "Retirer le poste"
+              : "Attribuer à la sélection"}
+          </Button>
+        </DataTableBulkActions>
+      ) : null}
+
       {draft.resumePrompt ? (
-        <ResumeDraftDialog
+        <ImportResumeDialog
           draft={draft.resumePrompt}
-          busy={draft.restart.isPending}
-          error={draft.restart.error}
-          onResume={() => draft.resume(draft.resumePrompt as MemberImportDraft)}
-          onRestart={() => draft.restart.mutate()}
-          onQuit={() => navigate("/members")}
+          // L'échec d'une purge automatique (reçu périmé) : celui d'un clic, le dialogue l'affiche.
+          erreur={draft.restart.error}
+          onReprendre={() => draft.resume(draft.resumePrompt as MemberImportDraft)}
+          onRepartir={() => draft.restart.mutateAsync()}
+          onQuitter={() => navigate("/members")}
         />
       ) : null}
 
@@ -1095,14 +1159,12 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
         <MemberImportSummaryDialog
           plan={summaryPlan}
           fields={fields}
-          busy={commitMutation.isPending}
-          error={commitMutation.error}
           // Le commit rejoue le plan CONFIRMÉ, pas les lignes brutes : chaque ligne repart
           // avec l'action que la validation avait annoncée (`expected_action`). Si la base a
           // bougé entre-temps, le serveur refuse (409 `plan_changed`) au lieu d'exécuter en
           // silence un plan que personne n'a validé.
           onConfirm={() =>
-            commitMutation.mutate({
+            commitMutation.mutateAsync({
               rows: summaryPlan.rows.map((row) => ({
                 key: row.key,
                 mode: row.mode,
@@ -1128,577 +1190,66 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
         <MemberImportDoneDialog result={committed} onClose={() => navigate("/members")} />
       ) : null}
 
-      {confirmQuit ? (
-        <ConfirmDialog
-          title="Quitter l'import"
-          danger={false}
-          confirmLabel="Quitter"
-          message="Le brouillon reste enregistré : vous pourrez reprendre l'import au même point en rouvrant l'utilitaire. Aucun membre n'a été créé."
-          busy={draft.quit.isPending}
-          error={draft.quit.error}
-          onConfirm={() => draft.quit.mutate()}
-          onCancel={() => {
-            setConfirmQuit(false);
-            draft.quit.reset();
-          }}
-        />
-      ) : null}
-
-      {confirmCancel ? (
-        <ConfirmDialog
-          title="Annuler l'import"
-          confirmLabel="Annuler l'import"
-          message="Le brouillon sera définitivement supprimé et aucun membre ne sera créé. Les membres déjà enregistrés ne sont pas affectés."
-          busy={draft.restart.isPending}
-          error={draft.restart.error}
-          onConfirm={() =>
-            draft.restart.mutate(undefined, {
-              onSuccess: () => navigate("/members"),
-            })
-          }
-          onCancel={() => setConfirmCancel(false)}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-const BADGE_VARIANT: Record<RowState, "success" | "primary" | "warning" | "danger" | "neutral"> = {
-  pending: "neutral",
-  ready: "success",
-  update: "primary",
-  duplicate: "warning",
-  invalid: "danger",
-  skipped: "neutral",
-};
-
-/**
- * One line of the import table.
- *
- * Extracted and memoised for one reason: without it, typing a single character re-rendered the
- * whole table — five hundred lines and their several thousand inputs — because `setRows` hands
- * back a new array and the row's JSX was inline in the page's `map`. Measured at 500 lines, a
- * keystroke went from tens of milliseconds to about one.
- *
- * Which is why every prop below is either a primitive or an identity-stable value: `row` (only
- * the edited one is a new object), `state`, `server` (rebuilt only when a validation lands), the
- * memoised field lists and the `useCallback`-stable handlers. Add a prop rebuilt on each render
- * — an object literal, an inline arrow — and the memoisation silently stops working.
- *
- * The field errors are therefore computed *here* rather than passed down: the page keeps its own
- * map of them (it needs the counters and the « état » filter), but that map hands out a fresh
- * object per row on every keystroke, which as a prop would defeat the whole thing. Running the
- * same pure check twice costs a fraction of a millisecond over the entire table; re-rendering it
- * costs fifty.
- */
-const ImportRow = memo(function ImportRow({
-  row,
-  state,
-  server,
-  fields,
-  columns,
-  positionGroups,
-  selected,
-  onSelect,
-  onValue,
-  onMode,
-  onPosition,
-  onRemove,
-}: {
-  row: MemberImportRowIn;
-  state: RowState;
-  server: MemberImportRowOut | undefined;
-  fields: MemberImportFieldSpec[];
-  /** Les colonnes mobiles, dans l'ordre choisi — poste d'affectation compris. */
-  columns: ImportColumn[];
-  /** `null` hides the « poste d'affectation » column. */
-  positionGroups: PositionGroup[] | null;
-  selected: boolean;
-  /** `undefined` : pas de colonne de sélection (elle suit celle du poste d'affectation). */
-  onSelect?: (row: MemberImportRowIn, extendRange: boolean) => void;
-  onValue: (key: string, field: string, value: string) => void;
-  onMode: (key: string, mode: MemberImportMode) => void;
-  onPosition: (key: string, positionId: string) => void;
-  onRemove: (key: string) => void;
-}) {
-  const errors: Record<string, string> = {
-    ...(row.mode === "skip" ? {} : validateRow(row.values, fields)),
-    ...(server?.field_errors ?? {}),
-  };
-  const positionError = server?.position_error ?? null;
-  const skipped = row.mode === "skip";
-
-  return (
-    <tr className={`import-row-${state}${selected ? " is-selected" : ""}`}>
-      {onSelect ? (
-        <td className="col-checkbox">
-          <RowCheckbox
-            checked={selected}
-            onToggle={(extendRange) => onSelect(row, extendRange)}
-            label={`Sélectionner ${row.values.email || "cette ligne"}`}
-            disabled={skipped}
-            disabledReason="Ligne ignorée : elle ne reçoit pas de poste."
-          />
-        </td>
-      ) : null}
-      <td className="import-col-state">
-        <Badge variant={BADGE_VARIANT[state]} title={STATE_LABEL[state]}>
-          {STATE_BADGE_LABEL[state]}
-        </Badge>
-        {/* The badge already says « Mise à jour »; all this line has left to say is *which*
-            fiche the row lands on. A sentence would wrap three times in a column this narrow —
-            the arrow says « vers » and the full wording stays one hover away. */}
-        {server?.existing ? (
-          <p
-            className="import-row-target"
-            title={`Complète la fiche de ${server.existing.label} : cette adresse est déjà enregistrée. Les cellules vides du fichier ne modifient rien.`}
-          >
-            <ArrowRightIcon size={12} />
-            <Link to={`/members/${server.existing.id}`}>{server.existing.label}</Link>
-          </p>
-        ) : null}
-        {server?.errors.map((error) => (
-          <p key={error} className="import-cell-error">
-            {error}
-          </p>
-        ))}
-      </td>
-
-      {columns.map((column) =>
-        column.kind === "field" ? (
-          <td key={column.key} className={errors[column.key] ? "is-invalid" : undefined}>
-            <CellInput
-              field={column.field}
-              value={row.values[column.key] ?? ""}
-              disabled={skipped}
-              onChange={(value) => onValue(row.key, column.key, value)}
-            />
-            {errors[column.key] ? <p className="import-cell-error">{errors[column.key]}</p> : null}
-            {server?.conflicts
-              .filter((conflict) => conflict.field === column.key)
-              .map((conflict) => (
-                <p key={conflict.field} className="import-row-messages">
-                  Actuellement : {displayValueOrEmpty(conflict.field, conflict.current)}
-                </p>
-              ))}
-          </td>
-        ) : positionGroups ? (
-          <td
-            key={column.key}
-            className={`import-col-position${positionError ? " is-invalid" : ""}`}
-          >
-            <PositionSelect
-              value={row.position_id ?? ""}
-              fileName={row.position_name ?? null}
-              groups={positionGroups}
-              knownName={server?.position ?? null}
-              disabled={skipped}
-              onChange={(value) => onPosition(row.key, value)}
-            />
-            {positionError ? <p className="import-cell-error">{positionError}</p> : null}
-            {/* What the member holds this year — the error above already names it. */}
-            {server?.current_position && !positionError ? (
-              <p className="import-row-messages">
-                {server.mandate_action === "unchanged"
-                  ? "Déjà à ce poste cette année"
-                  : `Actuellement : ${server.current_position}`}
-              </p>
-            ) : null}
-          </td>
-        ) : null,
-      )}
-
-      <td className="import-sticky import-col-actions">
-        <div className="import-actions">
-          <Button
-            size="sm"
-            onClick={() => onMode(row.key, skipped ? "import" : "skip")}
-            title={
-              skipped
-                ? "Réintégrer la ligne dans l'import"
-                : "Exclure la ligne de l'import (elle reste affichée)"
-            }
-          >
-            {skipped ? "Réintégrer" : "Ignorer"}
-          </Button>
-          <DeleteButton label="cette ligne" onClick={() => onRemove(row.key)} />
-        </div>
-      </td>
-    </tr>
-  );
-});
-
-/** One editable cell, shaped by the field's kind (date picker, controlled list, plain text). */
-function CellInput({
-  field,
-  value,
-  disabled,
-  onChange,
-}: {
-  field: MemberImportFieldSpec;
-  value: string;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
-  if (field.kind === "enum") {
-    const options = field.options ?? [];
-    // A value no option carries would otherwise render as a *blank* select: the cell would look
-    // empty while holding something, and the admin would read « Valeur invalide » under a field
-    // they see nothing wrong with. So the offending value gets an option of its own — the same
-    // reasoning as the date below, which falls back to a text input rather than blank out. It is
-    // shown verbatim: an unknown code has no wording, and inventing one would hide the problem.
-    const unknown = value !== "" && !options.includes(value);
-    return (
-      <select
-        aria-label={field.label}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="">—</option>
-        {unknown ? <option value={value}>{value}</option> : null}
-        {options.map((option) => (
-          // The option's value stays the stored code — it is what the commit sends back — while
-          // the admin reads « Mme », as everywhere else in the application.
-          <option key={option} value={option}>
-            {displayValue(field.key, option)}
-          </option>
-        ))}
-      </select>
-    );
-  }
-
-  // A date the file wrote in another format (04/05/1999) cannot be shown by a date picker —
-  // it would silently blank out. Fall back to a text input so the admin sees, and can fix,
-  // exactly what the file contained.
-  const isoDate = value === "" || /^\d{4}-\d{2}-\d{2}$/.test(value);
-  const type = field.kind === "date" && isoDate ? "date" : "search";
-
-  return (
-    <input
-      type={type}
-      // Sur mobile, le clavier de l'e-mail porte « @ » et « . » sans passer par les symboles.
-      inputMode={field.kind === "email" ? "email" : undefined}
-      aria-label={field.label}
-      value={value}
-      disabled={disabled}
-      placeholder={field.kind === "date" ? "AAAA-MM-JJ" : undefined}
-      onChange={(e) => onChange(e.target.value)}
-      {...NO_AUTOFILL}
-    />
-  );
-}
-
-/** The positions as `<optgroup>`s by pole: shared by each line's menu and the bulk bar's, so
- * both always offer the same list with the same labels. */
-function PositionGroupOptions({ groups }: { groups: PositionGroup[] }) {
-  return (
-    <>
-      {groups.map((group) => (
-        <optgroup key={group.pole} label={group.poleName}>
-          {group.positions.map((position) => (
-            <option key={position.id} value={position.id}>
-              {position.name}
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </>
-  );
-}
-
-/** Option value standing for the file's unmatched « Poste » cell (never a position id). */
-const FILE_CELL_VALUE = "__file__";
-
-/**
- * The « poste d'affectation » of one line: « — » (neutral, no mandate touched) or a position,
- * grouped by pole. A value no option carries — a position deleted since the draft was saved, or
- * the list not loaded — keeps an option of its own, named by the server when it can, rather than
- * blanking the select into a « — » it does not hold (same reasoning as `CellInput`).
- */
-function PositionSelect({
-  value,
-  fileName,
-  groups,
-  knownName,
-  disabled,
-  onChange,
-}: {
-  value: string;
-  /** The file's « Poste » cell, when it matched no position the menu offers. */
-  fileName: string | null;
-  groups: PositionGroup[];
-  knownName: string | null;
-  disabled: boolean;
-  onChange: (value: string) => void;
-}) {
-  // A cell that matched nothing is shown as written — never as « — », which would claim the line
-  // creates no mandate while the server is about to resolve, or refuse, that name.
-  const selected = value === "" && fileName !== null ? FILE_CELL_VALUE : value;
-  const unknown =
-    value !== "" && !groups.some((group) => group.positions.some((p) => p.id === value));
-  return (
-    <select
-      aria-label="Poste d'affectation"
-      value={selected}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value === FILE_CELL_VALUE ? "" : e.target.value)}
-    >
-      <option value="">—</option>
-      {selected === FILE_CELL_VALUE ? (
-        <option value={FILE_CELL_VALUE}>{knownName ?? `« ${fileName} »`}</option>
-      ) : null}
-      {unknown ? <option value={value}>{knownName ?? "Poste inconnu"}</option> : null}
-      <PositionGroupOptions groups={groups} />
-    </select>
-  );
-}
-
-/** What the file gave us, what we ignored, and what stays empty — stated up front. */
-function ColumnsPanel({
-  mappedColumns,
-  ignoredColumns,
-  missingFields,
-  fieldByKey,
-}: {
-  mappedColumns: Record<string, string>;
-  ignoredColumns: string[];
-  missingFields: MemberImportFieldSpec[];
-  fieldByKey: Map<string, MemberImportFieldSpec>;
-}) {
-  return (
-    <div className="import-columns">
-      <section>
-        <h4>Colonnes reconnues</h4>
-        <ul>
-          {Object.entries(mappedColumns).map(([header, key]) => (
-            <li key={header}>
-              <Badge
-                variant="success"
-                title={`Renseigne le champ « ${fieldByKey.get(key)?.label} »`}
-              >
-                {header} <ArrowRightIcon size={12} /> {fieldByKey.get(key)?.label ?? key}
-              </Badge>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section>
-        <h4>Colonnes ignorées</h4>
-        {ignoredColumns.length === 0 ? (
-          <p className="text-muted">Aucune.</p>
-        ) : (
-          <ul>
-            {ignoredColumns.map((header) => (
-              <li key={header}>
-                <Badge
-                  variant="neutral"
-                  title="Cette colonne ne correspond à aucun champ ETIC Members : elle est simplement inutilisée."
-                >
-                  {header}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section>
-        <h4>Champs non renseignés par le fichier</h4>
-        {missingFields.length === 0 ? (
-          <p className="text-muted">Aucun : le fichier couvre tous les champs importables.</p>
-        ) : (
-          <ul>
-            {missingFields.map((field) => (
-              <li key={field.key}>
-                <Badge
-                  variant={field.required ? "danger" : "neutral"}
-                  title="Vous pouvez saisir ces valeurs à la main dans le tableau."
-                >
-                  {field.label}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
-  );
-}
-
-/** Step 1: drop the file, or fetch one of the two models. */
-function DropZone({
-  onFile,
-  onDownloadSample,
-  fields,
-}: {
-  onFile: (file: File) => void;
-  onDownloadSample: (kind: "google" | "etic") => void;
-  fields: MemberImportFieldSpec[];
-}) {
-  const [over, setOver] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  function handleDrop(e: DragEvent<HTMLDivElement>) {
-    e.preventDefault();
-    setOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) onFile(file);
-  }
-
-  return (
-    <>
-      <div
-        className={`import-dropzone${over ? " is-over" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
+      <ConfirmDialog
+        ouvert={confirmQuit}
+        onOuvertChange={(ouvert) => {
+          setConfirmQuit(ouvert);
+          if (!ouvert) draft.quit.reset();
         }}
-        onDragLeave={() => setOver(false)}
-        onDrop={handleDrop}
-      >
-        <span className="import-dropzone-icon">
-          <UploadIcon size={40} />
-        </span>
-        <h3>Glissez votre fichier CSV ici</h3>
-        <p>
-          Deux formats sont acceptés : celui de l'import en masse d'utilisateurs Google Workspace,
-          et le format complet propre à ETIC Members. Les colonnes inconnues sont ignorées, jamais
-          bloquantes.
-        </p>
-        <div className="import-actions">
-          <Button variant="primary" className="btn-icon" onClick={() => inputRef.current?.click()}>
-            <FileIcon />
-            Choisir un fichier
-          </Button>
-        </div>
-        <div className="import-samples">
-          <Button
-            className="btn-icon"
-            onClick={() => onDownloadSample("etic")}
-            title="Toutes les informations d'un membre, avec des colonnes explicites. Pour ETIC Members uniquement."
-          >
-            <DownloadIcon />
-            Exemple ETIC Members (tous les champs)
-          </Button>
-          <Button
-            className="btn-icon"
-            onClick={() => onDownloadSample("google")}
-            title="Le modèle Google Workspace, importable tel quel dans la console Google comme dans ETIC Members."
-          >
-            <DownloadIcon />
-            Exemple Google Workspace
-          </Button>
-        </div>
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".csv,text/csv"
-          name="member-import-file"
-          style={{ display: "none" }}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onFile(file);
-            e.target.value = "";
-          }}
-        />
-      </div>
+        titre="Quitter l'import"
+        destructif={false}
+        libelleConfirmer="Quitter"
+        description="Le brouillon reste enregistré : vous pourrez reprendre l'import au même point en rouvrant l'utilitaire. Aucun membre n'a été créé."
+        onConfirmer={() => draft.quit.mutateAsync()}
+      />
 
-      <div className="import-columns">
-        <section>
-          <h4>Champs importables</h4>
-          <ul>
-            {fields.map((field) => (
-              <li key={field.key}>
-                <Badge
-                  variant={field.required ? "primary" : "neutral"}
-                  title={field.help ?? undefined}
-                >
-                  {field.label}
-                  {field.required ? " (obligatoire)" : ""}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-          <p className="help-text">
-            <strong>Exemple ETIC Members</strong> : une colonne par champ ci-dessus, avec des
-            en-têtes explicites. C'est le seul modèle qui couvre tout — la date de naissance, le
-            statut, les identifiants HubSpot / Slack et le poste n'existent pas chez Google. La
-            colonne « Poste » attend le nom exact d'un poste (page Pôles et postes) : elle
-            pré-remplit le poste d'affectation de la ligne.
-          </p>
-          <p className="help-text">
-            <strong>Exemple Google Workspace</strong> : le modèle de l'import en masse, à la colonne
-            près. Le même fichier crée les comptes Google des nouvelles recrues <em>et</em> les
-            importe ici — mais il ne peut pas porter les champs que Google ne connaît pas
-            (saisissez-les dans le tableau après l'analyse). N'y ajoutez pas de colonne : Google
-            refuse un fichier dont il ne reconnaît pas les en-têtes.
-          </p>
-        </section>
-      </div>
-    </>
+      <ConfirmDialog
+        ouvert={confirmCancel}
+        onOuvertChange={setConfirmCancel}
+        titre="Annuler l'import"
+        libelleConfirmer="Annuler l'import"
+        description="Le brouillon sera définitivement supprimé et aucun membre ne sera créé. Les membres déjà enregistrés ne sont pas affectés."
+        onConfirmer={async () => {
+          await draft.restart.mutateAsync();
+          navigate("/members");
+        }}
+      />
+    </PageContainer>
   );
 }
 
-/**
- * Shown when a stored draft exists on opening: resume it (« reprendre au même point »),
- * restart from scratch, or leave.
- */
-function ResumeDraftDialog({
+/** Le dialogue de reprise, dit pour un import : le fichier, le nombre de lignes, l'auteur. */
+function ImportResumeDialog({
   draft,
-  busy,
-  error,
-  onResume,
-  onRestart,
-  onQuit,
-}: {
-  draft: MemberImportDraft;
-  busy: boolean;
-  error: unknown;
-  onResume: () => void;
-  onRestart: () => void;
-  onQuit: () => void;
-}) {
+  ...props
+}: { draft: MemberImportDraft } & Pick<
+  DraftResumeDialogProps,
+  "erreur" | "onReprendre" | "onRepartir" | "onQuitter"
+>) {
   // A committed import has nothing left to resume: its rows were dropped with the personal data
   // they carried, once the members they describe existed in their own table.
   const completed = draft.completed_at !== null;
   const rowCount = draft.payload.rows?.length ?? 0;
-  const author = draft.updated_by_label;
-  const when = new Date(draft.updated_at).toLocaleString("fr-FR", {
-    dateStyle: "long",
-    timeStyle: "short",
-  });
+  // The draft is a single shared row: two admins preparing an import at the same time overwrite
+  // one another. Naming the last author is what lets the second one notice.
+  const by = draft.updated_by_label ? ` par ${draft.updated_by_label}` : "";
+  const when = formaterDateHeureLongue(draft.updated_at);
+  const fromFile = draft.file_name ? ` du fichier « ${draft.file_name} »` : "";
 
   return (
-    <Modal
-      title={completed ? "Import déjà enregistré" : "Import en cours"}
-      onClose={onQuit}
-      footer={
-        <>
-          <Button onClick={onQuit} disabled={busy}>
-            Quitter
-          </Button>
-          <Button variant="danger" onClick={onRestart} disabled={busy}>
-            {busy ? "…" : completed ? "Commencer un nouvel import" : "Repartir de zéro"}
-          </Button>
-          {completed ? null : (
-            <Button variant="primary" onClick={onResume} disabled={busy}>
-              Reprendre au même point
-            </Button>
-          )}
-        </>
+    <DraftResumeDialog
+      {...props}
+      titre={completed ? "Import déjà enregistré" : "Import en cours"}
+      description={
+        completed
+          ? `L'import${fromFile} a été mené à son terme et enregistré le ${when}${by}.`
+          : `Un import${fromFile} est en cours (${compte(rowCount, "ligne")}), modifié pour la dernière fois le ${when}${by}.`
       }
+      reprenable={!completed}
+      libelleRepartir={completed ? "Commencer un nouvel import" : "Repartir de zéro"}
     >
-      {error ? (
-        <div className="alert alert-error">Échec de la suppression du brouillon.</div>
-      ) : null}
       {completed ? (
         <>
-          <p>
-            L'import
-            {draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} a été mené à son terme et
-            enregistré le {when}
-            {author ? ` par ${author}` : ""}.
-          </p>
           <p>
             Les membres qu'il décrivait existent désormais dans leur propre fiche : le contenu du
             tableau, lui, n'a pas été conservé.
@@ -1706,21 +1257,11 @@ function ResumeDraftDialog({
           <p>Vous pouvez commencer un nouvel import à partir d'un autre fichier.</p>
         </>
       ) : (
-        <>
-          <p>
-            Un import
-            {draft.file_name ? ` du fichier « ${draft.file_name} »` : ""} est en cours ({rowCount}{" "}
-            ligne(s)), modifié pour la dernière fois le {when}
-            {author ? ` par ${author}` : ""}.
-          </p>
-          {/* The draft is a single shared row: two admins preparing an import at the same time
-              overwrite one another. Naming the last author is what lets the second one notice. */}
-          <p>
-            Vous pouvez reprendre le tableau au même point, ou repartir de zéro (le brouillon sera
-            supprimé — les membres déjà enregistrés ne sont pas affectés).
-          </p>
-        </>
+        <p>
+          Vous pouvez reprendre le tableau au même point, ou repartir de zéro (le brouillon sera
+          supprimé — les membres déjà enregistrés ne sont pas affectés).
+        </p>
       )}
-    </Modal>
+    </DraftResumeDialog>
   );
 }

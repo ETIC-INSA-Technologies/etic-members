@@ -1,37 +1,51 @@
 import { useEffect, useMemo, useState } from "react";
-import type { MouseEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Button,
+  ConfirmDialog,
+  DataTable,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  DataTablePagination,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  DeleteButton,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+  PageContainer,
+  PageHeader,
+  QueryBoundary,
+  QueryErrorBanner,
+  SectionCard,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  createDataTableColumnHelper,
+  dataTableActionsColumn,
+  useDataTable,
+} from "@etic-insa/ui";
+import type { DataTableUnite, PaginationState, SortingState } from "@etic-insa/ui";
+import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useCurrentOfficers, useMandatesByYear, useMandateYears } from "../../hooks/useMandate";
 import { usePoles } from "../../hooks/usePoles";
 import { usePositions } from "../../hooks/usePositions";
 import { useGroups } from "../../hooks/useGroups";
 import { mandateApi } from "../../api/mandate";
-import { BoardBadge } from "../../components/StatusBadge";
-import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
-import { PlusIcon } from "../../components/Icons";
-import { DetailItem } from "../../components/DetailItem";
-import { PageHeader } from "../../components/PageHeader";
-import { QueryBoundary } from "../../components/QueryBoundary";
+import { BoardBadge } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
-import { RowActions } from "../../components/RowActions";
-import { ListControls } from "../../components/ListControls";
-import { Pagination } from "../../components/Pagination";
-import { usePagination } from "../../hooks/usePagination";
-import { SortableHeader } from "../../components/SortableHeader";
-import type { SortState } from "../../components/SortableHeader";
 import { RequirePermission } from "../../components/RequirePermission";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { MandateFormModal } from "./MandateFormModal";
 import type { MandateFormValues } from "./MandateFormModal";
 import { getCurrentMandateYear } from "../../utils/mandateYear";
 import { useAuth } from "../../auth/AuthContext";
-import { isRowActivation } from "../../utils/rowActivation";
 import { personDisplayName } from "../../utils/memberName";
 import type { MandateListItem, Officer } from "../../types/api";
-import { SkeletonTable } from "../../components/Skeleton";
-import { ErrorBanner } from "../../components/ErrorBanner";
 
 export function MandatePage() {
   return (
@@ -41,15 +55,47 @@ export function MandatePage() {
   );
 }
 
-function OfficerCard({ title, officer }: { title: string; officer: Officer | null }) {
+/**
+ * One officer of the current board, as a tile: the whole tile links to the member's page
+ * (border, hover background and chevron say so); a vacant post is a dashed tile, no link.
+ */
+function OfficerItem({ titre, officer }: { titre: string; officer: Officer | null }) {
+  const contenu = (
+    <ItemContent className="min-w-0 gap-0.5">
+      <ItemDescription>{titre}</ItemDescription>
+      <ItemTitle
+        className={
+          officer
+            ? "line-clamp-2 text-lg font-semibold break-words"
+            : "text-lg font-normal text-muted-foreground"
+        }
+      >
+        {officer ? personDisplayName(officer) : "Non défini"}
+      </ItemTitle>
+    </ItemContent>
+  );
   return (
-    <DetailItem label={title}>
+    <li>
       {officer ? (
-        <Link to={`/members/${officer.member_id}`}>{personDisplayName(officer)}</Link>
+        <Item
+          variant="outline"
+          className="h-full"
+          render={<Link to={`/members/${officer.member_id}`} />}
+        >
+          {contenu}
+          <ItemActions>
+            <ChevronRightIcon
+              aria-hidden
+              className="size-5 text-muted-foreground transition-transform group-hover/item:translate-x-0.5 group-hover/item:text-foreground"
+            />
+          </ItemActions>
+        </Item>
       ) : (
-        <span className="text-muted">Non défini</span>
+        <Item variant="outline" className="h-full border-dashed">
+          {contenu}
+        </Item>
       )}
-    </DetailItem>
+    </li>
   );
 }
 
@@ -59,43 +105,48 @@ function OfficerCard({ title, officer }: { title: string; officer: Officer | nul
  */
 function HandoverIntroDialog({
   currentYear,
+  ouvert,
+  onOuvertChange,
   onConfirm,
-  onCancel,
 }: {
   currentYear: string;
+  ouvert: boolean;
+  onOuvertChange: (ouvert: boolean) => void;
   onConfirm: () => void;
-  onCancel: () => void;
 }) {
   const nextYear = `${Number(currentYear.split("-")[0]) + 1}-${Number(currentYear.split("-")[1]) + 1}`;
   return (
     <ConfirmDialog
-      title="Utilitaire de passation"
-      danger={false}
-      confirmLabel="Poursuivre"
-      message={
+      ouvert={ouvert}
+      onOuvertChange={onOuvertChange}
+      titre="Utilitaire de passation"
+      destructif={false}
+      libelleConfirmer="Poursuivre"
+      description={
         <>
-          Cet utilitaire permet de préparer la passation en indiquant pour chaque membre s'il 
-          reste dans la structure et le poste qu'il occupera. 
-          <br />
-          Il est possible de revenir en arrière pour corriger les informations avant de confirmer
-          la passation.
-          <br />
-          Rien n'est enregistré avant la confirmation finale.
-          <br />
-          <br />
-          Année de mandat actuelle : <strong>{currentYear}</strong>
-          <br />
-          Année de mandat à préparer : <strong>{nextYear}</strong>
+          Cet utilitaire permet de préparer la passation en indiquant pour chaque membre s'il
+          reste dans la structure et le poste qu'il occupera. Il est possible de revenir en
+          arrière pour corriger les informations avant de confirmer la passation. Rien n'est
+          enregistré avant la confirmation finale.
         </>
       }
-      onConfirm={onConfirm}
-      onCancel={onCancel}
-    />
+      onConfirmer={onConfirm}
+    >
+      <p className="text-sm">
+        Année de mandat actuelle : <strong>{currentYear}</strong>
+        <br />
+        Année de mandat à préparer : <strong>{nextYear}</strong>
+      </p>
+    </ConfirmDialog>
   );
 }
 
-/** Columns the mandates table can sort on. "Actions" holds buttons, not data. */
-type MandateSortKey = "name" | "position" | "pole";
+const DEFAULT_SORT: SortingState = [{ id: "name", desc: false }];
+const PREMIERE_PAGE: PaginationState = { pageIndex: 0, pageSize: 25 };
+
+const AUCUN: MandateListItem[] = [];
+const UNITE: DataTableUnite = { singulier: "mandat", pluriel: "mandats" };
+const aide = createDataTableColumnHelper<MandateListItem>();
 
 function MandatePageContent() {
   const officersQuery = useCurrentOfficers();
@@ -117,7 +168,6 @@ function MandatePageContent() {
     () => new Map((polesQuery.data?.items ?? []).map((p) => [p.code, p.name])),
     [polesQuery.data],
   );
-  const poleLabel = (code: string) => poleNameByCode.get(code) ?? code;
 
   // Un mandat n'a pas de groupes en propre : il hérite de ceux du poste occupé. On joint donc
   // la ligne à son poste (par `position_id`) pour connaître les groupes qu'elle accorde.
@@ -127,33 +177,14 @@ function MandatePageContent() {
   );
 
   const [selectedYear, setSelectedYear] = useState<string | null>(null);
-  const [sort, setSort] = useState<SortState<MandateSortKey>>({ by: "name", dir: "asc" });
+  const [tri, setTri] = useState<SortingState>(DEFAULT_SORT);
   // "" = tous les groupes ; sinon le code d'un groupe accordé par le poste du mandat.
   const [group, setGroup] = useState("");
-  const { pageSize, setPageSize, offset, setOffset, resetOffset } = usePagination(25);
-
-  function sortBy(key: MandateSortKey) {
-    setSort((prev) =>
-      prev.by === key
-        ? { by: key, dir: prev.dir === "asc" ? "desc" : "asc" }
-        : { by: key, dir: "asc" },
-    );
-    resetOffset();
-  }
-
-  function changeYear(year: string) {
-    setSelectedYear(year);
-    resetOffset();
-  }
-
-  function changeGroup(code: string) {
-    setGroup(code);
-    resetOffset();
-  }
+  // Contrôlée pour revenir en page 1 quand l'année change (filtre et tri y ramènent seuls).
+  const [pagination, setPagination] = useState<PaginationState>(PREMIERE_PAGE);
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<MandateListItem | null>(null);
-  const [deleting, setDeleting] = useState<MandateListItem | null>(null);
 
   // Default the selector to the most recent year with data, else the current mandate
   // year (computed server-side from the mandate changeover date).
@@ -165,29 +196,6 @@ function MandatePageContent() {
   }, [mandateYearsQuery.data, selectedYear]);
 
   const mandatesQuery = useMandatesByYear(selectedYear);
-
-  // One year's mandates arrive in a single response, so filtering, sorting and paging are all
-  // client-side. Sorting compares the *displayed* values: the name column shows the holder's
-  // label (hence the same helper as the rows), the pole column its human label.
-  const sortedMandates = useMemo(() => {
-    const base = (mandatesQuery.data?.items ?? []).filter(
-      (m) => !group || (groupCodesByPositionId.get(m.position_id) ?? []).includes(group),
-    );
-    const valueOf = (m: MandateListItem): string => {
-      switch (sort.by) {
-        case "name":
-          return personDisplayName(m);
-        case "position":
-          return m.position;
-        case "pole":
-          return poleNameByCode.get(m.pole) ?? m.pole;
-      }
-    };
-    const factor = sort.dir === "asc" ? 1 : -1;
-    return [...base].sort((a, b) => factor * valueOf(a).localeCompare(valueOf(b), "fr"));
-  }, [mandatesQuery.data, group, groupCodesByPositionId, sort, poleNameByCode]);
-
-  const pageMandates = sortedMandates.slice(offset, offset + pageSize);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["current-officers"] });
@@ -223,35 +231,104 @@ function MandatePageContent() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => mandateApi.deleteMandate(deleting!.id),
-    onSuccess: () => {
-      setDeleting(null);
-      invalidate();
+    mutationFn: (id: string) => mandateApi.deleteMandate(id),
+    onSuccess: invalidate,
+  });
+  // Méthodes stables d'une mutation (l'objet renvoyé, lui, change à chaque rendu).
+  const { mutateAsync: removeMandate, reset: resetRemove } = deleteMutation;
+
+  // One year's mandates arrive in a single response: the table filters, sorts and pages them
+  // client-side. Sorting compares the *displayed* values (the holder's label, the pole's human
+  // label), in French alphabetical order.
+  const colonnes = useMemo(() => {
+    // Une colonne sans titre : les corbeilles se lisent seules.
+    const actions = dataTableActionsColumn<MandateListItem>({
+      actions: (m) => (
+        <DeleteButton
+          libelle="ce mandat"
+          confirmation={{
+            titre: "Supprimer le mandat",
+            description: `Supprimer le mandat « ${m.position} » de ${personDisplayName(m)} pour ${m.mandate_year} ?`,
+          }}
+          onOuvertChange={(ouvert) => {
+            if (!ouvert) resetRemove();
+          }}
+          onSupprimer={() => removeMandate(m.id)}
+        />
+      ),
+    });
+    return aide.columns([
+      aide.accessor((m) => personDisplayName(m), {
+        id: "name",
+        header: ({ column }) => <DataTableColumnHeader column={column} libelle="Nom" />,
+        meta: { libelle: "Nom" },
+        sortFn: "texteFr",
+        // Un vrai lien : le clic de ligne (modifier) n'est qu'un raccourci à la souris.
+        cell: ({ row }) => (
+          <DataTableCellLink href={`/members/${row.original.member_id}`}>
+            {personDisplayName(row.original)}
+          </DataTableCellLink>
+        ),
+      }),
+      aide.accessor("position", {
+        header: ({ column }) => <DataTableColumnHeader column={column} libelle="Poste" />,
+        meta: { libelle: "Poste" },
+        sortFn: "texteFr",
+        // Le filtre par groupe porte sur le poste : un mandat hérite des groupes de son poste.
+        filterFn: (row, _id, groupe: string) =>
+          (groupCodesByPositionId.get(row.original.position_id) ?? []).includes(groupe),
+        cell: ({ row }) => (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            {row.original.position}
+            {row.original.is_board ? <BoardBadge isBoard /> : null}
+          </span>
+        ),
+      }),
+      aide.accessor((m) => poleNameByCode.get(m.pole) ?? m.pole, {
+        id: "pole",
+        header: ({ column }) => <DataTableColumnHeader column={column} libelle="Pôle" />,
+        meta: { libelle: "Pôle" },
+        sortFn: "texteFr",
+      }),
+      ...(canManage ? [actions] : []),
+    ]);
+  }, [canManage, poleNameByCode, groupCodesByPositionId, removeMandate, resetRemove]);
+
+  const filtres = useMemo(() => (group ? [{ id: "position", value: group }] : []), [group]);
+
+  const table = useDataTable({
+    donnees: mandatesQuery.data?.items ?? AUCUN,
+    colonnes,
+    idLigne: (m) => m.id,
+    paginationClient: true,
+    pagination,
+    onPaginationChange: setPagination,
+    filtresColonnes: filtres,
+    tri,
+    onTriChange: (maj) => {
+      const suivant = typeof maj === "function" ? maj(tri) : maj;
+      // Pas de « sans tri » : l'ordre par défaut (nom croissant) reprend.
+      setTri(suivant.length > 0 ? suivant : DEFAULT_SORT);
     },
   });
-
-  // Click a mandate row to edit it. The member name stays a real link (handled by
-  // isRowActivation), so it still navigates to the member instead of editing.
-  function openEdit(e: MouseEvent<HTMLTableRowElement>, m: MandateListItem) {
-    if (!isRowActivation(e) || !canManage) return;
-    setEditing(m);
-  }
 
   const officers = officersQuery.data;
   const years = mandateYearsQuery.data?.items ?? [];
 
   return (
-    <div className="page">
+    <PageContainer>
       <PageHeader
-        title="Mandat"
+        titre="Mandat"
         actions={
           <>
             {canHandover ? (
-              <Button onClick={() => setShowHandoverIntro(true)}>Utilitaire de passation</Button>
+              <Button variant="outline" onClick={() => setShowHandoverIntro(true)}>
+                Utilitaire de passation
+              </Button>
             ) : null}
             <PermissionGate permission="eticmembers.org.manage">
-              <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
-                <PlusIcon />
+              <Button onClick={() => setShowCreate(true)}>
+                <PlusIcon data-icon="inline-start" />
                 Ajouter un mandat
               </Button>
             </PermissionGate>
@@ -259,172 +336,112 @@ function MandatePageContent() {
         }
       />
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Bureau actuel{officers?.mandate_year ? ` — ${officers.mandate_year}` : ""}</h2>
-        </div>
-        <QueryBoundary query={officersQuery} skeleton={<SkeletonTable rows={1} cols={3} />}>
+      <SectionCard
+        titre={`Bureau actuel${officers?.mandate_year ? ` — ${officers.mandate_year}` : ""}`}
+      >
+        <QueryBoundary requete={officersQuery}>
           {(data) => (
-            <div className="card-body">
-              <div className="detail-grid">
-                <OfficerCard title="Président" officer={data.president ?? null} />
-                <OfficerCard title="Trésorier" officer={data.treasurer ?? null} />
-                <OfficerCard title="Secrétaire général" officer={data.secretary_general ?? null} />
-              </div>
-            </div>
+            <ul className="grid gap-3 sm:grid-cols-3">
+              <OfficerItem titre="Président" officer={data.president ?? null} />
+              <OfficerItem titre="Trésorier" officer={data.treasurer ?? null} />
+              <OfficerItem titre="Secrétaire général" officer={data.secretary_general ?? null} />
+            </ul>
           )}
         </QueryBoundary>
-      </div>
+      </SectionCard>
 
-      <div className="card">
-        <div className="card-header">
-          <h2>Mandats</h2>
-        </div>
-        {mandateYearsQuery.isError ? (
-          <div className="card-body">
-            <ErrorBanner error={mandateYearsQuery.error} />
+      <SectionCard
+        titre="Mandats"
+        actions={
+          <div className="flex items-center gap-2">
+            {/* Masqué sur téléphone, où il serrait le titre (le sélecteur garde son nom par
+                `aria-label`). */}
+            <span className="hidden text-sm text-muted-foreground sm:inline">Année de mandat</span>
+            <Select
+              value={selectedYear ?? ""}
+              onValueChange={(year) => {
+                if (!year) return;
+                setSelectedYear(year);
+                setPagination((p) => ({ ...p, pageIndex: 0 }));
+              }}
+              disabled={years.length === 0}
+            >
+              <SelectTrigger aria-label="Année de mandat" className="w-36">
+                <SelectValue placeholder={years.length === 0 ? "Aucune année" : undefined} />
+              </SelectTrigger>
+              <SelectContent>
+                {years.map((y) => (
+                  <SelectItem key={y} value={y}>
+                    {y}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-        ) : null}
-        {/* The mandates query waits for a year, itself picked once the years arrive: until
-            then it is disabled — neither loading nor loaded — so the wait is stated here. */}
-        <QueryBoundary
-          query={mandatesQuery}
-          pending={selectedYear === null && !mandateYearsQuery.isError}
-        >
-          {() => (
-            <>
-              <div className="card-controls">
-                <ListControls
-                  total={sortedMandates.length}
-                  offset={offset}
-                  count={pageMandates.length}
-                  pageSize={pageSize}
-                  onPageSizeChange={setPageSize}
-                  filters={
-                    <select
-                      name="group"
-                      aria-label="Filtrer par groupe"
-                      value={group}
-                      onChange={(e) => changeGroup(e.target.value)}
-                    >
-                      <option value="">Tous les groupes</option>
-                      {groupsQuery.data?.items.map((g) => (
-                        <option key={g.id} value={g.code}>
-                          {g.name}
-                        </option>
-                      ))}
-                    </select>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <QueryErrorBanner requete={mandateYearsQuery} />
+          {/* The mandates query waits for a year, itself picked once the years arrive: until
+              then it is disabled — neither loading nor loaded — so the wait is stated here. */}
+          <QueryBoundary
+            requete={mandatesQuery}
+            enAttente={selectedYear === null && !mandateYearsQuery.isError}
+          >
+            {() => (
+              <>
+                <DataTableToolbar
+                  filtres={
+                    <DataTableSelectFilter
+                      libelle="Filtrer par groupe"
+                      libelleTous="Tous les groupes"
+                      valeur={group || null}
+                      onValeurChange={(valeur) => setGroup(valeur ?? "")}
+                      options={(groupsQuery.data?.items ?? []).map((g) => ({
+                        valeur: g.code,
+                        libelle: g.name,
+                      }))}
+                    />
                   }
-                >
-                  <label className="page-size">
-                    <span className="text-muted">Année de mandat</span>
-                    <select
-                      name="mandate-year"
-                      value={selectedYear ?? ""}
-                      onChange={(e) => changeYear(e.target.value)}
-                      disabled={years.length === 0}
-                    >
-                      {years.length === 0 ? <option value="">Aucune année</option> : null}
-                      {years.map((y) => (
-                        <option key={y} value={y}>
-                          {y}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </ListControls>
-              </div>
-
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <SortableHeader label="Nom" sortKey="name" sort={sort} onSort={sortBy} />
-                      <SortableHeader
-                        label="Poste"
-                        sortKey="position"
-                        sort={sort}
-                        onSort={sortBy}
-                      />
-                      <SortableHeader label="Pôle" sortKey="pole" sort={sort} onSort={sortBy} />
-                      <PermissionGate permission="eticmembers.org.manage">
-                        {/* Kept in the DOM (the column must exist) but unlabelled: the bin
-                            icons below speak for themselves. */}
-                        <th style={{ width: 1 }}>
-                          <span className="sr-only">Actions</span>
-                        </th>
-                      </PermissionGate>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pageMandates.map((m) => (
-                      <tr
-                        key={m.id}
-                        className={canManage ? "clickable-row" : undefined}
-                        onClick={(e) => openEdit(e, m)}
-                      >
-                        <td>
-                          <Link to={`/members/${m.member_id}`}>{personDisplayName(m)}</Link>
-                        </td>
-                        <td>
-                          <span className="inline-flex">
-                            {m.position}
-                            {m.is_board ? <BoardBadge isBoard /> : null}
-                          </span>
-                        </td>
-                        <td>{poleLabel(m.pole)}</td>
-                        <PermissionGate permission="eticmembers.org.manage">
-                          <RowActions>
-                            <DeleteButton label="ce mandat" onClick={() => setDeleting(m)} />
-                          </RowActions>
-                        </PermissionGate>
-                      </tr>
-                    ))}
-                    {sortedMandates.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="text-muted">
-                          {group
-                            ? "Aucun mandat n'accorde ce groupe pour cette année de mandat."
-                            : "Aucun mandat pour cette année de mandat."}
-                        </td>
-                      </tr>
-                    ) : null}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="card-controls">
-                <Pagination
-                  total={sortedMandates.length}
-                  limit={pageSize}
-                  offset={offset}
-                  onOffsetChange={setOffset}
+                  filtresActifs={group ? 1 : 0}
+                  onReinitialiser={() => setGroup("")}
+                  compteur={{ table, unite: UNITE }}
                 />
-              </div>
-            </>
-          )}
-        </QueryBoundary>
-      </div>
+
+                <DataTable
+                  table={table}
+                  libelle="Mandats"
+                  vide={
+                    group
+                      ? "Aucun mandat n'accorde ce groupe pour cette année de mandat."
+                      : "Aucun mandat pour cette année de mandat."
+                  }
+                  unite={UNITE}
+                  onActiverLigne={canManage ? (m) => setEditing(m) : undefined}
+                />
+
+                <DataTablePagination table={table} />
+              </>
+            )}
+          </QueryBoundary>
+        </div>
+      </SectionCard>
 
       {showCreate ? (
         <MandateFormModal
           mode="create"
-          busy={createMutation.isPending}
-          error={createMutation.error}
           initial={selectedYear ? { mandate_year: selectedYear } : undefined}
           onClose={() => {
             setShowCreate(false);
             createMutation.reset();
           }}
-          onSubmit={(values) => createMutation.mutate(values)}
+          onSubmit={(values) => createMutation.mutateAsync(values)}
         />
       ) : null}
 
       {editing ? (
         <MandateFormModal
           mode="edit"
-          busy={updateMutation.isPending}
-          error={updateMutation.error}
           lockedMemberId={editing.member_id}
           lockedMemberLabel={`${personDisplayName(editing)} (${editing.email})`}
           initial={{
@@ -436,32 +453,16 @@ function MandatePageContent() {
             setEditing(null);
             updateMutation.reset();
           }}
-          onSubmit={(values) => updateMutation.mutate(values)}
+          onSubmit={(values) => updateMutation.mutateAsync(values)}
         />
       ) : null}
 
-      {showHandoverIntro ? (
-        <HandoverIntroDialog
-          currentYear={mandateYearsQuery.data?.current ?? getCurrentMandateYear()}
-          onConfirm={() => navigate("/mandate/handover")}
-          onCancel={() => setShowHandoverIntro(false)}
-        />
-      ) : null}
-
-      {deleting ? (
-        <ConfirmDialog
-          title="Supprimer le mandat"
-          message={`Supprimer le mandat « ${deleting.position} » de ${personDisplayName(deleting)} pour ${deleting.mandate_year} ?`}
-          confirmLabel="Supprimer"
-          error={deleteMutation.error}
-          busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate()}
-          onCancel={() => {
-            setDeleting(null);
-            deleteMutation.reset();
-          }}
-        />
-      ) : null}
-    </div>
+      <HandoverIntroDialog
+        currentYear={mandateYearsQuery.data?.current ?? getCurrentMandateYear()}
+        ouvert={showHandoverIntro}
+        onOuvertChange={setShowHandoverIntro}
+        onConfirm={() => navigate("/mandate/handover")}
+      />
+    </PageContainer>
   );
 }

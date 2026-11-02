@@ -149,6 +149,9 @@ if listening "$UI_PORT"; then
   echo "Admin déjà lancée sur :$UI_PORT, réutilisée."
 else
   cd "$ROOT/admin-frontend"
+  # Script de démarrage du thème copié depuis @etic-insa/ui (le `predev` de `npm run dev`,
+  # que l'appel direct de Vite ne joue pas).
+  npm run -s theme-boot
   VITE_API_BASE_URL="http://localhost:$API_PORT/api/v1" \
     setsid nohup npx vite --port "$UI_PORT" --strictPort > "$RUN_DIR/ui.log" 2>&1 &
   echo $! > "$RUN_DIR/ui.pgid"

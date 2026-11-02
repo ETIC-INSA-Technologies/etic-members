@@ -1,20 +1,27 @@
 import { useState } from "react";
-import type { MouseEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Button,
+  DataTable,
+  DataTableCellLink,
+  DataTableColumnHeader,
+  ExplainedBadge,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+  createDataTableColumnHelper,
+  formaterDateHeure,
+  useDataTable,
+} from "@etic-insa/ui";
+import type { DataTableUnite } from "@etic-insa/ui";
+import { PlusIcon } from "lucide-react";
 import { useApplications } from "../../hooks/useApplications";
 import { applicationsApi } from "../../api/applications";
-import { Badge } from "../../components/Badge";
-import { BoolBadge } from "../../components/StatusBadge";
-import { Button } from "../../components/Button";
-import { PlusIcon } from "../../components/Icons";
-import { PageHeader } from "../../components/PageHeader";
-import { QueryBoundary } from "../../components/QueryBoundary";
+import { BoolBadge } from "../../components/MemberBadges";
 import { RequirePermission } from "../../components/RequirePermission";
 import { ApplicationFormModal } from "./ApplicationFormModal";
 import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
-import { isRowActivation } from "../../utils/rowActivation";
-import { formatDateTime } from "../../utils/date";
 import { previousSecretDeadline } from "./previousSecret";
 import type { Application, ApplicationCreatedResponse } from "../../types/api";
 
@@ -26,22 +33,104 @@ export function ApplicationsListPage() {
   );
 }
 
+const UNITE: DataTableUnite = { singulier: "application", pluriel: "applications" };
+const AUCUNE: Application[] = [];
+const aide = createDataTableColumnHelper<Application>();
+
+/** Ordre de tri du SSO : activé, incomplet, désactivé. */
+function ssoState(a: Application): "enabled" | "incomplete" | "disabled" {
+  if (!a.sso_enabled) return "disabled";
+  return a.redirect_uris.length === 0 ? "incomplete" : "enabled";
+}
+
+// Liste chargée en entier : tri côté client.
+const COLONNES = aide.columns([
+  aide.accessor("name", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Nom" />,
+    meta: { libelle: "Nom" },
+    // Un vrai lien : le clic de ligne n'est qu'un raccourci à la souris.
+    cell: ({ row }) => (
+      <DataTableCellLink href={`/applications/${row.original.id}`}>
+        {row.original.name}
+      </DataTableCellLink>
+    ),
+  }),
+  aide.accessor("code", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Code" />,
+    meta: { libelle: "Code" },
+    cell: ({ getValue }) => <span className="font-mono text-xs">{getValue()}</span>,
+  }),
+  aide.accessor((a) => a.base_url ?? "", {
+    id: "base_url",
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="URL" />,
+    meta: { libelle: "URL" },
+    cell: ({ row }) =>
+      row.original.base_url ? (
+        <span className="block max-w-64 truncate text-muted-foreground">
+          {row.original.base_url}
+        </span>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      ),
+  }),
+  aide.accessor(ssoState, {
+    id: "sso",
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="SSO" />,
+    meta: { libelle: "SSO" },
+    cell: ({ row }) => {
+      const state = ssoState(row.original);
+      // Off is not an error: neutral, not red.
+      if (state === "incomplete") {
+        return (
+          <ExplainedBadge explication="Aucune URL de retour : toute connexion SSO est refusée">
+            <StatusBadge ton="warning">Incomplet</StatusBadge>
+          </ExplainedBadge>
+        );
+      }
+      return state === "enabled" ? (
+        <StatusBadge ton="success">Activé</StatusBadge>
+      ) : (
+        <StatusBadge>Désactivé</StatusBadge>
+      );
+    },
+  }),
+  aide.accessor("is_active", {
+    header: ({ column }) => <DataTableColumnHeader column={column} libelle="État" />,
+    meta: { libelle: "État" },
+    cell: ({ row }) => {
+      const a = row.original;
+      const previousDeadline = previousSecretDeadline(a);
+      return (
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
+          {previousDeadline ? (
+            <ExplainedBadge
+              explication={`Ancien secret accepté jusqu'au ${formaterDateHeure(previousDeadline)} : l'invalider depuis la fiche`}
+            >
+              <StatusBadge ton="warning">Ancien secret</StatusBadge>
+            </ExplainedBadge>
+          ) : null}
+        </span>
+      );
+    },
+  }),
+]);
+
 function ApplicationsListPageContent() {
   const applicationsQuery = useApplications();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [showCreate, setShowCreate] = useState(false);
-
-  // Every action on an existing application (SSO, scopes, secret, revocation, deletion) lives
-  // on its page: the list only opens it and declares new ones.
-  function openApplication(e: MouseEvent<HTMLTableRowElement>, a: Application) {
-    if (!isRowActivation(e)) return;
-    navigate(`/applications/${a.id}`);
-  }
   // Le secret en clair vit ici le temps que l'utilisateur le copie — et dans `data` de la
   // mutation qui l'a obtenu, d'où le `reset()` à la fermeture (voir `closeRevealed`). Il n'est
   // jamais remis dans le cache de la liste, que `invalidate()` referait tourner.
   const [revealed, setRevealed] = useState<ApplicationCreatedResponse | null>(null);
+
+  const table = useDataTable({
+    donnees: applicationsQuery.data?.items ?? AUCUNE,
+    colonnes: COLONNES,
+    idLigne: (a) => a.id,
+  });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["applications"] });
 
@@ -67,102 +156,48 @@ function ApplicationsListPageContent() {
   }
 
   return (
-    <div className="page">
+    <PageContainer>
       <PageHeader
-        title="Applications satellites"
+        titre="Applications satellites"
         actions={
-          <Button className="btn-icon" variant="primary" onClick={() => setShowCreate(true)}>
-            <PlusIcon />
+          <Button onClick={() => setShowCreate(true)}>
+            <PlusIcon data-icon="inline-start" />
             Déclarer une application
           </Button>
         }
       />
 
-      <div className="card">
-        <QueryBoundary query={applicationsQuery} empty="Aucune application déclarée.">
-          {(data) => (
-            <div className="table-wrap">
-              <table className="applications-table">
-                <thead>
-                  <tr>
-                    <th>Nom</th>
-                    <th className="col-code">Code</th>
-                    <th className="col-url">URL</th>
-                    <th>SSO</th>
-                    <th>État</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((a) => {
-                    const previousDeadline = previousSecretDeadline(a);
-                    return (
-                      <tr key={a.id} className="clickable-row" onClick={(e) => openApplication(e, a)}>
-                        <td>{a.name}</td>
-                        <td className="mono col-code">{a.code}</td>
-                        <td className="text-muted col-url" title={a.base_url || undefined}>
-                          {a.base_url || "—"}
-                        </td>
-                        <td>
-                          {/* Off is not an error: neutral, not red. */}
-                          {a.sso_enabled && a.redirect_uris.length === 0 ? (
-                            <Badge
-                              variant="warning"
-                              title="Aucune URL de retour : toute connexion SSO est refusée"
-                            >
-                              Incomplet
-                            </Badge>
-                          ) : a.sso_enabled ? (
-                            <Badge variant="success">Activé</Badge>
-                          ) : (
-                            <Badge>Désactivé</Badge>
-                          )}
-                        </td>
-                        <td>
-                          <div className="inline-badges">
-                            <BoolBadge value={a.is_active} trueLabel="Active" falseLabel="Révoquée" />
-                            {previousDeadline ? (
-                              <span className="overlap-badge">
-                                <Badge
-                                  variant="warning"
-                                  title={`Ancien secret accepté jusqu'au ${formatDateTime(previousDeadline)} : l'invalider depuis la fiche`}
-                                >
-                                  Ancien secret
-                                </Badge>
-                              </span>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </QueryBoundary>
+      <div className="flex flex-col gap-4">
+        {/* Every action on an existing application (SSO, scopes, secret, revocation,
+            deletion) lives on its page: the list only opens it and declares new ones. */}
+        <DataTable
+          table={table}
+          libelle="Applications satellites"
+          requete={applicationsQuery}
+          enChargement={applicationsQuery.isPending}
+          lignesChargement={5}
+          vide="Aucune application déclarée."
+          unite={UNITE}
+          feminin
+          onActiverLigne={(a) => navigate(`/applications/${a.id}`)}
+        />
       </div>
 
       {showCreate ? (
         <ApplicationFormModal
           mode="create"
-          busy={createMutation.isPending}
-          error={createMutation.error}
           onClose={() => {
             setShowCreate(false);
             createMutation.reset();
           }}
           // Declared without SSO: it is enabled afterwards, from the application's page.
-          onSubmit={(values) => createMutation.mutate({ ...values, sso_enabled: false })}
+          onSubmit={(values) => createMutation.mutateAsync({ ...values, sso_enabled: false })}
         />
       ) : null}
 
       {revealed ? (
-        <ApplicationSecretDialog
-          application={revealed}
-          mode="created"
-          onClose={closeRevealed}
-        />
+        <ApplicationSecretDialog application={revealed} mode="created" onClose={closeRevealed} />
       ) : null}
-    </div>
+    </PageContainer>
   );
 }

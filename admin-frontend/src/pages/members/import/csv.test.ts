@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { canonicalValue, mapColumns, normaliseHeader, parseCsv, readCsvFile, resolvePositionCell, rowValues, toCsv } from "./csv";
-import { duplicateKeys, duplicatedEmails, rowSignature, validateRow } from "./validate";
+import { findDuplicates, rowErrors, rowSignature, validateRow } from "./validate";
 import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
+
+const keysOf = (rows: MemberImportRowIn[]) => findDuplicates(rows).keys;
+const emailsOf = (rows: MemberImportRowIn[]) => findDuplicates(rows).emails;
 
 /** The subset of the served schema these tests exercise (same shape as /members/import/schema). */
 const FIELDS: MemberImportFieldSpec[] = [
@@ -198,7 +201,24 @@ describe("validateRow", () => {
   });
 });
 
-describe("duplicateKeys", () => {
+describe("rowErrors", () => {
+  const row = (values: Record<string, string | null>, mode: MemberImportRowIn["mode"] = "import") =>
+    ({ key: "a", mode, values, position_id: null, position_name: null }) as MemberImportRowIn;
+
+  it("returns the same object for an untouched line, and recomputes for a new one", () => {
+    const line = row({ email: "nope" });
+    const first = rowErrors(line, FIELDS);
+    expect(first.email).toBeDefined();
+    expect(rowErrors(line, FIELDS)).toBe(first);
+    expect(rowErrors({ ...line, values: { email: "c@etic-insa.com" } }, FIELDS).email).toBeUndefined();
+  });
+
+  it("reports nothing on an ignored line", () => {
+    expect(rowErrors(row({ email: "" }, "skip"), FIELDS)).toEqual({});
+  });
+});
+
+describe("findDuplicates keys", () => {
   const row = (key: string, email: string, mode: MemberImportRowIn["mode"] = "import") => ({
     key,
     mode,
@@ -208,7 +228,7 @@ describe("duplicateKeys", () => {
   });
 
   it("flags every row sharing an e-mail, case-insensitively", () => {
-    const keys = duplicateKeys([
+    const keys = keysOf([
       row("a", "dup@etic-insa.com"),
       row("b", "DUP@etic-insa.com"),
       row("c", "other@etic-insa.com"),
@@ -217,7 +237,7 @@ describe("duplicateKeys", () => {
   });
 
   it("ignores skipped rows: an excluded line cannot duplicate anything", () => {
-    const keys = duplicateKeys([
+    const keys = keysOf([
       row("a", "dup@etic-insa.com"),
       row("b", "dup@etic-insa.com", "skip"),
     ]);
@@ -262,11 +282,11 @@ describe("verdict freshness signatures", () => {
     ];
     // Nothing here is duplicated, so nothing about these lines constrains the others: renaming,
     // ignoring or even deleting a line that duplicates nobody must leave every verdict standing.
-    expect(duplicatedEmails(rows).size).toBe(0);
+    expect(emailsOf(rows).size).toBe(0);
     expect(
-      duplicatedEmails([row("a", { email: "a@etic-insa.com", first_name: "Camille-Rose" })]).size,
+      emailsOf([row("a", { email: "a@etic-insa.com", first_name: "Camille-Rose" })]).size,
     ).toBe(0);
-    expect(duplicatedEmails([row("a", { email: "a@etic-insa.com" }, "skip")]).size).toBe(0);
+    expect(emailsOf([row("a", { email: "a@etic-insa.com" }, "skip")]).size).toBe(0);
   });
 
   it("a duplicate appearing or disappearing changes it for that e-mail only", () => {
@@ -276,16 +296,16 @@ describe("verdict freshness signatures", () => {
 
     // Line "a" is untouched, yet it has just become a duplicate: its verdict cannot be kept.
     expect(rowSignature(one[0])).toBe(rowSignature(two[0]));
-    expect(duplicatedEmails(one).has("dup@etic-insa.com")).toBe(false);
+    expect(emailsOf(one).has("dup@etic-insa.com")).toBe(false);
     // Case-insensitive, exactly like the server's own duplicate hunt.
-    expect(duplicatedEmails(two)).toEqual(new Set(["dup@etic-insa.com"]));
+    expect(emailsOf(two)).toEqual(new Set(["dup@etic-insa.com"]));
 
     // Ignoring one of the two resolves the duplicate, which concerns both lines — and only them:
     // "other" reads the same answer before and after, so its verdict stands.
     const resolved = [...one, row("b", { email: "DUP@etic-insa.com" }, "skip")];
-    expect(duplicatedEmails(resolved).size).toBe(0);
-    expect(duplicatedEmails(two).has("other@etic-insa.com")).toBe(
-      duplicatedEmails(resolved).has("other@etic-insa.com"),
+    expect(emailsOf(resolved).size).toBe(0);
+    expect(emailsOf(two).has("other@etic-insa.com")).toBe(
+      emailsOf(resolved).has("other@etic-insa.com"),
     );
   });
 });

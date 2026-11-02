@@ -11,7 +11,7 @@ import {
 const CHANNEL_NAME = "etic-admin:session";
 const KEY = "etic_admin_token";
 
-/** Stand-in for "another tab": a second BroadcastChannel on the same name. In a single jsdom
+/** Stand-in for "another tab": a second BroadcastChannel on the same name. In a single test
  * realm two channels of the same name exchange messages (but never receive their own posts),
  * which is exactly the cross-tab relationship we rely on. */
 function peerTab() {

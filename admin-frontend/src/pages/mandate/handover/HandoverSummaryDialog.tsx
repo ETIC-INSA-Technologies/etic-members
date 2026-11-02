@@ -1,32 +1,47 @@
-import { Modal } from "../../../components/Modal";
-import { Button } from "../../../components/Button";
-import { ErrorBanner } from "../../../components/ErrorBanner";
-import { Badge } from "../../../components/Badge";
-import { ArrowRightIcon } from "../../../components/Icons";
-import type { HandoverPlanItem, HandoverPreviewResponse, MemberStatus } from "../../../types/api";
+import type { ReactNode } from "react";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  ConfirmDialog,
+  accorde,
+  formaterDate,
+} from "@etic-insa/ui";
+import { ArrowRightIcon } from "lucide-react";
+import { MEMBER_STATUS_LABELS } from "../../../types/api";
+import type { HandoverPlanItem, HandoverPreviewResponse } from "../../../types/api";
 
-const STATUS_LABEL: Record<MemberStatus, string> = {
-  active: "Actif",
-  alumni: "Alumni",
-  disabled: "Désactivé",
-};
+function Arrow() {
+  return <ArrowRightIcon aria-hidden className="inline size-3 text-muted-foreground" />;
+}
 
-function formatDate(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("fr-FR", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+/** Précision discrète après un poste : « (mandat déjà créé) »… */
+function Note({ children }: { children: ReactNode }) {
+  return <span className="text-muted-foreground"> {children}</span>;
 }
 
 function StatusArrow({ item }: { item: HandoverPlanItem }) {
-  if (!item.status_scheduled) return <span className="text-muted">{STATUS_LABEL[item.status_to]}</span>;
+  if (!item.status_scheduled) {
+    return <span className="text-muted-foreground">{MEMBER_STATUS_LABELS[item.status_to]}</span>;
+  }
   return (
     <span>
-      {STATUS_LABEL[item.status_from]} <ArrowRightIcon size={12} className="text-icon" /> <strong>{STATUS_LABEL[item.status_to]}</strong>
+      {MEMBER_STATUS_LABELS[item.status_from]} <Arrow />{" "}
+      <strong>{MEMBER_STATUS_LABELS[item.status_to]}</strong>
     </span>
   );
 }
+
+function SectionTitle({ children, count }: { children: ReactNode; count: ReactNode }) {
+  return (
+    <h3 className="flex items-center gap-2 text-sm font-semibold">
+      {children} {count}
+    </h3>
+  );
+}
+
+const LIST_CLASS = "list-disc space-y-0.5 pl-5";
 
 function Section({
   title,
@@ -35,45 +50,36 @@ function Section({
 }: {
   title: string;
   items: HandoverPlanItem[];
-  detail: (item: HandoverPlanItem) => React.ReactNode;
+  detail: (item: HandoverPlanItem) => ReactNode;
 }) {
   if (items.length === 0) return null;
   return (
-    <div className="handover-summary-section">
-      <h3>
-        {title} <Badge>{items.length}</Badge>
-      </h3>
-      <ul>
+    <section className="space-y-1.5">
+      <SectionTitle count={<Badge variant="secondary">{items.length}</Badge>}>{title}</SectionTitle>
+      <ul className={LIST_CLASS}>
         {items.map((item) => (
           <li key={item.member_id}>
             <strong>{item.member_label}</strong> — {detail(item)}
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
 
 interface HandoverSummaryDialogProps {
   plan: HandoverPreviewResponse;
-  busy: boolean;
-  error: unknown;
-  onConfirm: () => void;
+  /** L'enregistrement : le dialogue l'attend (impossible à fermer d'ici là) et affiche son échec. */
+  onConfirm: () => Promise<unknown>;
   onCancel: () => void;
 }
 
 /**
  * Pre-commit recap: what will be created/kept/retargeted, who leaves with which status,
- * and every conflict blocking the save. The confirm button stays disabled while the plan
+ * and every conflict blocking the save. The confirm button stays locked while the plan
  * carries a blocking error — the commit endpoint would refuse it anyway (409).
  */
-export function HandoverSummaryDialog({
-  plan,
-  busy,
-  error,
-  onConfirm,
-  onCancel,
-}: HandoverSummaryDialogProps) {
+export function HandoverSummaryDialog({ plan, onConfirm, onCancel }: HandoverSummaryDialogProps) {
   const invalid = plan.items.filter((i) => i.errors.length > 0);
   const valid = plan.items.filter((i) => i.errors.length === 0);
   const kept = valid.filter((i) => i.kind === "keep");
@@ -83,77 +89,82 @@ export function HandoverSummaryDialog({
   const leavingOther = valid.filter((i) => i.kind === "leave" && i.status_to !== "alumni");
 
   return (
-    <Modal
-      title={`Récapitulatif de la passation — ${plan.target_year}`}
-      className="modal-lg"
-      onClose={onCancel}
-      footer={
-        <>
-          <Button onClick={onCancel} disabled={busy}>
-            Revenir à la préparation
-          </Button>
-          <Button
-            variant="primary"
-            onClick={onConfirm}
-            disabled={busy || !plan.can_commit}
-            title={
-              plan.can_commit
-                ? undefined
-                : "Corrigez les erreurs bloquantes avant d'enregistrer."
-            }
-          >
-            {busy ? "Enregistrement…" : "Confirmer et enregistrer"}
-          </Button>
-        </>
+    // Pendant l'enregistrement, la fenêtre ne se ferme pas : l'issue doit s'y lire (ConfirmDialog).
+    <ConfirmDialog
+      ouvert
+      onAnnuler={onCancel}
+      taille="lg"
+      titre={`Récapitulatif de la passation — ${plan.target_year}`}
+      description={`Mandats et statuts prévus au ${formaterDate(plan.apply_on)}, à vérifier avant d'enregistrer.`}
+      destructif={false}
+      libelleConfirmer="Confirmer et enregistrer"
+      libelleAnnuler="Revenir à la préparation"
+      verrou={
+        plan.can_commit ? undefined : "Corrigez les erreurs bloquantes avant d'enregistrer."
       }
+      onConfirmer={onConfirm}
     >
-      {error ? <ErrorBanner error={error} /> : null}
-
       {plan.counts.to_disable + plan.counts.to_alumni > 0 ? (
-        <div className="handover-warning">
-          <strong>Attention :</strong> le {formatDate(plan.apply_on)},{" "}
-          {plan.counts.to_disable > 0 ? (
-            <>
-              <strong>{plan.counts.to_disable}</strong> personne(s) seront désactivées — leur
-              accès à l'authentification sera révoqué à cette date
-              {plan.counts.to_alumni > 0 ? " — et " : ". "}
-            </>
-          ) : null}
-          {plan.counts.to_alumni > 0 ? (
-            <>
-              <strong>{plan.counts.to_alumni}</strong> personne(s) recevront le statut alumni — ce
-              statut ne révoque pas l'accès : elles pourront toujours se connecter, et
-              conserveront les groupes qui leur ont été attribués directement (leurs droits liés
-              au mandat, eux, expirent avec l'année).{" "}
-            </>
-          ) : null}
-          Les statuts ne seront appliqués qu'à la date du changement de mandat, pas à
-          l'enregistrement.
-        </div>
+        <Alert variant="warning">
+          <AlertDescription>
+            <strong>Attention :</strong> le {formaterDate(plan.apply_on)},{" "}
+            {plan.counts.to_disable > 0 ? (
+              <>
+                <strong>{plan.counts.to_disable}</strong> {accorde(plan.counts.to_disable, "personne")}{" "}
+                {plan.counts.to_disable > 1
+                  ? "seront désactivées — leur accès"
+                  : "sera désactivée — son accès"}{" "}
+                à l'authentification sera révoqué à cette date
+                {plan.counts.to_alumni > 0 ? " — et " : ". "}
+              </>
+            ) : null}
+            {plan.counts.to_alumni > 0 ? (
+              <>
+                <strong>{plan.counts.to_alumni}</strong> {accorde(plan.counts.to_alumni, "personne")}{" "}
+                {plan.counts.to_alumni > 1
+                  ? "recevront le statut alumni — ce statut ne révoque pas l'accès : elles pourront " +
+                    "toujours se connecter, et conserveront les groupes qui leur ont été attribués " +
+                    "directement (leurs droits liés au mandat, eux, expirent avec l'année)."
+                  : "recevra le statut alumni — ce statut ne révoque pas l'accès : elle pourra " +
+                    "toujours se connecter, et conservera les groupes qui lui ont été attribués " +
+                    "directement (ses droits liés au mandat, eux, expirent avec l'année)."}{" "}
+              </>
+            ) : null}
+            Les statuts ne seront appliqués qu'à la date du changement de mandat, pas à
+            l'enregistrement.
+          </AlertDescription>
+        </Alert>
       ) : (
-        <p className="text-muted">
+        <p className="text-muted-foreground">
           Aucun changement de statut : les statuts prévus correspondent aux statuts actuels.
         </p>
       )}
 
       {plan.errors.length > 0 || invalid.length > 0 ? (
-        <div className="handover-summary-section handover-summary-errors">
-          <h3>
-            Conflits et erreurs bloquantes{" "}
-            <Badge variant="danger">{plan.errors.length + invalid.length}</Badge>
-          </h3>
-          <ul>
-            {plan.errors.map((err) => (
-              <li key={err}>{err}</li>
-            ))}
-            {invalid.map((item) => (
-              <li key={item.member_id}>
-                <strong>{item.member_label}</strong> — {item.errors.join(" ")}
-              </li>
-            ))}
-          </ul>
-          <p className="text-muted">Ces lignes ne peuvent pas être enregistrées en l'état.</p>
-        </div>
+        <Alert variant="destructive">
+          <AlertTitle>
+            <SectionTitle
+              count={<Badge variant="destructive">{plan.errors.length + invalid.length}</Badge>}
+            >
+              Conflits et erreurs bloquantes
+            </SectionTitle>
+          </AlertTitle>
+          <AlertDescription className="space-y-1.5 text-foreground">
+            <ul className={LIST_CLASS}>
+              {plan.errors.map((err) => (
+                <li key={err}>{err}</li>
+              ))}
+              {invalid.map((item) => (
+                <li key={item.member_id}>
+                  <strong>{item.member_label}</strong> — {item.errors.join(" ")}
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              Ces lignes ne peuvent pas être enregistrées en l'état.
+            </p>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       <Section
@@ -162,8 +173,8 @@ export function HandoverSummaryDialog({
         detail={(i) => (
           <>
             {i.position}
-            {i.action === "skip" ? <span className="text-muted"> (mandat déjà créé)</span> : null}{" "}
-            · <StatusArrow item={i} />
+            {i.action === "skip" ? <Note>(mandat déjà créé)</Note> : null} ·{" "}
+            <StatusArrow item={i} />
           </>
         )}
       />
@@ -172,11 +183,9 @@ export function HandoverSummaryDialog({
         items={changed}
         detail={(i) => (
           <>
-            {i.current_position} <ArrowRightIcon size={12} className="text-icon" /> <strong>{i.position}</strong>
-            {i.action === "update" ? (
-              <span className="text-muted"> (mandat existant retargeté)</span>
-            ) : null}{" "}
-            · <StatusArrow item={i} />
+            {i.current_position} <Arrow /> <strong>{i.position}</strong>
+            {i.action === "update" ? <Note>(mandat existant retargeté)</Note> : null} ·{" "}
+            <StatusArrow item={i} />
           </>
         )}
       />
@@ -187,9 +196,9 @@ export function HandoverSummaryDialog({
           <>
             <strong>{i.position}</strong>
             {i.action === "update" ? (
-              <span className="text-muted"> (remplace le mandat déjà créé)</span>
+              <Note>(remplace le mandat déjà créé)</Note>
             ) : i.action === "skip" ? (
-              <span className="text-muted"> (mandat déjà créé)</span>
+              <Note>(mandat déjà créé)</Note>
             ) : null}{" "}
             · <StatusArrow item={i} />
           </>
@@ -205,6 +214,6 @@ export function HandoverSummaryDialog({
         items={leavingOther}
         detail={(i) => <StatusArrow item={i} />}
       />
-    </Modal>
+    </ConfirmDialog>
   );
 }

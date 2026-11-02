@@ -1,9 +1,9 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-// Polices embarquées dans le build (servies par la même origine : `font-src 'self'` suffit).
-import '@fontsource-variable/geist'
-import '@fontsource-variable/geist-mono'
-import './index.css'
+// Tailwind et @etic-insa/ui : la seule feuille de style de l'interface.
+// Les polices Geist viennent de la feuille de la bibliothèque, embarquées dans le build (servies
+// par la même origine : `font-src 'self'` suffit).
+import './tailwind.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
 

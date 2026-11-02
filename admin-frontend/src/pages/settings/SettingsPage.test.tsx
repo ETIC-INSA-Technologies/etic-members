@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsPage } from "./SettingsPage";
@@ -55,12 +56,11 @@ describe("SettingsPage", () => {
     await screen.findByLabelText("Copies conservées", { selector: "#db-max" });
     expect(resetLinks()).toHaveLength(0);
     // Aucune ligne d'aide sous un champ : le « Défaut : … » qui subsiste est celui des deux
-    // expressions CRON, replié dans son dépliant.
-    const visibleHelp = [...document.querySelectorAll(".help-text")].filter(
-      (line) => !line.closest("details"),
-    );
-    expect(visibleHelp.length).toBeGreaterThan(0);
-    expect(visibleHelp.map((line) => line.textContent).join("")).toBe("");
+    // expressions CRON, replié dans son dépliant (absent du DOM, ou dans un <details> fermé).
+    const visibleDefaults = screen
+      .queryAllByText(/Défaut/)
+      .filter((line) => !line.closest("details:not([open])"));
+    expect(visibleDefaults).toHaveLength(0);
   });
 
   it("propose de rétablir le défaut dès que la valeur s'en écarte, et le rétablit", async () => {
@@ -95,13 +95,16 @@ describe("SettingsPage", () => {
   });
 
   it("rétablit le jour et le mois de la date de changement de mandat", async () => {
+    const user = userEvent.setup();
     renderPage();
-    const month = await screen.findByLabelText("Mois");
+    const month = await screen.findByRole("combobox", { name: "Mois" });
 
-    fireEvent.change(month, { target: { value: "6" } });
-    fireEvent.click(await screen.findByRole("button", { name: "Rétablir 1 avril" }));
+    await user.click(month);
+    await user.click(await screen.findByRole("option", { name: "juin" }));
+    await waitFor(() => expect(month).toHaveTextContent("juin"));
+    await user.click(await screen.findByRole("button", { name: "Rétablir 1 avril" }));
 
-    await waitFor(() => expect(month).toHaveValue("4"));
+    await waitFor(() => expect(month).toHaveTextContent("avril"));
     expect(screen.getByLabelText("Jour")).toHaveValue("1");
   });
 });

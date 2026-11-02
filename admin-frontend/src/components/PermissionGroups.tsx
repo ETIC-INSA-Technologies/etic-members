@@ -1,3 +1,6 @@
+import { Fragment } from "react";
+import { Badge } from "@etic-insa/ui";
+
 interface PermissionGroupsProps {
   permissions: string[];
 }
@@ -34,29 +37,32 @@ function groupPermissions(permissions: string[]): PermissionGroup[] {
 
 export function PermissionGroups({ permissions }: PermissionGroupsProps) {
   if (permissions.length === 0) {
-    return <span className="text-muted">Aucune permission.</span>;
+    return <p className="text-sm text-muted-foreground">Aucune permission.</p>;
   }
 
   const groups = groupPermissions(permissions);
 
   return (
-    <div className="permission-groups">
+    <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2">
       {groups.map((group) => (
-        <div className="permission-group" key={group.prefix}>
-          <span className="permission-group-name">{group.prefix}</span>
-          <div className="chip-list">
-            {group.actions.length === 0 ? (
-              <span className="chip">—</span>
+        <Fragment key={group.prefix}>
+          <dt className="font-mono text-sm font-medium">{group.prefix}</dt>
+          <dd className="flex flex-wrap gap-1.5">
+            {group.prefix === "*" ? (
+              // Le joker du superadministrateur : un tiret laisserait croire à une absence.
+              <span className="text-sm text-muted-foreground">Toutes les permissions</span>
+            ) : group.actions.length === 0 ? (
+              <span className="text-sm text-muted-foreground">—</span>
             ) : (
               group.actions.map((action) => (
-                <span className="chip" key={action}>
+                <Badge key={action} variant="secondary" className="font-mono">
                   {action}
-                </span>
+                </Badge>
               ))
             )}
-          </div>
-        </div>
+          </dd>
+        </Fragment>
       ))}
-    </div>
+    </dl>
   );
 }

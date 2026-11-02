@@ -1,24 +1,29 @@
-import { Fragment, useEffect, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Badge,
+  Button,
+  CopyButton,
+  DataTable,
+  DataTableBulkActions,
+  DataTablePagination,
+  DataTableSelectFilter,
+  DataTableToolbar,
+  ErrorBanner,
+  StatusBadge,
+  createDataTableColumnHelper,
+  dataTableExpandColumn,
+  dataTableSelectionColumn,
+  dataTableActionsColumn,
+  formaterHorodatage,
+  useDataTable,
+} from "@etic-insa/ui";
+import type { DataTableUnite, RowSelectionState, StatusTon } from "@etic-insa/ui";
+import { CheckIcon } from "lucide-react";
 import { useServerEvents } from "../../hooks/useSystem";
 import { systemApi } from "../../api/system";
-import { Badge } from "../../components/Badge";
-import type { BadgeVariant } from "../../components/Badge";
-import { Button } from "../../components/Button";
-import { CopyButton } from "../../components/CopyButton";
-import { RowActions } from "../../components/RowActions";
-import { BulkActionBar } from "../../components/BulkActionBar";
-import { CheckIcon } from "../../components/Icons";
-import { RowCheckbox } from "../../components/RowCheckbox";
-import { SelectAllCheckbox } from "../../components/SelectAllCheckbox";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { QueryBoundary } from "../../components/QueryBoundary";
-import { Pagination } from "../../components/Pagination";
-import { PaginatedListControls } from "../../components/PaginatedListControls";
 import { usePagination } from "../../hooks/usePagination";
-import { useRowSelection } from "../../hooks/useRowSelection";
-import { useExpandedRow } from "../../hooks/useExpandedRow";
-import { formatTimestamp } from "../../utils/date";
+import { MONO } from "../../utils/classes";
 import type { ServerEvent, ServerEventLevel } from "../../types/api";
 
 const LEVEL_LABELS: Record<ServerEventLevel, string> = {
@@ -27,11 +32,34 @@ const LEVEL_LABELS: Record<ServerEventLevel, string> = {
   critical: "Critique",
 };
 
+const LEVEL_TON: Record<ServerEventLevel, StatusTon> = {
+  warning: "warning",
+  error: "destructive",
+  critical: "destructive",
+};
+
+const LEVEL_OPTIONS = (Object.keys(LEVEL_LABELS) as ServerEventLevel[]).map((level) => ({
+  valeur: level,
+  libelle: LEVEL_LABELS[level],
+}));
+
+type StatusFilter = "all" | "open" | "resolved";
+
+// « Toutes » est l'entrée sans filtre du Select ; « Non résolues » reste l'état par défaut.
+const STATUS_OPTIONS = [
+  { valeur: "open", libelle: "Non résolues" },
+  { valeur: "resolved", libelle: "Résolues" },
+];
+
+const UNITE: DataTableUnite = { singulier: "erreur", pluriel: "erreurs" };
+const AUCUNE: ServerEvent[] = [];
+const aide = createDataTableColumnHelper<ServerEvent>();
+
 /** Flatten a server event into a plain-text block suitable for pasting into a
  * ticket or a message. Omits fields that are empty. */
 function formatEventForCopy(evt: ServerEvent): string {
   const lines = [
-    `Date : ${formatTimestamp(evt.created_at)}`,
+    `Date : ${formaterHorodatage(evt.created_at)}`,
     `Niveau : ${LEVEL_LABELS[evt.level] ?? evt.level}`,
     `Source : ${evt.source}`,
     `Message : ${evt.message}`,
@@ -49,20 +77,86 @@ function formatEventForCopy(evt: ServerEvent): string {
   return lines.join("\n");
 }
 
-const LEVEL_VARIANT: Record<ServerEventLevel, BadgeVariant> = {
-  warning: "warning",
-  error: "danger",
-  critical: "danger",
-};
+function Bloc({ libelle, children }: { libelle: string; children: string }) {
+  return (
+    <figure className="flex min-w-0 flex-col gap-1.5">
+      <figcaption className="text-sm font-medium">{libelle}</figcaption>
+      {/* Retour à la ligne : un message long se lirait sinon par défilement sur un téléphone. */}
+      <pre
+        className={`${MONO} max-h-80 overflow-auto rounded-md bg-muted p-3 break-words whitespace-pre-wrap`}
+      >
+        {children}
+      </pre>
+    </figure>
+  );
+}
+
+/** Détail d'une erreur, sous sa ligne dépliée. */
+function EventDetail({ evt }: { evt: ServerEvent }) {
+  return (
+    <div className="flex flex-col gap-3 py-2 text-sm whitespace-normal">
+      {evt.path ? (
+        <p className="text-muted-foreground">
+          Requête :{" "}
+          <span className={MONO}>
+            {evt.http_method} {evt.path}
+            {evt.status_code ? ` · ${evt.status_code}` : ""}
+          </span>
+        </p>
+      ) : null}
+      {evt.detail ? <Bloc libelle="Détail">{evt.detail}</Bloc> : null}
+      {evt.context ? <Bloc libelle="Contexte">{JSON.stringify(evt.context, null, 2)}</Bloc> : null}
+      {evt.resolved && evt.resolved_at ? (
+        <p className="text-muted-foreground">
+          Résolue le {formaterHorodatage(evt.resolved_at)}
+          {evt.resolved_by_label ? ` par ${evt.resolved_by_label}` : ""}
+        </p>
+      ) : null}
+      <p className="text-muted-foreground">
+        Identifiant : <span className={MONO}>{evt.id}</span>
+      </p>
+    </div>
+  );
+}
+
+// Hors du composant : une fonction neuve à chaque rendu redessinerait la ligne dépliée.
+const rendreDetail = (evt: ServerEvent) => <EventDetail evt={evt} />;
+
+const RESOLVE_KEY = ["resolve-server-event"];
+
+/** « Résoudre » / « Rouvrir » d'une ligne : seule la ligne visée attend la réponse. Il lit
+ * lui-même l'état de la mutation, pour que les colonnes du tableau n'en dépendent pas (des
+ * colonnes neuves redessineraient toutes les lignes à chaque clic). */
+function ResolveButton({
+  evt,
+  onToggle,
+}: {
+  evt: ServerEvent;
+  onToggle: (vars: { id: string; resolved: boolean }) => void;
+}) {
+  const pending =
+    useIsMutating({
+      mutationKey: RESOLVE_KEY,
+      predicate: (m) => (m.state.variables as { id: string } | undefined)?.id === evt.id,
+    }) > 0;
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={pending}
+      onClick={() => onToggle({ id: evt.id, resolved: !evt.resolved })}
+    >
+      {evt.resolved ? "Rouvrir" : "Résoudre"}
+    </Button>
+  );
+}
 
 export function ErrorsTab() {
   const [level, setLevel] = useState<"" | ServerEventLevel>("");
   const [source, setSource] = useState("");
-  const [status, setStatus] = useState<"all" | "open" | "resolved">("open");
+  const [status, setStatus] = useState<StatusFilter>("open");
   const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
-  const { expanded, toggleRow } = useExpandedRow();
-  const { count, selectedKeys, isSelected, toggle, setPageSelection, clear, selectionState } =
-    useRowSelection<ServerEvent>((evt) => evt.id);
+  const [selection, setSelection] = useState<RowSelectionState>({});
   const queryClient = useQueryClient();
 
   const eventsQuery = useServerEvents({
@@ -72,14 +166,16 @@ export function ErrorsTab() {
     limit: pageSize,
     offset,
   });
+  const items = eventsQuery.data?.items ?? AUCUNE;
 
   // Selection is scoped to the rows currently on screen (server-side paging), so a
   // filter/page change makes a stale selection meaningless — drop it.
   useEffect(() => {
-    clear();
-  }, [clear, level, source, status, offset, pageSize]);
+    setSelection((s) => (Object.keys(s).length > 0 ? {} : s));
+  }, [level, source, status, offset, pageSize]);
 
   const resolveMutation = useMutation({
+    mutationKey: RESOLVE_KEY,
     mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>
       systemApi.resolveEvent(id, resolved),
     onSuccess: () => {
@@ -94,226 +190,175 @@ export function ErrorsTab() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["server-events"] });
       queryClient.invalidateQueries({ queryKey: ["system-metrics"] });
-      clear();
+      setSelection({});
     },
   });
 
-  const filters = (
-    <>
-      <label className="sr-only" htmlFor="errors-level">
-        Filtrer par niveau
-      </label>
-      <select
-        id="errors-level"
-        name="level-filter"
-        value={level}
-        onChange={(e) => {
-          setLevel(e.target.value as "" | ServerEventLevel);
-          setOffset(0);
-        }}
-      >
-        <option value="">Tous les niveaux</option>
-        <option value="warning">Avertissement</option>
-        <option value="error">Erreur</option>
-        <option value="critical">Critique</option>
-      </select>
-      <label className="sr-only" htmlFor="errors-source">
-        Filtrer par source
-      </label>
-      <input
-        id="errors-source"
-        name="source-filter"
-        placeholder="Filtrer par source (ex. backup, exception)"
-        value={source}
-        onChange={(e) => {
-          setSource(e.target.value);
-          setOffset(0);
-        }}
-      />
-      <label className="sr-only" htmlFor="errors-status">
-        Filtrer par statut
-      </label>
-      <select
-        id="errors-status"
-        name="status-filter"
-        value={status}
-        onChange={(e) => {
-          setStatus(e.target.value as "all" | "open" | "resolved");
-          setOffset(0);
-        }}
-      >
-        <option value="open">Non résolues</option>
-        <option value="resolved">Résolues</option>
-        <option value="all">Toutes</option>
-      </select>
-    </>
+  const resolve = resolveMutation.mutate;
+
+  const colonnes = useMemo(
+    () =>
+      aide.columns([
+        dataTableSelectionColumn<ServerEvent>({
+          libelleLigne: (evt) => `Sélectionner l'erreur du ${formaterHorodatage(evt.created_at)}`,
+          libelleTout: "Sélectionner toutes les erreurs de la page",
+        }),
+        dataTableExpandColumn<ServerEvent>({
+          libelleLigne: (evt) => `Détail de l'erreur du ${formaterHorodatage(evt.created_at)}`,
+        }),
+        aide.accessor("created_at", {
+          header: "Date",
+          enableSorting: false,
+          cell: ({ row }) => formaterHorodatage(row.original.created_at),
+        }),
+        aide.accessor("level", {
+          header: "Niveau",
+          enableSorting: false,
+          cell: ({ row }) => (
+            <StatusBadge ton={LEVEL_TON[row.original.level] ?? "neutral"}>
+              {LEVEL_LABELS[row.original.level] ?? row.original.level}
+            </StatusBadge>
+          ),
+        }),
+        aide.accessor("source", {
+          header: "Source",
+          enableSorting: false,
+          cell: ({ row }) => <Badge variant="secondary">{row.original.source}</Badge>,
+        }),
+        aide.accessor("message", {
+          header: "Message",
+          enableSorting: false,
+          meta: { className: "min-w-64 whitespace-normal" },
+        }),
+        aide.accessor("resolved", {
+          header: "Statut",
+          enableSorting: false,
+          cell: ({ row }) =>
+            row.original.resolved ? (
+              <span className="text-muted-foreground">
+                Résolue
+                {row.original.resolved_by_label ? ` · ${row.original.resolved_by_label}` : ""}
+              </span>
+            ) : (
+              <StatusBadge ton="destructive">Ouverte</StatusBadge>
+            ),
+        }),
+        // Pas de bouton « Détails » : cliquer la ligne l'ouvre déjà. La copie est à portée
+        // sans déplier la ligne.
+        dataTableActionsColumn<ServerEvent>({
+          actions: (evt) => (
+            <>
+              <CopyButton valeur={formatEventForCopy(evt)} libelle="Copier l'erreur" />
+              <ResolveButton evt={evt} onToggle={resolve} />
+            </>
+          ),
+        }),
+      ]),
+    [resolve],
   );
 
-  return (
-    <>
-      {resolveMutation.isError ? <ErrorBanner error={resolveMutation.error} /> : null}
-      {bulkResolveMutation.isError ? <ErrorBanner error={bulkResolveMutation.error} /> : null}
+  const table = useDataTable({
+    donnees: items,
+    colonnes,
+    idLigne: (evt) => evt.id,
+    selection,
+    onSelectionChange: setSelection,
+    uneSeuleLigneDepliee: true,
+  });
 
-      <PaginatedListControls
-        data={eventsQuery.data}
-        offset={offset}
-        pageSize={pageSize}
-        onPageSizeChange={setPageSize}
-        filters={filters}
+  const selectedIds = items.filter((evt) => selection[evt.id]).map((evt) => evt.id);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <ErrorBanner erreur={resolveMutation.isError ? resolveMutation.error : null} />
+      <ErrorBanner erreur={bulkResolveMutation.isError ? bulkResolveMutation.error : null} />
+
+      <DataTableToolbar
+        recherche={{
+          valeur: source,
+          onValeurChange: (valeur) => {
+            setSource(valeur);
+            setOffset(0);
+          },
+          placeholder: "Filtrer par source (ex. backup, exception)",
+          libelle: "Filtrer par source",
+        }}
+        filtres={
+          <>
+            <DataTableSelectFilter
+              libelle="Filtrer par niveau"
+              libelleTous="Tous les niveaux"
+              valeur={level || null}
+              onValeurChange={(valeur) => {
+                setLevel((valeur ?? "") as "" | ServerEventLevel);
+                setOffset(0);
+              }}
+              options={LEVEL_OPTIONS}
+            />
+            <DataTableSelectFilter
+              libelle="Filtrer par statut"
+              libelleTous="Toutes"
+              valeur={status === "all" ? null : status}
+              onValeurChange={(valeur) => {
+                setStatus((valeur ?? "all") as StatusFilter);
+                setOffset(0);
+              }}
+              options={STATUS_OPTIONS}
+            />
+          </>
+        }
+        // Le statut par défaut (« Non résolues ») n'est pas un filtre choisi.
+        filtresActifs={[level, source.trim(), status !== "open"].filter(Boolean).length}
+        onReinitialiser={() => {
+          setLevel("");
+          setSource("");
+          setStatus("open");
+          setOffset(0);
+        }}
+        compteur={
+          eventsQuery.data
+            ? {
+                total: eventsQuery.data.total,
+                decalage: offset,
+                nombre: items.length,
+                unite: UNITE,
+                feminin: true,
+              }
+            : undefined
+        }
       />
 
-      <div className="card">
-        <QueryBoundary query={eventsQuery} empty="Aucune erreur pour ces critères.">
-          {(data) => {
-            const { allSelected, someSelected } = selectionState(data.items);
-            return (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th className="col-checkbox">
-                      <SelectAllCheckbox
-                        checked={allSelected}
-                        indeterminate={someSelected && !allSelected}
-                        onChange={(checked) => setPageSelection(data.items, checked)}
-                        ariaLabel="Sélectionner toutes les erreurs de la page"
-                      />
-                    </th>
-                    <th>Date</th>
-                    <th>Niveau</th>
-                    <th>Source</th>
-                    <th>Message</th>
-                    <th>Statut</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((evt) => {
-                    const isExpanded = expanded === evt.id;
-                    return (
-                  <Fragment key={evt.id}>
-                    <tr
-                      className={`clickable-row${isSelected(evt) ? " is-selected" : ""}${
-                        isExpanded ? " is-expanded" : ""
-                      }`}
-                      aria-expanded={isExpanded}
-                      onClick={(e) => toggleRow(e, evt.id)}
-                    >
-                      <td className="col-checkbox">
-                        <RowCheckbox
-                          checked={isSelected(evt)}
-                          onToggle={(extend) => toggle(evt, extend ? data.items : undefined)}
-                          label="Sélectionner cette erreur"
-                        />
-                      </td>
-                      <td>{formatTimestamp(evt.created_at)}</td>
-                      <td>
-                        <Badge variant={LEVEL_VARIANT[evt.level] ?? "neutral"}>
-                          {LEVEL_LABELS[evt.level] ?? evt.level}
-                        </Badge>
-                      </td>
-                      <td>
-                        <Badge>{evt.source}</Badge>
-                      </td>
-                      <td>{evt.message}</td>
-                      <td>
-                        {evt.resolved ? (
-                          <span className="text-muted">
-                            Résolue{evt.resolved_by_label ? ` · ${evt.resolved_by_label}` : ""}
-                          </span>
-                        ) : (
-                          <Badge variant="danger">Ouverte</Badge>
-                        )}
-                      </td>
-                      <RowActions>
-                        {/* Pas de bouton « Détails » : cliquer la ligne l'ouvre déjà (toggleRow). La
-                            copie est à portée sans déplier la ligne. */}
-                        <CopyButton value={formatEventForCopy(evt)} label="Copier l'erreur" />
-                        <Button
-                          size="sm"
-                          disabled={resolveMutation.isPending}
-                          onClick={() =>
-                            resolveMutation.mutate({ id: evt.id, resolved: !evt.resolved })
-                          }
-                        >
-                          {evt.resolved ? "Rouvrir" : "Résoudre"}
-                        </Button>
-                      </RowActions>
-                    </tr>
-                    {isExpanded ? (
-                      <tr className="row-detail">
-                        <td colSpan={7}>
-                          {evt.path ? (
-                            <p className="help-text">
-                              Requête :{" "}
-                              <span className="mono">
-                                {evt.http_method} {evt.path}
-                                {evt.status_code ? ` · ${evt.status_code}` : ""}
-                              </span>
-                            </p>
-                          ) : null}
-                          {evt.detail ? (
-                            <div className="field">
-                              <label>Détail</label>
-                              <pre className="mono" style={{ maxHeight: 320, overflow: "auto" }}>
-                                {evt.detail}
-                              </pre>
-                            </div>
-                          ) : null}
-                          {evt.context ? (
-                            <div className="field">
-                              <label>Contexte</label>
-                              <pre className="mono">{JSON.stringify(evt.context, null, 2)}</pre>
-                            </div>
-                          ) : null}
-                          {evt.resolved && evt.resolved_at ? (
-                            <p className="help-text">
-                              Résolue le {formatTimestamp(evt.resolved_at)}
-                              {evt.resolved_by_label ? ` par ${evt.resolved_by_label}` : ""}
-                            </p>
-                          ) : null}
-                          <p className="help-text">
-                            Identifiant : <span className="mono">{evt.id}</span>
-                          </p>
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            );
-          }}
-        </QueryBoundary>
-      </div>
+      <DataTable
+        table={table}
+        libelle="Erreurs du serveur"
+        requete={eventsQuery}
+        lignesChargement={pageSize}
+        vide="Aucune erreur pour ces critères."
+        unite={UNITE}
+        feminin
+        rendreDetail={rendreDetail}
+      />
 
       {eventsQuery.data ? (
-        <Pagination
+        <DataTablePagination
           total={eventsQuery.data.total}
-          limit={pageSize}
-          offset={offset}
-          onOffsetChange={setOffset}
+          decalage={offset}
+          limite={pageSize}
+          onDecalageChange={setOffset}
+          onLimiteChange={setPageSize}
         />
       ) : null}
 
-      <BulkActionBar
-        count={count}
-        onClear={clear}
-        label={count > 1 ? "erreurs sélectionnées" : "erreur sélectionnée"}
-      >
+      <DataTableBulkActions table={table} unite={UNITE} feminin>
         <Button
-          className="btn-icon"
-          variant="primary"
           size="sm"
           disabled={bulkResolveMutation.isPending}
-          onClick={() => bulkResolveMutation.mutate([...selectedKeys])}
+          onClick={() => bulkResolveMutation.mutate(selectedIds)}
         >
-          <CheckIcon size={14} />
+          <CheckIcon data-icon="inline-start" />
           Résoudre la sélection
         </Button>
-      </BulkActionBar>
-    </>
+      </DataTableBulkActions>
+    </div>
   );
 }

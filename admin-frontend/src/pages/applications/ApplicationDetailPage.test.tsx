@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApplicationDetailPage } from "./ApplicationDetailPage";
 import { applicationsApi } from "../../api/applications";
 import { permissionsApi } from "../../api/permissions";
-import { ApiError } from "../../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import type { Application, ApplicationPermissionsResponse, Permission } from "../../types/api";
 
 const auth = vi.hoisted(() => ({ permissions: new Set<string>() }));
@@ -98,7 +99,21 @@ const codeName = (code: string) => (name: string) =>
   name.startsWith(code) && !/[a-z0-9_.]/.test(name.charAt(code.length));
 
 const card = async (title: string | RegExp) =>
-  (await screen.findByRole("heading", { name: title })).closest(".card") as HTMLElement;
+  (await screen.findByRole("heading", { name: title })).closest('[data-slot="card"]') as HTMLElement;
+
+/** Verrou de `TooltipButton` : désactivé mais focalisable, sa raison en description. */
+function expectLocked(button: HTMLElement, reason: string) {
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  expect(button).toHaveAccessibleDescription(reason);
+}
+
+async function openDeleteDialog(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Plus d'actions" }));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Supprimer définitivement cette application" }),
+  );
+  return screen.findByRole("alertdialog", { name: "Supprimer l'application" });
+}
 
 beforeEach(() => {
   auth.permissions = new Set(["eticmembers.access.manage", "eticmembers.critical.manage"]);
@@ -148,35 +163,61 @@ describe("ApplicationDetailPage — droits", () => {
   });
 
   it("confirme avant de retirer un droit rattaché", async () => {
+    const user = userEvent.setup();
     renderPage();
     const attached = await card("Droits rattachés");
-    fireEvent.click(await within(attached).findByRole("button", { name: "Retirer eticmembers.members.read" }));
+    await user.click(await within(attached).findByRole("button", { name: "Retirer eticmembers.members.read" }));
     expect(applicationsApi.detachPermission).not.toHaveBeenCalled();
 
-    const confirm = screen.getByRole("dialog", { name: "Retirer le droit" });
+    const confirm = await screen.findByRole("alertdialog", { name: "Retirer le droit" });
+    expect(confirm).toHaveTextContent(/Retirer eticmembers\.members\.read à « ETIC Docs »/);
     expect(confirm).toHaveTextContent(/403/);
-    fireEvent.click(within(confirm).getByRole("button", { name: "Retirer" }));
+    await user.click(within(confirm).getByRole("button", { name: "Retirer" }));
 
     await waitFor(() =>
       expect(applicationsApi.detachPermission).toHaveBeenCalledWith(APP.id, "eticmembers.members.read"),
     );
     // Relue après coup : la fiche montre l'état du serveur.
     await waitFor(() => expect(applicationsApi.permissions).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog", { name: "Retirer le droit" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("affiche dans la confirmation l'échec d'un retrait", async () => {
+    const user = userEvent.setup();
+    vi.mocked(applicationsApi.detachPermission).mockRejectedValue(
+      new ErreurApi(403, "forbidden", "Permission refusée", null),
+    );
+    renderPage();
+    const attached = await card("Droits rattachés");
+    await user.click(await within(attached).findByRole("button", { name: "Retirer eticmembers.members.read" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Retirer le droit" });
+    await user.click(within(confirm).getByRole("button", { name: "Retirer" }));
+    expect(await within(confirm).findByText("Permission refusée")).toBeInTheDocument();
   });
 
   it("verrouille les droits critiques sans critical.manage", async () => {
     auth.permissions = new Set(["eticmembers.access.manage"]);
     renderPage();
     const attached = await card("Droits rattachés");
-    expect(
+    expectLocked(
       await within(attached).findByRole("button", { name: "Retirer eticmembers.directory.read" }),
-    ).toBeDisabled();
+      "Droit critique : le retirer exige eticmembers.critical.manage",
+    );
     expect(within(attached).getByRole("button", { name: "Retirer eticmembers.members.read" })).toBeEnabled();
 
     fireEvent.click(within(attached).getByRole("button", { name: "Gérer les droits" }));
     const modal = screen.getByRole("dialog", { name: "Droits de l'application" });
-    expect(await within(modal).findByRole("checkbox", { name: codeName("eticmembers.authz.read") })).toBeDisabled();
-    expect(within(modal).getByRole("checkbox", { name: codeName("eticmembers.groups.read") })).toBeEnabled();
+    // Case de Base UI : un `role="checkbox"` figé par `aria-disabled`, sa raison en description.
+    const locked = await within(modal).findByRole("checkbox", { name: codeName("eticmembers.authz.read") });
+    expect(locked).toHaveAttribute("aria-disabled", "true");
+    expect(locked).toHaveAccessibleDescription(
+      "Droit critique : le rattacher ou le retirer exige eticmembers.critical.manage",
+    );
+    expect(within(modal).getByRole("checkbox", { name: codeName("eticmembers.groups.read") })).not.toHaveAttribute(
+      "aria-disabled",
+    );
   });
 
   it("n'offre ni le joker ni le préfixe propre, et applique la différence", async () => {
@@ -217,7 +258,8 @@ describe("ApplicationDetailPage — SSO", () => {
 
     fireEvent.click(within(sso).getByRole("button", { name: "Configurer le SSO" }));
     const modal = screen.getByRole("dialog", { name: "Connexion SSO" });
-    fireEvent.click(within(modal).getByLabelText(/Autoriser la connexion des membres/));
+    expect(within(modal).queryByLabelText(/URLs de retour SSO/)).not.toBeInTheDocument();
+    fireEvent.click(within(modal).getByRole("checkbox", { name: /Autoriser la connexion des membres/ }));
     fireEvent.change(within(modal).getByLabelText(/URLs de retour SSO/), {
       target: { value: "https://docs.etic-insa.com/auth/callback\n\n" },
     });
@@ -228,6 +270,31 @@ describe("ApplicationDetailPage — SSO", () => {
       APP.id,
       { sso_enabled: true, redirect_uris: ["https://docs.etic-insa.com/auth/callback"] },
     ]);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Connexion SSO" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("garde le dialogue SSO ouvert et affiche le refus du serveur", async () => {
+    vi.mocked(applicationsApi.get).mockResolvedValue({
+      ...APP,
+      sso_enabled: true,
+      redirect_uris: ["https://docs.etic-insa.com/auth/callback"],
+    });
+    vi.mocked(applicationsApi.update).mockRejectedValue(
+      new ErreurApi(422, "validation_error", "URL de retour invalide", null),
+    );
+    renderPage();
+    const sso = await card("Connexion SSO");
+    fireEvent.click(within(sso).getByRole("button", { name: "Configurer le SSO" }));
+    const modal = screen.getByRole("dialog", { name: "Connexion SSO" });
+    expect(within(modal).getByRole("checkbox", { name: /Autoriser la connexion/ })).toBeChecked();
+    expect(within(modal).getByLabelText(/URLs de retour SSO/)).toHaveValue(
+      "https://docs.etic-insa.com/auth/callback",
+    );
+    fireEvent.click(within(modal).getByRole("button", { name: "Enregistrer" }));
+    expect(await within(modal).findByText("URL de retour invalide")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Connexion SSO" })).toBeInTheDocument();
   });
 
   it("prévient qu'un SSO activé sans URL de retour refuse toute connexion", async () => {
@@ -258,12 +325,13 @@ describe("ApplicationDetailPage — SSO", () => {
 
 describe("ApplicationDetailPage — accès à l'API", () => {
   it("confirme avant de révoquer l'application", async () => {
+    const user = userEvent.setup();
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Révoquer" }));
+    await user.click(await screen.findByRole("button", { name: "Révoquer" }));
     expect(applicationsApi.setActive).not.toHaveBeenCalled();
 
-    const confirm = screen.getByRole("dialog", { name: "Révoquer l'application" });
-    fireEvent.click(within(confirm).getByRole("button", { name: "Révoquer" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Révoquer l'application" });
+    await user.click(within(confirm).getByRole("button", { name: "Révoquer" }));
     await waitFor(() => expect(applicationsApi.setActive).toHaveBeenCalledWith(APP.id, false));
   });
 
@@ -273,47 +341,67 @@ describe("ApplicationDetailPage — accès à l'API", () => {
     expect(await screen.findByText(/Application révoquée : elle ne peut plus appeler l'API/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Réactiver" })).toBeEnabled();
     const secret = await card("Secret d'application");
-    expect(within(secret).getByRole("button", { name: "Régénérer le secret" })).toBeDisabled();
+    expectLocked(
+      within(secret).getByRole("button", { name: "Régénérer le secret" }),
+      "Application révoquée : réactivez-la d'abord",
+    );
     expect(secret).toHaveTextContent("Aucun secret n'est accepté tant que l'application est révoquée.");
     expect(secret).not.toHaveTextContent("seul le secret actuel est accepté");
   });
 
   it("supprime définitivement depuis la fiche, puis revient à la liste", async () => {
+    const user = userEvent.setup();
     vi.mocked(applicationsApi.remove).mockReset().mockResolvedValue(undefined);
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Plus d'actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Supprimer définitivement cette application" }),
-    );
-    const dialog = screen.getByRole("dialog", { name: "Supprimer l'application" });
+    const dialog = await openDeleteDialog(user);
     expect(await within(dialog).findByText(/eticdocs\.manage, eticdocs\.read/)).toBeInTheDocument();
     expect(dialog).toHaveTextContent("Ses 2 droits rattachés lui sont retirés.");
     const confirm = within(dialog).getByRole("button", { name: "Supprimer définitivement" });
     await waitFor(() => expect(confirm).toBeEnabled());
-    fireEvent.click(confirm);
+    await user.click(confirm);
 
     await waitFor(() => expect(applicationsApi.remove).toHaveBeenCalledWith(APP.id));
     expect(await screen.findByText("Liste des applications")).toBeInTheDocument();
   });
 
+  it("affiche l'échec d'une suppression dans son dialogue, resté ouvert", async () => {
+    const user = userEvent.setup();
+    vi.mocked(applicationsApi.remove)
+      .mockReset()
+      .mockRejectedValue(new ErreurApi(403, "forbidden", "Permission refusée", null));
+    renderPage();
+    const dialog = await openDeleteDialog(user);
+    const confirm = within(dialog).getByRole("button", { name: "Supprimer définitivement" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
+    expect(await within(dialog).findByText("Permission refusée")).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog", { name: "Supprimer l'application" })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Annuler" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog", { name: "Supprimer l'application" })).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Liste des applications")).not.toBeInTheDocument();
+  });
+
   it("ne laisse pas confirmer la suppression tant que les permissions emportées sont inconnues", async () => {
+    const user = userEvent.setup();
     vi.mocked(applicationsApi.permissions).mockRejectedValue(
-      new ApiError(500, "internal_error", "Erreur serveur", null),
+      new ErreurApi(500, "internal_error", "Erreur serveur", null),
     );
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Plus d'actions" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Supprimer définitivement cette application" }),
-    );
-    const dialog = screen.getByRole("dialog", { name: "Supprimer l'application" });
+    const dialog = await openDeleteDialog(user);
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Erreur serveur");
-    expect(within(dialog).getByRole("button", { name: "Supprimer définitivement" })).toBeDisabled();
+    expectLocked(
+      within(dialog).getByRole("button", { name: "Supprimer définitivement" }),
+      "Les permissions emportées n'ont pas pu être lues",
+    );
   });
 
   it("affiche l'échec d'une réactivation, qui n'a pas de confirmation", async () => {
     vi.mocked(applicationsApi.get).mockResolvedValue({ ...APP, is_active: false });
     vi.mocked(applicationsApi.setActive).mockRejectedValue(
-      new ApiError(403, "forbidden", "Permission refusée", null),
+      new ErreurApi(403, "forbidden", "Permission refusée", null),
     );
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Réactiver" }));
@@ -322,15 +410,22 @@ describe("ApplicationDetailPage — accès à l'API", () => {
   });
 
   it("régénère le secret depuis la fiche et l'affiche une fois", async () => {
+    const user = userEvent.setup();
     renderPage();
     const secret = await card("Secret d'application");
     expect(secret).toHaveTextContent("seul le secret actuel est accepté");
-    fireEvent.click(within(secret).getByRole("button", { name: "Régénérer le secret" }));
-    const confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
-    fireEvent.click(within(confirm).getByRole("button", { name: "Régénérer" }));
+    await user.click(within(secret).getByRole("button", { name: "Régénérer le secret" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Régénérer le secret" });
+    await user.click(within(confirm).getByRole("button", { name: "Régénérer" }));
 
     await waitFor(() => expect(applicationsApi.rotateSecret).toHaveBeenCalledWith(APP.id));
-    expect(await screen.findAllByText(/s3cr3t-nouveau/)).not.toHaveLength(0);
+    const shown = await screen.findByRole("dialog", { name: "Nouveau secret d'application" });
+    expect(within(shown).getByDisplayValue("s3cr3t-nouveau")).toBeInTheDocument();
+    // Le secret ne s'affiche que dans son dialogue, jamais dans la fiche.
+    expect(secret).not.toHaveTextContent("s3cr3t-nouveau");
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog", { name: "Régénérer le secret" })).not.toBeInTheDocument(),
+    );
   });
 
   it("dit que le secret actuel reste accepté, et ce que coupe une rotation en transition", async () => {
@@ -338,7 +433,7 @@ describe("ApplicationDetailPage — accès à l'API", () => {
     fireEvent.click(
       within(await card("Secret d'application")).getByRole("button", { name: "Régénérer le secret" }),
     );
-    const confirm = screen.getByRole("dialog", { name: "Régénérer le secret" });
+    const confirm = screen.getByRole("alertdialog", { name: "Régénérer le secret" });
     expect(confirm).toHaveTextContent(/L'actuel restera accepté pendant la période de transition/);
     expect(confirm).not.toHaveTextContent(/cessera immédiatement/);
     cleanup();
@@ -351,7 +446,7 @@ describe("ApplicationDetailPage — accès à l'API", () => {
     const secret = await card("Secret d'application");
     await within(secret).findByText(/Accepté jusqu'au/);
     fireEvent.click(within(secret).getByRole("button", { name: "Régénérer le secret" }));
-    expect(screen.getByRole("dialog", { name: "Régénérer le secret" })).toHaveTextContent(
+    expect(screen.getByRole("alertdialog", { name: "Régénérer le secret" })).toHaveTextContent(
       /l'ancien secret, encore accepté jusqu'au .*, cessera immédiatement/,
     );
   });
@@ -365,7 +460,37 @@ describe("ApplicationDetailPage — accès à l'API", () => {
     const secret = await card("Secret d'application");
     await within(secret).findByText(/Accepté jusqu'au/);
     fireEvent.click(within(secret).getByRole("button", { name: "Invalider l'ancien secret" }));
-    expect(screen.getByRole("dialog", { name: "Invalider l'ancien secret" })).toBeInTheDocument();
+    const confirm = screen.getByRole("alertdialog", { name: "Invalider l'ancien secret" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Invalider l'ancien secret" }));
+    await waitFor(() => expect(applicationsApi.revokePreviousSecret).toHaveBeenCalledWith(APP.id));
+  });
+
+  it("dit qu'une application est introuvable et ramène à la liste", async () => {
+    vi.mocked(applicationsApi.get).mockRejectedValue(
+      new ErreurApi(404, "not_found", "Introuvable", null),
+    );
+    renderPage();
+    expect(await screen.findByText("Application introuvable.")).toBeInTheDocument();
+    // Un vrai lien, à l'allure de bouton (`ButtonLink`).
+    expect(screen.getByRole("link", { name: "Retour à la liste" })).toHaveAttribute(
+      "href",
+      "/applications",
+    );
+    // Rien à réessayer : la fiche n'existe pas.
+    expect(screen.queryByRole("button", { name: "Réessayer" })).not.toBeInTheDocument();
+  });
+
+  it("n'annonce pas une panne comme une application introuvable, et propose de réessayer", async () => {
+    const user = userEvent.setup();
+    vi.mocked(applicationsApi.get).mockRejectedValueOnce(
+      new ErreurApi(500, "internal_error", "Erreur serveur", null),
+    );
+    renderPage();
+    expect(await screen.findByText("Erreur serveur")).toBeInTheDocument();
+    expect(screen.queryByText("Application introuvable.")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Retour à la liste" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Réessayer" }));
+    expect(await screen.findByRole("heading", { level: 1, name: APP.name })).toBeInTheDocument();
   });
 
   it("signale un catalogue de droits illisible au lieu d'un catalogue vide", async () => {
@@ -380,5 +505,25 @@ describe("ApplicationDetailPage — accès à l'API", () => {
     await waitFor(() => expect(within(modal).queryByText("Chargement…")).not.toBeInTheDocument());
     expect(modal).not.toHaveTextContent("Aucun droit disponible.");
     expect(within(modal).queryAllByRole("checkbox")).toHaveLength(0);
+  });
+});
+
+describe("ApplicationDetailPage — identité", () => {
+  it("modifie l'application sans envoyer son code, figé", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Modifier" }));
+    const form = screen.getByRole("dialog", { name: "Modifier l'application" });
+    expect(within(form).getByLabelText(/Code/)).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(/Nom affiché/), { target: { value: "Docs" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Enregistrer" }));
+
+    await waitFor(() => expect(applicationsApi.update).toHaveBeenCalled());
+    expect(vi.mocked(applicationsApi.update).mock.calls[0]).toEqual([
+      APP.id,
+      { name: "Docs", description: APP.description ?? "", base_url: APP.base_url ?? "" },
+    ]);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Modifier l'application" })).not.toBeInTheDocument(),
+    );
   });
 });

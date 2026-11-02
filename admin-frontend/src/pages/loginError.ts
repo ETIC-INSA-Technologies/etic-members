@@ -12,6 +12,11 @@ const LOGIN_ERROR_MESSAGES: Record<string, string> = {
     "Impossible d'établir la session SSO : votre navigateur n'a pas renvoyé le cookie de " +
     "session d'ETIC Members. Vérifiez que les cookies ne sont pas bloqués pour ce site, puis " +
     "réessayez depuis l'application.",
+  // L'import CSV a désactivé le compte de l'admin qui l'enregistrait : sa session est révoquée,
+  // la page d'import l'a déconnecté (`self_disabled` de la réponse).
+  self_disabled:
+    "L'import est enregistré, mais il a désactivé votre propre compte : vous avez été " +
+    "déconnecté. Un autre administrateur peut le réactiver.",
 };
 
 /** Le message à afficher pour un `?error=` de la page de login, ou null s'il n'y en a pas. */

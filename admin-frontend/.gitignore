@@ -10,6 +10,9 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# Script de démarrage du thème, copié depuis @etic-insa/ui par `npm run theme-boot`
+# (predev, prebuild) : il suit la version installée de la bibliothèque.
+/public/theme-boot.js
 *.local
 .env
 .env.*

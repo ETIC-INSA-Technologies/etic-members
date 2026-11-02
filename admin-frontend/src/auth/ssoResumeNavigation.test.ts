@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../api/client";
+import { ErreurApi } from "@etic-insa/auth";
 import { ssoApi } from "../api/sso";
 import { continueAfterLogin, resumeSso } from "./ssoResumeNavigation";
 
@@ -35,7 +35,7 @@ describe("resumeSso", () => {
 
   it("navigue quand même si le cookie ne peut pas être posé (401)", async () => {
     vi.mocked(ssoApi.establishSession).mockRejectedValue(
-      new ApiError(401, "unauthorized", "Session invalide", null),
+      new ErreurApi(401, "unauthorized", "Session invalide", null),
     );
     await resumeSso(RESUME);
     expect(replace).toHaveBeenCalledWith(RESUME);
@@ -54,12 +54,29 @@ describe("resumeSso", () => {
   });
 
   it("reste sur place et rejette sur une erreur réseau, puis laisse réessayer", async () => {
-    const offline = new ApiError(0, "network_error", "Impossible de contacter l'API.", null);
+    const offline = new ErreurApi(0, "network_error", "Impossible de contacter l'API.", null);
     vi.mocked(ssoApi.establishSession).mockRejectedValueOnce(offline);
     await expect(resumeSso(RESUME)).rejects.toBe(offline);
     expect(replace).not.toHaveBeenCalled();
 
     // Rien n'est retenu : la tentative suivante repart normalement.
+    await resumeSso(RESUME);
+    expect(replace).toHaveBeenCalledWith(RESUME);
+  });
+
+  it.each([
+    ["délai dépassé", new ErreurApi(0, "delai_depasse", "Le serveur n'a pas répondu à temps.")],
+    ["réponse non JSON (proxy)", new ErreurApi(200, "reponse_non_json", "Page HTML reçue.")],
+  ])("reste sur place et rejette quand l'API est hors d'atteinte : %s", async (_cas, erreur) => {
+    vi.mocked(ssoApi.establishSession).mockRejectedValueOnce(erreur);
+    await expect(resumeSso(RESUME)).rejects.toBe(erreur);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("navigue quand même sur une redirection refusée : l'API a répondu", async () => {
+    vi.mocked(ssoApi.establishSession).mockRejectedValue(
+      new ErreurApi(0, "redirection_refusee", "Redirection non suivie."),
+    );
     await resumeSso(RESUME);
     expect(replace).toHaveBeenCalledWith(RESUME);
   });

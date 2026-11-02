@@ -1,25 +1,43 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
+import {
+  Badge,
+  Card,
+  CardContent,
+  ConfirmDialog,
+  DetailHeader,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  PageContainer,
+  SaveBar,
+  SectionCard,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SkeletonPage,
+  Textarea,
+} from "@etic-insa/ui";
 
 import { meApi } from "../../api/me";
 import { filesApi } from "../../api/files";
 import { useAuth } from "../../auth/AuthContext";
 import { AvatarEditor } from "../../components/AvatarEditor";
-import { Button } from "../../components/Button";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { ErrorBanner } from "../../components/ErrorBanner";
-import { Field } from "../../components/Field";
+import { MemberStatusBadge, SuperadminBadge } from "../../components/MemberBadges";
 import { PermissionGroups } from "../../components/PermissionGroups";
 import { PhoneField } from "../../components/PhoneField";
-import { SectionCard } from "../../components/SectionCard";
-import { StatusBadge, SuperadminBadge } from "../../components/StatusBadge";
-import { DetailHeader } from "../../components/DetailHeader";
-import { EmptyState } from "../../components/EmptyState";
 import { meDisplayName, meInitials } from "../../utils/memberName";
 import { ACCOUNT_TYPE_LABELS, GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
 import type { Gender } from "../../types/api";
-import { CheckIcon } from "../../components/Icons";
-import { SkeletonPage } from "../../components/Skeleton";
+
+const GENDER_ITEMS = [{ value: "", label: "—" }, ...GENDER_OPTIONS];
+
+function HelpText({ children }: { children: ReactNode }) {
+  return <p className="text-sm text-muted-foreground">{children}</p>;
+}
 
 /**
  * "Mon profil" — the page every authenticated member can open, whatever their permissions.
@@ -30,25 +48,24 @@ import { SkeletonPage } from "../../components/Skeleton";
  * member without it sees the page read-only.
  */
 export function ProfilePage() {
-  const { me, hasPermission, refresh } = useAuth();
+  const { me, hasPermission, refresh, photoVersion, bumpPhotoVersion } = useAuth();
 
   // `members.manage` is strictly broader than `profile.update`, and the backend accepts
   // either on one's own record — mirror that here so the UI never hides an allowed action.
   const canEdit =
     hasPermission("eticmembers.profile.update") || hasPermission("eticmembers.members.manage");
 
-  // The photo URL is stable, so bump this to force the avatar to re-fetch after an upload.
-  const [photoVersion, setPhotoVersion] = useState(0);
   const [gender, setGender] = useState<Gender | "">("");
   const [phone, setPhone] = useState("");
+  // Faux pour un numéro tapé incomplet : l'enregistrement attend qu'il soit corrigé.
+  const [phoneValid, setPhoneValid] = useState(true);
   const [notes, setNotes] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [notesSaved, setNotesSaved] = useState(false);
   const [confirmDeletePhoto, setConfirmDeletePhoto] = useState(false);
 
   // Seed the form once `me` has loaded (and re-seed if it changes underneath us).
   useEffect(() => {
     setPhone(me?.profile?.phone ?? "");
+    setPhoneValid(true);
   }, [me?.profile?.phone]);
 
   useEffect(() => {
@@ -61,26 +78,25 @@ export function ProfilePage() {
 
   const saveProfile = useMutation({
     mutationFn: () => meApi.update({ gender: gender || null, phone: phone.trim() || null }),
-    onSuccess: async () => {
-      setSaved(true);
-      await refresh();
-    },
+    onSuccess: refresh,
   });
 
   // Notes get their own save: the field is common to both account types, so it lives outside
   // the person-only "Informations personnelles" card (hidden for a functional account).
   const saveNotes = useMutation({
     mutationFn: () => meApi.update({ notes: notes.trim() || null }),
-    onSuccess: async () => {
-      setNotesSaved(true);
-      await refresh();
-    },
+    onSuccess: refresh,
   });
+  // Une saisie après un enregistrement efface « Enregistré », même si elle revient aux valeurs
+  // enregistrées.
+  const forgetSaved = (mutation: { isSuccess: boolean; reset: () => void }) => {
+    if (mutation.isSuccess) mutation.reset();
+  };
 
   const uploadPhoto = useMutation({
     mutationFn: (file: File) => filesApi.uploadPhoto(me!.member_id, file),
     onSuccess: async () => {
-      setPhotoVersion((v) => v + 1);
+      bumpPhotoVersion();
       await refresh();
     },
   });
@@ -88,17 +104,16 @@ export function ProfilePage() {
   const deletePhoto = useMutation({
     mutationFn: () => filesApi.deletePhoto(me!.member_id),
     onSuccess: async () => {
-      setConfirmDeletePhoto(false);
-      setPhotoVersion((v) => v + 1);
+      bumpPhotoVersion();
       await refresh();
     },
   });
 
   if (!me)
     return (
-      <div className="page">
+      <PageContainer largeur="lg">
         <SkeletonPage />
-      </div>
+      </PageContainer>
     );
 
   const isFunctional = me.account_type === "functional";
@@ -109,15 +124,15 @@ export function ProfilePage() {
   const notesDirty = (profile?.notes ?? "") !== notes.trim();
 
   return (
-    <div className="page">
+    <PageContainer largeur="lg">
       <DetailHeader
-        title={meDisplayName(me)}
+        titre={meDisplayName(me)}
         badges={me.is_superadmin ? <SuperadminBadge /> : null}
       />
 
-      <div className="card">
-        <div className="card-body">
-          <div className="profile-header">
+      <Card>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex items-center gap-4">
             <AvatarEditor
               src={me.profile?.profile_picture_url ? `/members/${me.member_id}/photo` : null}
               initials={meInitials(me)}
@@ -130,92 +145,82 @@ export function ProfilePage() {
               editLabel="Modifier ma photo de profil"
               deleteLabel="Supprimer ma photo de profil"
             />
-            <div>
-              <div className="inline-badges" style={{ marginBottom: 4 }}>
-                <StatusBadge status={me.status} />
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex flex-wrap gap-1.5">
+                <MemberStatusBadge status={me.status} />
               </div>
-              <div className="text-muted">
+              <p className="text-sm break-words text-muted-foreground">
                 {me.email} · {ACCOUNT_TYPE_LABELS[me.account_type]}
-              </div>
-              {isFunctional ? (
-                <div style={{ marginTop: 4 }}>Rôle : {profile?.role || "—"}</div>
-              ) : null}
+              </p>
+              {isFunctional ? <p className="text-sm">Rôle : {profile?.role || "—"}</p> : null}
             </div>
           </div>
+          <ErrorBanner erreur={uploadPhoto.error} />
+        </CardContent>
+      </Card>
 
-          {uploadPhoto.isError ? (
-            <div style={{ marginTop: 12 }}>
-              <ErrorBanner error={uploadPhoto.error} />
-            </div>
-          ) : null}
-
-          {deletePhoto.isError ? (
-            <div style={{ marginTop: 12 }}>
-              <ErrorBanner error={deletePhoto.error} />
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      <SectionCard title="Informations personnelles">
+      <SectionCard titre="Informations personnelles">
         {!profile ? (
           <EmptyState
-            title="Informations personnelles non consultables"
+            className="border-0"
+            titre="Informations personnelles non consultables"
             description="Votre compte n'a pas la permission de les afficher."
           />
         ) : isFunctional ? (
-          <EmptyState title="Un compte fonctionnel n'a pas d'informations personnelles." />
+          <EmptyState
+            className="border-0"
+            titre="Un compte fonctionnel n'a pas d'informations personnelles."
+          />
         ) : (
-          <>
-            <div className="field-row">
-              <Field label="Civilité" htmlFor="profile-gender">
-                <select
-                  id="profile-gender"
-                  value={gender}
-                  disabled={!canEdit || saveProfile.isPending}
-                  onChange={(e) => {
-                    setGender(e.target.value as Gender | "");
-                    setSaved(false);
-                  }}
-                >
-                  <option value="">—</option>
-                  {GENDER_OPTIONS.map((g) => (
-                    <option key={g.value} value={g.value}>
+          <div className="flex flex-col gap-4">
+            <div className="grid items-start gap-4 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+              <Select<Gender | "">
+                items={GENDER_ITEMS}
+                value={gender}
+                disabled={!canEdit || saveProfile.isPending}
+                onValueChange={(value) => {
+                  setGender(value ?? "");
+                  forgetSaved(saveProfile);
+                }}
+              >
+                <FormField libelle="Civilité" id="profile-gender">
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                </FormField>
+                <SelectContent>
+                  {GENDER_ITEMS.map((g) => (
+                    <SelectItem key={g.value} value={g.value}>
                       {g.label}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
-              </Field>
+                </SelectContent>
+              </Select>
               <PhoneField
                 id="profile-phone"
                 value={phone}
                 disabled={!canEdit || saveProfile.isPending}
                 placeholder={canEdit ? undefined : "Non renseigné"}
-                onChange={(value) => {
+                onChange={(value, valid) => {
                   setPhone(value);
-                  setSaved(false);
+                  setPhoneValid(valid);
+                  forgetSaved(saveProfile);
                 }}
               />
             </div>
             {canEdit ? (
-              <div className="form-actions">
-                <Button
-                  variant="primary"
-                  onClick={() => saveProfile.mutate()}
-                  disabled={!dirty || saveProfile.isPending}
-                >
-                  {saveProfile.isPending ? "Enregistrement…" : "Enregistrer"}
-                </Button>
-                {saved && !dirty ? <span className="settings-saved">
-                    <CheckIcon size={14} />
-                    Enregistré
-                  </span> : null}
-              </div>
+              // Un numéro incomplet n'est pas enregistré : le champ dit pourquoi.
+              <SaveBar
+                enCours={saveProfile.isPending}
+                desactive={!dirty || !phoneValid}
+                enregistre={saveProfile.isSuccess && !dirty}
+                onEnregistrer={() => saveProfile.mutate()}
+              />
             ) : (
-              <p className="help-text">Vous n'avez pas la permission de modifier votre profil.</p>
+              <HelpText>Vous n'avez pas la permission de modifier votre profil.</HelpText>
             )}
-            {saveProfile.isError ? <ErrorBanner error={saveProfile.error} /> : null}
-          </>
+            <ErrorBanner erreur={saveProfile.error} />
+          </div>
         )}
       </SectionCard>
 
@@ -223,79 +228,74 @@ export function ProfilePage() {
           way to add one (the section is the only place to write it). Hidden outright when the
           profile is unreadable: there is no note to show and nothing to pre-fill an edit with. */}
       {profile && (profile.notes || canEdit) ? (
-        <SectionCard title="Notes">
+        <SectionCard titre="Notes">
           {canEdit ? (
-            <>
-              <Field
-                label="Notes"
-                htmlFor="profile-notes"
-                help={`Informations diverses. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
+            <div className="flex flex-col gap-4">
+              <FormField
+                // Le titre de la carte le dit déjà à l'écran ; le libellé reste pour le champ.
+                libelle={<span className="sr-only">Notes</span>}
+                id="profile-notes"
+                description={`Informations diverses. ${notes.length}/${NOTES_MAX_LENGTH} caractères.`}
               >
-                <textarea
-                  id="profile-notes"
+                <Textarea
                   rows={4}
                   value={notes}
                   maxLength={NOTES_MAX_LENGTH}
                   disabled={saveNotes.isPending}
                   onChange={(e) => {
                     setNotes(e.target.value);
-                    setNotesSaved(false);
+                    forgetSaved(saveNotes);
                   }}
                 />
-              </Field>
-              <div className="form-actions">
-                <Button
-                  variant="primary"
-                  onClick={() => saveNotes.mutate()}
-                  disabled={!notesDirty || saveNotes.isPending}
-                >
-                  {saveNotes.isPending ? "Enregistrement…" : "Enregistrer"}
-                </Button>
-                {notesSaved && !notesDirty ? <span className="settings-saved">
-                    <CheckIcon size={14} />
-                    Enregistré
-                  </span> : null}
-              </div>
-              {saveNotes.isError ? <ErrorBanner error={saveNotes.error} /> : null}
-            </>
+              </FormField>
+              <SaveBar
+                enCours={saveNotes.isPending}
+                desactive={!notesDirty}
+                enregistre={saveNotes.isSuccess && !notesDirty}
+                onEnregistrer={() => saveNotes.mutate()}
+              />
+              <ErrorBanner erreur={saveNotes.error} />
+            </div>
           ) : (
-            <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{profile.notes}</p>
+            <p className="text-sm whitespace-pre-wrap">{profile.notes}</p>
           )}
         </SectionCard>
       ) : null}
 
-      <SectionCard title="Groupes">
-        <div className="chip-list">
-          {me.groups.map((code) => (
-            <span className="chip" key={code}>
-              {code}
-            </span>
-          ))}
-          {me.groups.length === 0 ? <span className="text-muted">Aucun groupe.</span> : null}
+      <SectionCard titre="Groupes">
+        {me.groups.length === 0 ? (
+          <HelpText>Aucun groupe.</HelpText>
+        ) : (
+          <ul className="flex flex-wrap gap-2" aria-label="Mes groupes">
+            {me.groups.map((code) => (
+              <li key={code}>
+                <Badge variant="secondary">{code}</Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SectionCard>
+
+      <SectionCard titre="Permissions effectives">
+        <div className="flex flex-col gap-4">
+          <PermissionGroups permissions={me.permissions} />
+          <HelpText>
+            Vos groupes et permissions sont gérés par les administrateurs de l'association. Le
+            bulletin d'adhésion, document administratif, n'est pas modifiable ici.
+          </HelpText>
         </div>
       </SectionCard>
 
-      <SectionCard title="Permissions effectives">
-        <PermissionGroups permissions={me.permissions} />
-        <p className="help-text" style={{ marginTop: 16 }}>
-          Vos groupes et permissions sont gérés par les administrateurs de l'association. Le
-          bulletin d'adhésion, document administratif, n'est pas modifiable ici.
-        </p>
-      </SectionCard>
-
-      {confirmDeletePhoto ? (
-        <ConfirmDialog
-          title="Supprimer la photo"
-          message="Supprimer votre photo de profil ? Vos initiales seront affichées à la place."
-          error={deletePhoto.error}
-          busy={deletePhoto.isPending}
-          onConfirm={() => deletePhoto.mutate()}
-          onCancel={() => {
-            setConfirmDeletePhoto(false);
-            deletePhoto.reset();
-          }}
-        />
-      ) : null}
-    </div>
+      <ConfirmDialog
+        ouvert={confirmDeletePhoto}
+        onOuvertChange={(ouvert) => {
+          setConfirmDeletePhoto(ouvert);
+          if (!ouvert) deletePhoto.reset();
+        }}
+        titre="Supprimer la photo"
+        description="Supprimer votre photo de profil ? Vos initiales seront affichées à la place."
+        onConfirmer={() => deletePhoto.mutateAsync()}
+      />
+    </PageContainer>
   );
 }

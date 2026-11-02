@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from app.core.db import SessionLocal
-from app.models import Group, GroupPermission, Mandate, Member, MemberGroup, Permission
+from app.models import Group, GroupPermission, Log, Mandate, Member, MemberGroup, Permission
 from app.services.mandates import current_mandate_year
 from tests.conftest import auth_headers
 
@@ -23,6 +23,14 @@ def _admin(make_member, grant_permission, group_code="admin_group"):
     ):
         grant_permission(group_code, perm)
     return make_member(groups=[group_code])
+
+
+def _critical_admin(make_member, grant_permission):
+    """Manages members with the critical authority, without being a superadministrateur:
+    only the last-superadmin guard can refuse them."""
+    grant_permission("critiques", "eticmembers.critical.manage")
+    grant_permission("critiques", "eticmembers.members.manage")
+    return make_member(groups=["critiques"])
 
 
 def test_member_detail_exposes_media_urls(client, make_member, grant_permission):
@@ -490,8 +498,50 @@ def test_list_members_pagination_shape(client, make_member, grant_permission):
         "created_at",
         "last_login_at",
         "is_superadmin",
+        "is_protected",
         "current_positions",
     }
+
+
+def test_list_members_flags_protected_members(client, make_member, grant_permission):
+    """``is_protected``: ``*`` or the system-override permission — what the list needs to
+    lock a row for an admin without that authority. A superadmin is protected too."""
+    admin = _admin(make_member, grant_permission)
+    superadmin = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+    grant_permission("critiques", "eticmembers.critical.manage")
+    critical = make_member(email="critical@etic-insa.com", groups=["critiques"])
+    plain = make_member(email="plain@etic-insa.com")
+
+    resp = client.get("/api/v1/members", headers=auth_headers(admin.google_sub, admin.email))
+    rows = {row["id"]: row for row in resp.json()["items"]}
+    flags = {
+        member.id: (rows[str(member.id)]["is_protected"], rows[str(member.id)]["is_superadmin"])
+        for member in (admin, superadmin, critical, plain)
+    }
+    assert flags == {
+        admin.id: (False, False),
+        superadmin.id: (True, True),
+        critical.id: (True, False),
+        plain.id: (False, False),
+    }
+
+
+def test_list_members_validates_filters(client, make_member, grant_permission):
+    """Same validation as the delete-by-filters' (one shared model): unknown status or
+    account type refused, as the sort keys are."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    for params in (
+        {"status": "ghost"},
+        {"account_type": "everyone"},
+        {"limit": 0},
+        {"sort_dir": "sideways"},
+    ):
+        assert client.get("/api/v1/members", params=params, headers=h).status_code == 422, params
+    ok = client.get(
+        "/api/v1/members", params={"status": "alumni", "account_type": "person"}, headers=h
+    )
+    assert ok.status_code == 200
 
 
 def test_list_members_exposes_current_positions(
@@ -685,6 +735,7 @@ def test_get_member_detail(client, make_member, grant_permission):
         "created_at",
         "last_login_at",
         "is_superadmin",
+        "scheduled_status",
     }
     assert body["account_type"] == "person"
 
@@ -1038,6 +1089,458 @@ def test_bulk_delete_members_validation_and_permission(client, make_member, gran
         headers=auth_headers(reader.google_sub, reader.email),
     )
     assert denied.status_code == 403
+
+
+# --- delete by filters (« sélectionner les N éléments ») -------------------------
+
+
+def _preview(client, h, action="delete", **filters):
+    resp = client.post(
+        "/api/v1/members/matching/preview",
+        json={"filters": filters, "action": action},
+        headers=h,
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _delete_matching(client, h, expected_count, **filters):
+    return client.post(
+        "/api/v1/members/delete-matching",
+        json={"filters": filters, "expected_count": expected_count},
+        headers=h,
+    )
+
+
+def _exists(member_id) -> bool:
+    session = SessionLocal()
+    try:
+        return session.get(Member, member_id) is not None
+    finally:
+        session.close()
+
+
+def test_delete_matching_follows_the_list_filters(client, make_member, grant_permission):
+    """Same filters, same rows as ``GET /members``: what the list counts is what goes."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    alumni_dupont = make_member(email="dupont.a@etic-insa.com", last_name="Dupont", status="alumni")
+    make_member(email="dupont.b@etic-insa.com", last_name="Dupont", status="active")
+    make_member(email="martin@etic-insa.com", last_name="Martin", status="alumni")
+    make_member(email="dupont.f@etic-insa.com", account_type="functional", status="alumni")
+
+    filters = {"account_type": "person", "status": "alumni", "search": "dupont"}
+    listed = client.get("/api/v1/members", params=filters, headers=h).json()
+    assert listed["total"] == 1
+    assert _preview(client, h, **filters) == {
+        "matched": 1,
+        "affected": 1,
+        "excluded_self": False,
+        "excluded_protected": 0,
+    }
+
+    resp = _delete_matching(client, h, 1, **filters)
+    assert resp.status_code == 200
+    assert resp.json() == {"deleted": 1}
+    assert not _exists(alumni_dupont.id)
+    assert (
+        client.get("/api/v1/members", params={"account_type": "person"}, headers=h).json()["total"]
+        == 3
+    )  # admin, dupont.b, martin
+    assert (
+        client.get("/api/v1/members", params={"account_type": "functional"}, headers=h).json()[
+            "total"
+        ]
+        == 1
+    )
+
+
+def test_delete_matching_by_group(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    grant_permission("tresorier", "eticmembers.members.read")
+    in_group = make_member(groups=["tresorier"])
+    outside = make_member()
+
+    resp = _delete_matching(client, h, 1, account_type="person", group="tresorier")
+    assert resp.json() == {"deleted": 1}
+    assert not _exists(in_group.id)
+    assert _exists(outside.id)
+
+
+def test_delete_matching_by_group_excludes_only_protected_in_scope(
+    client, make_member, grant_permission
+):
+    """The protected members are looked up within the filtered rows only: a protected
+    member outside the group is not counted as excluded."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    grant_permission("tresorier", "eticmembers.members.read")
+    grant_permission("superadministrateur", "*")
+    in_group = make_member(groups=["tresorier"])
+    protected_in_group = make_member(groups=["tresorier", "superadministrateur"])
+    make_member(groups=["superadministrateur"])  # protected, outside the group
+
+    assert _preview(client, h, account_type="person", group="tresorier") == {
+        "matched": 2,
+        "affected": 1,
+        "excluded_self": False,
+        "excluded_protected": 1,
+    }
+    resp = _delete_matching(client, h, 1, account_type="person", group="tresorier")
+    assert resp.json() == {"deleted": 1}
+    assert not _exists(in_group.id)
+    assert _exists(protected_in_group.id)
+
+
+def test_delete_matching_count_mismatch_deletes_nothing(client, make_member, grant_permission):
+    """A member added between the display and the confirmation: the count the admin typed no
+    longer matches, 409 and nobody is deleted."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    a = make_member(status="alumni")
+    assert _preview(client, h, account_type="person", status="alumni")["affected"] == 1
+    b = make_member(status="alumni")
+
+    resp = _delete_matching(client, h, 1, account_type="person", status="alumni")
+    assert resp.status_code == 409
+    details = resp.json()["error"]["details"]
+    assert details["reason"] == "count_mismatch"
+    assert details["expected_count"] == 1
+    assert details["actual_count"] == 2
+    assert _exists(a.id) and _exists(b.id)
+
+
+def test_delete_matching_excludes_self_and_untouchable_protected(
+    client, make_member, grant_permission
+):
+    """Own account and protected members (without the system-override authority) are set
+    aside, not refused: the admin cannot uncheck rows on pages they never saw. The preview
+    says how many, and ``expected_count`` counts only what really goes."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    plain = make_member()
+    superadmin = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+    grant_permission("critiques", "eticmembers.critical.manage")
+    critical = make_member(groups=["critiques"])
+
+    assert _preview(client, h, account_type="person") == {
+        "matched": 4,
+        "affected": 1,
+        "excluded_self": True,
+        "excluded_protected": 2,
+    }
+    # The list's total is not the count to confirm.
+    assert _delete_matching(client, h, 4, account_type="person").status_code == 409
+
+    resp = _delete_matching(client, h, 1, account_type="person")
+    assert resp.json() == {"deleted": 1}
+    assert not _exists(plain.id)
+    assert _exists(admin.id) and _exists(superadmin.id) and _exists(critical.id)
+
+
+def test_delete_matching_with_critical_authority_includes_protected(
+    client, make_member, grant_permission
+):
+    """With ``eticmembers.critical.manage``, protected members are deletable — as in the ids
+    mode — but never the actor's own account."""
+    actor = _superadmin_via_group(make_member, grant_permission, "actor@etic-insa.com")
+    h = auth_headers(actor.google_sub, actor.email)
+    other_sa = _superadmin_via_group(make_member, grant_permission, "other@etic-insa.com")
+    plain = make_member()
+
+    assert _preview(client, h, account_type="person") == {
+        "matched": 3,
+        "affected": 2,
+        "excluded_self": True,
+        "excluded_protected": 0,
+    }
+    resp = _delete_matching(client, h, 2, account_type="person")
+    assert resp.json() == {"deleted": 2}
+    assert not _exists(other_sa.id) and not _exists(plain.id)
+    assert _exists(actor.id)
+
+
+def test_delete_matching_never_removes_last_superadmin(client, make_member, grant_permission):
+    """The liveness invariant is not an exclusion: it fails the whole batch."""
+    actor = _critical_admin(make_member, grant_permission)
+    h = auth_headers(actor.google_sub, actor.email)
+    plain = make_member()
+    last_sa = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+
+    resp = _delete_matching(client, h, 2, account_type="person")
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "last_superadmin"
+    assert _exists(plain.id) and _exists(last_sa.id)
+
+
+def test_delete_matching_is_audited_per_member(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    a, b = make_member(status="alumni"), make_member(status="alumni")
+
+    assert _delete_matching(client, h, 2, account_type="person", status="alumni").status_code == 200
+
+    session = SessionLocal()
+    try:
+        logs = session.query(Log).filter_by(action="member.deleted").all()
+        assert {log.resource_id for log in logs} == {a.id, b.id}
+        assert {log.actor_member_id for log in logs} == {admin.id}
+    finally:
+        session.close()
+
+
+def test_delete_matching_validation_and_permission(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    target = make_member()
+
+    # No account type ("every account of the instance"), unknown status, missing or zero
+    # count, ids mixed in: all refused before anything is read.
+    for body in (
+        {"filters": {}, "expected_count": 1},
+        {"filters": {"account_type": "everyone"}, "expected_count": 1},
+        {"filters": {"account_type": "person", "status": "ghost"}, "expected_count": 1},
+        {"filters": {"account_type": "person"}},
+        {"filters": {"account_type": "person"}, "expected_count": 0},
+        {"filters": {"account_type": "person"}, "expected_count": 1, "ids": [str(target.id)]},
+    ):
+        resp = client.post("/api/v1/members/delete-matching", json=body, headers=h)
+        assert resp.status_code == 422, body
+    # Preview: no account type, unknown or missing action.
+    for body in (
+        {"filters": {}, "action": "delete"},
+        {"filters": {"account_type": "person"}, "action": "archive"},
+        {"filters": {"account_type": "person"}},
+    ):
+        resp = client.post("/api/v1/members/matching/preview", json=body, headers=h)
+        assert resp.status_code == 422, body
+
+    grant_permission("reader_group", "eticmembers.members.read")
+    reader = make_member(groups=["reader_group"])
+    rh = auth_headers(reader.google_sub, reader.email)
+    assert _delete_matching(client, rh, 1, account_type="person").status_code == 403
+    preview = client.post(
+        "/api/v1/members/matching/preview",
+        json={"filters": {"account_type": "person"}, "action": "delete"},
+        headers=rh,
+    )
+    assert preview.status_code == 403
+    assert _exists(target.id)
+
+
+# --- bulk status change (disable / reactivate) -----------------------------------
+
+
+def _set_status(client, h, status, *members):
+    return client.post(
+        "/api/v1/members/status",
+        json={"ids": [str(m.id) for m in members], "status": status},
+        headers=h,
+    )
+
+
+def _status_matching(client, h, new_status, expected_count, **filters):
+    return client.post(
+        "/api/v1/members/status-matching",
+        json={"filters": filters, "status": new_status, "expected_count": expected_count},
+        headers=h,
+    )
+
+
+def _stored(member_id) -> Member:
+    session = SessionLocal()
+    try:
+        return session.get(Member, member_id)
+    finally:
+        session.close()
+
+
+def test_bulk_status_one_direction_per_call(client, make_member, grant_permission):
+    """Never a toggle: disabling leaves the already-disabled members alone (not reactivated),
+    reactivating leaves the others alone; only the changed ones are counted and journaled."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    active, alumni, disabled = (
+        make_member(status="active"),
+        make_member(status="alumni"),
+        make_member(status="disabled"),
+    )
+    versions = {m.id: _stored(m.id).token_version for m in (active, alumni)}
+
+    resp = _set_status(client, h, "disabled", active, alumni, disabled)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"changed": 2}
+    assert _stored(disabled.id).status == "disabled"
+    for m in (active, alumni):
+        stored = _stored(m.id)
+        assert stored.status == "disabled"
+        assert stored.disabled_at is not None
+    # Their sessions die with the disable, as with the per-member route.
+    for member_id, version in versions.items():
+        assert _stored(member_id).token_version > version
+
+    resp = _set_status(client, h, "active", active, alumni, disabled, admin)
+    assert resp.json() == {"changed": 3}  # admin was already active
+    for m in (active, alumni, disabled):
+        stored = _stored(m.id)
+        assert stored.status == "active"
+        assert stored.disabled_at is None
+
+    session = SessionLocal()
+    try:
+        disabled_logs = session.query(Log).filter_by(action="member.disabled").all()
+        assert {log.resource_id for log in disabled_logs} == {active.id, alumni.id}
+        enabled_logs = session.query(Log).filter_by(action="member.updated").all()
+        assert {log.resource_id for log in enabled_logs} == {active.id, alumni.id, disabled.id}
+        assert all(log.new_value == {"status": "active"} for log in enabled_logs)
+    finally:
+        session.close()
+
+
+def test_bulk_status_refuses_self_disable(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    other = make_member()
+
+    resp = _set_status(client, h, "disabled", other, admin)
+    assert resp.status_code == 409
+    assert resp.json()["error"]["details"]["reason"] == "self_disable"
+    assert _stored(other.id).status == "active"
+
+
+def test_nobody_disables_or_deletes_their_own_account(client, make_member, grant_permission):
+    """Every path refuses it the same way — the record's buttons and the edit form included."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    base = f"/api/v1/members/{admin.id}"
+
+    for resp, reason in (
+        (client.post(f"{base}/disable", headers=h), "self_disable"),
+        (client.patch(base, json={"status": "disabled"}, headers=h), "self_disable"),
+        (client.delete(base, headers=h), "self_delete"),
+    ):
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["error"]["details"]["reason"] == reason
+    assert _stored(admin.id).status == "active"
+    # Any other edit of one's own record still goes through.
+    assert client.patch(base, json={"status": "alumni"}, headers=h).status_code == 200
+
+
+def test_bulk_status_is_all_or_nothing(client, make_member, grant_permission):
+    """A protected member out of the actor's authority fails the whole batch, either way."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    plain = make_member()
+    protected = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+
+    resp = _set_status(client, h, "disabled", plain, protected)
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "protected_member"
+    assert _stored(plain.id).status == "active"
+
+    grant_permission("critiques", "eticmembers.critical.manage")
+    disabled_critical = make_member(groups=["critiques"], status="disabled")
+    disabled_plain = make_member(status="disabled")
+    resp = _set_status(client, h, "active", disabled_plain, disabled_critical)
+    assert resp.status_code == 403
+    assert _stored(disabled_plain.id).status == "disabled"
+
+
+def test_bulk_status_never_disables_last_superadmin(client, make_member, grant_permission):
+    actor = _critical_admin(make_member, grant_permission)
+    h = auth_headers(actor.google_sub, actor.email)
+    last_sa = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+
+    resp = _set_status(client, h, "disabled", last_sa)
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["reason"] == "last_superadmin"
+    assert _stored(last_sa.id).status == "active"
+
+
+def test_status_matching_preview_and_change(client, make_member, grant_permission):
+    """By filters: the preview counts only what would change — own account (even for a
+    disable, which the ids mode allows) and untouchable protected members excluded, the
+    already-disabled ones left aside — and that count is the one to confirm."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    plain = make_member()
+    already = make_member(status="disabled")
+    protected = _superadmin_via_group(make_member, grant_permission, "sa@etic-insa.com")
+
+    assert _preview(client, h, "disable", account_type="person") == {
+        "matched": 4,
+        "affected": 1,
+        "excluded_self": True,
+        "excluded_protected": 1,
+    }
+    assert _preview(client, h, "enable", account_type="person") == {
+        "matched": 4,
+        "affected": 1,
+        "excluded_self": False,
+        "excluded_protected": 0,
+    }
+
+    resp = _status_matching(client, h, "active", 1, account_type="person", status="disabled")
+    assert resp.json() == {"changed": 1}
+    assert _stored(already.id).status == "active"
+
+    assert _status_matching(client, h, "disabled", 3, account_type="person").status_code == 409
+    resp = _status_matching(client, h, "disabled", 2, account_type="person")
+    assert resp.json() == {"changed": 2}
+    assert _stored(plain.id).status == "disabled" and _stored(already.id).status == "disabled"
+    assert _stored(protected.id).status == "active"
+    assert _stored(admin.id).status == "active"
+
+
+def test_bulk_status_validation_and_permission(client, make_member, grant_permission):
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+    target = make_member()
+
+    # « alumni » is a membership change, made member by member — not a bulk status.
+    assert _set_status(client, h, "alumni", target).status_code == 422
+    assert _set_status(client, h, "disabled").status_code == 422  # no ids
+    assert _status_matching(client, h, "disabled", 1).status_code == 422  # no account type
+
+    grant_permission("reader_group", "eticmembers.members.read")
+    reader = make_member(groups=["reader_group"])
+    rh = auth_headers(reader.google_sub, reader.email)
+    assert _set_status(client, rh, "disabled", target).status_code == 403
+    assert _status_matching(client, rh, "disabled", 1, account_type="person").status_code == 403
+    assert _stored(target.id).status == "active"
+
+
+@pytest.mark.parametrize("action", ["delete", "disable", "delete-matching", "disable-matching"])
+def test_bulk_actions_cost_two_statements_per_member(
+    client, make_member, grant_permission, sql_counter, action
+):
+    """The guards are held once for the whole batch: each extra member costs only its own
+    write and its journal entry. Before the batch guards, the ids mode read the member,
+    its permissions and the active superadmins again for each one — 6 statements."""
+    admin = _admin(make_member, grant_permission)
+    h = auth_headers(admin.google_sub, admin.email)
+
+    def cost(n: int) -> int:
+        tag = uuid.uuid4().hex[:8]
+        members = [make_member(email=f"{tag}-{i}@etic-insa.com") for i in range(n)]
+        filters = {"account_type": "person", "search": tag}
+        sql_counter.reset()
+        if action == "delete":
+            resp = client.post(
+                "/api/v1/members/delete", json={"ids": [str(m.id) for m in members]}, headers=h
+            )
+        elif action == "disable":
+            resp = _set_status(client, h, "disabled", *members)
+        elif action == "delete-matching":
+            resp = _delete_matching(client, h, n, **filters)
+        else:
+            resp = _status_matching(client, h, "disabled", n, **filters)
+        assert resp.status_code == 200, resp.text
+        return sql_counter.count
+
+    cost(1)  # chauffe les caches (réglages), comme le trafic réel
+    assert cost(8) - cost(3) == 2 * 5
 
 
 # --- group assignment ----------------------------------------------------------
@@ -1423,11 +1926,16 @@ def test_last_superadmin_cannot_be_disabled_nor_demoted(client, make_member, gra
     assert demote.status_code == 403
     assert demote.json()["error"]["details"]["reason"] == "last_superadmin"
 
-    disable = client.post(f"/api/v1/members/{sa.id}/disable", headers=h)
+    # Disabling or deleting them: by another administrator (one's own account is refused
+    # earlier, for everyone), holding the critical authority so that only this guard speaks.
+    other = _critical_admin(make_member, grant_permission)
+    oh = auth_headers(other.google_sub, other.email)
+
+    disable = client.post(f"/api/v1/members/{sa.id}/disable", headers=oh)
     assert disable.status_code == 403
     assert disable.json()["error"]["details"]["reason"] == "last_superadmin"
 
-    delete = client.delete(f"/api/v1/members/{sa.id}", headers=h)
+    delete = client.delete(f"/api/v1/members/{sa.id}", headers=oh)
     assert delete.status_code == 403
     assert delete.json()["error"]["details"]["reason"] == "last_superadmin"
 
@@ -1453,8 +1961,9 @@ def test_disabled_superadmin_does_not_count_as_a_spare(client, make_member, gran
     finally:
         session.close()
 
+    other = _critical_admin(make_member, grant_permission)
     resp = client.post(
-        f"/api/v1/members/{sa.id}/disable", headers=auth_headers(sa.google_sub, sa.email)
+        f"/api/v1/members/{sa.id}/disable", headers=auth_headers(other.google_sub, other.email)
     )
     assert resp.status_code == 403
     assert resp.json()["error"]["details"]["reason"] == "last_superadmin"

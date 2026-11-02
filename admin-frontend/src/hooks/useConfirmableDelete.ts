@@ -1,6 +1,5 @@
-import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { ApiError } from "../api/client";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { ErreurApi } from "@etic-insa/auth";
 
 /**
  * A 409 the backend raised only to make the caller acknowledge collateral damage:
@@ -8,48 +7,39 @@ import { ApiError } from "../api/client";
  * without this marker (a pole still used by positions, a position still used by
  * mandates) are hard refusals and must never be offered as "force anyway".
  */
-export function isConfirmRequired(error: unknown): error is ApiError {
+export function isConfirmRequired(error: unknown): error is ErreurApi {
   return (
-    error instanceof ApiError && error.status === 409 && error.details?.confirm_required === true
+    error instanceof ErreurApi && error.status === 409 && error.details?.confirm_required === true
   );
 }
 
-interface ConfirmableDeleteOptions<T> {
-  /** Called with `confirm: true` only on a replay after a confirm-required 409. */
-  mutationFn: (target: T, confirm: boolean) => Promise<unknown>;
-  onSuccess?: () => void;
-}
-
 /**
- * Two-stage delete used by every destructive action in the admin UI. The first
- * attempt asks the backend; if it answers "confirm required", `conflict` is set
- * and the next `confirm()` replays the request forcing the cascade. Any other
- * failure surfaces through `error` instead of being swallowed.
+ * La même suppression en deux temps, pour les dialogues d'@etic-insa/ui (`ConfirmDialog`,
+ * `DeleteButton`), qui attendent une action par promesse : `run` lève l'erreur à afficher, ou
+ * renvoie `false` au premier « confirmation requise » — le dialogue reste alors ouvert, et la
+ * page change sa question d'après `conflict`. Le second appel force la cascade. `reset` à la
+ * fermeture du dialogue.
  */
-export function useConfirmableDelete<T>({ mutationFn, onSuccess }: ConfirmableDeleteOptions<T>) {
-  const [conflict, setConflict] = useState<ApiError | null>(null);
-
-  const mutation = useMutation({
-    mutationFn: ({ target, confirm }: { target: T; confirm: boolean }) =>
-      mutationFn(target, confirm),
-    onSuccess: () => {
-      setConflict(null);
-      onSuccess?.();
-    },
-    onError: (error) => setConflict(isConfirmRequired(error) ? error : null),
-  });
-
-  return {
-    confirm: (target: T) => mutation.mutate({ target, confirm: conflict !== null }),
-    /** Set once the backend refused a first attempt but allows a forced cascade. */
-    conflict,
-    /** The raw failure to display; null while a confirm-required conflict is pending,
-     *  since that one is rendered as an escalated question rather than an error. */
-    error: conflict ? null : mutation.error,
-    isPending: mutation.isPending,
-    reset: () => {
-      setConflict(null);
-      mutation.reset();
-    },
-  };
+export function useConfirmableDeleteAction<T>(
+  mutationFn: (target: T, confirm: boolean) => Promise<unknown>,
+) {
+  const [conflict, setConflict] = useState<ErreurApi | null>(null);
+  // `reset` et `run` stables : une page peut les passer à des lignes mémorisées (contexte).
+  const latest = useRef({ mutationFn, conflict });
+  latest.current = { mutationFn, conflict };
+  const reset = useCallback(() => setConflict(null), []);
+  const run = useCallback(async (target: T): Promise<false | void> => {
+    const { mutationFn: remove, conflict: pending } = latest.current;
+    try {
+      await remove(target, pending !== null);
+    } catch (error) {
+      if (pending || !isConfirmRequired(error)) throw error;
+      setConflict(error);
+      return false;
+    }
+    setConflict(null);
+  }, []);
+  return useMemo(() => ({ conflict, reset, run }), [conflict, reset, run]);
 }
+
+export type ConfirmableDeleteAction<T> = ReturnType<typeof useConfirmableDeleteAction<T>>;

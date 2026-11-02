@@ -1,5 +1,5 @@
+import { formaterDateHeure } from "@etic-insa/ui";
 import type { Application } from "../../types/api";
-import { formatDateTime } from "../../utils/date";
 
 /**
  * L'échéance du chevauchement de secrets, si l'ancien secret est **encore** accepté : après
@@ -42,7 +42,7 @@ export function rotateSecretMessage(
   return (
     intro +
     `Une transition est déjà en cours : l'ancien secret, encore accepté jusqu'au ` +
-    `${formatDateTime(deadline)}, cessera immédiatement de fonctionner. ` +
+    `${formaterDateHeure(deadline)}, cessera immédiatement de fonctionner. ` +
     overlap
   );
 }

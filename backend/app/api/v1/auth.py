@@ -30,16 +30,22 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.deps import _extract_bearer_token, get_current_member, resolve_member_from_token
+from app.auth.deps import (
+    _extract_bearer_token,
+    _try_bootstrap_relink,
+    get_current_member,
+    resolve_member_from_token,
+)
 from app.auth.google import GoogleIdentity, TokenVerificationError, verify_google_id_token
 from app.auth.session import (
     DEFAULT_TOKEN_VERSION,
     SessionSecretUnavailable,
     bump_token_version,
+    check_token_version,
     mint_session_token,
 )
 from app.auth.sso_cookie import COOKIE_NAME, clear_sso_cookie, set_sso_cookie
-from app.auth.tokens import token_expiry
+from app.auth.tokens import token_expiry, verify_token
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import AppError
@@ -173,11 +179,16 @@ def exchange_google_code(
     return SessionTokenResponse(access_token=access_token, expires_in=expires_in)
 
 
+def _session_is_current(token: str, member: Member) -> bool:
+    try:
+        check_token_version(token, member.token_version, settings)
+    except TokenVerificationError:
+        return False
+    return True
+
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(
-    current: Member = Depends(get_current_member),
-    db: Session = Depends(get_db),
-) -> Response:
+def logout(request: Request, db: Session = Depends(get_db)) -> Response:
     """Déconnexion côté SERVEUR : invalide tous les jetons de session du membre appelant.
 
     Jusqu'ici ``logout()`` était purement côté client (vidage du localStorage) : le jeton
@@ -190,8 +201,27 @@ def logout(
 
     Idempotent du point de vue de l'appelant (204 même si le jeton est déjà le dernier), et
     volontairement sans corps : le client vide son stockage local dans tous les cas.
+
+    Une session déjà révoquée, ou celle d'un membre désactivé, se déconnecte aussi : rien à
+    révoquer (``token_version`` n'est incrémenté que pour une session valide — un jeton révoqué
+    ne doit pas pouvoir déconnecter les autres appareils de son membre), mais le cookie SSO est
+    effacé, sinon il survivait à la déconnexion. Le jeton doit tout de même être authentique
+    (signature, expiration) : un site tiers ne pose pas d'en-tête ``Authorization`` et ne peut
+    donc pas déconnecter quelqu'un à son insu.
     """
-    bump_token_version(db, current)
+    token = _extract_bearer_token(request)
+    try:
+        identity = verify_token(token, settings)
+    except TokenVerificationError as exc:
+        raise AppError("unauthenticated", exc.message, 401) from exc
+    # The member as stored, without auto-enrolment nor ``last_login_at`` (logging out must not
+    # create nor touch one) — but with the bootstrap relink: a token any other request would
+    # resolve through it must be revocable too.
+    member = db.execute(
+        select(Member).where(Member.google_sub == identity.sub)
+    ).scalar_one_or_none() or _try_bootstrap_relink(db, identity)
+    if member is not None and member.status != "disabled" and _session_is_current(token, member):
+        bump_token_version(db, member)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     clear_sso_cookie(response)
     return response

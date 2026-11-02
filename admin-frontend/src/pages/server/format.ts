@@ -1,63 +1,9 @@
-/** French-locale formatting helpers for the server-management page. */
+/**
+ * Formats propres à la page Serveur. Octets, durées et anciennetés viennent de
+ * `@etic-insa/ui` (`formaterOctets`, `formaterDuree`, `formaterAnciennete`…).
+ */
 
-const BYTE_UNITS = ["o", "Ko", "Mo", "Go", "To"];
-
-export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined) return "—";
-  if (bytes === 0) return "0 o";
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const digits = value >= 100 || unit === 0 ? 0 : 1;
-  return `${value.toLocaleString("fr-FR", { maximumFractionDigits: digits })} ${BYTE_UNITS[unit]}`;
-}
-
-export function formatDuration(seconds: number | null | undefined): string {
-  if (seconds === null || seconds === undefined) return "—";
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  const min = Math.floor((seconds % 3600) / 60);
-  if (d > 0) return `${d} j ${h} h`;
-  if (h > 0) return `${h} h ${min} min`;
-  if (min > 0) return `${min} min`;
-  return `${Math.floor(seconds)} s`;
-}
-
-/** "il y a 3 j", "il y a 2 h"… (rounded, for backup ages). */
-export function formatAge(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const ageSeconds = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (ageSeconds < 60) return "à l'instant";
-  return `il y a ${formatDuration(ageSeconds)}`;
-}
-
-/** Largest unit only ("3 j", "18 h", "15 min") — l'ordre de grandeur, pas le chronométrage. */
-function roughDuration(seconds: number): string {
-  const d = Math.floor(seconds / 86400);
-  if (d > 0) return `${d} j`;
-  const h = Math.floor(seconds / 3600);
-  if (h > 0) return `${h} h`;
-  return `${Math.floor(seconds / 60)} min`;
-}
-
-/** Compact age — largest unit only, no "il y a" prefix ("3 j", "18 h", "15 min"). */
-export function formatAgeShort(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const ageSeconds = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (ageSeconds < 60) return "à l'instant";
-  return roughDuration(ageSeconds);
-}
-
-/** "il y a 12 h" — l'ancienneté telle qu'on la dit à voix haute. */
-export function formatAgeRough(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const ageSeconds = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (ageSeconds < 60) return "à l'instant";
-  return `il y a ${roughDuration(ageSeconds)}`;
-}
+import { formaterDureeArrondie } from "@etic-insa/ui";
 
 /**
  * Load average expressed as a share of total CPU capacity: a load equal to the core
@@ -77,7 +23,7 @@ export function formatCountdown(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const seconds = (new Date(iso).getTime() - Date.now()) / 1000;
   if (seconds <= 60) return "imminente";
-  return `dans ${roughDuration(seconds)}`;
+  return `dans ${formaterDureeArrondie(seconds)}`;
 }
 
 const CRON_DAYS = [

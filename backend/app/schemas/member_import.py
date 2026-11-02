@@ -269,3 +269,5 @@ class MemberImportCommitResponse(BaseModel):
     mandates_created: int
     # The lines left out, for the final report ("les lignes qui n'ont pas été importées").
     skipped_rows: list[SkippedRowOut]
+    # The import disabled the admin's own account: the page logs them out.
+    self_disabled: bool

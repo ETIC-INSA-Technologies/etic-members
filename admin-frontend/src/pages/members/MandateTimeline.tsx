@@ -1,15 +1,10 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Badge, Button, DeleteButton, ErrorBanner, SectionCard } from "@etic-insa/ui";
+import { PlusIcon } from "lucide-react";
 import { mandateApi } from "../../api/mandate";
-import { Badge } from "../../components/Badge";
-import { BoardBadge } from "../../components/StatusBadge";
-import { Button } from "../../components/Button";
-import { DeleteButton } from "../../components/DeleteButton";
-import { PlusIcon } from "../../components/Icons";
+import { BoardBadge } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
-import { SectionCard } from "../../components/SectionCard";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { ErrorBanner } from "../../components/ErrorBanner";
 import { MandateFormModal } from "../mandate/MandateFormModal";
 import type { MandateFormValues } from "../mandate/MandateFormModal";
 import { useMandateYears } from "../../hooks/useMandate";
@@ -30,7 +25,6 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
   const queryClient = useQueryClient();
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Mandate | null>(null);
-  const [deleting, setDeleting] = useState<Mandate | null>(null);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["member", memberId] });
@@ -66,11 +60,8 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => mandateApi.deleteMandate(deleting!.id),
-    onSuccess: () => {
-      setDeleting(null);
-      invalidate();
-    },
+    mutationFn: (mandate: Mandate) => mandateApi.deleteMandate(mandate.id),
+    onSuccess: invalidate,
   });
 
   // "Current" badge follows the server-computed mandate year (changeover-based);
@@ -91,57 +82,72 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
     // La frise porte sa carte : « Ajouter un mandat » se range alors dans l'en-tête, comme
     // l'action des autres sections, au lieu de flotter au-dessus de la liste.
     <SectionCard
-      title="Historique des mandats"
+      titre="Historique des mandats"
       actions={
         <PermissionGate permission="eticmembers.org.manage">
-          <Button className="btn-icon" size="sm" onClick={() => setShowCreate(true)}>
-            <PlusIcon />
+          <Button variant="outline" size="sm" onClick={() => setShowCreate(true)}>
+            <PlusIcon data-icon="inline-start" />
             Ajouter un mandat
           </Button>
         </PermissionGate>
       }
     >
       {mandates.length === 0 ? (
-        <p className="text-muted">Aucun mandat enregistré.</p>
+        <p className="text-sm text-muted-foreground">Aucun mandat enregistré.</p>
       ) : (
-        <div className="mandate-timeline">
+        // Une liste, pas une pile d'encadrés : un filet entre deux années suffit à les séparer,
+        // et le badge « Année en cours » à marquer l'année courante.
+        <ul className="flex flex-col divide-y" aria-label="Mandats par année">
           {years.map((year) => {
-            const isCurrent = year === currentYear;
+            // A year after the current one — prepared through the handover — is upcoming, not past.
+            const order = compareMandateYearsDesc(year, currentYear);
+            const badge =
+              order === 0
+                ? { variant: "default" as const, label: "Année en cours" }
+                : order < 0
+                  ? { variant: "success" as const, label: "Mandat à venir" }
+                  : { variant: "secondary" as const, label: "Mandat passé" };
             return (
-              <div key={year} className={`mandate-group${isCurrent ? " current" : ""}`}>
-                <div className="mandate-group-header">
+              <li key={year} className="flex flex-col gap-2 py-3.5 first:pt-0 last:pb-0">
+                <div className="flex items-center gap-2 text-sm font-semibold">
                   {year}
-                  <Badge variant={isCurrent ? "primary" : "neutral"}>
-                    {isCurrent ? "Année en cours" : "Mandat passé"}
-                  </Badge>
+                  <Badge variant={badge.variant}>{badge.label}</Badge>
                 </div>
                 {byMandateYear.get(year)!.map((mandate) => (
-                  <div className="mandate-role" key={mandate.id}>
-                    <span className="inline-flex">
-                      <strong>{mandate.position}</strong>
+                  <div
+                    key={mandate.id}
+                    className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <strong className="font-medium">{mandate.position}</strong>
                       {mandate.is_board ? <BoardBadge isBoard /> : null}
                     </span>
                     <PermissionGate permission="eticmembers.org.manage">
-                      <span className="row-actions">
-                        <Button size="sm" onClick={() => setEditing(mandate)}>
+                      <span className="flex items-center gap-1">
+                        <Button variant="outline" size="sm" onClick={() => setEditing(mandate)}>
                           Modifier
                         </Button>
-                        <DeleteButton label="ce mandat" onClick={() => setDeleting(mandate)} />
+                        <DeleteButton
+                          libelle="ce mandat"
+                          confirmation={{
+                            titre: "Supprimer le mandat",
+                            description: `Supprimer le mandat « ${mandate.position} » pour ${mandate.mandate_year} ?`,
+                          }}
+                          onSupprimer={() => deleteMutation.mutateAsync(mandate)}
+                        />
                       </span>
                     </PermissionGate>
                   </div>
                 ))}
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
       {showCreate ? (
         <MandateFormModal
           mode="create"
-          busy={createMutation.isPending}
-          error={createMutation.error}
           lockedMemberId={memberId}
           lockedMemberLabel={memberLabel}
           unavailableYears={takenYears}
@@ -149,15 +155,13 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
             setShowCreate(false);
             createMutation.reset();
           }}
-          onSubmit={(values) => createMutation.mutate(values)}
+          onSubmit={(values) => createMutation.mutateAsync(values)}
         />
       ) : null}
 
       {editing ? (
         <MandateFormModal
           mode="edit"
-          busy={updateMutation.isPending}
-          error={updateMutation.error}
           lockedMemberId={memberId}
           lockedMemberLabel={memberLabel}
           unavailableYears={takenYears.filter((y) => y !== editing.mandate_year)}
@@ -170,26 +174,11 @@ export function MandateTimeline({ memberId, memberLabel, mandates }: MandateTime
             setEditing(null);
             updateMutation.reset();
           }}
-          onSubmit={(values) => updateMutation.mutate(values)}
+          onSubmit={(values) => updateMutation.mutateAsync(values)}
         />
       ) : null}
 
-      {deleting ? (
-        <ConfirmDialog
-          title="Supprimer le mandat"
-          message={`Supprimer le mandat « ${deleting.position} » pour ${deleting.mandate_year} ?`}
-          confirmLabel="Supprimer"
-          error={deleteMutation.error}
-          busy={deleteMutation.isPending}
-          onConfirm={() => deleteMutation.mutate()}
-          onCancel={() => {
-            setDeleting(null);
-            deleteMutation.reset();
-          }}
-        />
-      ) : null}
-
-      {createMutation.isError && !showCreate ? <ErrorBanner error={createMutation.error} /> : null}
+      {!showCreate ? <ErrorBanner erreur={createMutation.error} className="mt-3" /> : null}
     </SectionCard>
   );
 }

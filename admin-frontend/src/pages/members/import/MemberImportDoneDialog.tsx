@@ -1,6 +1,21 @@
-import { Modal } from "../../../components/Modal";
-import { Button } from "../../../components/Button";
-import { Badge } from "../../../components/Badge";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@etic-insa/ui";
+import { MONO } from "../../../utils/classes";
+import {
+  RECAP_ITEM,
+  RecapGroup,
+  RecapList,
+  RecapNote,
+  RecapStat,
+  RecapStats,
+} from "./ImportRecap";
 import type {
   MemberImportCommitResponse,
   SkippedReason,
@@ -33,26 +48,6 @@ function groupByReason(rows: SkippedRow[]): [SkippedReason, SkippedRow[]][] {
   ).filter(([, items]) => items.length > 0);
 }
 
-function Stat({
-  value,
-  label,
-  tone,
-}: {
-  value: number;
-  label: string;
-  tone: "create" | "update" | "quiet";
-}) {
-  const classes = ["import-recap-stat", `is-${tone}`, value === 0 ? "is-zero" : ""]
-    .filter(Boolean)
-    .join(" ");
-  return (
-    <div className={classes}>
-      <span className="import-recap-stat-value">{value}</span>
-      <span className="import-recap-stat-label">{label}</span>
-    </div>
-  );
-}
-
 interface MemberImportDoneDialogProps {
   result: MemberImportCommitResponse;
   onClose: () => void;
@@ -67,49 +62,63 @@ export function MemberImportDoneDialog({ result, onClose }: MemberImportDoneDial
   const groups = groupByReason(result.skipped_rows);
 
   return (
-    <Modal
-      title="Import terminé"
-      className="modal-lg"
-      onClose={onClose}
-      footer={
-        <Button variant="primary" onClick={onClose}>
-          Retour aux membres
-        </Button>
-      }
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
     >
-      <div className="import-recap-stats">
-        <Stat tone="create" value={result.created} label="créés" />
-        <Stat tone="update" value={result.updated} label="mis à jour" />
-        <Stat tone="quiet" value={result.unchanged} label="déjà à jour" />
-        <Stat tone="quiet" value={result.skipped} label="ignorées" />
-      </div>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Import terminé</DialogTitle>
+          {result.created > 0 || result.mandates_created > 0 ? (
+            <DialogDescription className="flex flex-col gap-1">
+              {result.created > 0 ? (
+                <span>
+                  Le compte Google des membres créés sera lié automatiquement à leur première
+                  connexion.
+                </span>
+              ) : null}
+              {result.mandates_created > 0 ? (
+                <span>
+                  {result.mandates_created > 1
+                    ? `${result.mandates_created} mandats créés`
+                    : "1 mandat créé"}{" "}
+                  sur l'année de mandat en cours.
+                </span>
+              ) : null}
+            </DialogDescription>
+          ) : null}
+        </DialogHeader>
 
-      {result.created > 0 ? (
-        <p className="import-recap-lead">
-          Le compte Google des membres créés sera lié automatiquement à leur première connexion.
-        </p>
-      ) : null}
-      {result.mandates_created > 0 ? (
-        <p className="import-recap-lead">
-          {result.mandates_created} mandat(s) créé(s) sur l'année de mandat en cours.
-        </p>
-      ) : null}
+        <RecapStats>
+          <RecapStat ton="success" value={result.created} label="créés" />
+          <RecapStat value={result.updated} label="mis à jour" />
+          <RecapStat value={result.unchanged} label="déjà à jour" />
+          <RecapStat value={result.skipped} label="ignorées" />
+        </RecapStats>
 
-      {groups.map(([reason, rows]) => (
-        <details key={reason} className="import-recap-group">
-          <summary>
-            {REASON_TITLE[reason]} <Badge>{rows.length}</Badge>
-          </summary>
-          <p className="import-recap-note text-muted">{REASON_NOTE[reason]}</p>
-          <ul className="import-recap-list">
-            {rows.map((row) => (
-              <li key={row.email ?? `${reason}-sans-email`}>
-                <span className="mono">{row.email ?? "(sans e-mail)"}</span>
-              </li>
+        {groups.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {groups.map(([reason, rows]) => (
+              <RecapGroup key={reason} title={REASON_TITLE[reason]} count={rows.length}>
+                <RecapNote>{REASON_NOTE[reason]}</RecapNote>
+                <RecapList>
+                  {rows.map((row) => (
+                    <li key={row.email ?? `${reason}-sans-email`} className={RECAP_ITEM}>
+                      <span className={MONO}>{row.email ?? "(sans e-mail)"}</span>
+                    </li>
+                  ))}
+                </RecapList>
+              </RecapGroup>
             ))}
-          </ul>
-        </details>
-      ))}
-    </Modal>
+          </div>
+        ) : null}
+
+        <DialogFooter>
+          <Button onClick={onClose}>Retour aux membres</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
