@@ -508,11 +508,16 @@ async def _lifespan(app: FastAPI):
             app_settings.ensure_defaults(db)
     except Exception:  # startup must not crash if the DB is briefly unavailable
         logger.exception("Failed to ensure default application settings")
+    from app.services import cpu_history
+
     sweeper = asyncio.create_task(_status_change_sweeper())
+    # Relevé de la charge processeur toutes les 30 s, pour la courbe de la page Serveur.
+    cpu_sampler = asyncio.create_task(cpu_history.sampler())
     yield
-    sweeper.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await sweeper
+    for task in (sweeper, cpu_sampler):
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
     logger.info("ETIC Members API shutting down")
 
 

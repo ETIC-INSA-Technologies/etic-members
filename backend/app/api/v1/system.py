@@ -34,6 +34,7 @@ from app.schemas.system import (
     BackupRunIn,
     BackupRunOut,
     BackupsOverviewOut,
+    CpuHistoryOut,
     ServerEventBulkResolveIn,
     ServerEventBulkResolveOut,
     ServerEventOut,
@@ -44,6 +45,7 @@ from app.schemas.system import (
     SystemMetricsOut,
 )
 from app.services import backup_runs as backup_runs_service
+from app.services import cpu_history
 from app.services import system as system_service
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -55,6 +57,14 @@ def get_system_metrics(
     current: Member = Depends(require_permission("eticmembers.system.manage")),
 ) -> SystemMetricsOut:
     return SystemMetricsOut.model_validate(system_service.collect_metrics(db))
+
+
+@router.get("/metrics/cpu-history", response_model=CpuHistoryOut)
+def get_cpu_history(
+    hours: int = Query(24, ge=1, le=cpu_history.RETENTION_HOURS),
+    current: Member = Depends(require_permission("eticmembers.system.manage")),
+) -> CpuHistoryOut:
+    return CpuHistoryOut.model_validate(cpu_history.history(hours))
 
 
 @router.get("/backups", response_model=BackupsOverviewOut)

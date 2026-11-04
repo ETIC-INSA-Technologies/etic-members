@@ -16,6 +16,17 @@ export function useSystemMetrics() {
   });
 }
 
+/** Charge processeur des `hours` dernières heures, au rythme des métriques. */
+export function useCpuHistory(hours: number) {
+  return useQuery({
+    queryKey: ["system-cpu-history", hours],
+    queryFn: ({ signal }) => systemApi.cpuHistory(hours, signal),
+    refetchInterval: 30_000,
+    // Pas de `placeholderData` : garder la courbe d'une autre période le temps de la
+    // requête l'afficherait sous les libellés (axe, légende) de la nouvelle.
+  });
+}
+
 /**
  * Backups inventory (walks the backup volumes server-side; no auto-refresh) — except while
  * a forced backup is in flight: it is performed by the backup service, so re-reading the

@@ -105,6 +105,24 @@ class SystemMetricsOut(BaseModel):
     backups: BackupFreshness
 
 
+class CpuHistoryPoint(BaseModel):
+    """Une tranche de l'historique : charge rapportée au nombre de cœurs (1.0 = 100 %)."""
+
+    at: datetime  # début de la tranche
+    avg: float
+    max: float
+
+
+class CpuHistoryOut(BaseModel):
+    """Charge processeur des dernières heures, relevée par l'API (en mémoire)."""
+
+    sample_seconds: int
+    bucket_seconds: int  # durée d'une tranche (moyenne et pic de ses relevés)
+    # Vide après un démarrage de l'API (historique en mémoire) ou sur une plateforme sans
+    # charge moyenne.
+    points: list[CpuHistoryPoint]
+
+
 class BackupArtifactOut(BaseModel):
     """Une sauvegarde de base dans le bucket (dump d'une base, ou globals)."""
 

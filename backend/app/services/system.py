@@ -45,7 +45,15 @@ from app.core.config import settings
 from app.core.errors import forbidden, not_found
 from app.core.logging import get_logger
 from app.models import Member, ServerEvent
-from app.services import app_settings, audit, backup_runs, backup_storage, rbac, server_events
+from app.services import (
+    app_settings,
+    audit,
+    backup_runs,
+    backup_storage,
+    cpu_history,
+    rbac,
+    server_events,
+)
 from app.services.backup_storage import GLOBALS_TARGET, MEDIA_TARGET, Catalogue
 from app.services.files import (
     _FORM_SUBDIR,
@@ -257,11 +265,7 @@ def collect_metrics(db: Session) -> dict[str, Any]:
     # devenir un, et être comptée dans le même instantané.
     check_backup_health(db)
 
-    load: tuple[float, float, float] | None
-    try:
-        load = os.getloadavg()
-    except OSError:  # not available on some platforms
-        load = None
+    load = cpu_history.read_loadavg()  # la même lecture que la courbe de la page
 
     disk = shutil.disk_usage("/")
 

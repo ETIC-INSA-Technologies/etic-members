@@ -6,34 +6,13 @@ import type { LucideIcon } from "lucide-react";
 /** État d'ensemble d'un onglet : tout va bien, à surveiller, en panne. */
 export type Level = "ok" | "warn" | "down";
 
-/** Par état : son signe ; la bordure du panneau ; la pastille du signe ; la couleur du
- * texte. La couleur porte l'état, le signe le redit pour qui ne la voit pas. */
-const LEVEL: Record<Level, { icon: LucideIcon; panel: string; mark: string; text: string }> = {
-  ok: {
-    icon: CheckIcon,
-    panel: "ring-success/35",
-    mark: "bg-success/10 text-success",
-    text: "text-success",
-  },
-  warn: {
-    icon: TriangleAlertIcon,
-    panel: "ring-warning/40",
-    mark: "bg-warning/10 text-warning",
-    text: "text-warning",
-  },
-  down: {
-    icon: XIcon,
-    panel: "ring-destructive/40",
-    mark: "bg-destructive/10 text-destructive",
-    text: "text-destructive",
-  },
+/** Par état : son signe ; la bordure du panneau ; la pastille du signe. La couleur porte
+ * l'état, le signe le redit pour qui ne la voit pas. */
+const LEVEL: Record<Level, { icon: LucideIcon; panel: string; mark: string }> = {
+  ok: { icon: CheckIcon, panel: "ring-success/35", mark: "bg-success/10 text-success" },
+  warn: { icon: TriangleAlertIcon, panel: "ring-warning/40", mark: "bg-warning/10 text-warning" },
+  down: { icon: XIcon, panel: "ring-destructive/40", mark: "bg-destructive/10 text-destructive" },
 };
-
-/** Le signe d'un état, dans sa couleur, pour une ligne qui le porte (décoratif). */
-export function LevelIcon({ level, className }: { level: Level; className?: string }) {
-  const Icon = LEVEL[level].icon;
-  return <Icon aria-hidden="true" className={cn("shrink-0", LEVEL[level].text, className)} />;
-}
 
 /**
  * Le verdict d'un onglet de la page Serveur, lu d'un coup d'œil : un signe coloré, une

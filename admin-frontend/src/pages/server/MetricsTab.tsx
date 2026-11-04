@@ -1,16 +1,16 @@
+import { Suspense, lazy } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   DetailItem,
   DetailList,
-  Progress,
+  ErrorBoundary,
   QueryBoundary,
   SectionCard,
+  Skeleton,
   SkeletonCard,
   StatGrid,
   StatTile,
-  StatusBadge,
-  cn,
   compte,
   formaterAnciennete,
   formaterDuree,
@@ -19,22 +19,25 @@ import {
   participe,
 } from "@etic-insa/ui";
 import type { StatusTon } from "@etic-insa/ui";
-import { CircleHelpIcon } from "lucide-react";
-import { IconeExpliquee } from "../../components/IconeExpliquee";
 import { useSystemMetrics } from "../../hooks/useSystem";
 import { usageTone } from "../../utils/usageTone";
-import type { Tone } from "../../utils/usageTone";
 import type { SystemMetrics } from "../../types/api";
-import { formatLoadPct, formatPct } from "./format";
-import { LevelIcon, VerdictPanel } from "./VerdictPanel";
+import { formatPct } from "./format";
+import { Explained, TONE } from "./usageDisplay";
+import { VerdictPanel } from "./VerdictPanel";
 import type { Level } from "./VerdictPanel";
+
+// Les graphiques (et recharts, ~420 Ko) ne se chargent qu'avec l'onglet, pas avec le reste
+// de l'admin.
+const SystemCharts = lazy(() => import("./ResourceCharts"));
 
 /*
  * L'onglet répond d'abord à « est-ce que tout va bien ? » (le panneau de verdict, qui
- * nomme chaque point d'attention), puis montre les quatre états clés (tuiles) et
- * l'occupation des ressources du serveur (jauges colorées : vert, orange dès 80 %, rouge
- * dès 90 %). Tuiles, jauges et panneau lisent le même état, calculé une fois
- * (`deriveStatus`) : le panneau ne juge rien que la page n'affiche déjà.
+ * nomme chaque point d'attention), puis montre les quatre états clés (tuiles) et les
+ * ressources du serveur en graphiques (courbe du processeur, anneaux de la mémoire et du
+ * disque ; vert, orange dès 80 %, rouge dès 90 %). Tuiles, graphiques et panneau lisent le
+ * même état, calculé une fois (`deriveStatus`) : le panneau ne juge rien que la page
+ * n'affiche déjà.
  */
 
 /** Ancienneté compacte d'une tuile : « 3 j », « 18 h », sans « il y a ». */
@@ -49,108 +52,33 @@ const EXPLICATIONS = {
     "Connexions ouvertes en ce moment sur cette base, y compris celles que l'API garde prêtes pour répondre plus vite. Quelques-unes à quelques dizaines, c'est normal ; un nombre qui grimpe sans jamais redescendre signale des connexions qui ne se referment pas.",
 } as const;
 
-/** Les ressources du serveur, dans l'ordre des jauges et des points d'attention. */
-const RESOURCES = [
-  {
-    key: "cpu",
+/** Les ressources du serveur, dans l'ordre des points d'attention. */
+const RESOURCES = {
+  cpu: {
     label: "Processeur",
     feminin: false,
     explication:
       "Charge moyenne de la dernière minute, rapportée au nombre de cœurs : à 100 %, tous les cœurs travaillent sans répit ; au-delà, des tâches attendent leur tour et l'application ralentit.",
   },
-  {
-    key: "memory",
+  memory: {
     label: "Mémoire (RAM)",
     feminin: true,
     explication:
       "Mémoire vive occupée sur l'ensemble du serveur, pas seulement par l'application. Près de 100 %, le serveur ralentit, puis peut arrêter des programmes pour en libérer.",
   },
-  {
-    key: "disk",
+  disk: {
     label: "Disque",
     feminin: false,
     explication:
       "Occupation du disque du serveur. Plein, la base de données ne peut plus rien enregistrer et les envois de fichiers (photos, bulletins) échouent.",
   },
-] as const;
+} as const;
 
-type ResourceKey = (typeof RESOURCES)[number]["key"];
+type ResourceKey = keyof typeof RESOURCES;
+const RESOURCE_KEYS = Object.keys(RESOURCES) as ResourceKey[];
 
 /** Nom lisible du moteur rapporté par le backend (nom du dialecte SQLAlchemy). */
 const MOTEURS: Record<string, string> = { postgresql: "PostgreSQL", sqlite: "SQLite" };
-
-/** Ce que dit le taux d'une jauge : point d'attention ou non, couleur, état en toutes
- * lettres (masculin, féminin). */
-const TONE: Record<Tone, { level: Level; ton: StatusTon; valeur: string; etat?: [string, string] }> =
-  {
-    ok: { level: "ok", ton: "success", valeur: "text-foreground", etat: ["Normal", "Normale"] },
-    neutral: { level: "ok", ton: "neutral", valeur: "text-muted-foreground" },
-    warn: { level: "warn", ton: "warning", valeur: "text-warning", etat: ["Élevé", "Élevée"] },
-    danger: {
-      level: "down",
-      ton: "destructive",
-      valeur: "text-destructive",
-      etat: ["Critique", "Critique"],
-    },
-  };
-
-/** Libellé suivi d'un « ? » qui l'explique (bulle au survol, au clic, au toucher, au
- * focus). Le « ? » est frère du libellé : il ne s'ajoute pas au nom de ce qu'il nomme. */
-function Explained({ children, explication }: { children: ReactNode; explication: string }) {
-  return (
-    <span className="inline-flex items-center gap-1">
-      {children}
-      <IconeExpliquee
-        title={explication}
-        className="rounded-full text-muted-foreground hover:text-foreground"
-      >
-        <CircleHelpIcon className="size-3.5" aria-hidden />
-      </IconeExpliquee>
-    </span>
-  );
-}
-
-/**
- * Une ressource du serveur lue d'un coup d'œil : son pourcentage en grand, dans la couleur
- * de son état, un badge qui le dit en toutes lettres, la jauge, puis le détail chiffré.
- * La jauge (`role="progressbar"`) ne contient que sa piste : ses enfants seraient
- * présentationnels, et le « ? », focalisable, n'a pas sa place dedans.
- */
-function ResourceGauge({
-  label,
-  explication,
-  feminin,
-  ratio,
-  detail,
-}: {
-  label: string;
-  explication: string;
-  feminin: boolean;
-  ratio: number | null;
-  detail: ReactNode;
-}) {
-  const tone = TONE[usageTone(ratio)];
-  return (
-    <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-2 rounded-lg border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Explained explication={explication}>
-          <span className="text-sm font-medium">{label}</span>
-        </Explained>
-        {tone.etat ? <StatusBadge ton={tone.ton}>{tone.etat[feminin ? 1 : 0]}</StatusBadge> : null}
-      </div>
-      <span className={cn("text-3xl font-semibold tracking-tight tabular-nums", tone.valeur)}>
-        {formatPct(ratio)}
-      </span>
-      <Progress
-        aria-label={label}
-        value={ratio === null ? null : Math.min(100, ratio * 100)}
-        ton={tone.ton}
-        size="lg"
-      />
-      <p className="mt-1 text-sm text-muted-foreground tabular-nums">{detail}</p>
-    </div>
-  );
-}
 
 /** État des sauvegardes : la tuile, et le point d'attention quand il y en a un. Le bucket
  * S3 est le SEUL lieu des sauvegardes : non configuré ou injoignable, il n'y a rien à
@@ -235,10 +163,10 @@ function buildIssues(m: SystemMetrics, s: Status): Issue[] {
   if (s.backups.issue) {
     issues.push({ level: "down", text: s.backups.issue, href: "/server?tab=backups" });
   }
-  for (const { key, label } of RESOURCES) {
+  for (const key of RESOURCE_KEYS) {
     const ratio = s.ratios[key];
     const { level } = TONE[usageTone(ratio)];
-    if (level !== "ok") issues.push({ level, text: `${label} à ${formatPct(ratio)}` });
+    if (level !== "ok") issues.push({ level, text: `${RESOURCES[key].label} à ${formatPct(ratio)}` });
   }
   return [...issues.filter((i) => i.level === "down"), ...issues.filter((i) => i.level === "warn")];
 }
@@ -258,10 +186,14 @@ function HealthPanel({ issues }: { issues: Issue[] }) {
       level={issues[0].level}
       title={`${compte(issues.length, "point")} d'attention`}
       detail={
-        <ul className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-foreground">
-          {issues.map(({ level, text, href }) => (
-            <li key={text} className="inline-flex items-center gap-1.5">
-              <LevelIcon level={level} className="size-4" />
+        <ul
+          aria-label="Points d'attention"
+          className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-sm text-foreground"
+        >
+          {/* Sans icône par point : le signe du panneau dit déjà la gravité (le pire point,
+              listé en premier). */}
+          {issues.map(({ text, href }) => (
+            <li key={text}>
               {href ? (
                 <Link to={href} className="underline-offset-4 hover:underline">
                   {text}
@@ -290,21 +222,26 @@ export function MetricsTab() {
 
 function Metrics({ m }: { m: SystemMetrics }) {
   const s = deriveStatus(m);
-  const { memory, disk, cpu_count, load_1m, load_5m, load_15m } = m.system;
+  const { memory, disk, cpu_count, load_1m } = m.system;
   const details: Record<ResourceKey, ReactNode> = {
     cpu:
       load_1m === null
         ? "Charge indisponible sur ce système"
         : cpu_count
-          ? `${compte(cpu_count, "cœur")} · moyenne 5 min ${formatLoadPct(load_5m, cpu_count)}, 15 min ${formatLoadPct(load_15m, cpu_count)}`
+          ? compte(cpu_count, "cœur")
           : // Sans nombre de cœurs, pas de pourcentage : la charge brute reste une mesure.
-            `Charge brute 1 / 5 / 15 min : ${[load_1m, load_5m, load_15m].map((l) => l?.toFixed(2) ?? "—").join(" / ")} (nombre de cœurs inconnu)`,
+            `Charge brute sur 1 min : ${load_1m.toFixed(2)} (nombre de cœurs inconnu)`,
     memory:
       s.ratios.memory !== null && memory.total_bytes !== null && memory.available_bytes !== null
-        ? `${formaterOctets(memory.total_bytes - memory.available_bytes)} sur ${formaterOctets(memory.total_bytes)} · ${formaterOctets(memory.available_bytes)} disponibles`
+        ? `${formaterOctets(memory.total_bytes - memory.available_bytes)} sur ${formaterOctets(memory.total_bytes)}`
         : "Mémoire indisponible sur ce système",
-    disk: `${formaterOctets(disk.used_bytes)} sur ${formaterOctets(disk.total_bytes)} · ${formaterOctets(disk.free_bytes)} libres`,
+    disk: `${formaterOctets(disk.used_bytes)} sur ${formaterOctets(disk.total_bytes)}`,
   };
+  const resource = (key: ResourceKey) => ({
+    ...RESOURCES[key],
+    ratio: s.ratios[key],
+    detail: details[key],
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -347,18 +284,20 @@ function Metrics({ m }: { m: SystemMetrics }) {
       </StatGrid>
 
       <SectionCard titre="Système">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {RESOURCES.map((r) => (
-            <ResourceGauge
-              key={r.key}
-              label={r.label}
-              explication={r.explication}
-              feminin={r.feminin}
-              ratio={s.ratios[r.key]}
-              detail={details[r.key]}
-            />
-          ))}
-        </div>
+        {/* Le fichier des graphiques peut manquer (admin redéployée pendant que la page était
+            ouverte) : l'échec reste dans cette section au lieu d'emporter tout l'onglet. */}
+        <ErrorBoundary
+          secours={() => (
+            <p className="text-sm text-muted-foreground">
+              Les graphiques n'ont pas pu se charger (l'admin a peut-être été mise à jour) :
+              rechargez la page.
+            </p>
+          )}
+        >
+          <Suspense fallback={<Skeleton className="h-72 w-full" />}>
+            <SystemCharts cpu={resource("cpu")} memory={resource("memory")} disk={resource("disk")} />
+          </Suspense>
+        </ErrorBoundary>
       </SectionCard>
 
       <SectionCard titre="Base de données">

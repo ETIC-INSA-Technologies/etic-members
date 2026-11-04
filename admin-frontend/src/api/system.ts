@@ -4,6 +4,7 @@ import type {
   BackupRun,
   BackupTarget,
   BackupsOverview,
+  CpuHistory,
   PaginatedServerEvents,
   ServerEvent,
   ServerEventBulkResolveOut,
@@ -19,6 +20,10 @@ export const systemApi = {
   // Network prefix "/system" (not "/errors"/"/logs") to avoid ad-blocker /
   // privacy filters that block those path substrings. UI label stays "Gestion serveur".
   metrics: (signal?: AbortSignal) => api.get<SystemMetrics>("/system/metrics", { signal }),
+
+  // Charge processeur des `hours` dernières heures, relevée par l'API toutes les 30 s.
+  cpuHistory: (hours: number, signal?: AbortSignal) =>
+    api.get<CpuHistory>("/system/metrics/cpu-history", { query: { hours }, signal }),
 
   backups: (signal?: AbortSignal) => api.get<BackupsOverview>("/system/backups", { signal }),
 

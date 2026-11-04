@@ -441,6 +441,8 @@ export type ServerEventBulkResolveOut = Res<Schemas["ServerEventBulkResolveOut"]
 
 export type DiskMetrics = Res<Schemas["DiskMetrics"]>;
 export type SystemMetrics = Res<Schemas["SystemMetricsOut"]>;
+export type CpuHistory = Res<Schemas["CpuHistoryOut"]>;
+export type CpuHistoryPoint = Res<Schemas["CpuHistoryPoint"]>;
 
 // Gestion serveur : inventaire des sauvegardes (lu depuis le bucket S3 — le seul lieu
 // où une sauvegarde existe)

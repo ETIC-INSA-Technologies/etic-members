@@ -10,19 +10,6 @@ export function formatPct(ratio: number | null): string {
   return ratio === null ? "—" : `${Math.round(ratio * 100)} %`;
 }
 
-/**
- * Load average expressed as a share of total CPU capacity: a load equal to the core
- * count means 100%. The Unix load average is not itself a percentage — dividing by the
- * number of cores turns it into "how busy the CPUs are overall".
- */
-export function formatLoadPct(
-  load: number | null | undefined,
-  cpuCount: number | null | undefined,
-): string {
-  if (load === null || load === undefined || !cpuCount) return "—";
-  return formatPct(load / cpuCount);
-}
-
 /** "dans 6 h", "dans 12 min" — le compte à rebours d'une échéance à venir. */
 export function formatCountdown(iso: string | null | undefined): string | null {
   if (!iso) return null;

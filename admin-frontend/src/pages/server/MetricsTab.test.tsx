@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,11 +7,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MetricsTab } from "./MetricsTab";
 import { systemApi } from "../../api/system";
 import { ErreurApi } from "@etic-insa/auth";
-import type { SystemMetrics } from "../../types/api";
+import type { CpuHistory, SystemMetrics } from "../../types/api";
 
 vi.mock("../../api/system", () => ({
-  systemApi: { metrics: vi.fn() },
+  systemApi: { metrics: vi.fn(), cpuHistory: vi.fn() },
 }));
+
+const HISTORY: CpuHistory = {
+  sample_seconds: 30,
+  bucket_seconds: 180,
+  points: [
+    { at: "2026-10-30T09:00:00Z", avg: 0.2, max: 0.3 },
+    { at: "2026-10-30T09:03:00Z", avg: 0.6, max: 0.9 },
+  ],
+};
 
 const GO = 1024 ** 3;
 
@@ -54,10 +63,12 @@ function renderTab() {
     );
   }
   render(<MetricsTab />, { wrapper: Wrapper });
+  return client;
 }
 
 beforeEach(() => {
   vi.mocked(systemApi.metrics).mockReset().mockResolvedValue(METRICS);
+  vi.mocked(systemApi.cpuHistory).mockReset().mockResolvedValue(HISTORY);
 });
 
 afterEach(() => cleanup());
@@ -105,7 +116,8 @@ describe("MetricsTab", () => {
   it("nomme chaque point d'attention, le plus grave en premier", async () => {
     renderTab();
     expect(await screen.findByText("4 points d'attention")).toBeInTheDocument();
-    const points = screen.getAllByRole("listitem").map((li) => li.textContent);
+    const liste = screen.getByRole("list", { name: "Points d'attention" });
+    const points = within(liste).getAllByRole("listitem").map((li) => li.textContent);
     expect(points).toEqual([
       "3 erreurs ouvertes, dont 1 critique",
       "Sauvegardes en retard",
@@ -133,29 +145,65 @@ describe("MetricsTab", () => {
     });
     renderTab();
     expect(await screen.findByText("Tout fonctionne normalement")).toBeInTheDocument();
-    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Points d'attention" })).not.toBeInTheDocument();
   });
 
-  it("montre processeur, mémoire et disque en jauges colorées, avec leur état", async () => {
+  it("montre mémoire et disque en anneaux colorés, avec leur état", async () => {
     renderTab();
-    const cpu = await screen.findByRole("progressbar", { name: "Processeur" });
-    expect(cpu).toHaveAttribute("aria-valuenow", "95");
-    expect(within(screen.getByRole("group", { name: "Processeur" })).getByText("Critique")).toBeInTheDocument();
-    const memoire = screen.getByRole("progressbar", { name: "Mémoire (RAM)" });
-    expect(memoire).toHaveAttribute("aria-valuenow", "25");
+    expect(await screen.findByRole("img", { name: "Mémoire (RAM) : 25 %" })).toBeInTheDocument();
     const carteMemoire = screen.getByRole("group", { name: "Mémoire (RAM)" });
     expect(within(carteMemoire).getByText("Normale")).toBeInTheDocument();
     expect(within(carteMemoire).getByText("25 %")).toBeInTheDocument();
-    // La jauge ne contient que sa piste : le « ? » focalisable reste dehors.
-    expect(within(cpu).queryByRole("img")).not.toBeInTheDocument();
-    const disque = screen.getByRole("progressbar", { name: "Disque" });
-    expect(disque).toHaveAttribute("aria-valuenow", "95");
-    expect(screen.getByText(/95 Go sur 100 Go · 5 Go libres/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Disque : 95 %" })).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Disque" })).getByText("Critique")).toBeInTheDocument();
+    expect(screen.getByText("95 Go sur 100 Go")).toBeInTheDocument();
+    expect(within(carteMemoire).getByText("2 Go sur 8 Go")).toBeInTheDocument();
   });
 
-  it("rapporte la charge CPU au nombre de cœurs", async () => {
+  it("montre la charge du processeur et sa courbe sur la période choisie", async () => {
+    const user = userEvent.setup();
     renderTab();
-    expect(await screen.findByText(/4 cœurs · moyenne 5 min 25 %, 15 min 13 %/)).toBeInTheDocument();
+    const carte = await screen.findByRole("group", { name: "Processeur" });
+    expect(within(carte).getByText("95 %")).toBeInTheDocument();
+    expect(within(carte).getByText("Critique")).toBeInTheDocument();
+    // 6 h par défaut : moyenne des deux tranches (20 et 60 %), pic 90 %.
+    expect(
+      await within(carte).findByRole("img", { name: "Charge processeur sur 6 h : moyenne 40 %, pic 90 %" }),
+    ).toBeInTheDocument();
+    expect(systemApi.cpuHistory).toHaveBeenLastCalledWith(6, expect.anything());
+    // La légende nomme chaque trait ; le seuil s'explique par une bulle.
+    expect(within(carte).getByText("Charge moyenne par tranche de 3 min")).toBeInTheDocument();
+    expect(within(carte).getByText("Pic de la tranche")).toBeInTheDocument();
+    expect(within(carte).getByText("Seuil critique (90 %)")).toBeInTheDocument();
+    expect(within(carte).getByRole("img", { name: /^Seuil critique : au-delà de 90 %/ })).toBeInTheDocument();
+
+    await user.click(within(carte).getByRole("button", { name: "1 h" }));
+    expect(systemApi.cpuHistory).toHaveBeenLastCalledWith(1, expect.anything());
+  });
+
+  it("dit que l'historique se constitue tant qu'il manque des relevés", async () => {
+    vi.mocked(systemApi.cpuHistory).mockResolvedValue({ ...HISTORY, points: HISTORY.points.slice(0, 1) });
+    renderTab();
+    expect(await screen.findByText(/Historique en cours de constitution/)).toBeInTheDocument();
+  });
+
+  it("dit le nombre de cœurs sous la charge du processeur", async () => {
+    renderTab();
+    const carte = await screen.findByRole("group", { name: "Processeur" });
+    expect(within(carte).getByText("4 cœurs")).toBeInTheDocument();
+  });
+
+  it("garde la courbe affichée quand un rafraîchissement échoue", async () => {
+    const client = renderTab();
+    const carte = await screen.findByRole("group", { name: "Processeur" });
+    await within(carte).findByRole("img", { name: /^Charge processeur sur 6 h/ });
+    vi.mocked(systemApi.cpuHistory).mockRejectedValue(
+      new ErreurApi(500, "INTERNAL", "Indisponible", null),
+    );
+    await act(() => client.refetchQueries({ queryKey: ["system-cpu-history"] }));
+    expect(client.getQueryState(["system-cpu-history", 6])?.status).toBe("error");
+    expect(within(carte).getByRole("img", { name: /^Charge processeur sur 6 h/ })).toBeInTheDocument();
+    expect(within(carte).queryByText("Historique indisponible.")).not.toBeInTheDocument();
   });
 
   it("garde la charge brute sans nombre de cœurs, et dit quand elle manque", async () => {
@@ -164,7 +212,7 @@ describe("MetricsTab", () => {
       system: { ...METRICS.system, cpu_count: null },
     });
     renderTab();
-    expect(await screen.findByText(/Charge brute 1 \/ 5 \/ 15 min : 3\.80 \/ 1\.00 \/ 0\.50/)).toBeInTheDocument();
+    expect(await screen.findByText("Charge brute sur 1 min : 3.80 (nombre de cœurs inconnu)")).toBeInTheDocument();
     cleanup();
     vi.mocked(systemApi.metrics).mockResolvedValueOnce({
       ...METRICS,

@@ -96,5 +96,9 @@ echo "[entrypoint] Starting API server…"
 # les plafonds par IP se confondent alors avec le plafond global (voir .env.example).
 # Même variable et même défaut que Settings.FORWARDED_ALLOW_IPS (core/config.py), qui la
 # contrôle au démarrage : « * » refusé en production, 127.0.0.1 averti.
+#
+# UN SEUL processus (pas de --workers) : l'historique de charge processeur de la page Serveur
+# (services/cpu_history.py) vit en mémoire du processus. Avec plusieurs workers, chacun aurait
+# le sien et la courbe changerait d'une requête à l'autre — passer alors à un stockage partagé.
 exec uvicorn app.main:app --host 0.0.0.0 --port 8000 \
   --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
