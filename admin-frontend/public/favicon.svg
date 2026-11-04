@@ -1,9 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="56 64 400 400" role="img" aria-label="ETIC Members">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="40 40 432 432" role="img" aria-label="ETIC Members">
   <title>ETIC Members</title>
-  <rect x="136" y="64" width="280" height="360" rx="40" fill="#24439A"/>
-  <rect x="96" y="104" width="280" height="360" rx="40" fill="#6D92F2"/>
-  <rect x="196" y="136" width="80" height="20" rx="10" fill="#2F5FDB"/>
-  <circle cx="236" cy="232" r="52" fill="#FFFFFF"/>
-  <path d="M148 372C148 328 188 300 236 300C284 300 324 328 324 372Z" fill="#FFFFFF"/>
-  <rect x="168" y="400" width="136" height="32" rx="16" fill="#FFFFFF"/>
+  <defs>
+    <mask id="g" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <g transform="translate(232 280) scale(0.86) translate(-256 -256)">
+      <circle cx="256" cy="188" r="66" fill="#fff"/>
+      <path d="M126 392C126 312 186 268 256 268C326 268 386 312 386 392V400A16 16 0 0 1 370 416H142A16 16 0 0 1 126 400Z" fill="#fff"/>
+      </g>
+    </mask>
+  </defs>
+  <rect x="88" y="40" width="384" height="384" rx="96" fill="#24439A"/>
+  <rect x="40" y="88" width="384" height="384" rx="96" fill="#5B83EE"/>
+  <rect width="512" height="512" fill="#FFFFFF" mask="url(#g)"/>
 </svg>
