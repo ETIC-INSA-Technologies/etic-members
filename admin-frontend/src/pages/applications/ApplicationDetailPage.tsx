@@ -6,7 +6,6 @@ import {
   AlertDescription,
   Button,
   ConfirmDialog,
-  CopyButton,
   DetailHeader,
   DetailItem,
   DetailList,
@@ -31,14 +30,20 @@ import { DetailUnavailable } from "../../components/DetailUnavailable";
 import { BoolBadge, CriticalLock } from "../../components/MemberBadges";
 import { RequirePermission } from "../../components/RequirePermission";
 import { useAuth } from "../../auth/AuthContext";
-import { API_BASE_URL } from "../../config";
 import { ApplicationDeleteDialog } from "./ApplicationDeleteDialog";
+import { ApplicationDetailSkeleton } from "./ApplicationDetailSkeleton";
+import {
+  ANCIEN_SECRET_AUCUN,
+  AuthorizeUrlValue,
+  DESCRIPTION_DROITS_RATTACHES,
+  DESCRIPTION_SECRET,
+  DroitsPropresDescription,
+} from "./applicationTexts";
 import { ApplicationFormModal } from "./ApplicationFormModal";
 import { ApplicationPermissionsModal } from "./ApplicationPermissionsModal";
 import { ApplicationSecretDialog } from "./ApplicationSecretDialog";
 import { ApplicationSsoModal } from "./ApplicationSsoModal";
 import type { ApplicationSsoValues } from "./ApplicationSsoModal";
-import { authorizeUrl } from "./envSnippet";
 import {
   previousSecretDeadline,
   revokeApplicationMessage,
@@ -183,6 +188,7 @@ function ApplicationDetailPageContent() {
         requete={applicationQuery}
         introuvable="Application introuvable."
         retour="/applications"
+        squelette={<ApplicationDetailSkeleton />}
       />
     );
   }
@@ -193,8 +199,6 @@ function ApplicationDetailPageContent() {
   // Editing diffs against the current links: opening the modal before they are known would
   // pre-check nothing, and saving would then detach every scope.
   const permissionsReady = permissionsQuery.isSuccess;
-  const adminOrigin = typeof window !== "undefined" ? window.location.origin : "";
-  const ssoAuthorizeUrl = authorizeUrl(API_BASE_URL, adminOrigin);
   const previousDeadline = previousSecretDeadline(application);
 
   return (
@@ -257,7 +261,7 @@ function ApplicationDetailPageContent() {
 
       <SectionCard
         titre="Secret d'application"
-        description="Le secret d'application n'est affiché qu'une fois, à sa création ou à sa régénération. Perdu, il ne peut qu'être régénéré."
+        description={DESCRIPTION_SECRET}
         actions={
           <TooltipButton
             variant="outline"
@@ -287,7 +291,7 @@ function ApplicationDetailPageContent() {
             ) : (
               <span className="text-muted-foreground">
                 {application.is_active
-                  ? "Aucun : seul le secret actuel est accepté."
+                  ? ANCIEN_SECRET_AUCUN
                   : "Aucun secret n'est accepté tant que l'application est révoquée."}
               </span>
             )}
@@ -331,14 +335,7 @@ function ApplicationDetailPageContent() {
             </DetailItem>
             {application.sso_enabled ? (
               <DetailItem libelle="URL d'autorisation">
-                <span className="flex items-center gap-1">
-                  <span className="min-w-0 font-mono text-xs break-all">{ssoAuthorizeUrl}</span>
-                  <CopyButton valeur={ssoAuthorizeUrl} libelle="Copier l'URL d'autorisation" />
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  Variable <span className="font-mono">ETIC_MEMBERS_AUTHORIZE_URL</span> de
-                  l'application
-                </span>
+                <AuthorizeUrlValue />
               </DetailItem>
             ) : null}
           </DetailList>
@@ -347,7 +344,7 @@ function ApplicationDetailPageContent() {
 
       <SectionCard
         titre="Droits rattachés"
-        description="Les scopes de l'application : ils ouvrent les API d'ETIC Members (annuaire, lecture des droits…) et lui rendent visibles, chez ses utilisateurs, les droits d'un autre préfixe."
+        description={DESCRIPTION_DROITS_RATTACHES}
         actions={
           <Button
             variant="outline"
@@ -390,13 +387,7 @@ function ApplicationDetailPageContent() {
 
       <SectionCard
         titre="Droits propres"
-        description={
-          <>
-            Acquises sans rattachement : ce sont les permissions{" "}
-            <span className="font-mono">{application.code}.*</span>. Elles se déclarent depuis
-            Permissions et s'accordent aux membres via les groupes.
-          </>
-        }
+        description={<DroitsPropresDescription code={application.code} />}
       >
         {permissionsQuery.isSuccess ? (
           own.length === 0 ? (

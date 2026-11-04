@@ -20,6 +20,7 @@ import {
 } from "@etic-insa/ui";
 import type { DataTableUnite, RowSelectionState, StatusTon } from "@etic-insa/ui";
 import { CheckIcon } from "lucide-react";
+import { compteurOuBarre } from "../../components/Skeletons";
 import { useServerEvents } from "../../hooks/useSystem";
 import { systemApi } from "../../api/system";
 import { usePagination } from "../../hooks/usePagination";
@@ -31,6 +32,13 @@ const LEVEL_LABELS: Record<ServerEventLevel, string> = {
   error: "Erreur",
   critical: "Critique",
 };
+
+/**
+ * Lignes fantômes pendant le chargement. Pas la taille de la page (50) : il y a d'ordinaire
+ * aucune ou quelques erreurs ouvertes, et 50 lignes fantômes faisaient s'effondrer la page en
+ * un état vide de la hauteur de trois lignes environ.
+ */
+const LIGNES_CHARGEMENT = 3;
 
 const LEVEL_TON: Record<ServerEventLevel, StatusTon> = {
   warning: "warning",
@@ -267,6 +275,20 @@ export function ErrorsTab() {
   });
 
   const selectedIds = items.filter((evt) => selection[evt.id]).map((evt) => evt.id);
+  // La barre en attendant les nombres ; les lignes fantômes du tableau annoncent déjà le
+  // chargement.
+  const { compteur, barre: barreCompteur } = compteurOuBarre(
+    eventsQuery.isLoading,
+    eventsQuery.data
+      ? {
+          total: eventsQuery.data.total,
+          decalage: offset,
+          nombre: items.length,
+          unite: UNITE,
+          feminin: true,
+        }
+      : undefined,
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -315,24 +337,16 @@ export function ErrorsTab() {
           setStatus("open");
           setOffset(0);
         }}
-        compteur={
-          eventsQuery.data
-            ? {
-                total: eventsQuery.data.total,
-                decalage: offset,
-                nombre: items.length,
-                unite: UNITE,
-                feminin: true,
-              }
-            : undefined
-        }
-      />
+        compteur={compteur}
+      >
+        {barreCompteur}
+      </DataTableToolbar>
 
       <DataTable
         table={table}
         libelle="Erreurs du serveur"
         requete={eventsQuery}
-        lignesChargement={pageSize}
+        lignesChargement={LIGNES_CHARGEMENT}
         vide="Aucune erreur pour ces critères."
         unite={UNITE}
         feminin

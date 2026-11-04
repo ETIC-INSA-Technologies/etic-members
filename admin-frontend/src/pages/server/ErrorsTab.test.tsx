@@ -68,6 +68,16 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("ErrorsTab", () => {
+  it("charge en quelques lignes fantômes, pas une page entière", () => {
+    vi.mocked(systemApi.listEvents).mockReturnValue(new Promise(() => {}));
+    renderTab();
+    expect(screen.getAllByText("Chargement…")).toHaveLength(1);
+    const fantomes = document.querySelectorAll("[data-slot=data-table-skeleton]").length;
+    expect(fantomes).toBeGreaterThan(0);
+    // Moins que la taille de la page (50) : d'ordinaire, peu d'erreurs sont ouvertes.
+    expect(fantomes).toBeLessThan(50);
+  });
+
   it("liste les erreurs non résolues par défaut", async () => {
     renderTab();
     const table = await screen.findByRole("table", { name: "Erreurs du serveur" });

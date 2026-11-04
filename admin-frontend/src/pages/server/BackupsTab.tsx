@@ -12,8 +12,14 @@ import {
   ExplainedBadge,
   QueryBoundary,
   SectionCard,
-  SkeletonCard,
+  Skeleton,
   StatusBadge,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   compte,
   createDataTableColumnHelper,
   formaterAnciennete,
@@ -25,6 +31,14 @@ import {
 } from "@etic-insa/ui";
 import type { DataTableColumnDef } from "@etic-insa/ui";
 import { HardDriveDownloadIcon } from "lucide-react";
+import {
+  SkeletonDetailItem,
+  SkeletonInline,
+  SkeletonLine,
+  SkeletonText,
+  SkeletonZone,
+} from "../../components/Skeletons";
+import { SkeletonVerdict } from "./ServerSkeletons";
 import { VerdictPanel } from "./VerdictPanel";
 import type { Level } from "./VerdictPanel";
 import { isBackupRunActive, useBackups, useRunBackup } from "../../hooks/useSystem";
@@ -111,8 +125,8 @@ function targetLabel(name: string | null): ReactNode {
 }
 
 /** Repli d'une carte, sous un filet : le titre porte le compte, le contenu n'existe qu'à
- * l'ouverture. */
-function BackupDetails({ summary, children }: { summary: string; children: ReactNode }) {
+ * l'ouverture (aucun dans le squelette, où il reste fermé). */
+function BackupDetails({ summary, children }: { summary: ReactNode; children?: ReactNode }) {
   return (
     <Disclosure
       variante="discret"
@@ -600,6 +614,18 @@ function MediaCard({ media, storage }: { media: MediaBackupsInfo; storage: Backu
   );
 }
 
+/** La phrase de la carte du stockage, fixe (le squelette la montre aussi). */
+function StorageIntro() {
+  return (
+    <p className="text-sm">
+      Les copies sont chiffrées puis déposées chez un hébergeur externe : elles survivent à la
+      perte du serveur, et personne d'autre que nous ne peut les lire.
+    </p>
+  );
+}
+
+const RESUME_STOCKAGE = "Détails techniques et marche à suivre pour restaurer";
+
 /** Où vivent les copies, et comment on s'en sert le jour où il faut. La carte tient en une
  * phrase ; le bucket, l'intégrité et la marche à suivre attendent dans le repli. */
 function StorageCard({ storage }: { storage: BackupStorageInfo }) {
@@ -616,10 +642,7 @@ function StorageCard({ storage }: { storage: BackupStorageInfo }) {
         <StorageDown storage={storage} />
       ) : (
         <div className="flex flex-col gap-3">
-          <p className="text-sm">
-            Les copies sont chiffrées puis déposées chez un hébergeur externe : elles
-            survivent à la perte du serveur, et personne d'autre que nous ne peut les lire.
-          </p>
+          <StorageIntro />
           <DetailList>
             <DetailItem libelle="Contenu">
               {compte(storage.artifact_count, "sauvegarde")}{" "}
@@ -627,7 +650,7 @@ function StorageCard({ storage }: { storage: BackupStorageInfo }) {
               {formaterAnciennete(storage.last_upload_at, { arrondie: true })}
             </DetailItem>
           </DetailList>
-          <BackupDetails summary="Détails techniques et marche à suivre pour restaurer">
+          <BackupDetails summary={RESUME_STOCKAGE}>
             {/* Des paragraphes longs : une colonne, quelle que soit la largeur. */}
             <DetailList disposition="pile">
               <DetailItem libelle="Emplacement">
@@ -681,31 +704,164 @@ function StorageCard({ storage }: { storage: BackupStorageInfo }) {
   );
 }
 
+/** Le renvoi aux réglages, pour qui peut les modifier. */
+function SettingsHint() {
+  return (
+    <p className="text-sm text-muted-foreground">
+      Cadence et nombre de copies conservées se règlent dans{" "}
+      <Link to="/settings" className="font-medium text-foreground underline underline-offset-4">
+        Réglages
+      </Link>
+      .
+    </p>
+  );
+}
+
+/* --- Squelette de chargement --------------------------------------------------------- */
+
+/** Le badge d'état d'une carte, pas encore connu. */
+function SkeletonCardBadge() {
+  return <Skeleton className="h-5 w-16 rounded-full" />;
+}
+
+/** Le tableau de synthèse des bases : ses vrais en-têtes et une ligne par base (les rôles et
+ *  la base de l'application, le cas courant), dans le vrai `Table`. Fait main plutôt qu'un
+ *  `DataTable` en chargement, dont les lignes fantômes (16 px) n'ont pas la hauteur des vraies,
+ *  qui portent un badge (22 px). Barres en `w-full` plafonné : le tableau tient dans la carte
+ *  d'un téléphone au lieu de défiler. */
+function SkeletonDatabasesTable() {
+  return (
+    <div className="min-w-0 overflow-hidden rounded-md border bg-tableau">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {["Base", "État", "Dernière sauvegarde", "Copies"].map((entete) => (
+              <TableHead key={entete}>{entete}</TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {[0, 1].map((ligne) => (
+            <TableRow key={ligne}>
+              <TableCell>
+                <SkeletonLine hauteur="h-[22px]" barre="h-4 w-full max-w-28" />
+              </TableCell>
+              <TableCell>
+                <SkeletonLine hauteur="h-[22px]" barre="h-5 w-full max-w-16 rounded-full" />
+              </TableCell>
+              <TableCell>
+                <SkeletonLine hauteur="h-[22px]" barre="h-4 w-full max-w-48" />
+              </TableCell>
+              <TableCell>
+                <SkeletonLine hauteur="h-[22px]" barre="h-4 w-full max-w-10" />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+/** Le résumé d'un repli dont le compte n'est pas encore connu. */
+function resumeEnChargement(debut: string, fin: string) {
+  return (
+    <span>
+      {debut} <SkeletonInline className="h-3 w-4" /> {fin}
+    </span>
+  );
+}
+
+/**
+ * L'onglet pendant son chargement, à sa forme : le verdict et son bouton « Sauvegarder
+ * maintenant », les cartes des bases (tableau, cadence et conservation), des médias et du
+ * stockage, chacune avec son repli (fermé), puis le renvoi aux réglages pour qui peut les
+ * modifier.
+ */
+function BackupsSkeleton({ reglages }: { reglages: boolean }) {
+  // Chaque valeur a la forme d'une valeur courante (`SkeletonText`) : dans les colonnes
+  // étroites d'un grand écran, la vraie tient sur deux lignes, que ses barres doivent prévoir.
+  const valeur = (texte: string) => <SkeletonText>{texte}</SkeletonText>;
+  return (
+    <SkeletonZone className="flex flex-col gap-4">
+      <SkeletonVerdict action="w-48" />
+
+      <SectionCard
+        titre={<CardTitleWithBadge badge={<SkeletonCardBadge />}>Bases de données</CardTitleWithBadge>}
+      >
+        <div className="flex flex-col gap-3">
+          <SkeletonDatabasesTable />
+          <DetailList>
+            <SkeletonDetailItem libelle="Cadence">
+              {valeur("chaque jour à 03:00 UTC · prochaine le 05/11/2026 04:00")}
+            </SkeletonDetailItem>
+            <SkeletonDetailItem libelle="Conservation">
+              {valeur("14 copies par base · vous pouvez remonter jusqu'au 04 novembre 2026")}
+            </SkeletonDetailItem>
+          </DetailList>
+          <BackupDetails summary={resumeEnChargement("Détail des", "fichiers conservés")} />
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        titre={
+          <CardTitleWithBadge badge={<SkeletonCardBadge />}>
+            Médias — photos &amp; bulletins d'adhésion
+          </CardTitleWithBadge>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <DetailList>
+            <SkeletonDetailItem libelle="Dernière archive">
+              {valeur("02/11/2026 05:00 (il y a 2 j) · 312 fichiers")}
+            </SkeletonDetailItem>
+            <SkeletonDetailItem libelle="Cadence">
+              {valeur("chaque dimanche à 04:00 UTC · prochaine le 08/11/2026 05:00")}
+            </SkeletonDetailItem>
+            <SkeletonDetailItem libelle="Conservation">
+              {valeur("4 / 4 archives · 200 Mo · vous pouvez remonter jusqu'au 02 novembre 2026")}
+            </SkeletonDetailItem>
+          </DetailList>
+          <BackupDetails summary={resumeEnChargement("Détail des", "archives conservées")} />
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        titre={
+          <CardTitleWithBadge badge={<SkeletonCardBadge />}>Stockage &amp; restauration</CardTitleWithBadge>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <StorageIntro />
+          <DetailList>
+            <SkeletonDetailItem libelle="Contenu">
+              {valeur("42 sauvegardes · 700 Mo · dernier envoi il y a 8 h")}
+            </SkeletonDetailItem>
+          </DetailList>
+          <BackupDetails summary={RESUME_STOCKAGE} />
+        </div>
+      </SectionCard>
+
+      {reglages ? <SettingsHint /> : null}
+    </SkeletonZone>
+  );
+}
+
 export function BackupsTab() {
   const backupsQuery = useBackups();
   const { hasPermission } = useAuth();
+  const reglages = hasPermission("eticmembers.settings.manage");
 
   return (
     <div className="flex flex-col gap-4">
-      <QueryBoundary requete={backupsQuery} squelette={<SkeletonCard lignes={4} />}>
+      <QueryBoundary requete={backupsQuery} squelette={<BackupsSkeleton reglages={reglages} />}>
         {(data) => (
           <>
             <StatusPanel data={data} />
             <DatabasesCard db={data.database} storage={data.storage} />
             <MediaCard media={data.media} storage={data.storage} />
             <StorageCard storage={data.storage} />
-            {hasPermission("eticmembers.settings.manage") ? (
-              <p className="text-sm text-muted-foreground">
-                Cadence et nombre de copies conservées se règlent dans{" "}
-                <Link
-                  to="/settings"
-                  className="font-medium text-foreground underline underline-offset-4"
-                >
-                  Réglages
-                </Link>
-                .
-              </p>
-            ) : null}
+            {reglages ? <SettingsHint /> : null}
           </>
         )}
       </QueryBoundary>

@@ -1,5 +1,6 @@
-import { ButtonLink, EmptyState, PageContainer, QueryBoundary, SkeletonPage } from "@etic-insa/ui";
+import { ButtonLink, EmptyState, PageContainer, QueryBoundary } from "@etic-insa/ui";
 import type { QueryBoundaryRequete } from "@etic-insa/ui";
+import type { ReactNode } from "react";
 import { ArrowLeftIcon, SearchXIcon } from "lucide-react";
 
 interface DetailUnavailableProps {
@@ -9,6 +10,8 @@ interface DetailUnavailableProps {
   introuvable: string;
   /** La liste où revenir. */
   retour: string;
+  /** Squelette à la forme de la fiche, pendant le chargement. */
+  squelette: ReactNode;
 }
 
 /**
@@ -17,14 +20,19 @@ interface DetailUnavailableProps {
  * d'erreur avec « Réessayer » pour toute autre panne (réseau, 500…), qui n'est donc jamais
  * annoncée comme une fiche inexistante. Sauf pendant le chargement, un retour vers la liste.
  */
-export function DetailUnavailable({ requete, introuvable, retour }: DetailUnavailableProps) {
+export function DetailUnavailable({
+  requete,
+  introuvable,
+  retour,
+  squelette,
+}: DetailUnavailableProps) {
   const absente = !requete.isLoading && !requete.isError;
   return (
     <PageContainer>
       {absente ? (
         <EmptyState titre={introuvable} icone={SearchXIcon} />
       ) : (
-        <QueryBoundary requete={requete} squelette={<SkeletonPage />} introuvable={introuvable}>
+        <QueryBoundary requete={requete} squelette={squelette} introuvable={introuvable}>
           {/* Sans objet : la fiche s'affiche dès que ses données sont là. */}
           {() => null}
         </QueryBoundary>

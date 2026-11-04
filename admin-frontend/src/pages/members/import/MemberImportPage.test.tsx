@@ -159,7 +159,10 @@ const CSV =
 
 async function upload(container: HTMLElement, file: File) {
   const user = userEvent.setup();
-  await screen.findByText("Glissez votre fichier CSV ici");
+  // Pendant le chargement des champs, la zone est déjà là mais désactivée.
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Choisir un fichier" })).toBeEnabled(),
+  );
   await user.upload(container.querySelector<HTMLInputElement>("input[type=file]")!, file);
   return user;
 }
@@ -184,6 +187,25 @@ describe("MemberImportPage", () => {
     renderPage();
     expect(screen.getByText(/pour importer des membres/)).toBeInTheDocument();
     expect(membersApi.importSchema).not.toHaveBeenCalled();
+  });
+
+  it("pendant le chargement des champs : l'en-tête de la page et une seule annonce", () => {
+    vi.mocked(membersApi.importSchema).mockImplementation(() => new Promise<never>(() => {}));
+    renderPage();
+    const titre = screen.getByRole("heading", { level: 1, name: "Importer des membres" });
+    // Dans le conteneur de la page, comme la page chargée (marges comprises).
+    expect(titre.closest('[data-slot="page-container"]')).not.toBeNull();
+    expect(screen.getAllByText("Chargement…")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Quitter" })).toBeEnabled();
+  });
+
+  it("si les champs ne se chargent pas : le bandeau d'erreur dans la page, avec Réessayer", async () => {
+    vi.mocked(membersApi.importSchema).mockRejectedValue(new Error("Erreur serveur"));
+    renderPage();
+    const reessayer = await screen.findByRole("button", { name: "Réessayer" });
+    expect(reessayer.closest('[data-slot="page-container"]')).not.toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Importer des membres" })).toBeInTheDocument();
   });
 
   it("importe un fichier : lecture, vérification, récapitulatif, enregistrement", async () => {

@@ -37,6 +37,7 @@ import { usePagination } from "../../hooks/usePagination";
 import { membersApi } from "../../api/members";
 import { BoolBadge, MemberStatusBadge, SuperadminBadge } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
+import { compteurOuBarre } from "../../components/Skeletons";
 import { memberDisplayName } from "../../utils/memberName";
 import { MemberBulkActions } from "./MemberBulkActions";
 import { MemberFormModal } from "./MemberFormModal";
@@ -153,6 +154,9 @@ interface MemberListViewProps {
   createLabel: string;
   /** Extra header buttons, rendered before "Ajouter" (e.g. the CSV import on the persons tab). */
   extraActions?: ReactNode;
+  /** Ghost rows while the first page loads; by default the page size, which a list as long
+   *  as the persons' fills. A list short by nature passes its typical length instead. */
+  loadingRows?: number;
 }
 
 /**
@@ -165,6 +169,7 @@ export function MemberListView({
   subtitle,
   createLabel,
   extraActions,
+  loadingRows,
 }: MemberListViewProps) {
   const [search, setSearch] = useState("");
   // Only active members on a first visit — after that, the last chosen status wins: an admin
@@ -327,6 +332,12 @@ export function MemberListView({
   });
 
   const activeFilterCount = [search.trim(), status, group].filter(Boolean).length;
+  const { compteur, barre: barreCompteur } = compteurOuBarre(
+    membersQuery.isLoading,
+    membersQuery.data
+      ? { total: membersQuery.data.total, decalage: offset, nombre: pageItems.length, unite }
+      : undefined,
+  );
 
   return (
     <PageContainer>
@@ -390,17 +401,9 @@ export function MemberListView({
             setGroup("");
             setOffset(0);
           }}
-          compteur={
-            membersQuery.data
-              ? {
-                  total: membersQuery.data.total,
-                  decalage: offset,
-                  nombre: pageItems.length,
-                  unite,
-                }
-              : undefined
-          }
+          compteur={compteur}
         >
+          {barreCompteur}
           <DataTableViewOptions table={table} />
         </DataTableToolbar>
 
@@ -408,7 +411,7 @@ export function MemberListView({
           table={table}
           libelle={title}
           requete={membersQuery}
-          lignesChargement={pageSize}
+          lignesChargement={loadingRows ?? pageSize}
           vide="Aucun compte ne correspond à ces critères."
           unite={unite}
           onActiverLigne={(m) => navigate(`/members/${m.id}`)}

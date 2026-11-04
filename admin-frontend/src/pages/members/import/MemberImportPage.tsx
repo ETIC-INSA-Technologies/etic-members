@@ -18,7 +18,6 @@ import {
   ExplainedBadge,
   PageContainer,
   PageHeader,
-  QueryBoundary,
   QueryErrorBanner,
   SectionCard,
   Select,
@@ -47,6 +46,7 @@ import { usePoles } from "../../../hooks/usePoles";
 import { useMandateYears } from "../../../hooks/useMandate";
 import { useDraftUtility } from "../../../hooks/useDraftUtility";
 import { useAuth } from "../../../auth/AuthContext";
+import { SkeletonStatus } from "../../../components/Skeletons";
 import {
   MAX_FILE_BYTES,
   mapColumns,
@@ -177,13 +177,52 @@ export function MemberImportPage() {
   return <MemberImportLoader />;
 }
 
-/** The field spec drives the column mapping, the inputs and the validation: load it first. */
+const TITRE = "Importer des membres";
+const DESCRIPTION_SANS_FICHIER = "Ajouter plusieurs membres à partir d'un fichier CSV.";
+
+/**
+ * The field spec drives the column mapping, the inputs and the validation: load it first.
+ *
+ * Tant qu'elle manque (chargement ou échec), la page garde son cadre et le vrai en-tête de sa
+ * première étape (sans fichier, « Enregistrer » est désactivé ; « Quitter » ramène déjà à la
+ * liste), le bandeau d'erreur dans ses gouttières. Pendant le chargement, la vraie zone de
+ * dépôt, désactivée, ses textes fixes compris — ils font sa hauteur, qu'aucune barre ne suit
+ * d'un écran à l'autre ; seuls les champs importables, qui viennent de la spécification, y sont
+ * en barres.
+ */
 function MemberImportLoader() {
   const schemaQuery = useMemberImportSchema();
+  const navigate = useNavigate();
+  // Une fois reçue, la spécification sert jusqu'au bout : l'échec d'un rechargement ne doit pas
+  // démonter un import en cours (fichier, correspondances, corrections).
+  if (schemaQuery.data) return <MemberImportContent schema={schemaQuery.data} />;
   return (
-    <QueryBoundary requete={schemaQuery}>
-      {(schema) => <MemberImportContent schema={schema} />}
-    </QueryBoundary>
+    <PageContainer>
+      <PageHeader
+        titre={TITRE}
+        description={DESCRIPTION_SANS_FICHIER}
+        actions={
+          <>
+            <Button variant="outline" onClick={() => navigate("/members")}>
+              Quitter
+            </Button>
+            <Button disabled>Enregistrer</Button>
+          </>
+        }
+      />
+      {schemaQuery.isError ? (
+        <QueryErrorBanner requete={schemaQuery} />
+      ) : (
+        <>
+          <SkeletonStatus />
+          <Card>
+            <CardContent>
+              <ImportDropZone onFile={() => {}} onDownloadSample={() => {}} fields={null} />
+            </CardContent>
+          </Card>
+        </>
+      )}
+    </PageContainer>
   );
 }
 
@@ -946,11 +985,11 @@ function MemberImportContent({ schema }: { schema: MemberImportSchemaResponse })
   return (
     <PageContainer>
       <PageHeader
-        titre="Importer des membres"
+        titre={TITRE}
         description={
           fileName
             ? `Fichier « ${fileName} » — rien n'est enregistré avant votre confirmation.`
-            : "Ajouter plusieurs membres à partir d'un fichier CSV."
+            : DESCRIPTION_SANS_FICHIER
         }
         actions={
           <>

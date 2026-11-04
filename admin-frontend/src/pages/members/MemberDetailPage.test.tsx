@@ -266,6 +266,33 @@ describe("MemberDetailPage", () => {
     expect(screen.queryByText("Liste des membres")).not.toBeInTheDocument();
   });
 
+  it("pendant le chargement, annonce un seul statut, sans retour à la liste", () => {
+    vi.mocked(membersApi.get).mockReturnValue(new Promise(() => {}));
+    renderPage();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Chargement…");
+    expect(screen.queryByText("Retour à la liste")).not.toBeInTheDocument();
+  });
+
+  it("pendant le chargement, ne réserve de place aux boutons que pour qui les verra", () => {
+    vi.mocked(membersApi.get).mockReturnValue(new Promise(() => {}));
+    const barres = () => document.querySelectorAll('[data-slot="skeleton"]').length;
+    const zone = () => document.querySelector("[aria-hidden][inert]") as HTMLElement;
+    renderPage();
+    // Les vrais titres et libellés, et les boutons connus d'avance.
+    expect(zone()).toHaveTextContent("Historique des mandats");
+    expect(zone()).toHaveTextContent("Ajouter des groupes");
+    const avecDroits = barres();
+    cleanup();
+
+    auth.permissions = new Set(["eticmembers.members.read"]);
+    renderPage();
+    expect(zone()).toHaveTextContent("Historique des mandats");
+    expect(zone()).not.toHaveTextContent("Ajouter des groupes");
+    expect(zone()).not.toHaveTextContent("Ajouter un mandat");
+    expect(barres()).toBeLessThan(avecDroits);
+  });
+
   it("dit qu'un membre est introuvable, sans Réessayer, avec le retour à la liste", async () => {
     vi.mocked(membersApi.get).mockRejectedValueOnce(
       new ErreurApi(404, "not_found", "Not found", null),

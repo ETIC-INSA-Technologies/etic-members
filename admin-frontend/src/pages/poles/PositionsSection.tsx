@@ -12,7 +12,6 @@ import {
   DataTableViewOptions,
   DeleteButton,
   EmptyState,
-  QueryBoundary,
   SectionCard,
   createDataTableColumnHelper,
   dataTableActionsColumn,
@@ -26,6 +25,7 @@ import { usePositions } from "../../hooks/usePositions";
 import { positionsApi } from "../../api/positions";
 import { BoardBadge, CriticalLock } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
+import { compteurOuBarre } from "../../components/Skeletons";
 import { useAuth } from "../../auth/AuthContext";
 import { usePoles } from "../../hooks/usePoles";
 import { useGroups } from "../../hooks/useGroups";
@@ -46,6 +46,8 @@ const DEFAULT_VISIBLE = ["pole", "category", "is_board", "groups", "actions"];
 
 const AUCUN: Position[] = [];
 const UNITE: DataTableUnite = { singulier: "poste", pluriel: "postes" };
+/** Lignes fantômes : une page de la liste, qui en compte une quinzaine. */
+const LIGNES_CHARGEMENT = 15;
 const aide = createDataTableColumnHelper<Position>();
 
 function AddPositionButton({ onClick }: { onClick: () => void }) {
@@ -262,51 +264,59 @@ export function PositionsSection() {
     ...optionsTableau,
   });
 
+  // La barre d'outils et le tableau restent montés pendant le chargement : le tableau (en-têtes
+  // et cadre réels) montre des lignes fantômes et annonce « Chargement… », le compteur, qui
+  // dirait « 0 poste », cède la place à une barre.
+  const chargement = positionsQuery.isLoading;
+  const { compteur, barre: barreCompteur } = compteurOuBarre(
+    chargement,
+    positionsQuery.data ? { table, unite: UNITE } : undefined,
+  );
+
   return (
     <SectionCard
       titre="Postes"
       actions={<AddPositionButton onClick={() => setShowCreate(true)} />}
     >
       <div className="flex flex-col gap-4">
-        <QueryBoundary
-          requete={positionsQuery}
+        {positionsQuery.data?.items.length === 0 ? (
           // Sans bouton : celui de l'en-tête de la carte est juste au-dessus.
-          vide={<EmptyState titre="Aucun poste défini." />}
-        >
-          {() => (
-            <>
-              <DataTableToolbar
-                filtres={
-                  <DataTableSelectFilter
-                    libelle="Filtrer par pôle"
-                    libelleTous="Tous les pôles"
-                    valeur={poleFilter || null}
-                    onValeurChange={(valeur) => setPoleFilter(valeur ?? "")}
-                    options={(polesQuery.data?.items ?? []).map((pole) => ({
-                      valeur: pole.code,
-                      libelle: pole.name,
-                    }))}
-                  />
-                }
-                filtresActifs={poleFilter ? 1 : 0}
-                onReinitialiser={() => setPoleFilter("")}
-                compteur={{ table, unite: UNITE }}
-              >
-                <DataTableViewOptions table={table} />
-              </DataTableToolbar>
-
-              <DataTable
-                table={table}
-                libelle="Postes"
-                vide="Aucun poste pour ces critères."
-                unite={UNITE}
-                onActiverLigne={canManage ? (p) => setEditing(p) : undefined}
-              />
-
-              <DataTablePagination table={table} />
-            </>
-          )}
-        </QueryBoundary>
+          <EmptyState titre="Aucun poste défini." />
+        ) : (
+          <>
+            <DataTableToolbar
+              filtres={
+                <DataTableSelectFilter
+                  libelle="Filtrer par pôle"
+                  libelleTous="Tous les pôles"
+                  valeur={poleFilter || null}
+                  onValeurChange={(valeur) => setPoleFilter(valeur ?? "")}
+                  options={(polesQuery.data?.items ?? []).map((pole) => ({
+                    valeur: pole.code,
+                    libelle: pole.name,
+                  }))}
+                />
+              }
+              filtresActifs={poleFilter ? 1 : 0}
+              onReinitialiser={() => setPoleFilter("")}
+              compteur={compteur}
+            >
+              {barreCompteur}
+              <DataTableViewOptions table={table} />
+            </DataTableToolbar>
+            <DataTable
+              table={table}
+              libelle="Postes"
+              requete={positionsQuery}
+              enChargement={chargement}
+              lignesChargement={LIGNES_CHARGEMENT}
+              vide="Aucun poste pour ces critères."
+              unite={UNITE}
+              onActiverLigne={canManage ? (p) => setEditing(p) : undefined}
+            />
+            {positionsQuery.data ? <DataTablePagination table={table} /> : null}
+          </>
+        )}
       </div>
 
       {showCreate ? (

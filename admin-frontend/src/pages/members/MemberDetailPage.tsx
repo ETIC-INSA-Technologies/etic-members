@@ -36,6 +36,9 @@ import { AvatarEditor } from "../../components/AvatarEditor";
 import { MemberFormModal } from "./MemberFormModal";
 import { MemberGroupsModal } from "./MemberGroupsModal";
 import { MandateTimeline } from "./MandateTimeline";
+import { MemberDetailSkeleton } from "./MemberDetailSkeleton";
+import { GRILLE_FICHE, SECTIONS_SEPAREES, useMemberDetailRights } from "./memberDetailLayout";
+import { SubsectionHeader } from "./SubsectionHeader";
 import { GENDER_LABELS, MEMBER_STATUS_LABELS } from "../../types/api";
 import type { InheritedGroup } from "../../types/api";
 import { memberDisplayName, memberInitials } from "../../utils/memberName";
@@ -52,16 +55,6 @@ export function MemberDetailPage() {
 }
 
 type ConfirmAction = "disable" | "activate" | "delete" | "deletePhoto" | "cancelScheduled";
-
-/** Titre discret d'une sous-partie de carte (les groupes, puis les droits qui en découlent). */
-function SubsectionHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="flex min-h-7 items-center justify-between gap-3">
-      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
-      {children}
-    </div>
-  );
-}
 
 /** Groupe imposé par un poste : verrouillé, et l'infobulle dit pourquoi. */
 function InheritedGroupBadge({ group, alsoDirect }: { group: InheritedGroup; alsoDirect: boolean }) {
@@ -84,7 +77,8 @@ function MemberDetailPageContent() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const memberQuery = useMember(id);
-  const { me, hasPermission, photoVersion, bumpPhotoVersion } = useAuth();
+  const { me, photoVersion, bumpPhotoVersion } = useAuth();
+  const { canManage, canManageAccess } = useMemberDetailRights();
   // Le poste en cours affiché sous le nom suit l'année de mandat calculée par le serveur,
   // comme la frise (`MandateTimeline`) — même clé de cache, donc pas de requête en plus.
   const currentMandateYear = useMandateYears().data?.current ?? getCurrentMandateYear();
@@ -207,7 +201,12 @@ function MemberDetailPageContent() {
 
   if (memberQuery.isError || !memberQuery.data) {
     return (
-      <DetailUnavailable requete={memberQuery} introuvable="Membre introuvable." retour="/members" />
+      <DetailUnavailable
+        requete={memberQuery}
+        introuvable="Membre introuvable."
+        retour="/members"
+        squelette={<MemberDetailSkeleton />}
+      />
     );
   }
 
@@ -222,8 +221,6 @@ function MemberDetailPageContent() {
   const inheritedCodes = new Set(inheritedGroups.map((g) => g.code));
   const directGroups = member.groups.filter((code) => !inheritedCodes.has(code));
 
-  const canManage = hasPermission("eticmembers.members.manage");
-  const canManageAccess = hasPermission("eticmembers.access.manage");
   const displayName = memberDisplayName(member);
   // Un compte fonctionnel porte un rôle saisi ; une personne, le(s) poste(s) qu'elle occupe
   // cette année (un seul par année de mandat, cf. MandateTimeline).
@@ -355,12 +352,12 @@ function MemberDetailPageContent() {
         }
       />
 
-      <div className="grid items-start gap-6 lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <div className={GRILLE_FICHE}>
         {/* Colonne de gauche : tout ce qui décrit la personne, dans une seule carte dont les
             filets séparent les groupes d'informations — trois cartes empilées donnaient à lire
             trois objets là où il n'y en a qu'un. */}
         <Card className="min-w-0">
-          <CardContent className="flex flex-col divide-y [&>*]:py-4 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+          <CardContent className={SECTIONS_SEPAREES}>
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-4">
                 <AvatarEditor
@@ -523,7 +520,7 @@ function MemberDetailPageContent() {
           ) : null}
 
           <SectionCard titre="Accès">
-            <div className="flex flex-col divide-y [&>*]:py-4 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+            <div className={SECTIONS_SEPAREES}>
               <div className="flex flex-col gap-3">
                 <SubsectionHeader title="Groupes">
                   <PermissionGate permission="eticmembers.access.manage">

@@ -51,6 +51,22 @@ afterEach(() => {
 });
 
 describe("SettingsPage", () => {
+  it("garde la forme de la page pendant le chargement, annoncé une seule fois", async () => {
+    vi.mocked(settingsApi.get).mockReturnValue(new Promise(() => {}));
+    renderPage();
+    expect(await screen.findAllByText("Chargement…")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Paramètres" })).toBeInTheDocument();
+    // Les trois cartes, avec leurs vrais titres et libellés, sans aucun champ.
+    const titres = document.querySelectorAll("[data-slot=card-title]");
+    expect(Array.from(titres, (titre) => titre.textContent)).toEqual([
+      "Sauvegardes",
+      "Taille maximale des envois",
+      "Mandat",
+    ]);
+    expect(screen.getByText("Plafond global d'une requête")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("ne dit pas la valeur par défaut d'un champ qui la porte déjà", async () => {
     renderPage();
     await screen.findByLabelText("Copies conservées", { selector: "#db-max" });

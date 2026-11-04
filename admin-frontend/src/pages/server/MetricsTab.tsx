@@ -8,7 +8,6 @@ import {
   QueryBoundary,
   SectionCard,
   Skeleton,
-  SkeletonCard,
   StatGrid,
   StatTile,
   compte,
@@ -24,6 +23,7 @@ import { usageTone } from "../../utils/usageTone";
 import type { SystemMetrics } from "../../types/api";
 import { formatPct } from "./format";
 import { Explained, TONE } from "./usageDisplay";
+import { MetricsSkeleton } from "./ServerSkeletons";
 import { VerdictPanel } from "./VerdictPanel";
 import type { Level } from "./VerdictPanel";
 
@@ -213,7 +213,7 @@ export function MetricsTab() {
   const metricsQuery = useSystemMetrics();
   return (
     <div className="flex flex-col gap-4">
-      <QueryBoundary requete={metricsQuery} squelette={<SkeletonCard lignes={4} />}>
+      <QueryBoundary requete={metricsQuery} squelette={<MetricsSkeleton />}>
         {(m) => <Metrics m={m} />}
       </QueryBoundary>
     </div>

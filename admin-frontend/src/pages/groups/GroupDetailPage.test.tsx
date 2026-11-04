@@ -130,6 +130,34 @@ describe("GroupDetailPage", () => {
     expect(modifier).toHaveAccessibleDescription(/Groupe critique : modification bloquée/);
   });
 
+  it("pendant le chargement, montre la forme de la fiche : une seule annonce, sans retour", () => {
+    vi.mocked(groupsApi.list).mockReturnValue(new Promise(() => {}) as never);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/groups/g1"]}>
+          <Routes>
+            <Route path="/groups/:id" element={<GroupDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Chargement…");
+    expect(screen.queryByText("Retour à la liste")).not.toBeInTheDocument();
+    // Les deux cartes, avec leurs vrais titres, muettes et hors de portée du clavier.
+    const zone = document.querySelector("[aria-hidden][inert]") as HTMLElement;
+    const titres = zone.querySelectorAll('[data-slot="card-title"]');
+    expect(Array.from(titres, (titre) => titre.textContent)).toEqual([
+      "Permissions du groupe",
+      "Membres du groupe",
+    ]);
+    // La vraie table des membres en chargement, en-têtes compris.
+    const table = zone.querySelector('[data-slot="data-table"]') as HTMLElement;
+    expect(table).toHaveTextContent(/Nom.*E-mail.*Statut/);
+    expect(table.querySelector('[data-slot="data-table-skeleton"]')).toBeInTheDocument();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
   it("dit qu'un groupe absent de la liste est introuvable, avec le retour à la liste", async () => {
     vi.mocked(groupsApi.list).mockResolvedValue({ items: [GROUPE] } as never);
     render(

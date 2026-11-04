@@ -115,6 +115,16 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("BackupsTab", () => {
+  it("garde la forme de l'onglet pendant le chargement, annoncé une seule fois", () => {
+    vi.mocked(systemApi.backups).mockReturnValue(new Promise(() => {}));
+    renderTab();
+    expect(screen.getAllByText("Chargement…")).toHaveLength(1);
+    // Les trois cartes (bases, médias, stockage), le tableau des bases, sans bouton actif.
+    expect(document.querySelectorAll("[data-slot=card-title]")).toHaveLength(3);
+    expect(document.querySelector("[data-slot=table]")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("donne le verdict et l'état de chaque base", async () => {
     renderTab();
     expect(await screen.findByText("Tout est sauvegardé")).toBeInTheDocument();

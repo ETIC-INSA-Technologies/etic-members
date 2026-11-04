@@ -94,6 +94,14 @@ function renderPage() {
   );
 }
 
+/** Le tableau des mandats une fois ses lignes arrivées : il est là dès le chargement, avec des
+ *  lignes fantômes. */
+async function mandatsCharges() {
+  const table = await screen.findByRole("table", { name: "Mandats" });
+  await within(table).findByRole("link", { name: "Ada Lovelace" });
+  return table;
+}
+
 const READ = ["eticmembers.org.read"];
 
 beforeEach(() => {
@@ -131,7 +139,7 @@ describe("MandatePage", () => {
     expect(screen.getAllByText("Non défini")).toHaveLength(2);
     expect(screen.queryByRole("link", { name: /^Trésorier/ })).not.toBeInTheDocument();
 
-    const table = await screen.findByRole("table", { name: "Mandats" });
+    const table = await mandatsCharges();
     await waitFor(() => expect(mandateApi.listMandates).toHaveBeenCalledWith("2026-2027"));
     const lignes = within(table).getAllByRole("row").slice(1);
     expect(lignes).toHaveLength(2);
@@ -146,7 +154,7 @@ describe("MandatePage", () => {
   it("filtre par groupe accordé par le poste", async () => {
     const user = userEvent.setup();
     renderPage();
-    const table = await screen.findByRole("table", { name: "Mandats" });
+    const table = await mandatsCharges();
     await user.click(await screen.findByRole("combobox", { name: "Filtrer par groupe" }));
     await user.click(await screen.findByRole("option", { name: "Bureau" }));
     await waitFor(() =>
@@ -157,7 +165,7 @@ describe("MandatePage", () => {
 
   it("sans droit de gestion : ni ajout, ni passation, ni suppression", async () => {
     renderPage();
-    const table = await screen.findByRole("table", { name: "Mandats" });
+    const table = await mandatsCharges();
     expect(screen.queryByRole("button", { name: "Ajouter un mandat" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Utilitaire de passation" })).not.toBeInTheDocument();
     expect(within(table).queryByRole("button", { name: "Supprimer ce mandat" })).toBeNull();
@@ -166,7 +174,7 @@ describe("MandatePage", () => {
   it("la passation exige aussi la gestion des membres", async () => {
     permissions = new Set([...READ, "eticmembers.org.manage"]);
     renderPage();
-    await screen.findByRole("table", { name: "Mandats" });
+    await mandatsCharges();
     expect(screen.getByRole("button", { name: "Ajouter un mandat" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Utilitaire de passation" })).not.toBeInTheDocument();
   });
@@ -187,7 +195,7 @@ describe("MandatePage", () => {
     permissions = new Set([...READ, "eticmembers.org.manage"]);
     vi.mocked(mandateApi.deleteMandate).mockResolvedValue(undefined as never);
     renderPage();
-    const table = await screen.findByRole("table", { name: "Mandats" });
+    const table = await mandatsCharges();
     const ligne = within(table).getByRole("row", { name: /Grace Hopper/ });
     await user.click(within(ligne).getByRole("button", { name: "Supprimer ce mandat" }));
     const dialogue = await screen.findByRole("alertdialog", { name: "Supprimer le mandat" });
@@ -205,7 +213,7 @@ describe("MandatePage", () => {
       new ErreurApi(409, "conflict", "Mandat protégé", null),
     );
     renderPage();
-    const table = await screen.findByRole("table", { name: "Mandats" });
+    const table = await mandatsCharges();
     const ligne = within(table).getByRole("row", { name: /Grace Hopper/ });
     await user.click(within(ligne).getByRole("button", { name: "Supprimer ce mandat" }));
     const dialogue = await screen.findByRole("alertdialog", { name: "Supprimer le mandat" });
@@ -217,7 +225,7 @@ describe("MandatePage", () => {
     const user = userEvent.setup();
     permissions = new Set([...READ, "eticmembers.org.manage"]);
     renderPage();
-    const table = await screen.findByRole("table", { name: "Mandats" });
+    const table = await mandatsCharges();
     await user.click(within(table).getByText("Trésorier"));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
@@ -229,6 +237,31 @@ describe("MandatePage", () => {
     renderPage();
     expect(await screen.findByText(/Serveur indisponible/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Réessayer" })).toBeInTheDocument();
+  });
+
+  it("pendant le chargement : la forme de la page, une annonce par carte", () => {
+    const enAttente = () => new Promise<never>(() => {});
+    vi.mocked(mandateApi.currentOfficers).mockImplementation(enAttente);
+    vi.mocked(mandateApi.mandateYears).mockImplementation(enAttente);
+    renderPage();
+
+    const carte = (titre: RegExp) =>
+      screen.getByRole("heading", { name: titre }).closest<HTMLElement>('[data-slot="card"]')!;
+    const bureau = carte(/^Bureau actuel/);
+    expect(within(bureau).getAllByText("Chargement…")).toHaveLength(1);
+
+    const mandats = carte(/^Mandats$/);
+    expect(within(mandats).getAllByText("Chargement…")).toHaveLength(1);
+    // Le vrai tableau, en-têtes compris, et sa barre d'outils.
+    const table = within(mandats).getByRole("table", { name: "Mandats" });
+    expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
+      "Nom",
+      "Poste",
+      "Pôle",
+    ]);
+    expect(within(mandats).getByRole("combobox", { name: "Filtrer par groupe" })).toBeInTheDocument();
+    // Les années ne sont pas encore connues : rien n'annonce qu'il n'y en a aucune.
+    expect(within(mandats).queryByText("Aucune année")).not.toBeInTheDocument();
   });
 
   it("refuse l'accès sans la permission de lecture", () => {

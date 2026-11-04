@@ -21,8 +21,7 @@ import {
   EmptyState,
   ExplainedBadge,
   Loading,
-  QueryBoundary,
-  SkeletonCard,
+  QueryErrorBanner,
   StatGrid,
   StatTile,
   StatusBadge,
@@ -47,6 +46,8 @@ import { useStorage } from "../../hooks/useSystem";
 import { systemApi } from "../../api/system";
 import { useAuth } from "../../auth/AuthContext";
 import { MONO } from "../../utils/classes";
+import { SkeletonInline, compteurOuBarre } from "../../components/Skeletons";
+import { SkeletonStatIndication, SkeletonStatValue } from "./ServerSkeletons";
 import type { StoredFile, StoredFileKind, StoredFileStatus } from "../../types/api";
 
 const KIND_LABELS: Record<StoredFileKind, string> = {
@@ -95,6 +96,9 @@ function rowId(f: StoredFile): string {
 
 const UNITE: DataTableUnite = { singulier: "fichier", pluriel: "fichiers" };
 const AUCUN: StoredFile[] = [];
+/** Lignes fantômes : un inventaire peuplé remplit d'ordinaire plus d'une page ; dix lignes en
+ *  donnent la forme sans réserver la hauteur d'une page entière. */
+const LIGNES_CHARGEMENT = 10;
 const aide = createDataTableColumnHelper<StoredFile>();
 
 function deleteMessage(f: StoredFile): string {
@@ -344,32 +348,63 @@ export function StorageTab() {
     (f) => selection[rowId(f)] && canDelete(f),
   );
 
+  // Sans répertoire de stockage, l'état vide remplace le tout ; une erreur sans données, le
+  // bandeau seul.
+  if (data && !data.available) {
+    return (
+      <div className="flex flex-col gap-4">
+        <QueryErrorBanner requete={storageQuery} />
+        <EmptyState
+          titre="Aucun média stocké sur ce serveur"
+          description={
+            <>
+              Répertoire de stockage introuvable : <span className={MONO}>{data.directory}</span>
+            </>
+          }
+        />
+      </div>
+    );
+  }
+  const chargement = storageQuery.isLoading;
+  if (!data && !chargement) return <QueryErrorBanner requete={storageQuery} />;
+
+  // Pendant le chargement, l'onglet garde sa forme peuplée (la plus courante) : les vraies
+  // tuiles, valeurs en barres, la vraie barre d'outils et le vrai tableau, en lignes
+  // fantômes — c'est lui qui annonce « Chargement… », et tout reste monté à l'arrivée des
+  // données.
+  const { compteur, barre: barreCompteur } = compteurOuBarre(
+    chargement,
+    data ? { table, unite: UNITE } : undefined,
+  );
+
   return (
     <div className="flex flex-col gap-4">
-      <QueryBoundary requete={storageQuery} squelette={<SkeletonCard lignes={4} />}>
-        {(data) =>
-          data.available ? (
-            <>
-      <StatGrid>
+      <StatGrid aria-hidden={chargement || undefined}>
         <StatTile
           libelle="Fichiers stockés"
-          valeur={data.total_count}
-          indication={`${formaterOctets(data.total_size_bytes)} au total`}
+          valeur={data ? data.total_count : <SkeletonStatValue />}
+          indication={
+            data ? `${formaterOctets(data.total_size_bytes)} au total` : <SkeletonStatIndication />
+          }
         />
         <StatTile
           libelle="Photos de profil"
-          valeur={data.photos.count}
-          indication={formaterOctets(data.photos.size_bytes)}
+          valeur={data ? data.photos.count : <SkeletonStatValue />}
+          indication={data ? formaterOctets(data.photos.size_bytes) : <SkeletonStatIndication />}
         />
         <StatTile
           libelle="Bulletins d'adhésion"
-          valeur={data.membership_forms.count}
-          indication={formaterOctets(data.membership_forms.size_bytes)}
+          valeur={data ? data.membership_forms.count : <SkeletonStatValue />}
+          indication={
+            data ? formaterOctets(data.membership_forms.size_bytes) : <SkeletonStatIndication />
+          }
         />
         <StatTile
           libelle="Espace disque libre"
-          valeur={formaterOctets(data.disk.free_bytes)}
-          indication={`sur ${formaterOctets(data.disk.total_bytes)}`}
+          valeur={data ? formaterOctets(data.disk.free_bytes) : <SkeletonStatValue />}
+          indication={
+            data ? `sur ${formaterOctets(data.disk.total_bytes)}` : <SkeletonStatIndication />
+          }
         />
       </StatGrid>
 
@@ -397,12 +432,17 @@ export function StorageTab() {
           setKind("");
           setStatus("");
         }}
-        compteur={{ table, unite: UNITE }}
-      />
+        compteur={compteur}
+      >
+        {barreCompteur}
+      </DataTableToolbar>
 
       <DataTable
         table={table}
         libelle="Fichiers stockés"
+        requete={storageQuery}
+        enChargement={chargement}
+        lignesChargement={LIGNES_CHARGEMENT}
         vide="Aucun fichier pour ces critères."
         unite={UNITE}
         onActiverLigne={(f) => {
@@ -412,8 +452,13 @@ export function StorageTab() {
 
       <DataTablePagination table={table} />
 
-      <p className="text-sm text-muted-foreground">
-        Répertoire{" "}: <span className={MONO}>{data.directory}</span>
+      <p aria-hidden={chargement || undefined} className="text-sm text-muted-foreground">
+        Répertoire{"\u00a0"}:{" "}
+        {data ? (
+          <span className={MONO}>{data.directory}</span>
+        ) : (
+          <SkeletonInline className="h-4 w-64 max-w-full" />
+        )}
       </p>
 
       <DataTableBulkActions table={table} unite={UNITE}>
@@ -449,20 +494,6 @@ export function StorageTab() {
         libelleConfirmer="Supprimer"
         onConfirmer={() => bulkDeleteMutation.mutateAsync(selectedFiles)}
       />
-            </>
-          ) : (
-            <EmptyState
-              titre="Aucun média stocké sur ce serveur"
-              description={
-                <>
-                  Répertoire de stockage introuvable :{" "}
-                  <span className={MONO}>{data.directory}</span>
-                </>
-              }
-            />
-          )
-        }
-      </QueryBoundary>
     </div>
   );
 }

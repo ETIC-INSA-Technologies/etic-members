@@ -508,6 +508,27 @@ describe("ApplicationDetailPage — accès à l'API", () => {
   });
 });
 
+describe("ApplicationDetailPage — chargement", () => {
+  it("montre la forme de la fiche : une seule annonce, sans retour à la liste", () => {
+    vi.mocked(applicationsApi.get).mockReturnValue(new Promise(() => {}));
+    renderPage();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Chargement…");
+    expect(screen.queryByText("Retour à la liste")).not.toBeInTheDocument();
+    // Les cinq cartes de la fiche, avec leurs vrais titres, muettes et hors de portée du clavier.
+    const titres = document.querySelectorAll('[aria-hidden][inert] [data-slot="card-title"]');
+    expect(Array.from(titres, (titre) => titre.textContent)).toEqual([
+      "Informations",
+      "Secret d'application",
+      "Connexion SSO",
+      "Droits rattachés",
+      "Droits propres",
+    ]);
+    expect(screen.queryAllByRole("heading")).toHaveLength(0);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+});
+
 describe("ApplicationDetailPage — identité", () => {
   it("modifie l'application sans envoyer son code, figé", async () => {
     renderPage();

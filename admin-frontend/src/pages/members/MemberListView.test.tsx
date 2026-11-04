@@ -163,6 +163,16 @@ describe("MemberListView", () => {
     expect(screen.getByRole("table", { name: "Comptes membres" })).toBeInTheDocument();
   });
 
+  it("si le premier chargement échoue : le bandeau, sans barre de chargement ni compteur", async () => {
+    vi.mocked(membersApi.list).mockRejectedValue(
+      new ErreurApi(500, "server_error", "Panne du serveur", null),
+    );
+    renderView();
+    expect(await screen.findByRole("button", { name: "Réessayer" })).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="skeleton"]')).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 membre/)).not.toBeInTheDocument();
+  });
+
   it("trie côté serveur au clic sur un en-tête", async () => {
     const user = userEvent.setup();
     renderView();

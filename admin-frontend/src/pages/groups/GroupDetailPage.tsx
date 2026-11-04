@@ -6,8 +6,6 @@ import {
   AlertDescription,
   ConfirmDialog,
   DataTable,
-  DataTableCellLink,
-  DataTableColumnHeader,
   DetailHeader,
   ErrorBanner,
   PageContainer,
@@ -15,21 +13,20 @@ import {
   RemovableBadge,
   SectionCard,
   TooltipButton,
-  createDataTableColumnHelper,
   useDataTable,
 } from "@etic-insa/ui";
 import { useGroup, useGroupMembers, useGroupPermissions } from "../../hooks/useGroups";
 import { groupsApi } from "../../api/groups";
 import { DetailUnavailable } from "../../components/DetailUnavailable";
-import { CoreShield, CriticalLock, MemberStatusBadge } from "../../components/MemberBadges";
+import { CoreShield, CriticalLock } from "../../components/MemberBadges";
 import { RequirePermission } from "../../components/RequirePermission";
 import { useConfirmableDeleteAction } from "../../hooks/useConfirmableDelete";
 import { groupDeleteConflictMessage, groupDeleteLock } from "../../utils/deleteConflict";
+import { GroupDetailSkeleton } from "./GroupDetailSkeleton";
 import { GroupFormModal } from "./GroupFormModal";
 import type { GroupFormValues } from "./GroupFormModal";
+import { AUCUN_MEMBRE, COLONNES_MEMBRES_GROUPE } from "./groupMemberColumns";
 import { useAuth } from "../../auth/AuthContext";
-import { memberDisplayName } from "../../utils/memberName";
-import type { Member } from "../../types/api";
 
 export function GroupDetailPage() {
   return (
@@ -38,32 +35,6 @@ export function GroupDetailPage() {
     </RequirePermission>
   );
 }
-
-const AUCUN: Member[] = [];
-const aide = createDataTableColumnHelper<Member>();
-// Liste chargée en entier : tri côté client.
-const COLONNES = aide.columns([
-  aide.accessor((m) => memberDisplayName(m), {
-    id: "name",
-    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Nom" />,
-    meta: { libelle: "Nom" },
-    // Un vrai lien : le clic de ligne n'est qu'un raccourci à la souris.
-    cell: ({ row }) => (
-      <DataTableCellLink href={`/members/${row.original.id}`}>
-        {memberDisplayName(row.original)}
-      </DataTableCellLink>
-    ),
-  }),
-  aide.accessor("email", {
-    header: ({ column }) => <DataTableColumnHeader column={column} libelle="E-mail" />,
-    meta: { libelle: "E-mail" },
-  }),
-  aide.accessor("status", {
-    header: ({ column }) => <DataTableColumnHeader column={column} libelle="Statut" />,
-    meta: { libelle: "Statut" },
-    cell: ({ row }) => <MemberStatusBadge status={row.original.status} />,
-  }),
-]);
 
 function GroupDetailPageContent() {
   const { id } = useParams<{ id: string }>();
@@ -79,8 +50,8 @@ function GroupDetailPageContent() {
   const [showDelete, setShowDelete] = useState(false);
 
   const membersTable = useDataTable({
-    donnees: membersQuery.data?.items ?? AUCUN,
-    colonnes: COLONNES,
+    donnees: membersQuery.data?.items ?? AUCUN_MEMBRE,
+    colonnes: COLONNES_MEMBRES_GROUPE,
     idLigne: (m) => m.id,
   });
 
@@ -121,7 +92,12 @@ function GroupDetailPageContent() {
 
   if (!groupQuery.data) {
     return (
-      <DetailUnavailable requete={groupQuery} introuvable="Groupe introuvable." retour="/groups" />
+      <DetailUnavailable
+        requete={groupQuery}
+        introuvable="Groupe introuvable."
+        retour="/groups"
+        squelette={<GroupDetailSkeleton />}
+      />
     );
   }
 

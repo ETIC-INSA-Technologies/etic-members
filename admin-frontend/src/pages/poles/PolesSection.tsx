@@ -7,12 +7,12 @@ import {
   DataTableColumnHeader,
   DeleteButton,
   EmptyState,
-  QueryBoundary,
   SectionCard,
   createDataTableColumnHelper,
   dataTableActionsColumn,
   useDataTable,
 } from "@etic-insa/ui";
+import type { DataTableUnite } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
 import { usePoles } from "../../hooks/usePoles";
 import { usePositions } from "../../hooks/usePositions";
@@ -25,6 +25,9 @@ import { PoleFormModal } from "./PoleFormModal";
 import type { PoleFormValues } from "./PoleFormModal";
 
 const AUCUN: Pole[] = [];
+const UNITE: DataTableUnite = { singulier: "pôle", pluriel: "pôles" };
+/** Lignes fantômes : l'association compte une demi-douzaine de pôles. */
+const LIGNES_CHARGEMENT = 6;
 const aide = createDataTableColumnHelper<Pole>();
 
 /** Bouton d'ajout, dans l'en-tête de la carte. */
@@ -154,20 +157,22 @@ export function PolesSection() {
   return (
     <SectionCard titre="Pôles" actions={<AddPoleButton onClick={() => setShowCreate(true)} />}>
       <div className="flex flex-col gap-4">
-        <QueryBoundary
-          requete={polesQuery}
+        {polesQuery.data?.items.length === 0 ? (
           // Sans bouton : celui de l'en-tête de la carte est juste au-dessus.
-          vide={<EmptyState titre="Aucun pôle défini." />}
-        >
-          {() => (
-            <DataTable
-              table={table}
-              libelle="Pôles"
-              unite={{ singulier: "pôle", pluriel: "pôles" }}
-              onActiverLigne={canManage ? (p) => setEditing(p) : undefined}
-            />
-          )}
-        </QueryBoundary>
+          <EmptyState titre="Aucun pôle défini." />
+        ) : (
+          // Monté dès le chargement : ses vrais en-têtes et son cadre entourent des lignes
+          // fantômes, et il annonce lui-même « Chargement… ».
+          <DataTable
+            table={table}
+            libelle="Pôles"
+            requete={polesQuery}
+            enChargement={polesQuery.isLoading}
+            lignesChargement={LIGNES_CHARGEMENT}
+            unite={UNITE}
+            onActiverLigne={canManage ? (p) => setEditing(p) : undefined}
+          />
+        )}
       </div>
 
       {showCreate ? (

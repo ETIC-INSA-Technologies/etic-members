@@ -40,11 +40,18 @@ import { mandateApi } from "../../api/mandate";
 import { BoardBadge } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
 import { RequirePermission } from "../../components/RequirePermission";
+import {
+  SkeletonInline,
+  SkeletonLine,
+  SkeletonZone,
+  compteurOuBarre,
+} from "../../components/Skeletons";
 import { MandateFormModal } from "./MandateFormModal";
 import type { MandateFormValues } from "./MandateFormModal";
 import { getCurrentMandateYear } from "../../utils/mandateYear";
 import { useAuth } from "../../auth/AuthContext";
 import { personDisplayName } from "../../utils/memberName";
+import { MANDATE_TYPE_LABELS } from "../../types/api";
 import type { MandateListItem, Officer } from "../../types/api";
 
 export function MandatePage() {
@@ -99,6 +106,30 @@ function OfficerItem({ titre, officer }: { titre: string; officer: Officer | nul
   );
 }
 
+/** Les trois postes du bureau : côte à côte, empilés sur téléphone. */
+const GRILLE_BUREAU = "grid gap-3 sm:grid-cols-3";
+const POSTES_BUREAU = ["president", "treasurer", "secretary_general"] as const;
+
+/**
+ * Le bureau pendant son chargement : les trois tuiles dans la vraie grille, chacune avec
+ * l'intitulé de son poste et, à la place du nom (`text-lg`), une barre.
+ */
+function OfficersSkeleton() {
+  return (
+    <SkeletonZone className={GRILLE_BUREAU}>
+      {POSTES_BUREAU.map((poste) => (
+        <Item key={poste} variant="outline" className="h-full">
+          <ItemContent className="min-w-0 gap-0.5">
+            <ItemDescription>{MANDATE_TYPE_LABELS[poste]}</ItemDescription>
+            {/* La ligne d'un `text-lg` : 28 px. */}
+            <SkeletonLine hauteur="h-7" barre="h-5 w-40 max-w-full" />
+          </ItemContent>
+        </Item>
+      ))}
+    </SkeletonZone>
+  );
+}
+
 /**
  * Short introduction shown before entering the handover utility: states which mandate
  * year is current and which one is about to be prepared, and asks to proceed.
@@ -143,6 +174,9 @@ function HandoverIntroDialog({
 
 const DEFAULT_SORT: SortingState = [{ id: "name", desc: false }];
 const PREMIERE_PAGE: PaginationState = { pageIndex: 0, pageSize: 25 };
+
+/** Lignes fantômes du tableau des mandats : une année en compte une vingtaine. */
+const LIGNES_CHARGEMENT = 20;
 
 const AUCUN: MandateListItem[] = [];
 const UNITE: DataTableUnite = { singulier: "mandat", pluriel: "mandats" };
@@ -315,6 +349,28 @@ function MandatePageContent() {
   const officers = officersQuery.data;
   const years = mandateYearsQuery.data?.items ?? [];
 
+  // L'année dans le titre du bureau ; tant qu'elle n'est pas connue, une barre lui garde sa
+  // longueur.
+  const anneeBureau = officers?.mandate_year ? (
+    ` — ${officers.mandate_year}`
+  ) : officersQuery.isLoading ? (
+    <>
+      {" — "}
+      <SkeletonInline className="h-4 w-20" />
+    </>
+  ) : null;
+
+  // La requête des mandats attend une année, choisie à l'arrivée des années : désactivée
+  // jusque-là (ni en cours ni chargée), elle est en chargement pour la page. Sans années (leur
+  // requête a échoué), aucune ne viendra : rien à lister.
+  const sansAnnee = selectedYear === null && mandateYearsQuery.isError;
+  const chargementMandats = mandatesQuery.isLoading || (selectedYear === null && !sansAnnee);
+  // Le compteur dirait « 0 mandat » pendant le chargement : une barre à sa place.
+  const { compteur, barre: barreCompteur } = compteurOuBarre(
+    chargementMandats,
+    mandatesQuery.data ? { table, unite: UNITE } : undefined,
+  );
+
   return (
     <PageContainer>
       <PageHeader
@@ -337,15 +393,17 @@ function MandatePageContent() {
         }
       />
 
-      <SectionCard
-        titre={`Bureau actuel${officers?.mandate_year ? ` — ${officers.mandate_year}` : ""}`}
-      >
-        <QueryBoundary requete={officersQuery}>
+      <SectionCard titre={<>Bureau actuel{anneeBureau}</>}>
+        <QueryBoundary requete={officersQuery} squelette={<OfficersSkeleton />}>
           {(data) => (
-            <ul className="grid gap-3 sm:grid-cols-3">
-              <OfficerItem titre="Président" officer={data.president ?? null} />
-              <OfficerItem titre="Trésorier" officer={data.treasurer ?? null} />
-              <OfficerItem titre="Secrétaire général" officer={data.secretary_general ?? null} />
+            <ul className={GRILLE_BUREAU}>
+              {POSTES_BUREAU.map((poste) => (
+                <OfficerItem
+                  key={poste}
+                  titre={MANDATE_TYPE_LABELS[poste]}
+                  officer={data[poste] ?? null}
+                />
+              ))}
             </ul>
           )}
         </QueryBoundary>
@@ -368,7 +426,13 @@ function MandatePageContent() {
               disabled={years.length === 0}
             >
               <SelectTrigger aria-label="Année de mandat" className="w-36">
-                <SelectValue placeholder={years.length === 0 ? "Aucune année" : undefined} />
+                {/* « Aucune année » seulement une fois les années connues : pendant leur
+                    chargement, le sélecteur reste vide (et désactivé). */}
+                <SelectValue
+                  placeholder={
+                    mandateYearsQuery.data && years.length === 0 ? "Aucune année" : undefined
+                  }
+                />
               </SelectTrigger>
               <SelectContent>
                 {years.map((y) => (
@@ -383,48 +447,46 @@ function MandatePageContent() {
       >
         <div className="flex flex-col gap-4">
           <QueryErrorBanner requete={mandateYearsQuery} />
-          {/* The mandates query waits for a year, itself picked once the years arrive: until
-              then it is disabled — neither loading nor loaded — so the wait is stated here. */}
-          <QueryBoundary
-            requete={mandatesQuery}
-            enAttente={selectedYear === null && !mandateYearsQuery.isError}
-          >
-            {() => (
-              <>
-                <DataTableToolbar
-                  filtres={
-                    <DataTableSelectFilter
-                      libelle="Filtrer par groupe"
-                      libelleTous="Tous les groupes"
-                      valeur={group || null}
-                      onValeurChange={(valeur) => setGroup(valeur ?? "")}
-                      options={(groupsQuery.data?.items ?? []).map((g) => ({
-                        valeur: g.code,
-                        libelle: g.name,
-                      }))}
-                    />
-                  }
-                  filtresActifs={group ? 1 : 0}
-                  onReinitialiser={() => setGroup("")}
-                  compteur={{ table, unite: UNITE }}
-                />
-
-                <DataTable
-                  table={table}
-                  libelle="Mandats"
-                  vide={
-                    group
-                      ? "Aucun mandat n'accorde ce groupe pour cette année de mandat."
-                      : "Aucun mandat pour cette année de mandat."
-                  }
-                  unite={UNITE}
-                  onActiverLigne={canManage ? (m) => setEditing(m) : undefined}
-                />
-
-                <DataTablePagination table={table} />
-              </>
-            )}
-          </QueryBoundary>
+          {/* Montés dès le chargement, et à la même place après : le tableau (en-têtes et cadre
+              réels) montre des lignes fantômes et annonce lui-même « Chargement… ». */}
+          {sansAnnee ? null : (
+            <>
+              <DataTableToolbar
+                filtres={
+                  <DataTableSelectFilter
+                    libelle="Filtrer par groupe"
+                    libelleTous="Tous les groupes"
+                    valeur={group || null}
+                    onValeurChange={(valeur) => setGroup(valeur ?? "")}
+                    options={(groupsQuery.data?.items ?? []).map((g) => ({
+                      valeur: g.code,
+                      libelle: g.name,
+                    }))}
+                  />
+                }
+                filtresActifs={group ? 1 : 0}
+                onReinitialiser={() => setGroup("")}
+                compteur={compteur}
+              >
+                {barreCompteur}
+              </DataTableToolbar>
+              <DataTable
+                table={table}
+                libelle="Mandats"
+                requete={mandatesQuery}
+                enChargement={chargementMandats}
+                lignesChargement={LIGNES_CHARGEMENT}
+                vide={
+                  group
+                    ? "Aucun mandat n'accorde ce groupe pour cette année de mandat."
+                    : "Aucun mandat pour cette année de mandat."
+                }
+                unite={UNITE}
+                onActiverLigne={canManage ? (m) => setEditing(m) : undefined}
+              />
+              {mandatesQuery.data ? <DataTablePagination table={table} /> : null}
+            </>
+          )}
         </div>
       </SectionCard>
 

@@ -74,6 +74,23 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("MetricsTab", () => {
+  it("garde la forme de l'onglet pendant le chargement, annoncé une seule fois", () => {
+    vi.mocked(systemApi.metrics).mockReturnValue(new Promise(() => {}));
+    renderTab();
+    expect(screen.getAllByText("Chargement…")).toHaveLength(1);
+    // Verdict, les quatre vraies tuiles, cartes « Système » et « Base de données ».
+    const zone = document.querySelector("[aria-hidden][inert]") as HTMLElement;
+    expect(zone.querySelectorAll("[data-slot=stat-tile]")).toHaveLength(4);
+    expect(zone).toHaveTextContent("API en ligne depuis");
+    // Les titres de carte (ceux des tuiles portent leur valeur).
+    const titres = zone.querySelectorAll("[data-slot=card-title][role=heading]");
+    expect(Array.from(titres, (titre) => titre.textContent)).toEqual([
+      "Système",
+      "Base de données",
+    ]);
+    expect(zone.querySelector("[data-slot=detail-list]")).toHaveTextContent("Moteur");
+  });
+
   it("résume l'état du serveur en tuiles", async () => {
     renderTab();
     expect(await screen.findByText("Opérationnelle")).toBeInTheDocument();
@@ -230,7 +247,8 @@ describe("MetricsTab", () => {
     renderTab();
     const valeur = (libelle: string) =>
       screen.getByText(libelle).closest("dt")?.nextElementSibling;
-    expect(await screen.findByText("Moteur")).toBeInTheDocument();
+    // Le libellé est déjà dans le squelette : attendre la valeur.
+    expect(await screen.findByText("PostgreSQL")).toBeInTheDocument();
     // Le nom technique du dialecte devient un nom lisible.
     expect(valeur("Moteur")).toHaveTextContent("PostgreSQL");
     // Zéro connexion est une valeur, pas une absence.

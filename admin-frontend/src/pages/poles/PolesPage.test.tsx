@@ -93,11 +93,14 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+/** Les deux tableaux une fois leurs lignes arrivées : ils sont là dès le chargement, avec des
+ *  lignes fantômes. */
 async function tables() {
-  return {
-    poles: await screen.findByRole("table", { name: "Pôles" }),
-    postes: await screen.findByRole("table", { name: "Postes" }),
-  };
+  const poles = await screen.findByRole("table", { name: "Pôles" });
+  const postes = await screen.findByRole("table", { name: "Postes" });
+  await within(poles).findByText("Marketing");
+  await within(postes).findByText("Chargé de communication");
+  return { poles, postes };
 }
 
 describe("PolesPage", () => {
@@ -225,6 +228,36 @@ describe("PolesPage", () => {
     renderPage();
     expect(screen.getByText(/Vous n'avez pas la permission nécessaire/)).toBeInTheDocument();
     expect(polesApi.list).not.toHaveBeenCalled();
+  });
+
+  it("pendant le chargement : les vrais tableaux, une annonce par carte", () => {
+    const enAttente = () => new Promise<never>(() => {});
+    vi.mocked(polesApi.list).mockImplementation(enAttente);
+    vi.mocked(positionsApi.list).mockImplementation(enAttente);
+    renderPage();
+
+    const carte = (titre: string) =>
+      screen.getByRole("heading", { name: titre }).closest<HTMLElement>('[data-slot="card"]')!;
+    const enTetes = (table: HTMLElement) =>
+      within(table)
+        .getAllByRole("columnheader")
+        .map((th) => th.textContent);
+
+    const poles = carte("Pôles");
+    expect(within(poles).getAllByText("Chargement…")).toHaveLength(1);
+    expect(enTetes(within(poles).getByRole("table", { name: "Pôles" }))).toEqual([
+      "Nom",
+      "Code",
+      "Postes",
+      "Actions",
+    ]);
+
+    const postes = carte("Postes");
+    expect(within(postes).getAllByText("Chargement…")).toHaveLength(1);
+    expect(enTetes(within(postes).getByRole("table", { name: "Postes" }))).toContain("Catégorie");
+    // La barre d'outils reste là : filtre et choix des colonnes.
+    expect(within(postes).getByRole("combobox", { name: "Filtrer par pôle" })).toBeInTheDocument();
+    expect(within(postes).getByRole("button", { name: /Colonnes/ })).toBeInTheDocument();
   });
 
   it("affiche l'erreur de chargement des pôles", async () => {

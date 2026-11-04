@@ -24,13 +24,14 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  SkeletonCard,
   UnsavedChangesDialog,
   formaterOctets,
   useUnsavedChangesWarning,
 } from "@etic-insa/ui";
 import type { AppSettingsValues } from "../../types/api";
+import { BackupSubsection } from "./BackupSubsection";
 import { CronField } from "./CronField";
+import { SettingsSkeleton } from "./SettingsSkeleton";
 import { RequirePermission } from "../../components/RequirePermission";
 import { getCurrentMandateYear } from "../../utils/mandateYear";
 
@@ -296,10 +297,7 @@ function SettingsPageContent() {
         {settingsQuery.isError ? (
           <QueryErrorBanner requete={settingsQuery} />
         ) : (
-          <div className="grid gap-6 lg:grid-cols-2" role="status" aria-label="Chargement…">
-            <SkeletonCard lignes={4} annoncer={false} />
-            <SkeletonCard lignes={4} annoncer={false} />
-          </div>
+          <SettingsSkeleton />
         )}
       </PageContainer>
     );
@@ -583,26 +581,6 @@ function SettingsPageContent() {
         description="Les paramètres modifiés ne sont pas enregistrés. Si vous quittez la page, ils seront perdus."
       />
     </PageContainer>
-  );
-}
-
-/** Une moitié de la carte « Sauvegardes » : ce qui est sauvegardé, sa cadence, sa rétention. */
-function BackupSubsection({
-  titre,
-  note,
-  children,
-}: {
-  titre: string;
-  note: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="flex flex-col gap-5">
-      <h3 className="text-sm font-semibold">
-        {titre} <span className="font-normal text-muted-foreground">— {note}</span>
-      </h3>
-      {children}
-    </section>
   );
 }
 

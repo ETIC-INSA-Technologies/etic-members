@@ -169,6 +169,9 @@ function GroupsListPageContent() {
             libelle="Groupes"
             requete={groupsQuery}
             enChargement={groupsQuery.isLoading}
+            // Quelques groupes (bureau, CA, superadmins…), lus en une fois : cinq lignes
+            // fantômes plutôt que les dix par défaut, que la liste réelle ne remplit pas.
+            lignesChargement={5}
             vide="Aucun groupe."
             onActiverLigne={(g) => navigate(`/groups/${g.id}`)}
           />

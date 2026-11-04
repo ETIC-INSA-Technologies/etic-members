@@ -162,6 +162,31 @@ describe("HandoverPage", () => {
     expect(mandateApi.handoverContext).not.toHaveBeenCalled();
   });
 
+  it("pendant le chargement : la carte et son tableau, une seule annonce", async () => {
+    localStorage.clear();
+    vi.mocked(mandateApi.handoverContext).mockImplementation(() => new Promise<never>(() => {}));
+    renderPage();
+
+    const titre = await screen.findByRole("heading", { name: /^Futurs mandats/ });
+    expect(screen.getAllByText("Chargement…")).toHaveLength(1);
+    // La vraie carte, avec sa barre d'outils et les en-têtes du tableau.
+    const carte = titre.closest<HTMLElement>('[data-slot="card"]')!;
+    expect(within(carte).getByRole("searchbox", { name: "Rechercher par nom" })).toBeInTheDocument();
+    const enTetes = within(carte)
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent);
+    expect(enTetes).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^Mandat actuel —\s*$/),
+        "Membre",
+        "Décision",
+        "Statut prévu",
+      ]),
+    );
+    // Rien qui affirme une année ou un décompte encore inconnus.
+    expect(carte).not.toHaveTextContent(/traitées/);
+  });
+
   it("affiche une colonne choisie dans le sélecteur de colonnes", async () => {
     localStorage.clear();
     const user = userEvent.setup();

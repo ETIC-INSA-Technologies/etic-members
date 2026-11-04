@@ -87,8 +87,11 @@ function renderTab() {
   render(<StorageTab />, { wrapper: Wrapper });
 }
 
+/** Le tableau chargé : il est là dès le chargement, en lignes fantômes. */
 async function table() {
-  return screen.findByRole("table", { name: "Fichiers stockés" });
+  const t = await screen.findByRole("table", { name: "Fichiers stockés" });
+  await waitFor(() => expect(t).not.toHaveAttribute("aria-busy"));
+  return t;
 }
 
 function fileNames(t: HTMLElement): string[] {
@@ -251,6 +254,22 @@ describe("StorageTab", () => {
       expect.any(AbortSignal),
     );
     vi.unstubAllGlobals();
+  });
+
+  it("garde la forme de l'onglet pendant le chargement, annoncé une seule fois", () => {
+    vi.mocked(systemApi.storage).mockReturnValue(new Promise(() => {}));
+    renderTab();
+    expect(screen.getAllByText("Chargement…")).toHaveLength(1);
+    // Le vrai tableau, en lignes fantômes, sous la vraie barre d'outils.
+    expect(screen.getByRole("table", { name: "Fichiers stockés" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(screen.getByRole("combobox", { name: "Filtrer par statut" })).toBeInTheDocument();
+    // Les quatre vraies tuiles, libellés compris, valeurs en barres.
+    expect(document.querySelectorAll("[data-slot=stat-tile]")).toHaveLength(4);
+    expect(screen.getByText("Espace disque libre")).toBeInTheDocument();
+    expect(screen.queryByText(/0 fichier/)).not.toBeInTheDocument();
   });
 
   it("dit quand le répertoire de stockage est introuvable", async () => {

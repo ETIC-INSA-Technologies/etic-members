@@ -176,7 +176,9 @@ function ApplicationsListPageContent() {
           libelle="Applications satellites"
           requete={applicationsQuery}
           enChargement={applicationsQuery.isPending}
-          lignesChargement={5}
+          // Les outils satellites de l'association se comptent sur les doigts d'une main (ETIC
+          // Docs, n8n…) : trois lignes fantômes, la taille habituelle de la liste.
+          lignesChargement={3}
           vide="Aucune application déclarée."
           unite={UNITE}
           feminin
