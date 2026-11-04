@@ -106,7 +106,7 @@ function GrilleDesDroits({
                     {p.is_system ? (
                       <>
                         {" "}
-                        <CriticalLock title="Droit critique" infobulleNative={false} />
+                        <CriticalLock title="Droit critique" infobulle={false} />
                       </>
                     ) : null}
                   </span>

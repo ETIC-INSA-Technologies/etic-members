@@ -1,6 +1,7 @@
-import { Badge, StatusBadge } from "@etic-insa/ui";
+import { Badge, cn, StatusBadge, Toggletip } from "@etic-insa/ui";
 import type { StatusTon } from "@etic-insa/ui";
 import { LockIcon, ShieldIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { MEMBER_STATUS_LABELS } from "../types/api";
 import type { MemberStatus } from "../types/api";
 
@@ -65,27 +66,48 @@ export function SuperadminBadge() {
 }
 
 /**
+ * Icône de marquage expliquée par une bulle (`Toggletip` : l'allure de l'infobulle shadcn,
+ * ouverte aussi au toucher et au focus clavier). Elle reste une image nommée pour les
+ * lecteurs d'écran : son nom porte l'explication, que la bulle ne fait que répéter.
+ */
+function IconeExpliquee({ title, className, children }: { title: string; className: string; children: ReactNode }) {
+  return (
+    <Toggletip
+      explication={title}
+      render={<span role="img" aria-label={title} />}
+      texteLu=""
+      className={cn("inline-flex shrink-0 rounded-sm", className)}
+    >
+      {children}
+    </Toggletip>
+  );
+}
+
+/**
  * Cadenas d'un élément critique (`is_system`), protégé contre la suppression. `title` peut
  * nommer ce qui est protégé (« Droit critique », « Poste critique »).
  */
 export function CriticalLock({
   title = "Élément critique du système — protégé contre la suppression",
-  infobulleNative = true,
+  infobulle = true,
 }: {
   title?: string;
   /** Faux dans le libellé d'une case à cocher : le cadenas y est lu avec le libellé, et une
-   *  infobulle native y serait de trop. */
-  infobulleNative?: boolean;
+   *  bulle y prendrait le clic qui doit cocher la case. */
+  infobulle?: boolean;
 }) {
+  const icone = <LockIcon className="size-3" aria-hidden />;
+  if (!infobulle) {
+    return (
+      <span role="img" aria-label={title} className="inline-flex shrink-0 text-warning">
+        {icone}
+      </span>
+    );
+  }
   return (
-    <span
-      role="img"
-      aria-label={title}
-      title={infobulleNative ? title : undefined}
-      className="inline-flex shrink-0 text-warning"
-    >
-      <LockIcon className="size-3.5" aria-hidden />
-    </span>
+    <IconeExpliquee title={title} className="text-warning">
+      {icone}
+    </IconeExpliquee>
   );
 }
 
@@ -98,7 +120,7 @@ export function groupOptionLabel(group: { name: string; is_system?: boolean | nu
       {group.is_system ? (
         <>
           {" "}
-          <CriticalLock title="Groupe critique" infobulleNative={false} />
+          <CriticalLock title="Groupe critique" infobulle={false} />
         </>
       ) : null}
     </span>
@@ -110,8 +132,8 @@ export function CoreShield() {
   const title =
     "Élément indispensable au fonctionnement de l'application — suppression impossible";
   return (
-    <span role="img" aria-label={title} title={title} className="inline-flex text-muted-foreground">
-      <ShieldIcon className="size-3.5" aria-hidden />
-    </span>
+    <IconeExpliquee title={title} className="text-info">
+      <ShieldIcon className="size-3" aria-hidden />
+    </IconeExpliquee>
   );
 }
