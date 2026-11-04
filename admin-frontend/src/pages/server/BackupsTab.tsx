@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   Button,
-  Card,
   DataTable,
   DetailItem,
   DetailList,
@@ -15,7 +14,6 @@ import {
   SectionCard,
   SkeletonCard,
   StatusBadge,
-  cn,
   compte,
   createDataTableColumnHelper,
   formaterAnciennete,
@@ -26,8 +24,9 @@ import {
   useDataTable,
 } from "@etic-insa/ui";
 import type { DataTableColumnDef } from "@etic-insa/ui";
-import { CheckIcon, HardDriveDownloadIcon, TriangleAlertIcon, XIcon } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { HardDriveDownloadIcon } from "lucide-react";
+import { VerdictPanel } from "./VerdictPanel";
+import type { Level } from "./VerdictPanel";
 import { isBackupRunActive, useBackups, useRunBackup } from "../../hooks/useSystem";
 import { useAuth } from "../../auth/AuthContext";
 import { MONO } from "../../utils/classes";
@@ -51,28 +50,6 @@ import type {
  * fichier, les réglages du bucket — vit derrière un repli : consultable, hors du chemin.
  * Tous les états sont calculés par le backend ; la page n'infère rien.
  */
-
-type Level = "ok" | "warn" | "down";
-
-const LEVEL_ICON: Record<Level, LucideIcon> = {
-  ok: CheckIcon,
-  warn: TriangleAlertIcon,
-  down: XIcon,
-};
-
-/** Bordure du panneau et pastille du signe : la couleur porte l'état, le signe le redit
- * pour qui ne la voit pas. */
-const LEVEL_PANEL: Record<Level, string> = {
-  ok: "ring-success/35",
-  warn: "ring-warning/40",
-  down: "ring-destructive/40",
-};
-
-const LEVEL_MARK: Record<Level, string> = {
-  ok: "bg-success/10 text-success",
-  warn: "bg-warning/10 text-warning",
-  down: "bg-destructive/10 text-destructive",
-};
 
 /** Fraîcheur d'une cible (base ou médias), telle que le backend l'a tranchée. */
 function FreshnessBadge({ overdue }: { overdue: boolean | null }) {
@@ -289,44 +266,27 @@ function StatusPanel({ data }: { data: BackupsOverview }) {
   const usable = data.database.available || data.media.available;
   const error = runDb.error ?? runMedia.error;
 
-  const LevelIcon = LEVEL_ICON[verdict.level];
-
   return (
     <div className="flex flex-col gap-3">
-      <Card
-        className={cn(
-          "flex-row flex-wrap items-center gap-3.5 px-4 py-3.5",
-          LEVEL_PANEL[verdict.level],
-        )}
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "grid size-9 shrink-0 place-items-center rounded-full",
-            LEVEL_MARK[verdict.level],
-          )}
-        >
-          <LevelIcon className="size-4.5" />
-        </span>
-        <div className="min-w-48 flex-1">
-          <p className="text-base font-semibold">{verdict.title}</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{verdict.detail}</p>
-        </div>
-        {/* Une roue tant que la sauvegarde tourne : le bouton est grisé, mais il n'est pas
-            figé. */}
-        <Button
-          enCours={inFlight}
-          libelleEnCours="Sauvegarde en cours…"
-          disabled={!usable}
-          onClick={() => {
-            runDb.mutate("database");
-            runMedia.mutate("media");
-          }}
-        >
-          <HardDriveDownloadIcon data-icon="inline-start" />
-          Sauvegarder maintenant
-        </Button>
-      </Card>
+      <VerdictPanel
+        {...verdict}
+        action={
+          // Une roue tant que la sauvegarde tourne : le bouton est grisé, mais il n'est pas
+          // figé.
+          <Button
+            enCours={inFlight}
+            libelleEnCours="Sauvegarde en cours…"
+            disabled={!usable}
+            onClick={() => {
+              runDb.mutate("database");
+              runMedia.mutate("media");
+            }}
+          >
+            <HardDriveDownloadIcon data-icon="inline-start" />
+            Sauvegarder maintenant
+          </Button>
+        }
+      />
       <ErrorBanner erreur={error} />
       <RunOutcome runs={lastRuns} />
     </div>

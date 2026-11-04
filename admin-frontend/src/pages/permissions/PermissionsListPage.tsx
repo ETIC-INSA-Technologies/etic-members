@@ -195,6 +195,7 @@ function PermissionsListPageContent() {
     <PageContainer>
       <PageHeader
         titre="Permissions"
+        description="Droits d'accès attribués aux groupes de membres et aux applications satellites."
         actions={
           <Button onClick={() => setShowCreate(true)}>
             <PlusIcon data-icon="inline-start" />

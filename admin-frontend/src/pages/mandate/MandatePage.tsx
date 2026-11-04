@@ -319,6 +319,7 @@ function MandatePageContent() {
     <PageContainer>
       <PageHeader
         titre="Mandat"
+        description="Postes occupés par les membres, année par année."
         actions={
           <>
             {canHandover ? (

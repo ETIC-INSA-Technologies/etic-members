@@ -1,7 +1,7 @@
-import { Badge, cn, StatusBadge, Toggletip } from "@etic-insa/ui";
+import { Badge, StatusBadge } from "@etic-insa/ui";
 import type { StatusTon } from "@etic-insa/ui";
 import { LockIcon, ShieldIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { IconeExpliquee } from "./IconeExpliquee";
 import { MEMBER_STATUS_LABELS } from "../types/api";
 import type { MemberStatus } from "../types/api";
 
@@ -62,24 +62,6 @@ export function SuperadminBadge() {
     >
       Superadmin
     </Badge>
-  );
-}
-
-/**
- * Icône de marquage expliquée par une bulle (`Toggletip` : l'allure de l'infobulle shadcn,
- * ouverte aussi au toucher et au focus clavier). Elle reste une image nommée pour les
- * lecteurs d'écran : son nom porte l'explication, que la bulle ne fait que répéter.
- */
-function IconeExpliquee({ title, className, children }: { title: string; className: string; children: ReactNode }) {
-  return (
-    <Toggletip
-      explication={title}
-      render={<span role="img" aria-label={title} />}
-      texteLu=""
-      className={cn("inline-flex shrink-0 rounded-sm", className)}
-    >
-      {children}
-    </Toggletip>
   );
 }
 

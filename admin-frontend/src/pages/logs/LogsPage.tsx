@@ -158,7 +158,7 @@ function LogsPageContent() {
 
   return (
     <PageContainer>
-      <PageHeader titre="Logs" />
+      <PageHeader titre="Logs" description="Journal des actions effectuées : qui, quoi et quand." />
 
       <div className="flex flex-col gap-4">
         <DataTableToolbar

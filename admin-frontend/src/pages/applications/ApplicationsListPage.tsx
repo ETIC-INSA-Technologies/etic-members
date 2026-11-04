@@ -159,6 +159,7 @@ function ApplicationsListPageContent() {
     <PageContainer>
       <PageHeader
         titre="Applications satellites"
+        description="Outils de l'association qui s'appuient sur ETIC Members pour la connexion et les droits."
         actions={
           <Button onClick={() => setShowCreate(true)}>
             <PlusIcon data-icon="inline-start" />

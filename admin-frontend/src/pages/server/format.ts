@@ -5,6 +5,11 @@
 
 import { formaterDureeArrondie } from "@etic-insa/ui";
 
+/** A 0–1 ratio as a rounded percentage ("87 %"), "—" when unknown. */
+export function formatPct(ratio: number | null): string {
+  return ratio === null ? "—" : `${Math.round(ratio * 100)} %`;
+}
+
 /**
  * Load average expressed as a share of total CPU capacity: a load equal to the core
  * count means 100%. The Unix load average is not itself a percentage — dividing by the
@@ -15,7 +20,7 @@ export function formatLoadPct(
   cpuCount: number | null | undefined,
 ): string {
   if (load === null || load === undefined || !cpuCount) return "—";
-  return `${Math.round((load / cpuCount) * 100)} %`;
+  return formatPct(load / cpuCount);
 }
 
 /** "dans 6 h", "dans 12 min" — le compte à rebours d'une échéance à venir. */

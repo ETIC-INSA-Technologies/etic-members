@@ -152,6 +152,7 @@ function GroupsListPageContent() {
     <PageContainer>
       <PageHeader
         titre="Groupes"
+        description="Ensembles de membres auxquels on attribue des permissions."
         actions={
           <Button onClick={() => setShowCreate(true)}>
             <PlusIcon data-icon="inline-start" />
