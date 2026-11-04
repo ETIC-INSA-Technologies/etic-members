@@ -58,7 +58,7 @@ export function SuperadminBadge() {
   return (
     <Badge
       className="bg-superadmin/10 text-superadmin dark:bg-superadmin/20"
-      title="Super administrateur — accès total"
+      title="Super administrateur - accès total"
     >
       Superadmin
     </Badge>
@@ -88,7 +88,7 @@ function IconeExpliquee({ title, className, children }: { title: string; classNa
  * nommer ce qui est protégé (« Droit critique », « Poste critique »).
  */
 export function CriticalLock({
-  title = "Élément critique du système — protégé contre la suppression",
+  title = "Élément critique du système - protégé contre la suppression",
   infobulle = true,
 }: {
   title?: string;
@@ -130,7 +130,7 @@ export function groupOptionLabel(group: { name: string; is_system?: boolean | nu
 /** Bouclier : élément indispensable à l'application, jamais supprimable. */
 export function CoreShield() {
   const title =
-    "Élément indispensable au fonctionnement de l'application — suppression impossible";
+    "Élément indispensable au fonctionnement de l'application - suppression impossible";
   return (
     <IconeExpliquee title={title} className="text-info">
       <ShieldIcon className="size-3" aria-hidden />
