@@ -213,14 +213,26 @@ function CpuHistoryCard({ label, explication, feminin, ratio, detail }: Resource
   const history = historyQuery.data;
   // Recalculé à l'arrivée de nouvelles données seulement, pas à chaque rendu du parent ;
   // la fin de l'axe est l'instant de la réponse, pas celui du rendu.
-  const { data, peak, average, start, end } = useMemo(() => {
+  const { data, peak, average, since, start, end } = useMemo(() => {
     const data = history ? toData(history.points) : [];
     const end = historyQuery.dataUpdatedAt;
+    const start = end - hours * 3600_000;
+    // Historique plus court que la période (API redémarrée depuis) : la moyenne ne couvre
+    // que les relevés existants, la page le dit (« depuis 10:02 ») au lieu de « sur 6 h ».
+    // Historique complet, le premier point tombe jusqu'à un relevé et une demi-tranche après
+    // le début (point daté au milieu de sa tranche) ; la minute de plus absorbe l'écart
+    // d'horloge entre le poste et le serveur. En deçà, « sur 6 h » reste juste.
+    const first = data[0]?.t;
+    const marge = history
+      ? (history.bucket_seconds + history.sample_seconds + 60) * 1000
+      : 0;
+    const since = history && first !== undefined && first - start > marge ? first : null;
     return {
       data,
       peak: data.reduce((m, d) => Math.max(m, d.max), 0),
       average: data.length ? data.reduce((s, d) => s + d.avg, 0) / data.length : null,
-      start: end - hours * 3600_000,
+      since,
+      start,
       end,
     };
   }, [history, historyQuery.dataUpdatedAt, hours]);
@@ -317,6 +329,16 @@ function CpuHistoryCard({ label, explication, feminin, ratio, detail }: Resource
               {formatPct(ratio)}
             </span>
             <span className="text-sm text-muted-foreground tabular-nums">{detail}</span>
+            {/* La moyenne de la période choisie, à côté de la charge du moment : elle suit le
+                sélecteur, comme la courbe. */}
+            {drawable && average !== null ? (
+              <span className="text-sm text-muted-foreground tabular-nums">
+                Moyenne {since === null ? `sur ${hours} h` : `depuis ${heure(since)}`} :{" "}
+                <span className={cn("font-medium", TONE[usageTone(average / 100)].texte)}>
+                  {formatPct(average / 100)}
+                </span>
+              </span>
+            ) : null}
           </p>
         </div>
         <SegmentedControl

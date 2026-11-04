@@ -188,6 +188,8 @@ describe("MetricsTab", () => {
       await within(carte).findByRole("img", { name: "Charge processeur sur 6 h : moyenne 40 %, pic 90 %" }),
     ).toBeInTheDocument();
     expect(systemApi.cpuHistory).toHaveBeenLastCalledWith(6, expect.anything());
+    // La moyenne de la période s'affiche à côté de la charge du moment.
+    expect(within(carte).getByText(/^Moyenne sur 6 h :/)).toHaveTextContent("Moyenne sur 6 h : 40 %");
     // La légende nomme chaque trait ; le seuil s'explique par une bulle.
     expect(within(carte).getByText("Charge moyenne par tranche de 3 min")).toBeInTheDocument();
     expect(within(carte).getByText("Pic de la tranche")).toBeInTheDocument();
@@ -196,6 +198,42 @@ describe("MetricsTab", () => {
 
     await user.click(within(carte).getByRole("button", { name: "1 h" }));
     expect(systemApi.cpuHistory).toHaveBeenLastCalledWith(1, expect.anything());
+  });
+
+  it("date la moyenne de son premier relevé quand l'historique est plus court que la période", async () => {
+    // API redémarrée il y a 30 min : la moyenne ne couvre pas les 6 h demandées.
+    const debut = Date.now() - 30 * 60_000;
+    vi.mocked(systemApi.cpuHistory).mockResolvedValue({
+      ...HISTORY,
+      points: [
+        { at: new Date(debut).toISOString(), avg: 0.1, max: 0.2 },
+        { at: new Date(debut + 180_000).toISOString(), avg: 0.3, max: 0.4 },
+      ],
+    });
+    renderTab();
+    const carte = await screen.findByRole("group", { name: "Processeur" });
+    const heure = new Date(debut).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    expect(await within(carte).findByText(/^Moyenne depuis/)).toHaveTextContent(`Moyenne depuis ${heure} : 20 %`);
+  });
+
+  it("garde « sur 1 h » quand le premier point tombe un peu après le début de la fenêtre", async () => {
+    // Historique complet en vue 1 h (tranches de 30 s) : premier relevé 30 s après le début,
+    // daté au milieu de sa tranche, soit 45 s après — plus d'une tranche, sans être un
+    // historique tronqué.
+    const user = userEvent.setup();
+    const debut = Date.now() - 3600_000 + 45_000;
+    vi.mocked(systemApi.cpuHistory).mockResolvedValue({
+      sample_seconds: 30,
+      bucket_seconds: 30,
+      points: [
+        { at: new Date(debut).toISOString(), avg: 0.1, max: 0.2 },
+        { at: new Date(debut + 30_000).toISOString(), avg: 0.3, max: 0.4 },
+      ],
+    });
+    renderTab();
+    const carte = await screen.findByRole("group", { name: "Processeur" });
+    await user.click(within(carte).getByRole("button", { name: "1 h" }));
+    expect(await within(carte).findByText(/^Moyenne sur 1 h/)).toHaveTextContent("Moyenne sur 1 h : 20 %");
   });
 
   it("dit que l'historique se constitue tant qu'il manque des relevés", async () => {
