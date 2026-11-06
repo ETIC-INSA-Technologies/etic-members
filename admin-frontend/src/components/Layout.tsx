@@ -21,7 +21,7 @@ import { chargerPhoto } from "./Avatar";
 import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
 import { useMember } from "../hooks/useMembers";
 import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
-import logoUrl from "../assets/etic-logo.svg";
+import logoUrl from "../assets/etic-members.svg";
 import { resumeSso } from "../auth/ssoResumeNavigation";
 import { readSsoResume } from "../utils/ssoResume";
 import { meDisplayName, meInitials } from "../utils/memberName";
@@ -108,8 +108,9 @@ const NAV_SECTIONS: NavSection[] = [
 const APPLICATION = {
   nom: "ETIC Members",
   sousTitre: "Administration",
-  // Taille et alignement : ceux que la coquille donne à son logo.
-  logo: <img className="rounded-md" src={logoUrl} alt="" />,
+  // Taille et alignement : ceux que la coquille donne à son logo. Le logo de l'application porte
+  // déjà ses coins arrondis : pas de rounded-md, qui le rognerait.
+  logo: <img src={logoUrl} alt="" />,
 };
 
 export function Layout() {
