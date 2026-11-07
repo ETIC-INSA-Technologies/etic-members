@@ -45,12 +45,29 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
-# Même résolution des outils que scripts/verifier.sh : Node natif (nvm) et venv du lock (backend/.venv).
+# Même résolution des outils que scripts/verifier.sh : Node natif (nvm) dans la version de
+# admin-frontend/.nvmrc, et venv du lock (backend/.venv). Sourcer nvm ne suffit pas : sans
+# `nvm use`, le PATH ne reçoit que la version de l'alias `default`, et si celle-ci n'est pas
+# installée, c'est le Node de Windows (WSL) qui répond, incapable d'écrire dans un chemin UNC.
 if [ -s "$HOME/.nvm/nvm.sh" ]; then
   export NVM_DIR="$HOME/.nvm"
   # shellcheck disable=SC1091
   . "$NVM_DIR/nvm.sh" >/dev/null 2>&1
+  node_projet=$(<"$ROOT/admin-frontend/.nvmrc")
+  if ! nvm use --silent "$node_projet" >/dev/null; then
+    echo "ÉCHEC : Node $node_projet absent du poste : nvm install $node_projet" >&2
+    exit 1
+  fi
 fi
+# Sans nvm, le npm du PATH ne doit pas être celui de Windows.
+npm_trouve=$(command -v npm || true)
+case "$npm_trouve" in
+  "" | /mnt/*)
+    echo "ÉCHEC : pas de Node Linux dans le PATH (npm : ${npm_trouve:-absent})." \
+      "Installer nvm puis : nvm install $(<"$ROOT/admin-frontend/.nvmrc")" >&2
+    exit 1
+    ;;
+esac
 export PATH="$ROOT/backend/.venv/bin:$PATH"
 
 wait_for() {
