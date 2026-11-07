@@ -110,6 +110,35 @@ describe("MemberFormModal", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("bloque l'envoi d'une adresse mal formée, et le dit une fois le champ quitté", async () => {
+    const user = userEvent.setup();
+    const onSubmit = resolved();
+    render(<MemberFormModal mode="edit" initial={ADA} onSubmit={onSubmit} onClose={noop} />);
+    const email = screen.getByRole("searchbox", { name: /E-mail/ });
+    await waitFor(() => expect(email).toHaveFocus());
+
+    await user.clear(email);
+    await user.type(email, "ada lovelace");
+    // Pendant la frappe, pas encore d'erreur sous le champ ; le bouton, lui, est verrouillé.
+    expect(email).not.toHaveAccessibleDescription(expect.stringContaining("Adresse e-mail invalide."));
+    const save = screen.getByRole("button", { name: "Enregistrer" });
+    expect(save).toHaveAccessibleDescription("Adresse e-mail invalide.");
+
+    await user.tab();
+    expect(email).toHaveAccessibleDescription(expect.stringContaining("Adresse e-mail invalide."));
+    await user.click(save);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // Collée : tapé, le « @ » ajouterait d'abord le domaine d'ETIC.
+    await user.clear(email);
+    await user.paste("ada.lovelace@gmail.com");
+    expect(save).not.toHaveAccessibleDescription("Adresse e-mail invalide.");
+    await user.click(save);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ email: "ada.lovelace@gmail.com" }),
+    );
+  });
+
   it("affiche l'échec de l'enregistrement et reste ouvert", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

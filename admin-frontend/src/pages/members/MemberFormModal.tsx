@@ -19,6 +19,7 @@ import {
   lireDateIso,
 } from "@etic-insa/ui";
 import { PHONE_INVALID_MESSAGE, PhoneField } from "../../components/PhoneField";
+import { EMAIL_INVALID_MESSAGE, isValidEmail } from "../../utils/email";
 import { selfLock } from "../../utils/ownAccount";
 import { MemberStatusSelectContent } from "../../components/MemberStatusSelectContent";
 import {
@@ -114,6 +115,10 @@ export function MemberFormModal({
   onClose,
 }: MemberFormModalProps) {
   const [email, setEmail] = useState(initial?.email ?? "");
+  // Comme le téléphone, l'erreur de forme attend qu'on quitte le champ : pendant la frappe,
+  // toute adresse est incomplète.
+  const [emailLeft, setEmailLeft] = useState(false);
+  const emailInvalid = email !== "" && !isValidEmail(email);
   // "" = pas de civilité renseignée. C'est un état valide : le champ est facultatif (voir la
   // liste plus bas) et la valeur vide est envoyée comme `null`.
   const [gender, setGender] = useState<Gender | "">(initial?.gender ?? "");
@@ -139,11 +144,14 @@ export function MemberFormModal({
 
   const isFunctional = accountType === "functional";
 
-  // Un numéro incomplet ou une date illisible bloquent l'envoi (le bouton dit pourquoi), même
-  // repliés à la création. Un compte fonctionnel n'envoie ni l'un ni l'autre.
-  const lock = isFunctional
-    ? undefined
-    : !phoneValid
+  // Une adresse mal formée, un numéro incomplet ou une date illisible bloquent l'envoi (le
+  // bouton dit pourquoi), même repliés à la création. Un compte fonctionnel n'envoie ni
+  // numéro ni date.
+  const lock = emailInvalid
+    ? EMAIL_INVALID_MESSAGE
+    : isFunctional
+      ? undefined
+      : !phoneValid
       ? PHONE_INVALID_MESSAGE
       : birthDateInvalid
         ? "Date de naissance invalide."
@@ -153,6 +161,7 @@ export function MemberFormModal({
   function handleEmailChange(raw: string) {
     const value = withEticDomain(raw);
     setEmail(value);
+    setEmailLeft(false);
     const parsed = namesFromEmail(value);
     if (!parsed) return;
     if (!firstNameTouched) setFirstName(parsed.firstName);
@@ -272,12 +281,18 @@ export function MemberFormModal({
     >
       <>
         <FormSection titre="Identité">
-          <FormField libelle="E-mail" id="email" obligatoire>
+          <FormField
+            libelle="E-mail"
+            id="email"
+            obligatoire
+            erreur={emailInvalid && emailLeft ? EMAIL_INVALID_MESSAGE : undefined}
+          >
             <Input
               type="search"
               inputMode="email"
               value={email}
               onChange={(e) => handleEmailChange(e.target.value)}
+              onBlur={() => setEmailLeft(true)}
               {...NO_AUTOFILL}
             />
           </FormField>

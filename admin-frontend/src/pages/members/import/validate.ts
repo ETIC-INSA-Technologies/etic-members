@@ -1,4 +1,5 @@
 import { canonicalValue } from "./csv";
+import { EMAIL_INVALID_MESSAGE, isValidEmail } from "../../../utils/email";
 import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/api";
 
 /**
@@ -11,7 +12,6 @@ import type { MemberImportFieldSpec, MemberImportRowIn } from "../../../types/ap
  * Everything checked here is a rule the server enforces too (services/member_import.py).
  */
 
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // A phone is only screened for shape here (digits, spaces, +, separators); the server does
 // the real E.164 parsing and hands back the normalised number.
 const PHONE_RE = /^\+?[\d\s().-]{6,}$/;
@@ -35,8 +35,8 @@ export function validateRow(
       errors[field.key] = `Trop long : ${value.length} caractères (maximum ${field.max_length}).`;
       continue;
     }
-    if (field.kind === "email" && !EMAIL_RE.test(value)) {
-      errors[field.key] = "Adresse e-mail invalide.";
+    if (field.kind === "email" && !isValidEmail(value)) {
+      errors[field.key] = EMAIL_INVALID_MESSAGE;
     } else if (field.kind === "phone" && !PHONE_RE.test(value)) {
       errors[field.key] = "Numéro de téléphone invalide.";
     } else if (field.kind === "date" && !DATE_RE.test(value)) {
