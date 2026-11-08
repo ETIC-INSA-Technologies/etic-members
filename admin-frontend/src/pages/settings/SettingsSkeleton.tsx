@@ -1,4 +1,12 @@
-import { Button, Field, FieldLabel, FieldLegend, FieldSet, SectionCard, Skeleton } from "@etic-insa/ui";
+import {
+  Field,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+  SaveBar,
+  SectionCard,
+  Skeleton,
+} from "@etic-insa/ui";
 import { SkeletonInline, SkeletonLine, SkeletonZone } from "../../components/Skeletons";
 import { BackupSubsection } from "./BackupSubsection";
 
@@ -75,10 +83,8 @@ export function SettingsSkeleton() {
         </SectionCard>
       </div>
 
-      {/* La `SaveBar` collante, sans modification : son cadre transparent, le bouton à droite. */}
-      <div className="flex justify-end rounded-xl border border-transparent px-4 py-3">
-        <Button disabled>Enregistrer</Button>
-      </div>
+      {/* La vraie `SaveBar` collante, au repos : le squelette suit sa forme sans la recopier. */}
+      <SaveBar collante desactive />
     </SkeletonZone>
   );
 }

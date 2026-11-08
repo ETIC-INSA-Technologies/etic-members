@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { beforeEach } from "vitest";
-import { installMatchMedia, setMobileViewport } from "./matchMedia";
+import { installMatchMedia, setMobileViewport } from "@etic-insa/ui/test";
 
 // Le `matchMedia` de happy-dom suit sa fenêtre de 1 024 px, sous le seuil mobile
 // d'@etic-insa/ui : sans doublure, tout composant qui passe par `useIsMobile` (le Layout, donc

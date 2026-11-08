@@ -39,7 +39,9 @@ function renderPage() {
   );
 }
 
-const resetLinks = () => screen.queryAllByRole("button", { name: /^Rétablir/ });
+// Les ↶ des champs ; un ↶ masqué (valeur à son défaut) est caché aux technologies d'assistance.
+const resetLinks = () =>
+  screen.queryAllByRole("button", { name: /^Rétablir la valeur par défaut/ });
 
 beforeEach(() => {
   vi.mocked(settingsApi.get).mockResolvedValue(SETTINGS);
@@ -71,12 +73,11 @@ describe("SettingsPage", () => {
     renderPage();
     await screen.findByLabelText("Copies conservées", { selector: "#db-max" });
     expect(resetLinks()).toHaveLength(0);
-    // Aucune ligne d'aide sous un champ : le « Défaut : … » qui subsiste est celui des deux
-    // expressions CRON, replié dans son dépliant (absent du DOM, ou dans un <details> fermé).
-    const visibleDefaults = screen
-      .queryAllByText(/Défaut/)
-      .filter((line) => !line.closest("details:not([open])"));
-    expect(visibleDefaults).toHaveLength(0);
+    // La valeur par défaut n'est dite que par l'infobulle du ↶ : aucune ligne « Défaut : … ».
+    expect(screen.queryAllByText(/Défaut/)).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Rétablir toutes les valeurs par défaut" }),
+    ).not.toBeInTheDocument();
   });
 
   it("propose de rétablir le défaut dès que la valeur s'en écarte, et le rétablit", async () => {
@@ -84,7 +85,9 @@ describe("SettingsPage", () => {
     const field = await screen.findByLabelText("Copies conservées", { selector: "#db-max" });
 
     fireEvent.change(field, { target: { value: "12" } });
-    const reset = await screen.findByRole("button", { name: "Rétablir 8" });
+    const reset = await screen.findByRole("button", {
+      name: "Rétablir la valeur par défaut (8) du champ Copies conservées",
+    });
     // Le champ modifié seul : les cinq autres réglages restent muets.
     expect(resetLinks()).toHaveLength(1);
 
@@ -95,7 +98,8 @@ describe("SettingsPage", () => {
 
   it("garde le retour au défaut sous une valeur refusée, avec l'erreur", async () => {
     renderPage();
-    const body = await screen.findByLabelText("Plafond global d'une requête");
+    // Par son rôle : le ↶ du champ cite aussi son libellé.
+    const body = await screen.findByRole("textbox", { name: "Plafond global d'une requête" });
 
     // Sous le plafond par fichier (5 Mo) : la règle ne s'énonce qu'ici, quand on l'enfreint.
     fireEvent.change(body, { target: { value: "3" } });
@@ -103,7 +107,11 @@ describe("SettingsPage", () => {
       await screen.findByText("Doit être supérieur ou égal au plus grand plafond par fichier."),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Rétablir 8 Mo" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Rétablir la valeur par défaut (8 Mo) du champ Plafond global d'une requête",
+      }),
+    );
     await waitFor(() => expect(body).toHaveValue("8"));
     expect(
       screen.queryByText("Doit être supérieur ou égal au plus grand plafond par fichier."),
@@ -118,9 +126,59 @@ describe("SettingsPage", () => {
     await user.click(month);
     await user.click(await screen.findByRole("option", { name: "juin" }));
     await waitFor(() => expect(month).toHaveTextContent("juin"));
-    await user.click(await screen.findByRole("button", { name: "Rétablir 1 avril" }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Rétablir la valeur par défaut (1 avril) du champ Date de changement de mandat",
+      }),
+    );
 
     await waitFor(() => expect(month).toHaveTextContent("avril"));
     expect(screen.getByLabelText("Jour")).toHaveValue("1");
+    expect(screen.getByLabelText("Jour")).toHaveFocus();
+  });
+
+  it("« Annuler » revient aux valeurs enregistrées, saisie refusée comprise", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const copies = await screen.findByLabelText("Copies conservées", { selector: "#db-max" });
+    const body = screen.getByRole("textbox", { name: "Plafond global d'une requête" });
+
+    await user.clear(copies);
+    await user.type(copies, "12");
+    await user.clear(body);
+    await user.type(body, "abc");
+    await user.click(screen.getByRole("button", { name: "Annuler" }));
+
+    expect(copies).toHaveValue("8");
+    expect(body).toHaveValue("8");
+    expect(screen.queryByRole("button", { name: "Annuler" })).not.toBeInTheDocument();
+  });
+
+  it("le ↶ général remet les défauts quand l'enregistré s'en écarte, sans rien enregistrer", async () => {
+    const user = userEvent.setup();
+    vi.mocked(settingsApi.get).mockResolvedValue({
+      ...SETTINGS,
+      db_backup_max_count: 12,
+      db_backup_cron: "0 3 * * *",
+    });
+    renderPage();
+    const copies = await screen.findByLabelText("Copies conservées", { selector: "#db-max" });
+    expect(copies).toHaveValue("12");
+
+    await user.click(
+      screen.getByRole("button", { name: "Rétablir toutes les valeurs par défaut" }),
+    );
+
+    expect(copies).toHaveValue("8");
+    // Plus rien à rétablir : le ↶ général et ceux des champs se masquent ; « Annuler » revient
+    // à l'enregistré.
+    expect(
+      screen.queryByRole("button", { name: "Rétablir toutes les valeurs par défaut" }),
+    ).not.toBeInTheDocument();
+    expect(resetLinks()).toHaveLength(0);
+    expect(settingsApi.update).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(copies).toHaveValue("12");
   });
 });

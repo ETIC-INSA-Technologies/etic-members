@@ -5,16 +5,14 @@ import {
   AreaChart,
   CartesianGrid,
   Line,
-  PolarAngleAxis,
-  RadialBar,
-  RadialBarChart,
   ReferenceLine,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { SegmentedControl, Skeleton, StatusBadge, cn } from "@etic-insa/ui";
-import { ChartContainer } from "../../components/Chart";
+import { ProgressRing, SegmentedControl, Skeleton, StatusBadge, cn } from "@etic-insa/ui";
+import { ChartContainer } from "@etic-insa/ui/charts";
+import type { ChartConfig } from "@etic-insa/ui/charts";
 import { useCpuHistory } from "../../hooks/useSystem";
 import { USAGE_THRESHOLDS, usageTone } from "../../utils/usageTone";
 import type { Tone } from "../../utils/usageTone";
@@ -65,38 +63,16 @@ function ResourceTitle({
  */
 function UsageRing({ label, explication, feminin, ratio, detail }: ResourceProps) {
   const tone = TONE[usageTone(ratio)];
-  const pct = ratio === null ? 0 : Math.min(100, ratio * 100);
   return (
     <div role="group" aria-label={label} className="flex min-w-0 items-center gap-5">
-      <div role="img" aria-label={`${label} : ${formatPct(ratio)}`} className="relative shrink-0">
-        <ChartContainer className="size-28 lg:size-36">
-          <RadialBarChart
-            data={[{ value: pct }]}
-            startAngle={90}
-            endAngle={-270}
-            innerRadius="78%"
-            outerRadius="100%"
-          >
-            <PolarAngleAxis type="number" domain={[0, 100]} tick={false} axisLine={false} />
-            <RadialBar
-              dataKey="value"
-              fill={tone.trace}
-              background={{ fill: "var(--color-muted)" }}
-              cornerRadius={6}
-              isAnimationActive={false}
-            />
-          </RadialBarChart>
-        </ChartContainer>
-        <span
-          aria-hidden="true"
-          className={cn(
-            "absolute inset-0 grid place-items-center text-xl font-semibold tracking-tight tabular-nums lg:text-2xl",
-            tone.texte,
-          )}
-        >
-          {formatPct(ratio)}
-        </span>
-      </div>
+      <ProgressRing
+        valeur={ratio === null ? null : ratio * 100}
+        ton={tone.ton}
+        libelle={`${label} : ${formatPct(ratio)}`}
+        className="lg:size-36"
+      >
+        <span className={cn("lg:text-2xl", tone.texte)}>{formatPct(ratio)}</span>
+      </ProgressRing>
       <div className="flex min-w-0 flex-col gap-1.5">
         <ResourceTitle label={label} explication={explication} feminin={feminin} tone={tone} />
         <p className="text-sm text-muted-foreground tabular-nums lg:text-base">{detail}</p>
@@ -140,6 +116,10 @@ function CpuTooltip({ active, payload }: { active?: boolean; payload?: ReadonlyA
 }
 
 const CHART_HEIGHT = "h-52";
+
+/** Sans configuration de séries : la bulle et la légende sont propres à la page, et les traits
+ *  prennent la couleur d'accent. */
+const NO_SERIES: ChartConfig = {};
 
 /** Seuil tracé sur la courbe, une seule ligne fine et rouge : le palier « Critique » des
  * badges, lu dans `USAGE_THRESHOLDS` pour que ligne et badges ne divergent jamais. */
@@ -267,7 +247,7 @@ function CpuHistoryCard({ label, explication, feminin, ratio, detail }: Resource
         role="img"
         aria-label={`Charge processeur sur ${hours} h : moyenne ${Math.round(average ?? 0)} %, pic ${Math.round(peak)} %`}
       >
-        <ChartContainer className={cn(CHART_HEIGHT, "w-full")}>
+        <ChartContainer config={NO_SERIES} className={cn(CHART_HEIGHT, "w-full")}>
           <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <defs>
               <linearGradient id="cpu-fill" x1="0" y1="0" x2="0" y2="1">

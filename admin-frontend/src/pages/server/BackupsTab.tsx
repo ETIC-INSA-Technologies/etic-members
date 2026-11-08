@@ -20,6 +20,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  VerdictPanel,
   compte,
   createDataTableColumnHelper,
   formaterAnciennete,
@@ -29,7 +30,7 @@ import {
   participe,
   useDataTable,
 } from "@etic-insa/ui";
-import type { DataTableColumnDef } from "@etic-insa/ui";
+import type { DataTableColumnDef, StatusTon } from "@etic-insa/ui";
 import { HardDriveDownloadIcon } from "lucide-react";
 import {
   SkeletonDetailItem,
@@ -39,8 +40,6 @@ import {
   SkeletonZone,
 } from "../../components/Skeletons";
 import { SkeletonVerdict } from "./ServerSkeletons";
-import { VerdictPanel } from "./VerdictPanel";
-import type { Level } from "./VerdictPanel";
 import { isBackupRunActive, useBackups, useRunBackup } from "../../hooks/useSystem";
 import { useAuth } from "../../auth/AuthContext";
 import { MONO } from "../../utils/classes";
@@ -184,9 +183,10 @@ function StaticTable<T extends object>({
 
 /* --- Panneau de verdict ------------------------------------------------------------- */
 
+/** Les propriétés du `VerdictPanel`, hors action. */
 interface Verdict {
-  level: Level;
-  title: string;
+  ton: Extract<StatusTon, "success" | "warning" | "destructive">;
+  titre: string;
   detail: ReactNode;
 }
 
@@ -197,8 +197,8 @@ function buildVerdict(data: BackupsOverview): Verdict {
 
   if (!storage.configured) {
     return {
-      level: "down",
-      title: "Sauvegardes non configurées",
+      ton: "destructive",
+      titre: "Sauvegardes non configurées",
       detail: (
         <>
           Aucune sauvegarde n'est prise ni conservée. Renseignez le stockage (
@@ -209,12 +209,12 @@ function buildVerdict(data: BackupsOverview): Verdict {
     };
   }
   if (storage.problem) {
-    return { level: "down", title: "Sauvegardes à l'arrêt", detail: storage.problem };
+    return { ton: "destructive", titre: "Sauvegardes à l'arrêt", detail: storage.problem };
   }
   if (!storage.reachable) {
     return {
-      level: "down",
-      title: "Stockage injoignable",
+      ton: "destructive",
+      titre: "Stockage injoignable",
       detail: (
         <>
           Plus rien n'est sauvegardé ni consultable tant que ça dure :{" "}
@@ -229,15 +229,15 @@ function buildVerdict(data: BackupsOverview): Verdict {
 
   if (!db.last_backup_at && !media.last_backup_at) {
     return {
-      level: "warn",
-      title: "Aucune sauvegarde pour le moment",
+      ton: "warning",
+      titre: "Aucune sauvegarde pour le moment",
       detail: "La première partira au prochain cycle du service de sauvegarde.",
     };
   }
   if (late.length > 0) {
     return {
-      level: "warn",
-      title: late.length === 1 ? "Une sauvegarde en retard" : `${late.length} sauvegardes en retard`,
+      ton: "warning",
+      titre: late.length === 1 ? "Une sauvegarde en retard" : `${late.length} sauvegardes en retard`,
       detail: <>En retard : {late.join(", ")}. Lancez une sauvegarde maintenant.</>,
     };
   }
@@ -251,8 +251,8 @@ function buildVerdict(data: BackupsOverview): Verdict {
   const countdown = formatCountdown(nextAt);
 
   return {
-    level: "ok",
-    title: "Tout est sauvegardé",
+    ton: "success",
+    titre: "Tout est sauvegardé",
     detail: (
       <>
         Dernière sauvegarde {formaterAnciennete(lastAt, { arrondie: true })}

@@ -10,6 +10,7 @@ import {
   Skeleton,
   StatGrid,
   StatTile,
+  VerdictPanel,
   compte,
   formaterAnciennete,
   formaterDuree,
@@ -24,8 +25,6 @@ import type { SystemMetrics } from "../../types/api";
 import { formatPct } from "./format";
 import { Explained, TONE } from "./usageDisplay";
 import { MetricsSkeleton } from "./ServerSkeletons";
-import { VerdictPanel } from "./VerdictPanel";
-import type { Level } from "./VerdictPanel";
 
 // Les graphiques (et recharts, ~420 Ko) ne se chargent qu'avec l'onglet, pas avec le reste
 // de l'admin.
@@ -141,7 +140,8 @@ function deriveStatus(m: SystemMetrics) {
 type Status = ReturnType<typeof deriveStatus>;
 
 interface Issue {
-  level: Exclude<Level, "ok">;
+  /** Gravité du point : en panne, ou à surveiller. */
+  ton: "destructive" | "warning";
   text: string;
   href?: string;
 }
@@ -149,11 +149,11 @@ interface Issue {
 /** Les points d'attention, du plus grave au moins grave. */
 function buildIssues(m: SystemMetrics, s: Status): Issue[] {
   const issues: Issue[] = [];
-  if (!m.database.reachable) issues.push({ level: "down", text: "Base de données injoignable" });
+  if (!m.database.reachable) issues.push({ ton: "destructive", text: "Base de données injoignable" });
   const critical = m.incidents.open_critical;
   if (s.openTotal > 0) {
     issues.push({
-      level: critical > 0 ? "down" : "warn",
+      ton: critical > 0 ? "destructive" : "warning",
       text:
         `${compte(s.openTotal, "erreur")} ${participe("ouvert", s.openTotal, true)}` +
         (critical > 0 ? `, dont ${compte(critical, "critique")}` : ""),
@@ -161,22 +161,27 @@ function buildIssues(m: SystemMetrics, s: Status): Issue[] {
     });
   }
   if (s.backups.issue) {
-    issues.push({ level: "down", text: s.backups.issue, href: "/server?tab=backups" });
+    issues.push({ ton: "destructive", text: s.backups.issue, href: "/server?tab=backups" });
   }
   for (const key of RESOURCE_KEYS) {
     const ratio = s.ratios[key];
-    const { level } = TONE[usageTone(ratio)];
-    if (level !== "ok") issues.push({ level, text: `${RESOURCES[key].label} à ${formatPct(ratio)}` });
+    const { ton } = TONE[usageTone(ratio)];
+    if (ton === "destructive" || ton === "warning") {
+      issues.push({ ton, text: `${RESOURCES[key].label} à ${formatPct(ratio)}` });
+    }
   }
-  return [...issues.filter((i) => i.level === "down"), ...issues.filter((i) => i.level === "warn")];
+  return [
+    ...issues.filter((i) => i.ton === "destructive"),
+    ...issues.filter((i) => i.ton === "warning"),
+  ];
 }
 
 function HealthPanel({ issues }: { issues: Issue[] }) {
   if (issues.length === 0) return null;
   return (
     <VerdictPanel
-      level={issues[0].level}
-      title={`${compte(issues.length, "point")} d'attention`}
+      ton={issues[0].ton}
+      titre={`${compte(issues.length, "point")} d'attention`}
       detail={
         <ul
           aria-label="Points d'attention"

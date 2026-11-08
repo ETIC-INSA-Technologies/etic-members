@@ -8,7 +8,7 @@ import { LienProvider } from "@etic-insa/ui";
 import { Layout } from "./Layout";
 import { RouterLink } from "./RouterLink";
 import { resumeSso } from "../auth/ssoResumeNavigation";
-import { setMobileViewport } from "../test/matchMedia";
+import { setMobileViewport } from "@etic-insa/ui/test";
 
 // Droits du compte connecté : tous par défaut, un test en retire en remplissant `denied`.
 const auth = vi.hoisted(() => ({ denied: new Set<string>(), photoVersion: 0, hasPhoto: false }));

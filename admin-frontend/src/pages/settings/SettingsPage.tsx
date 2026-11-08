@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ComponentProps, FormEvent, ReactNode } from "react";
+import type { ComponentProps, FormEvent, ReactElement } from "react";
 import { useBlocker } from "react-router-dom";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import {
   ErrorBanner,
-  FieldDescription,
   FieldError,
   FieldLegend,
   FieldSet,
@@ -17,6 +16,7 @@ import {
   PageContainer,
   PageHeader,
   QueryErrorBanner,
+  ResetButton,
   SaveBar,
   SectionCard,
   Select,
@@ -98,16 +98,6 @@ type NumericKey =
 
 type Drafts = Record<NumericKey, string>;
 
-/** Identifiant du champ de chaque réglage (focus après « Rétablir »). */
-const FIELD_IDS: Record<NumericKey, string> = {
-  db_backup_max_count: "db-max",
-  media_backup_max_count: "media-max",
-  mandate_start_year: "mandate-start-year",
-  changeover_day: "changeover-day",
-  max_photo_size_bytes: "max-photo",
-  max_membership_form_size_bytes: "max-form",
-  max_request_body_bytes: "max-body",
-};
 type Errors = Partial<Record<NumericKey, string>>;
 
 const INTEGER_RE = /^\d+$/;
@@ -182,36 +172,10 @@ function validateDrafts(drafts: Drafts, month: number): Errors {
   return errors;
 }
 
-/**
- * Retour à la valeur par défaut d'un champ, en ligne d'aide sous le champ.
- *
- * Remplace la ligne « Défaut : <valeur> » qui s'affichait sous chacun des six réglages :
- * cette valeur n'intéresse qu'au moment où l'on s'en écarte, et la connaître sans pouvoir
- * y revenir d'un geste n'aidait personne. Rien ne s'affiche tant que le champ vaut son
- * défaut — la page ne porte donc plus aucune de ces lignes dans son état courant. Une valeur
- * refusée garde l'action à côté de son erreur : c'est justement le moment où revenir au
- * défaut rend service.
- */
-function DefaultHint({ children, onReset }: { children: ReactNode; onReset: () => void }) {
-  return (
-    <button
-      type="button"
-      className="cursor-pointer text-primary-text underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
-      onClick={onReset}
-    >
-      Rétablir {children}
-    </button>
-  );
-}
-
-/**
- * Erreur et retour au défaut sous un champ. `FormField` met l'aide avant l'erreur : l'action
- * « Rétablir » passe donc après le message quand il y en a un, pour que l'erreur suive le champ.
- */
-function helpProps(error: string | undefined, action: ReactNode) {
-  return error
-    ? { erreur: <>{error}{action ? <> {action}</> : null}</> }
-    : { description: action };
+/** Mêmes valeurs, quel que soit l'ordre des clés (les défauts du serveur n'ont pas forcément
+ *  celui des valeurs). */
+function sameValues(a: AppSettingsValues, b: AppSettingsValues): boolean {
+  return (Object.keys(a) as (keyof AppSettingsValues)[]).every((key) => a[key] === b[key]);
 }
 
 type NumericInputProps = Omit<ComponentProps<typeof Input>, "value" | "onChange"> & {
@@ -275,7 +239,7 @@ function SettingsPageContent() {
 
   // Le formulaire savait déjà qu'il était modifié — il pilote le bouton « Enregistrer » — mais
   // ne le disait à personne : quitter la page ou fermer l'onglet emportait la saisie sans un mot.
-  const dirty = serverValues !== null && JSON.stringify(form) !== JSON.stringify(serverValues);
+  const dirty = serverValues !== null && form !== null && !sameValues(form, serverValues);
 
   useUnsavedChangesWarning(dirty);
 
@@ -290,7 +254,7 @@ function SettingsPageContent() {
     ),
   );
 
-  if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data) {
+  if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data || !serverValues) {
     return (
       <PageContainer largeur="xl">
         <PageHeader titre="Paramètres" description={PAGE_SUBTITLE} />
@@ -321,9 +285,6 @@ function SettingsPageContent() {
   }
 
   function resetToDefault(key: NumericKey) {
-    // Le bouton « Rétablir » disparaît avec l'écart : le focus irait sur la page. Il revient
-    // au champ rétabli.
-    document.getElementById(FIELD_IDS[key])?.focus();
     if (key === "changeover_day") {
       setDrafts((prev) => (prev ? { ...prev, changeover_day: defaultDrafts.changeover_day } : prev));
       set("mandate_changeover", defaults.mandate_changeover);
@@ -332,11 +293,40 @@ function SettingsPageContent() {
     setDraft(key, defaultDrafts[key]);
   }
 
-  /** L'action « Rétablir <défaut> », ou rien quand le champ est déjà à son défaut. */
-  function defaultAction(key: NumericKey, label: ReactNode): ReactNode {
-    if (atDefault(key)) return null;
-    return <DefaultHint onReset={() => resetToDefault(key)}>{label}</DefaultHint>;
+  /** Le ↶ d'un champ (`action` de son `FormField`), masqué tant qu'il vaut son défaut. Le
+   *  focus revient au champ rétabli (`ResetButton`). */
+  function resetButton(key: NumericKey, valeur: string | number) {
+    return (
+      <ResetButton
+        valeur={String(valeur)}
+        masque={atDefault(key)}
+        onRetablir={() => resetToDefault(key)}
+      />
+    );
   }
+
+  /** « Annuler » : retour aux valeurs enregistrées, saisies refusées comprises. */
+  const cancel = () => {
+    forgetSaved();
+    setForm(serverValues);
+    setDrafts(draftsFrom(serverValues));
+  };
+
+  /** ↶ général : tous les champs à leur défaut, sans rien enregistrer. */
+  const resetAll = () => {
+    forgetSaved();
+    setForm({ ...serverValues, ...defaults });
+    setDrafts(defaultDrafts);
+  };
+
+  // Le ↶ général n'a rien à faire si la saisie vaut déjà tous les défauts, ni si l'enregistré
+  // les vaut (« Annuler » y revient alors, et le ↶ ferait passer l'écran pour enregistré).
+  const allAtDefault =
+    (Object.keys(defaultDrafts) as NumericKey[]).every(atDefault) &&
+    // Même comparaison que le ↶ de `CronField`.
+    form.db_backup_cron.trim() === defaults.db_backup_cron.trim() &&
+    form.media_backup_cron.trim() === defaults.media_backup_cron.trim();
+  const savedAtDefault = sameValues(serverValues, { ...serverValues, ...defaults });
 
   /** Une saisie après un enregistrement efface « Enregistré », même si elle revient aux valeurs
    *  enregistrées. */
@@ -391,11 +381,6 @@ function SettingsPageContent() {
     });
   }
 
-  const changeoverReset = defaultAction(
-    "changeover_day",
-    formatMmddLabel(defaults.mandate_changeover),
-  );
-
   return (
     <PageContainer largeur="xl">
       <form className="flex flex-col gap-6" onSubmit={handleSubmit} noValidate>
@@ -422,10 +407,8 @@ function SettingsPageContent() {
               <FormField
                 id="db-max"
                 libelle="Copies conservées"
-                {...helpProps(
-                  errors.db_backup_max_count,
-                  defaultAction("db_backup_max_count", defaults.db_backup_max_count),
-                )}
+                erreur={errors.db_backup_max_count}
+                action={resetButton("db_backup_max_count", defaults.db_backup_max_count)}
               >
                 <NumericInput
                   className="max-w-24"
@@ -448,10 +431,8 @@ function SettingsPageContent() {
               <FormField
                 id="media-max"
                 libelle="Copies conservées"
-                {...helpProps(
-                  errors.media_backup_max_count,
-                  defaultAction("media_backup_max_count", defaults.media_backup_max_count),
-                )}
+                erreur={errors.media_backup_max_count}
+                action={resetButton("media_backup_max_count", defaults.media_backup_max_count)}
               >
                 <NumericInput
                   className="max-w-24"
@@ -472,7 +453,7 @@ function SettingsPageContent() {
                 label="Photo de profil"
                 value={drafts.max_photo_size_bytes}
                 error={errors.max_photo_size_bytes}
-                action={defaultAction(
+                action={resetButton(
                   "max_photo_size_bytes",
                   formaterOctets(defaults.max_photo_size_bytes),
                 )}
@@ -483,7 +464,7 @@ function SettingsPageContent() {
                 label="Bulletin d'adhésion (PDF)"
                 value={drafts.max_membership_form_size_bytes}
                 error={errors.max_membership_form_size_bytes}
-                action={defaultAction(
+                action={resetButton(
                   "max_membership_form_size_bytes",
                   formaterOctets(defaults.max_membership_form_size_bytes),
                 )}
@@ -494,7 +475,7 @@ function SettingsPageContent() {
                 label="Plafond global d'une requête"
                 value={drafts.max_request_body_bytes}
                 error={errors.max_request_body_bytes}
-                action={defaultAction(
+                action={resetButton(
                   "max_request_body_bytes",
                   formaterOctets(defaults.max_request_body_bytes),
                 )}
@@ -506,12 +487,16 @@ function SettingsPageContent() {
           <SectionCard titre="Mandat">
             <div className="flex flex-col gap-5">
               {/* Deux contrôles pour une date : un groupe nommé par sa légende, chaque contrôle
-                  nommé à part (Jour, Mois), l'erreur et le retour au défaut sous les deux. */}
+                  nommé à part (Jour, Mois), le ↶ à leur droite et l'erreur sous les deux. Hors
+                  d'un `FormField`, le ↶ dit lui-même quel libellé citer et qui reprend le
+                  focus. */}
               <FieldSet className="gap-2">
-                <FieldLegend variant="label">Date de changement de mandat</FieldLegend>
+                <FieldLegend id="changeover-legend" variant="label">
+                  Date de changement de mandat
+                </FieldLegend>
                 <div className="flex items-center gap-2">
                   <NumericInput
-                    id={FIELD_IDS.changeover_day}
+                    id="changeover-day"
                     aria-label="Jour"
                     className="w-16"
                     value={drafts.changeover_day}
@@ -535,19 +520,23 @@ function SettingsPageContent() {
                       ))}
                     </SelectContent>
                   </Select>
+                  <ResetButton
+                    valeur={formatMmddLabel(defaults.mandate_changeover)}
+                    masque={atDefault("changeover_day")}
+                    libelleId="changeover-legend"
+                    cible="changeover-day"
+                    onRetablir={() => resetToDefault("changeover_day")}
+                  />
                 </div>
                 {errors.changeover_day ? (
                   <FieldError id="changeover-error">{errors.changeover_day}</FieldError>
                 ) : null}
-                {changeoverReset ? <FieldDescription>{changeoverReset}</FieldDescription> : null}
               </FieldSet>
               <FormField
                 id="mandate-start-year"
                 libelle="Première année de mandat"
-                {...helpProps(
-                  errors.mandate_start_year,
-                  defaultAction("mandate_start_year", defaults.mandate_start_year),
-                )}
+                erreur={errors.mandate_start_year}
+                action={resetButton("mandate_start_year", defaults.mandate_start_year)}
               >
                 <NumericInput
                   className="max-w-24"
@@ -573,6 +562,8 @@ function SettingsPageContent() {
           enCours={updateMutation.isPending}
           desactive={!dirty || hasErrors}
           enregistre={updateMutation.isSuccess && !dirty}
+          onAnnuler={dirty ? cancel : undefined}
+          retablirDefauts={{ onRetablir: resetAll, masque: allAtDefault || savedAtDefault }}
         />
       </form>
 
@@ -589,14 +580,14 @@ interface SizeFieldProps {
   label: string;
   value: string; // draft, in MiB
   error?: string;
-  /** « Rétablir 5 Mo », ou rien quand le champ est à son défaut. */
-  action?: ReactNode;
+  /** Le ↶ du champ. */
+  action: ReactElement;
   onChange: (raw: string) => void;
 }
 
 function SizeField({ id, label, value, error, action, onChange }: SizeFieldProps) {
   return (
-    <FormField id={id} libelle={label} {...helpProps(error, action)}>
+    <FormField id={id} libelle={label} erreur={error} action={action}>
       <InputGroup className="max-w-36">
         <InputGroupInput
           type="text"

@@ -5,6 +5,7 @@ import {
   FieldLegend,
   FieldSet,
   Input,
+  ResetButton,
   SegmentedControl,
 } from "@etic-insa/ui";
 
@@ -57,13 +58,23 @@ export function CronField({ idPrefix, value, defaultValue, onChange }: CronField
       <FieldLegend id={legendId} variant="label">
         Cadence
       </FieldLegend>
-      <SegmentedControl
-        aria-labelledby={legendId}
-        valeur={cronPreset(value)}
-        options={CRON_OPTIONS}
-        onValeurChange={onChange}
-        className="self-start"
-      />
+      <div className="flex items-center gap-2">
+        <SegmentedControl
+          id={`${idPrefix}-preset`}
+          aria-labelledby={legendId}
+          valeur={cronPreset(value)}
+          options={CRON_OPTIONS}
+          onValeurChange={onChange}
+        />
+        {/* Le focus revient au préréglage rétabli (ou au groupe, pour une expression libre). */}
+        <ResetButton
+          valeur={cronPlain(defaultValue) ?? defaultValue}
+          masque={value.trim() === defaultValue.trim()}
+          libelleId={legendId}
+          cible={`${idPrefix}-preset`}
+          onRetablir={() => onChange(defaultValue)}
+        />
+      </div>
       <Disclosure
         ouvert={openAdvanced}
         onOuvertChange={setOpenAdvanced}
@@ -89,7 +100,6 @@ export function CronField({ idPrefix, value, defaultValue, onChange }: CronField
         />
         <FieldDescription id={`${idPrefix}-aide`}>
           Interprétée en UTC, prise en compte au prochain cycle du service de sauvegarde.
-          Défaut&nbsp;: <span className="font-mono">{defaultValue}</span>
         </FieldDescription>
       </Disclosure>
     </FieldSet>

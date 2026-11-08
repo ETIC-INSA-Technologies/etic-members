@@ -9,7 +9,7 @@
 @import "@etic-insa/ui/styles.css";
 
 /* Classes employées par les composants de la bibliothèque installée. En développement, quand
-   les sources d'etic-packages sont à côté, vite.config.ts ajoute aussi leur @source. */
+   les sources d'etic-packages sont à côté, leur plugin Vite ajoute aussi leur @source. */
 @source "../node_modules/@etic-insa/ui/dist";
 
 /* Thème de Members, clair puis sombre (le reste du thème vient de la bibliothèque) :
