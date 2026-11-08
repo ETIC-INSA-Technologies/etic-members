@@ -58,16 +58,15 @@ function SkeletonUsageRing() {
 }
 
 /**
- * L'onglet Métriques : verdict, les quatre vraies tuiles (libellés compris), la carte
+ * L'onglet Métriques : les quatre vraies tuiles (libellés compris), la carte
  * « Système » (courbe du processeur à gauche, anneaux de la mémoire et du disque à droite,
  * mêmes grille et hauteurs que `ResourceCharts`), la carte « Base de données » et la ligne de
  * l'instantané. Les tuiles et l'en-tête des courbes sont colorés selon l'état, inconnu ici :
- * tons neutres.
+ * tons neutres. Pas de verdict : le panneau n'apparaît que s'il y a un point d'attention.
  */
 export function MetricsSkeleton() {
   return (
     <SkeletonZone className="flex flex-col gap-4">
-      <SkeletonVerdict />
       <StatGrid>
         {[
           { libelle: "Base de données", href: "/server?tab=storage" },

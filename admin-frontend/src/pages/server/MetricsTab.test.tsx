@@ -149,7 +149,7 @@ describe("MetricsTab", () => {
     expect(points.join(" ")).not.toMatch(/Mémoire/);
   });
 
-  it("dit que tout fonctionne quand rien n'appelle l'attention", async () => {
+  it("n'affiche aucun panneau quand rien n'appelle l'attention", async () => {
     vi.mocked(systemApi.metrics).mockResolvedValue({
       ...METRICS,
       system: {
@@ -161,7 +161,9 @@ describe("MetricsTab", () => {
       backups: { ...METRICS.backups, db_backup_overdue: false },
     });
     renderTab();
-    expect(await screen.findByText("Tout fonctionne normalement")).toBeInTheDocument();
+    // Tuiles et jauges disent déjà chacune que tout va bien : pas de bandeau en doublon.
+    expect(await screen.findByText("À jour")).toBeInTheDocument();
+    expect(screen.queryByText(/fonctionne normalement|point.* d'attention/)).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Points d'attention" })).not.toBeInTheDocument();
   });
 

@@ -32,12 +32,12 @@ import type { Level } from "./VerdictPanel";
 const SystemCharts = lazy(() => import("./ResourceCharts"));
 
 /*
- * L'onglet répond d'abord à « est-ce que tout va bien ? » (le panneau de verdict, qui
- * nomme chaque point d'attention), puis montre les quatre états clés (tuiles) et les
- * ressources du serveur en graphiques (courbe du processeur, anneaux de la mémoire et du
- * disque ; vert, orange dès 80 %, rouge dès 90 %). Tuiles, graphiques et panneau lisent le
- * même état, calculé une fois (`deriveStatus`) : le panneau ne juge rien que la page
- * n'affiche déjà.
+ * L'onglet montre les quatre états clés (tuiles) et les ressources du serveur en graphiques
+ * (courbe du processeur, anneaux de la mémoire et du disque ; vert, orange dès 80 %, rouge
+ * dès 90 %). Le panneau de verdict, en tête, n'apparaît que s'il y a des points d'attention
+ * et les nomme : quand tout va bien, tuiles et jauges le disent déjà chacune, un bandeau
+ * « tout va bien » ferait doublon. Tuiles, graphiques et panneau lisent le même état,
+ * calculé une fois (`deriveStatus`) : le panneau ne juge rien que la page n'affiche déjà.
  */
 
 /** Ancienneté compacte d'une tuile : « 3 j », « 18 h », sans « il y a ». */
@@ -172,15 +172,7 @@ function buildIssues(m: SystemMetrics, s: Status): Issue[] {
 }
 
 function HealthPanel({ issues }: { issues: Issue[] }) {
-  if (issues.length === 0) {
-    return (
-      <VerdictPanel
-        level="ok"
-        title="Tout fonctionne normalement"
-        detail="Aucun point d'attention : base de données, erreurs, sauvegardes et ressources du serveur ne signalent rien d'anormal."
-      />
-    );
-  }
+  if (issues.length === 0) return null;
   return (
     <VerdictPanel
       level={issues[0].level}
