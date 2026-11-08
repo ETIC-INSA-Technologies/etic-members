@@ -391,9 +391,10 @@ if ! flock -n 9; then
   flock 9
 fi
 
-# Dans un worktree : relier les dépendances installées de main, et refuser des dépendances
-# déclarées différentes de celles de main (le script le dit sur la sortie d'erreur). Sous le
-# verrou : le script peut installer une copie propre au worktree, deux à la fois la casseraient.
+# Partout : refuser le Node de Windows sous WSL. Dans un worktree : relier les dépendances
+# installées de main, et refuser des dépendances déclarées différentes de celles de main (le
+# script le dit sur la sortie d'erreur). Sous le verrou : le script peut installer une copie
+# propre au worktree, deux à la fois la casseraient.
 if [[ -x scripts/preparer-worktree.sh ]]; then
   scripts/preparer-worktree.sh --silencieux 9>&- || exit 2
 fi
@@ -471,14 +472,15 @@ for (const [nom, avis] of Object.entries(rapport.vulnerabilities).sort())
 # --exclude-editable` : le paquet du projet, installé en éditable, n'est pas sur PyPI), une
 # vulnérabilité par ligne ; pip-audit doit être installé dans cet environnement. Le gel est
 # complet : `--no-deps --disable-pip` évite à pip-audit un venv temporaire et une résolution
-# (0,4 s au lieu de 8). Code 1 si l'audit n'a pas abouti.
-pip_audit() {
-  local gel rapport
+# (0,4 s au lieu de 8). Code 1 si l'audit n'a pas abouti. Sous-shell : son `trap` retire le gel
+# même quand le contrôle est interrompu (Ctrl-C, arrêt du verifier).
+pip_audit() (
+  rapport=
   gel=$(mktemp)
+  trap 'rm -f "$gel"' EXIT
   "$1" -m pip freeze --exclude-editable > "$gel" 2> /dev/null &&
     rapport=$(timeout 180 "$1" -m pip_audit --strict --progress-spinner off --no-deps \
       --disable-pip -r "$gel" -f json 2> /dev/null)
-  rm -f "$gel"
   "$1" -I -c '
 import json, sys
 
@@ -492,7 +494,7 @@ for paquet in paquets:
         ident, correctif = avis["id"], ", ".join(avis.get("fix_versions", [])) or "aucun"
         print(f"{nom} {version} : {ident} (corrigé en {correctif})")
 ' <<< "${rapport:-}"
-}
+)
 
 # cycles_images : `.github/scripts/cycles-images.sh` sans argument (brique images, sans Docker,
 # réseau) ; ses lignes ✘ et ⚠ sont les constats, son code 2 (réseau, API) rend le contrôle

@@ -48,6 +48,28 @@ racine=$(git rev-parse --show-toplevel)
 # Le premier worktree listé est toujours le checkout principal.
 principal=$(git worktree list --porcelain | awk 'NR == 1 { print $2 }')
 
+# Sous WSL, le PATH se termine par celui de Windows : sans Node Linux actif (alias `default` de
+# nvm vers une version non installée, nvm non chargé), `npm` et `npx` sont ceux de Windows. Ils
+# tournent, mais installent des `node_modules` inutilisables sous Linux (binaires `.cmd`, sans
+# bit d'exécution). Refus avant tout lien ou installation, checkout principal compris
+# (`verifier.sh` passe par ici), si le dépôt suit un package.json.
+if grep -qi microsoft /proc/sys/kernel/osrelease 2> /dev/null &&
+  git -C "$racine" ls-files -- '*package.json' | grep -q .; then
+  node_linux=1
+  for outil in node npm npx; do
+    chemin=$(command -v "$outil" || true)
+    if [[ -z "$chemin" || "$chemin" == /mnt/* ]]; then
+      echo "✘ $outil : ${chemin:-absent du PATH}${chemin:+ (Windows)}" >&2
+      node_linux=0
+    fi
+  done
+  if ((!node_linux)); then
+    echo "  Un Node Linux est requis. Avec nvm : \`nvm alias default <version installée>\`" >&2
+    echo "  (\`nvm ls\` les liste ; \`N/A\` = aucune), puis rouvrir la session." >&2
+    exit 1
+  fi
+fi
+
 if [[ "$racine" == "$principal" ]]; then
   dire "Checkout principal : rien à préparer."
   exit 0
