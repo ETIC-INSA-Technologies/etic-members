@@ -3,27 +3,28 @@
 > Décompte précis réalisé avec [`cloc`](https://github.com/AlDanial/cloc) v2.10, qui sépare le
 > **code** réel des **commentaires** et des **lignes vides**. Périmètre : les fichiers suivis par
 > git et les nouveaux fichiers pas encore commités, **sauf tout ce qu'un `.gitignore` écarte** (même
-> un fichier déjà suivi). Généré le **2026-11-10**.
+> un fichier déjà suivi), **et sauf les fichiers que personne n'écrit** : verrous de dépendances
+> (`package-lock.json`, `uv.lock`) et fichiers générés (`admin-frontend/src/types/openapi.gen.ts`,
+> `DATABASE.erd.json`). Généré le **2026-11-10**.
 
 ---
 
 ## En bref
 
-Le projet représente **~81 800 lignes de code**, réparties sur **432 fichiers**. Une fois les
+Le projet représente **~59 900 lignes de code**, réparties sur **429 fichiers**. Une fois les
 tests mis à part :
 
 | | Code effectif | Code de tests | Total |
 |---|---:|---:|---:|
 | 🐍 **Backend** (Python / FastAPI) | 15 372 | 11 196 | 26 568 |
-| 🟦 **Frontend** (TypeScript + CSS / React) | 29 915 | 8 272 | 38 187 |
-| 🗂️ **Config & doc** (JSON, Markdown, YAML…) | — | — | 17 094 |
-| **Total** | **45 287** | **19 468** | **81 849** |
+| 🟦 **Frontend** (TypeScript + CSS / React) | 17 172 | 8 272 | 25 444 |
+| 🗂️ **Config & doc** (Markdown, Shell, YAML…) | — | — | 7 921 |
+| **Total** | **32 544** | **19 468** | **59 933** |
 
 - Côté **backend**, les tests pèsent **~73 %** du code applicatif : la couverture est dense.
-- Côté **frontend**, les tests pèsent **~28 %** du code effectif — **~48 %** si l'on écarte les
-  types OpenAPI générés (voir plus bas).
+- Côté **frontend**, les tests pèsent **~48 %** du code effectif.
 
-À cela s'ajoutent **~17 400 lignes de commentaires**, signe d'un code plutôt bien documenté
+À cela s'ajoutent **~14 200 lignes de commentaires**, signe d'un code plutôt bien documenté
 (surtout côté Python, où 27 % des lignes non vides sont des commentaires).
 
 ---
@@ -47,17 +48,15 @@ test de `src/test/` (`setup.ts` ; la doublure `matchMedia` vient désormais de `
 
 | Catégorie | Fichiers | Code | Commentaires | Vides |
 |---|---:|---:|---:|---:|
-| TypeScript effectif | 149 | 29 895 | 6 228 | 1 446 |
-| &nbsp;&nbsp;↳ dont types générés (`src/types/openapi.gen.ts`) | 1 | 12 743 | 3 234 | 1 |
-| &nbsp;&nbsp;↳ dont TypeScript écrit à la main | 148 | 17 152 | 2 994 | 1 445 |
+| TypeScript effectif | 148 | 17 152 | 2 994 | 1 445 |
 | CSS (`src/tailwind.css`) | 1 | 20 | 16 | 2 |
-| **Total effectif** | **150** | **29 915** | **6 244** | **1 448** |
+| **Total effectif** | **149** | **17 172** | **3 010** | **1 447** |
 | TypeScript de tests | 56 | 8 272 | 330 | 1 066 |
-| **Total frontend** | **206** | **38 187** | **6 574** | **2 514** |
+| **Total frontend** | **205** | **25 444** | **3 340** | **2 513** |
 
-> `cloc` regroupe `.ts` et `.tsx` sous « TypeScript ». `openapi.gen.ts` est produit à partir du
-> schéma OpenAPI du backend (`scripts/gen-api.mjs`) : il gonfle le volume sans être du code
-> maintenu à la main.
+> `cloc` regroupe `.ts` et `.tsx` sous « TypeScript ». Les types `src/types/openapi.gen.ts`
+> (12 743 lignes de code), produits à partir du schéma OpenAPI du backend (`scripts/gen-api.mjs`),
+> ne sont pas comptés : ils gonfleraient le volume sans être du code maintenu à la main.
 
 ---
 
@@ -65,10 +64,10 @@ test de `src/test/` (`setup.ts` ; la doublure `matchMedia` vient désormais de `
 
 | Langage | Fichiers | Code | Commentaires | Vides |
 |---|---:|---:|---:|---:|
-| JSON | 8 | 9 312 | 0 | 4 |
-| Markdown | 11 | 5 582 | 0 | 1 516 |
+| Markdown | 11 | 5 586 | 0 | 1 517 |
 | Bourne Shell | 13 | 1 563 | 550 | 167 |
 | YAML | 4 | 349 | 306 | 46 |
+| JSON | 6 | 135 | 0 | 4 |
 | Dockerfile | 3 | 67 | 76 | 25 |
 | JavaScript | 1 | 49 | 22 | 6 |
 | TOML | 1 | 43 | 16 | 6 |
@@ -77,10 +76,11 @@ test de `src/test/` (`setup.ts` ; la doublure `matchMedia` vient désormais de `
 | SVG | 2 | 22 | 0 | 0 |
 | Mako | 1 | 18 | 0 | 8 |
 | HTML | 1 | 15 | 8 | 0 |
-| **Total** | **47** | **17 094** | **1 035** | **1 806** |
+| **Total** | **45** | **7 921** | **1 035** | **1 807** |
 
-> Le JSON est dominé par deux fichiers générés : `DATABASE.erd.json` (5 211 lignes) et
-> `admin-frontend/package-lock.json` (3 965 lignes).
+> Ne sont pas comptés les deux fichiers JSON générés : `DATABASE.erd.json` (5 211 lignes) et
+> `admin-frontend/package-lock.json` (3 965 lignes). Le JSON restant, ce sont les manifestes
+> (`package.json`, `tsconfig`).
 
 ---
 
@@ -88,12 +88,12 @@ test de `src/test/` (`setup.ts` ; la doublure `matchMedia` vient désormais de `
 
 | Langage | Fichiers | Code | Commentaires | Vides |
 |---|---:|---:|---:|---:|
-| TypeScript | 205 | 38 167 | 6 558 | 2 512 |
 | Python | 179 | 26 568 | 9 838 | 7 628 |
-| JSON | 8 | 9 312 | 0 | 4 |
-| Markdown | 11 | 5 582 | 0 | 1 516 |
+| TypeScript | 204 | 25 424 | 3 324 | 2 511 |
+| Markdown | 11 | 5 586 | 0 | 1 517 |
 | Bourne Shell | 13 | 1 563 | 550 | 167 |
 | YAML | 4 | 349 | 306 | 46 |
+| JSON | 6 | 135 | 0 | 4 |
 | Dockerfile | 3 | 67 | 76 | 25 |
 | JavaScript | 1 | 49 | 22 | 6 |
 | TOML | 1 | 43 | 16 | 6 |
@@ -103,7 +103,7 @@ test de `src/test/` (`setup.ts` ; la doublure `matchMedia` vient désormais de `
 | CSS | 1 | 20 | 16 | 2 |
 | Mako | 1 | 18 | 0 | 8 |
 | HTML | 1 | 15 | 8 | 0 |
-| **Total** | **432** | **81 849** | **17 447** | **11 948** |
+| **Total** | **429** | **59 933** | **14 213** | **11 948** |
 
 ---
 
@@ -111,9 +111,11 @@ test de `src/test/` (`setup.ts` ; la doublure `matchMedia` vient désormais de `
 
 ```bash
 # Fichiers suivis + nouveaux fichiers non ignorés, MOINS les fichiers suivis qu'un .gitignore
-# écarte (git ls-files -c les garde sinon : un motif ajouté après coup ne les sort pas du dépôt)
+# écarte (git ls-files -c les garde sinon : un motif ajouté après coup ne les sort pas du dépôt),
+# MOINS les verrous de dépendances et les fichiers générés
+EXCLUS='(^|/)package-lock\.json$|\.lock$|openapi\.gen\.ts$|(^|/)DATABASE\.erd\.json$'
 F() { comm -23 <(git ls-files -co --exclude-standard "$@" | sort) \
-               <(git ls-files -ci --exclude-standard "$@" | sort); }
+               <(git ls-files -ci --exclude-standard "$@" | sort) | grep -vE "$EXCLUS"; }
 CLOC() { npx --yes cloc --quiet --hide-rate "$@"; }
 
 # Global
@@ -121,11 +123,14 @@ CLOC --list-file=<(F)
 
 # Backend : effectif / tests
 CLOC --list-file=<(F backend | grep -v '^backend/tests/') --include-lang=Python
-CLOC --list-file=<(F backend/tests)
+CLOC --list-file=<(F backend/tests) --include-lang=Python
 
 # Frontend : effectif / tests
 CLOC --list-file=<(F admin-frontend | grep -vE '\.test\.tsx?$|^admin-frontend/src/test/') --include-lang=TypeScript,CSS
 CLOC --list-file=<(F admin-frontend/src | grep -E '\.test\.tsx?$|^admin-frontend/src/test/')
+
+# Config & doc : tout le reste
+CLOC --list-file=<(F | grep -vE '^backend/.*\.py$|^admin-frontend/.*\.(tsx?|css)$')
 ```
 
 `npx cloc` suffit (ou `npm install -g cloc` puis `cloc` directement). Tout ce que les `.gitignore`
