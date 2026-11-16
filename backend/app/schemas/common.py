@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel
 
@@ -16,7 +16,8 @@ DESCRIPTION_MAX_LENGTH = 2000
 class ErrorDetail(BaseModel):
     code: str
     message: str
-    details: dict | None = None
+    # Always present, ``{}`` when empty (core/errors.py::_envelope).
+    details: dict[str, Any]
 
 
 class ErrorEnvelope(BaseModel):

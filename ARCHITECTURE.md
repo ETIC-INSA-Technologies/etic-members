@@ -63,8 +63,8 @@ etic_members/
       main.py                # app factory, router registration, middleware
       core/
         config.py            # Settings (pydantic-settings)
-        logging.py           # structured logging + token/secret redaction
-        errors.py            # standard error envelope + exception handlers
+        logging.py           # logging (stderr, texte) + masquage + X-Request-ID
+        errors.py            # standard error envelope + exception handlers + filet d'exceptions
         db.py                # engine, SessionLocal, get_db dependency
         backup_crypto.py     # chiffrement AES-256-GCM des sauvegardes avant envoi au bucket S3
         constants.py         # WILDCARD_PERMISSION, CORE_PERMISSION_CODES, CORE_GROUP_CODES
@@ -360,6 +360,13 @@ Every error response:
 { "error": { "code": "forbidden", "message": "Permission insuffisante.", "details": { "required_permission": "eticmembers.members.manage" } } }
 ```
 HTTP codes: 400 invalid request, 401 unauthenticated, 403 insufficient permission, 404 not found, 409 uniqueness/consistency conflict, 413 body too large, 422 validation, 429 rate limited (`code: rate_limited`, `details.retry_after_seconds`, en-tête `Retry-After`), 500 server error (dont `server_misconfigured` : clé de signature absente). Never leak stack traces, secrets, tokens, DB internals. Every response also carries `Cache-Control: no-store` (RFC 6749 §5.1 — posé sur toute l'API plutôt que sur les seules routes à jetons), except file downloads (member photo, membership form: `private, no-cache` with `ETag`/`Last-Modified` and a `304` answered after the access check, so the members list does not re-download every avatar). `core/errors.py` installs global exception handlers producing this shape; feature code raises a shared `AppError(code, message, http_status, details)` (defined in `core/errors.py`).
+
+- **`details` toujours présent** (`{}` quand il est vide) : `error.details.x` se lit sans tester la clé (même règle qu'ETIC Docs et etic_auth ; `ErrorDetail` le déclare requis dans l'OpenAPI).
+- **`HTTPException` du framework** : ses en-têtes sont rendus (`Allow` d'une 405, code `method_not_allowed`) ; au-delà de 499, `detail` n'est jamais renvoyé — message interne générique, détail au journal.
+- **Exceptions non gérées : `ExceptionNetMiddleware`**, middleware le plus interne. Le handler `Exception` seul est appelé par le `ServerErrorMiddleware` de Starlette, *hors* de toute la pile : sa 500 sortait sans CORS, en-têtes de sécurité ni `X-Request-ID`, et l'admin voyait une erreur réseau opaque. Le filet répond la 500 standard depuis l'intérieur (si la réponse n'a pas commencé), journalise, enregistre l'incident dans `server_events` (trace comprise), pose un marqueur dans le scope, puis relaie l'exception : le handler `Exception`, rappelé ensuite, voit le marqueur et ne refait rien — un seul incident. Il ne sert plus que de dernier recours (exception levée par un middleware au-dessus du filet).
+- **Pile de middlewares, de l'extérieur vers l'intérieur** (`main.create_app`, commentée) : `RequestIdMiddleware` > `SecurityHeadersMiddleware` > CORS > `RateLimitMiddleware` > `BodySizeLimitMiddleware` > `ExceptionNetMiddleware` > application. **Tous en ASGI pur** : `BaseHTTPMiddleware` exécute l'application dans une tâche séparée et relance ses exceptions — la 500 du filet ne le traverserait pas avec ses en-têtes, et le `ContextVar` de l'identifiant de requête ne se propagerait pas. Une réponse produite en profondeur (500, 413, 429) remonte ainsi toutes les couches et reçoit leurs en-têtes.
+- **Identifiant de requête** : `X-Request-ID` lu en entrée (assaini : `[A-Za-z0-9._-]`, 64 caractères ; sinon `uuid4`), réémis sur toute réponse, exposé au JS de l'admin (`expose_headers` du CORS), porté par chaque ligne de log (`… app.errors [<id>] message`, `-` hors requête) et par l'incident d'une 500 (`server_events.context.request_id`, colonne JSON existante, sans migration).
+- **Journaux** : texte sur stderr. Les loggers d'uvicorn (accès compris) sont renvoyés vers le handler racine, sinon leurs lignes échappaient au masquage et à l'identifiant. `redact()` masque, en plus de `SENSITIVE_KEYS`, la valeur de **chaque** paramètre de query string cité (`?search=[REDACTED]`) — toutes les valeurs, pas une liste qui se périmerait ; `redact_structure` (journal d'audit) garde son seul masquage par clé exacte et laisse les URL entières.
 
 ## 9. Permission → endpoint map (cahier §12–15, §18.2)
 

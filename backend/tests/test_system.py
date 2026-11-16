@@ -137,32 +137,8 @@ def test_bulk_resolve_requires_permission(client, make_member):
     assert resp.status_code == 403
 
 
-def test_unhandled_exception_is_recorded(app):
-    """A 500 raised in a request is captured as a critical incident."""
-    from starlette.testclient import TestClient
-
-    from app.core.db import SessionLocal
-    from app.models import ServerEvent
-
-    before = SessionLocal()
-    count_before = before.query(ServerEvent).filter_by(source="exception").count()
-    before.close()
-
-    # Register a route that raises, hitting the global unhandled handler.
-    @app.get("/api/v1/_boom_test")
-    def _boom():
-        raise RuntimeError("kaboom")
-
-    # raise_server_exceptions=False so the client returns the 500 envelope
-    # instead of re-raising, letting the handler run to completion.
-    boom_client = TestClient(app, raise_server_exceptions=False)
-    resp = boom_client.get("/api/v1/_boom_test")
-    assert resp.status_code == 500
-
-    after = SessionLocal()
-    count_after = after.query(ServerEvent).filter_by(source="exception").count()
-    after.close()
-    assert count_after == count_before + 1
+# The unhandled-exception incident (exactly one row, trace kept) is covered by
+# tests/test_errors.py.
 
 
 # --- Metrics (/system/metrics) --------------------------------------------------

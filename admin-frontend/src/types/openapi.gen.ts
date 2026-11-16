@@ -2141,9 +2141,9 @@ export interface components {
             /** Message */
             message: string;
             /** Details */
-            details?: {
+            details: {
                 [key: string]: unknown;
-            } | null;
+            };
         };
         /**
          * ErrorEnvelope

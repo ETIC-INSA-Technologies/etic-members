@@ -13,18 +13,27 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.ext import api_ext
 from app.api.v1 import api_v1
 from app.api.v1.health import router as health_router
 from app.core.config import check_startup_configuration, settings
-from app.core.errors import error_response, rate_limited, register_exception_handlers
-from app.core.logging import configure_logging, get_logger
+from app.core.errors import (
+    AppError,
+    ExceptionNetMiddleware,
+    error_response,
+    rate_limited,
+    register_exception_handlers,
+)
+from app.core.logging import (
+    REQUEST_ID_HEADER,
+    RequestIdMiddleware,
+    configure_logging,
+    get_logger,
+)
 from app.schemas.common import ErrorEnvelope
 from app.services import app_settings
 
@@ -121,17 +130,13 @@ class BodySizeLimitMiddleware:
         if declared is not None:
             try:
                 if int(declared) > max_bytes:
-                    response = JSONResponse(
-                        status_code=413,
-                        content={
-                            "error": {
-                                "code": "payload_too_large",
-                                "message": "Fichier ou requête trop volumineux.",
-                                "details": {"max_bytes": max_bytes},
-                            }
-                        },
+                    exc = AppError(
+                        "payload_too_large",
+                        "Fichier ou requête trop volumineux.",
+                        413,
+                        {"max_bytes": max_bytes},
                     )
-                    await response(scope, receive, send)
+                    await error_response(exc)(scope, receive, send)
                     return
             except ValueError:
                 pass  # malformed header — let the server/framework reject it
@@ -153,16 +158,37 @@ class BodySizeLimitMiddleware:
         await self.app(scope, limited_receive, send)
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next) -> Response:
-        response = await call_next(request)
-        for key, value in _SECURITY_HEADERS.items():
-            if key == "Content-Security-Policy" and request.url.path in _CSP_EXEMPT_PATHS:
-                continue
-            response.headers.setdefault(key, value)
-        if settings.is_production:
-            response.headers.setdefault("Strict-Transport-Security", _HSTS)
-        return response
+class SecurityHeadersMiddleware:
+    """Adds ``_SECURITY_HEADERS`` (and HSTS in production) to every response.
+
+    Pure ASGI, not ``BaseHTTPMiddleware``: the latter runs the app in a separate task and
+    re-raises its exceptions, so the 500 of the exception net (core/errors.py) would never
+    get through it with its headers, and the request id's ``ContextVar`` would not propagate.
+    ``setdefault``: a route that knows better keeps its own value (file downloads'
+    ``Cache-Control``)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        with_csp = scope.get("path", "") not in _CSP_EXEMPT_PATHS
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for key, value in _SECURITY_HEADERS.items():
+                    if key == "Content-Security-Policy" and not with_csp:
+                        continue
+                    headers.setdefault(key, value)
+                if settings.is_production:
+                    headers.setdefault("Strict-Transport-Security", _HSTS)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 @dataclass(frozen=True)
@@ -542,8 +568,17 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
 
-    # Innermost of the custom middleware so its 413 responses still get CORS +
-    # security headers from the layers added below.
+    # Middlewares — ``add_middleware`` stacks on top: the LAST one added is the OUTERMOST.
+    # From the outside in:
+    #   request id > security headers > CORS > rate limit > body size > exception net > app.
+    # Every middleware here is pure ASGI (no ``BaseHTTPMiddleware``): a response produced deep
+    # in the stack — 500, 413, 429 — goes back up through all the layers above it and gets
+    # their headers, and the request id's ``ContextVar`` reaches every log line.
+
+    # Innermost: an unhandled exception becomes the standard 500 here, inside the stack, so
+    # it carries CORS, security headers and request id (see its docstring in core/errors.py).
+    app.add_middleware(ExceptionNetMiddleware)
+    # Under CORS and the security headers for the same reason: its 413 must carry them.
     app.add_middleware(BodySizeLimitMiddleware)
     # Sous CORS (ajouté ci-dessous, donc plus externe) : une 429 renvoyée ici doit porter
     # les en-têtes CORS, sinon le navigateur affiche une erreur CORS opaque au lieu du
@@ -557,8 +592,13 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # Without it the admin's JS cannot read the id to quote it in a bug report.
+        expose_headers=[REQUEST_ID_HEADER],
     )
     app.add_middleware(SecurityHeadersMiddleware)
+    # Outermost: every response carries the id, CORS preflight and 429 included, and every
+    # line logged during the request — uvicorn's access line too — quotes it.
+    app.add_middleware(RequestIdMiddleware)
 
     register_exception_handlers(app)
 

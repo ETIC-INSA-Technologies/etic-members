@@ -1,6 +1,13 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v2.1.0** — 2026-10-30 · toute `2.1.x` décrit le même contrat
+> **v2.2.0** — 2026-11-16 · toute `2.2.x` décrit le même contrat
+>
+> `2.2.0` : **ajout compatible**, enveloppe d'erreur et corrélation. `error.details` est
+> désormais **toujours présent** (`{}` quand il est vide) au lieu d'être omis. Toute réponse
+> porte un en-tête `X-Request-ID` (celui de la requête s'il est fourni, assaini, sinon généré) :
+> le citer en signalant un incident permet de retrouver la requête dans les journaux d'ETIC
+> Members. Une erreur `500` sort aussi dans l'enveloppe standard dans tous les cas. Un
+> satellite qui lit `details` avec un repli `{}` n'a rien à changer.
 >
 > `2.1.0` : **ajout compatible**, préférences d'interface partagées par toute la suite (§3.6).
 > `GET /api/ext/v1/me` renvoie un champ de plus, `preferences: { theme }` (`system` | `light`
@@ -918,7 +925,8 @@ position {code, name, category, is_board}, pole {code, name} }`.
 | `member_id` inconnu sur `/authz/permissions` | `404` | la liaison locale est périmée : reliez le compte |
 | Membre désactivé sur `/authz/permissions` | `200`, `permissions: []` | afficher « compte désactivé » |
 
-Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`
+Toutes les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details"}}`,
+`details` toujours présent (`{}` s'il est vide)
 (sauf l'introspection et la révocation, toujours `200`). Chaque connexion (jeton délivré
 à l'échange du code) et chaque rejeu détecté sont journalisés dans l'audit
 d'ETIC Members avec l'application concernée. Les rafraîchissements réussis laissent une trace

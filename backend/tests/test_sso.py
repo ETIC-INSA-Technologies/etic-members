@@ -408,6 +408,7 @@ def test_app_revoked_between_code_and_exchange(client, make_member, make_app):
     assert resp.json()["error"] == {
         "code": "application_revoked",
         "message": "Application révoquée.",
+        "details": {},
     }
 
 
@@ -423,7 +424,11 @@ def test_member_disabled_between_code_and_exchange(client, make_member, make_app
         session.close()
     resp = redeem(client, app, secret, code)
     assert resp.status_code == 403
-    assert resp.json()["error"] == {"code": "member_disabled", "message": "Compte désactivé."}
+    assert resp.json()["error"] == {
+        "code": "member_disabled",
+        "message": "Compte désactivé.",
+        "details": {},
+    }
     assert _failure_reasons("sso.token_exchange_failed") == ["member_disabled"]
 
 
@@ -750,6 +755,7 @@ def _assert_invalid_app_token(resp) -> None:
     assert resp.json()["error"] == {
         "code": "unauthenticated",
         "message": "Jeton applicatif invalide.",
+        "details": {},
     }
 
 
@@ -797,7 +803,11 @@ def test_ext_me_disabled_member_is_403(client, make_member, make_app):
         session.close()
     resp = _ext_me(client, app, secret, token)
     assert resp.status_code == 403
-    assert resp.json()["error"] == {"code": "member_disabled", "message": "Compte désactivé."}
+    assert resp.json()["error"] == {
+        "code": "member_disabled",
+        "message": "Compte désactivé.",
+        "details": {},
+    }
 
 
 def test_ext_me_refuses_forged_and_non_integer_tv_tokens(client, make_member, make_app):

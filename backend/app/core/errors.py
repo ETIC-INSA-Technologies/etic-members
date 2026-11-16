@@ -17,18 +17,24 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.core.logging import get_logger
+from app.core.logging import get_logger, get_request_id
 
 logger = get_logger("app.errors")
+
+_INTERNAL_MESSAGE = "Erreur interne du serveur."
 
 
 def _format_traceback(exc: BaseException) -> str:
     return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
 
 
-def _record_incident(request: Request, **kwargs: Any) -> None:
+def _record_incident(scope: Scope, **kwargs: Any) -> None:
     """Persist an HTTP-triggered incident to the ``server_events`` table.
+
+    The request id goes into ``context`` (free JSON column): it links the row to the log lines
+    of the same request without a migration.
 
     Imported lazily to avoid a circular import (services -> db -> settings) at
     module load, and wrapped so incident recording never breaks the response.
@@ -36,13 +42,81 @@ def _record_incident(request: Request, **kwargs: Any) -> None:
     try:
         from app.services import server_events
 
+        request_id = get_request_id()
         server_events.record(
-            http_method=request.method,
-            path=request.url.path,
+            http_method=scope.get("method"),
+            path=scope.get("path"),
+            context={"request_id": request_id} if request_id else None,
             **kwargs,
         )
     except Exception:  # pragma: no cover - defensive
         logger.exception("Failed to record server incident")
+
+
+# Set in the ASGI scope once the exception net has logged and recorded an unhandled
+# exception, so the ``Exception`` handler, called afterwards by Starlette's
+# ServerErrorMiddleware with the same exception, does not do it a second time.
+_SCOPE_EXCEPTION_RECORDED = "eticmembers.exception_recorded"
+
+
+def _record_unhandled(scope: Scope, exc: BaseException) -> None:
+    """Log the real error server-side and record it, trace included — never in the response."""
+    logger.error(
+        "Unhandled exception on %s %s",
+        scope.get("method"),
+        scope.get("path"),
+        exc_info=exc,
+    )
+    _record_incident(
+        scope,
+        level="critical",
+        source="exception",
+        message=f"{type(exc).__name__}: {exc}",
+        detail=_format_traceback(exc),
+        status_code=500,
+    )
+    scope[_SCOPE_EXCEPTION_RECORDED] = True
+
+
+class ExceptionNetMiddleware:
+    """Turns an unhandled exception into the standard 500 **from inside** the middleware stack.
+
+    The ``Exception`` handler alone is not enough: Starlette calls it from its
+    ServerErrorMiddleware, which sits outside every user middleware. A 500 produced there
+    crosses neither CORS nor the security headers nor the request id: the admin's browser sees
+    an opaque network error instead of the API's message. Installed as the innermost
+    middleware (``main.create_app``), this net answers before those layers.
+
+    The exception is then **relayed**: the server (which closes the request with its own log
+    line) and ``TestClient`` still see it. The scope marker keeps the ``Exception`` handler from
+    logging and recording it again: exactly one ``server_events`` row.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_tracking(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_tracking)
+        except Exception as exc:
+            _record_unhandled(scope, exc)
+            # Headers already sent: nothing coherent can follow, the server cuts the
+            # connection rather than us writing a second body.
+            if not response_started:
+                await _internal_error_response()(scope, receive, send)
+            raise
 
 
 # Map HTTP status codes to stable error codes for framework-raised errors.
@@ -85,10 +159,13 @@ class AppError(Exception):
 
 
 def _envelope(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
-    body: dict[str, Any] = {"error": {"code": code, "message": message}}
-    if details:
-        body["error"]["details"] = details
-    return body
+    """The error body. ``details`` is always present (``{}`` when empty), as in ETIC Docs and
+    etic_auth: a client reads ``error.details.x`` without testing the key first."""
+    return {"error": {"code": code, "message": message, "details": details or {}}}
+
+
+def _internal_error_response() -> JSONResponse:
+    return JSONResponse(status_code=500, content=_envelope("internal_error", _INTERNAL_MESSAGE))
 
 
 def error_response(exc: AppError) -> JSONResponse:
@@ -147,7 +224,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         if exc.http_status >= 500:
             logger.error("AppError %s: %s", exc.code, exc.message)
             _record_incident(
-                request,
+                request.scope,
                 level="error",
                 source="exception",
                 message=f"{exc.code}: {exc.message}",
@@ -178,22 +255,24 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
         code = _STATUS_CODE_MAP.get(exc.status_code, "error")
-        message = exc.detail if isinstance(exc.detail, str) else "Erreur."
-        return JSONResponse(status_code=exc.status_code, content=_envelope(code, message))
+        if exc.status_code >= 500:
+            # A 5xx detail is written by a library for its own logs, not for the client.
+            logger.error("HTTP %d on %s: %s", exc.status_code, request.url.path, exc.detail)
+            message = _INTERNAL_MESSAGE
+        else:
+            message = exc.detail if isinstance(exc.detail, str) else "Erreur."
+        # ``headers`` carries what the status requires (``Allow`` of a 405, ``WWW-Authenticate``…).
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=_envelope(code, message),
+            headers=exc.headers,
+        )
 
     @app.exception_handler(Exception)
     async def _unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
-        # Log the real error server-side; never leak internals to the client.
-        logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
-        _record_incident(
-            request,
-            level="critical",
-            source="exception",
-            message=f"{type(exc).__name__}: {exc}",
-            detail=_format_traceback(exc),
-            status_code=500,
-        )
-        return JSONResponse(
-            status_code=500,
-            content=_envelope("internal_error", "Erreur interne du serveur."),
-        )
+        # Last resort, for what escapes even the exception net (an exception raised by a
+        # middleware above it). The usual case was already logged and recorded by
+        # ExceptionNetMiddleware: the marker avoids a second trace and a second incident.
+        if not request.scope.get(_SCOPE_EXCEPTION_RECORDED):
+            _record_unhandled(request.scope, exc)
+        return _internal_error_response()

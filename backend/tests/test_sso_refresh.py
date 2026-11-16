@@ -541,6 +541,7 @@ def test_revoked_application_is_403_on_every_endpoint_and_its_rows_are_left_unto
         assert resp.json()["error"] == {
             "code": "application_revoked",
             "message": "Application révoquée.",
+            "details": {},
         }
     (row,) = rows()
     assert row.used_at is None and row.revoked_at is None

@@ -9,7 +9,12 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import uuid
+from contextvars import ContextVar
 from typing import Any
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import settings
 
@@ -56,13 +61,47 @@ _KV_PATTERN = re.compile(
 # Bearer tokens in free text.
 _BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]+")
 
+# Query string cited in a log line: from ``?`` to the first blank, quote or fragment. That is its
+# shape in uvicorn's access line (``"GET /api/v1/members?search=alice HTTP/1.1"``) as in an
+# exception message quoting a URL.
+_QUERY_STRING_PATTERN = re.compile(r"\?([^\s\"'#<>]+)")
+
+
+def _mask_query_params(match: re.Match[str]) -> str:
+    """``?search=alice&limit=20`` → ``?search=[REDACTED]&limit=[REDACTED]``: the names stay
+    (enough to diagnose), the values go."""
+    params = []
+    for param in match.group(1).split("&"):
+        if not param:
+            params.append(param)
+        elif "=" in param:
+            params.append(f"{param.split('=', 1)[0]}={REDACTED}")
+        else:
+            # A segment without ``=`` can be a value on its own (``?alice%40etic-insa.com``).
+            params.append(REDACTED)
+    return "?" + "&".join(params)
+
+
+def _redact_secrets(text: str) -> str:
+    text = _BEARER_PATTERN.sub("Bearer " + REDACTED, text)
+    return _KV_PATTERN.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}", text)
+
 
 def redact(text: str) -> str:
-    """Return ``text`` with sensitive values masked. Safe on non-string input."""
+    """Return a log line with sensitive values masked. Safe on non-string input.
+
+    On top of the ``SENSITIVE_KEYS`` rules, masks the value of EVERY query-string parameter
+    cited in the text — not a list of sensitive parameters: such a list goes stale as soon as a
+    route adds its own (``search=<e-mail>`` of the members list or the directory, ``member_id=``
+    of the rights read), whereas the parameter names suffice to diagnose. Log lines and
+    incidents only: ``redact_structure`` (audit journal) keeps URLs whole — a redirect URI's
+    query string is configuration, not personal data.
+    """
     if not isinstance(text, str):
         text = str(text)
-    text = _BEARER_PATTERN.sub("Bearer " + REDACTED, text)
-    text = _KV_PATTERN.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}", text)
+    text = _redact_secrets(text)
+    if "?" in text:
+        text = _QUERY_STRING_PATTERN.sub(_mask_query_params, text)
     return text
 
 
@@ -78,17 +117,81 @@ def redact_structure(value: Any) -> Any:
     if isinstance(value, list):
         return [redact_structure(v) for v in value]
     if isinstance(value, str):
-        return redact(value)
+        return _redact_secrets(value)
     return value
 
 
+# --- Request id (correlation) -------------------------------------------------------------
+
+# Read on the way in, re-emitted on the way out. ``X-Request-ID`` is the reverse proxies'
+# convention: a request can be followed from Traefik down to an incident row.
+REQUEST_ID_HEADER = "X-Request-ID"
+
+# ``default=None``, not a generated value: a line logged outside any request (startup, hourly
+# sweep) must show as such, not carry an invented id that correlates nothing.
+_request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
+
+# A client-supplied id ends up in every log line: restricted to a safe alphabet and a bounded
+# length, so it cannot inject a line break or forge another line.
+_REQUEST_ID_FORBIDDEN = re.compile(r"[^A-Za-z0-9._-]")
+_REQUEST_ID_MAX_LENGTH = 64
+
+
+def get_request_id() -> str | None:
+    """Id of the current request, or ``None`` outside one."""
+    return _request_id.get()
+
+
+def _sanitize_request_id(raw: str | None) -> str:
+    """The client's id cleaned up, or a fresh one when nothing usable is left."""
+    cleaned = _REQUEST_ID_FORBIDDEN.sub("", raw or "")[:_REQUEST_ID_MAX_LENGTH]
+    return cleaned or uuid.uuid4().hex
+
+
+class RequestIdMiddleware:
+    """Sets the request id for the duration of the request and returns it in the response.
+
+    Pure ASGI on purpose: ``BaseHTTPMiddleware`` runs the downstream app in a separate anyio
+    task, which would cut the ``ContextVar`` off from the layers that log.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request_id = _sanitize_request_id(Headers(scope=scope).get(REQUEST_ID_HEADER))
+        token = _request_id.set(request_id)
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_id)
+        finally:
+            _request_id.reset(token)
+
+
 class RedactionFilter(logging.Filter):
-    """Scrub the rendered message of every log record."""
+    """Scrub the rendered message of every log record, and stamp it with the request id."""
 
     def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003
+        record.request_id = get_request_id() or "-"
         try:
             record.msg = redact(record.getMessage())
             record.args = ()
+            # The traceback is appended by the Formatter from ``exc_info``, after this filter:
+            # rendered and redacted here (the Formatter reuses a set ``exc_text``), or an
+            # exception message quoting a token or a URL would reach stderr whole.
+            if record.exc_info and not record.exc_text:
+                record.exc_text = logging.Formatter().formatException(record.exc_info)
+            if record.exc_text:
+                record.exc_text = redact(record.exc_text)
         except Exception:  # never let logging break the request
             pass
         return True
@@ -124,13 +227,26 @@ def configure_logging() -> None:
     # sur stderr : les deux canaux restent lisibles dans `docker logs`.
     level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    # ``[request_id]`` : ``-`` outside a request (see RedactionFilter).
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s")
+    )
     handler.addFilter(RedactionFilter())
 
     root = logging.getLogger()
     root.handlers.clear()
     root.addHandler(handler)
     root.setLevel(level)
+
+    # uvicorn configures its loggers with their OWN handlers and ``propagate=False`` (access on
+    # stdout, the rest on stderr), before importing this app. Left so, its lines — the access
+    # line with its query string, the traceback of an exception relayed by the exception net
+    # (core/errors.py) — would bypass the redaction and the request id. Sent to the root handler
+    # instead: one format, one filter, stderr for every log line.
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uvicorn_logger = logging.getLogger(name)
+        uvicorn_logger.handlers.clear()
+        uvicorn_logger.propagate = True
 
     # Tame noisy third-party loggers a little.
     access = logging.getLogger("uvicorn.access")

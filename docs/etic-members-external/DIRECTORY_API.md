@@ -208,7 +208,8 @@ mettre en cache.
 | `GET /directory/members/{id}` : id inconnu / pas un UUID | `404 not_found` / `422` (membre servi quel que soit son statut) |
 | Trop de requêtes (`/members` : 60/min par IP et par application, 300 global ; `/officers`, `/reference` : 30/min par IP et par application, 120 global ; global et par application ne comptent que les identifiants valides ; `/members/{id}` non plafonné) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
 
-Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details?"}}`.
+Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details"}}`, `details`
+toujours présent (`{}` s'il est vide, depuis le 2026-11-16 : il était omis auparavant).
 
 **Bonnes pratiques :**
 
