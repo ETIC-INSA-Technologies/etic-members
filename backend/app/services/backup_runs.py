@@ -110,8 +110,9 @@ def sweep_stale(db: Session) -> None:
             _record_failure_event(run.target, message)
 
 
-def latest_run(db: Session, target: str) -> BackupRun | None:
-    """Most recent AGGREGATE run for ``target`` (whatever its status), or None.
+def latest_run(db: Session, target: str, *, finished: bool = False) -> BackupRun | None:
+    """Most recent AGGREGATE run for ``target`` (whatever its status — or, with
+    ``finished``, only a ``success``/``failed`` one), or None.
 
     Depuis la bascule ETIC Data, un cycle « database » laisse une ligne PAR base
     (``database_name`` renseigné) PLUS une ligne agrégée (``database_name`` NULL) portant
@@ -119,13 +120,12 @@ def latest_run(db: Session, target: str) -> BackupRun | None:
     maintenant » doit refléter : sans le filtre, la dernière ligne par base écrite (par
     ex. « globals : ok ») masquerait l'échec d'une autre base du même cycle.
     """
-    return db.execute(
-        select(BackupRun)
-        .where(BackupRun.target == target)
-        .where(BackupRun.database_name.is_(None))
-        .order_by(BackupRun.created_at.desc())
-        .limit(1)
-    ).scalar_one_or_none()
+    query = (
+        select(BackupRun).where(BackupRun.target == target).where(BackupRun.database_name.is_(None))
+    )
+    if finished:
+        query = query.where(BackupRun.status.in_(("success", "failed")))
+    return db.execute(query.order_by(BackupRun.created_at.desc()).limit(1)).scalar_one_or_none()
 
 
 def request_run(

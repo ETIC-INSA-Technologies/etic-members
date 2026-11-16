@@ -246,6 +246,15 @@ class Settings(BaseSettings):
     # ce qui est précisément leur intérêt le jour où l'hôte est compromis.
     BACKUP_S3_ENCRYPTION_KEY: str = ""
 
+    # Signal de vie sortant du service backup (app/maintenance/heartbeat.py), pour un outil
+    # de supervision externe « par signal » — sans lui donner accès au socket Docker. Vide :
+    # désactivé. Les URL portent souvent un jeton : jamais journalisées. Validées au
+    # démarrage du service (``backup_heartbeat_problem``), pas ici : une erreur pydantic
+    # recopierait la valeur fautive, donc le jeton, dans les logs.
+    BACKUP_HEARTBEAT_URL: str = ""
+    BACKUP_HEARTBEAT_FAIL_URL: str = ""
+    BACKUP_HEARTBEAT_INTERVAL_SECONDS: int = 300
+
     # These are only the DEFAULTS. The live values are stored in the ``app_settings``
     # table so an admin can change them from the "Paramètres" page without a redeploy
     # (see services/app_settings.py + api/v1/settings.py). A key absent from the table
@@ -408,6 +417,26 @@ class Settings(BaseSettings):
             )
         return None
 
+    def backup_heartbeat_problem(self) -> str | None:
+        """Pourquoi le signal de vie du service backup est mal configuré, ou None.
+
+        Le service refuse de démarrer tant qu'un problème subsiste. Le message nomme la
+        variable, jamais sa valeur : une URL de signal porte souvent un jeton secret.
+        """
+        for name in ("BACKUP_HEARTBEAT_URL", "BACKUP_HEARTBEAT_FAIL_URL"):
+            value = getattr(self, name).strip()
+            if value and not _is_http_url(value):
+                return (
+                    f"{name} doit être une URL http:// ou https:// complète (avec un hôte), "
+                    "ou rester vide pour désactiver ce signal."
+                )
+        if self.BACKUP_HEARTBEAT_INTERVAL_SECONDS < 60:
+            return (
+                f"BACKUP_HEARTBEAT_INTERVAL_SECONDS={self.BACKUP_HEARTBEAT_INTERVAL_SECONDS} : "
+                "le minimum est 60 secondes (défaut : 300)."
+            )
+        return None
+
     @property
     def is_production(self) -> bool:
         return self.APP_ENV == "production"
@@ -420,6 +449,16 @@ class Settings(BaseSettings):
     def mock_auth_enabled(self) -> bool:
         """Mock auth is only ever allowed outside production."""
         return self.AUTH_MODE == "mock" and not self.is_production
+
+
+def _is_http_url(value: str) -> bool:
+    """URL ``http(s)://`` avec un hôte."""
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 - lève sur un port illisible (« :abc »)
+    except ValueError:
+        return False
+    return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
 
 
 def _secret_problem(name: str, value: str) -> str | None:

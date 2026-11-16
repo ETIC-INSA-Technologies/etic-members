@@ -118,6 +118,22 @@ def _db_unreachable() -> None:
         _db_down_since = datetime.now(UTC)
 
 
+def probe_db() -> bool:
+    """La base répond-elle ? Un ``SELECT 1``, compté comme tout autre échange : en cas de
+    succès il rafraîchit ``_HEARTBEAT_FILE`` (``_db_reached``). Sert au signal de vie
+    sortant (``app.maintenance.heartbeat``) : même critère que le healthcheck Docker."""
+    from sqlalchemy import text
+
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
+    except Exception:  # noqa: BLE001 - la cause est déjà suivie par _db_down_since
+        _db_unreachable()
+        return False
+    _db_reached()
+    return True
+
+
 def _fmt_duration(seconds: float) -> str:
     days, rem = divmod(int(seconds) // 60, 1440)
     hours, minutes = divmod(rem, 60)

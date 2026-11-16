@@ -48,6 +48,10 @@ Cycle « media » (cadence ``media_backup_cron``, rétention ``media_backup_max_
    contenu) → même chaîne chiffrée → élagage. Une archive est COMPLÈTE (pas de liens durs ni
    de miroir dans un bucket) : c'est un point de restauration à elle seule.
 
+Supervision externe : ``app.maintenance.heartbeat`` (signal de vie sortant, optionnel —
+``BACKUP_HEARTBEAT_URL``), envoyé par son propre fil et après chaque cycle de ``run``. Les
+commandes ponctuelles (``database``, ``media``…) n'envoient aucun signal.
+
 Le service n'utilise QUE le rôle ``etic_backup`` (lecture seule, ``pg_read_all_data``) et
 des binaires client PostgreSQL 18 (étage ``pgclient`` du Dockerfile : un client plus ancien
 que le serveur refuse de dumper). Répertoire de travail : ``BACKUP_WORK_DIR`` (sinon le tmp
@@ -73,7 +77,7 @@ from pathlib import Path
 from app.core.backup_crypto import BackupCryptoError, encrypt_file, parse_key
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
-from app.maintenance import schedule
+from app.maintenance import heartbeat, schedule
 from app.services import backup_storage as storage
 
 logger = get_logger("maintenance.backup")
@@ -81,6 +85,7 @@ logger = get_logger("maintenance.backup")
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_UNCONFIGURED = 3  # stockage non configuré (BACKUP_S3_BUCKET vide) : rien à faire
+EXIT_MISCONFIGURED = 4  # réglage invalide (signal de vie) : le service refuse de démarrer
 
 # Temps maximal d'un pg_dump / d'une archive : au-delà, quelque chose est bloqué.
 _COMMAND_TIMEOUT = 3600
@@ -549,7 +554,7 @@ _TARGETS: list[tuple[str | None, str]] = [
 ]
 
 
-def _bootstrap() -> None:
+def _bootstrap(hb: heartbeat.Heartbeat | None = None) -> None:
     """Un déploiement neuf (ou une base nouvellement créée sur l'instance) ne doit pas rester
     sans protection jusqu'au premier tick — avec une cadence hebdomadaire, cela ferait
     jusqu'à sept jours sans le moindre dump. On vérifie cible PAR cible dans le bucket."""
@@ -570,10 +575,33 @@ def _bootstrap() -> None:
     missing = [d for d in [*databases, storage.GLOBALS_TARGET] if cat.newest_complete(d) is None]
     if databases and missing:
         logger.info("aucune sauvegarde de %s dans le bucket — cycle immédiat", ", ".join(missing))
-        run_database_cycle()
+        _run_cycle("database", None, hb)
     if cat.newest_complete(storage.MEDIA_TARGET) is None:
         logger.info("aucune archive média dans le bucket — cycle immédiat")
-        run_media_cycle()
+        _run_cycle("media", None, hb)
+
+
+def _run_cycle(target: str, run_id: uuid.UUID | None, hb: heartbeat.Heartbeat | None) -> bool:
+    """Un cycle de ``target``, puis le signal de vie qui en reflète l'issue."""
+    ok = run_database_cycle(run_id) if target == "database" else run_media_cycle(run_id)
+    if hb is not None:
+        hb.backup_finished(target, ok)
+    return ok
+
+
+def _announce_heartbeat(hb: heartbeat.Heartbeat) -> None:
+    """Dit au démarrage ce que fait le signal de vie — sans jamais citer ses URL."""
+    if hb.enabled:
+        logger.info(
+            "signal de vie activé : toutes les %d s et après chaque sauvegarde (échec %s)",
+            hb.interval,
+            "signalé" if hb.fail_url else "signalé par l'absence de signal",
+        )
+    elif settings.BACKUP_HEARTBEAT_FAIL_URL.strip():
+        logger.warning(
+            "BACKUP_HEARTBEAT_FAIL_URL est renseignée sans BACKUP_HEARTBEAT_URL : "
+            "signal de vie désactivé"
+        )
 
 
 def serve() -> int:
@@ -584,13 +612,13 @@ def serve() -> int:
         storage.bucket() or "(non configuré)",
         settings.BACKUP_DATABASES,
     )
-    _bootstrap()
+    hb = heartbeat.Heartbeat.from_settings()
+    _announce_heartbeat(hb)
+    hb.start()  # avant le bootstrap : le signal bat aussi pendant un premier cycle long
+    _bootstrap(hb)
     while True:
         for target, run_id in schedule.wait_for_any(_TARGETS):
-            if target == "database":
-                run_database_cycle(run_id)
-            else:
-                run_media_cycle(run_id)
+            _run_cycle(target, run_id, hb)
 
 
 # ── Outils opérateur ─────────────────────────────────────────────────────────────────────
@@ -653,6 +681,11 @@ def main(argv: list[str]) -> int:
 
     try:
         if args.command == "run":
+            problem = settings.backup_heartbeat_problem()
+            if problem:
+                logger.error("configuration refusée, le service ne démarre pas : %s", problem)
+                print(f"ÉCHEC : {problem}")
+                return EXIT_MISCONFIGURED
             return serve()
         if args.command == "database":
             return EXIT_OK if run_database_cycle() else EXIT_FAILED

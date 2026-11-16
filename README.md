@@ -290,6 +290,7 @@ lifespan d'uvicorn, qui journalise aussi les avertissements.
 | `ADMIN_FRONTEND_URL` | `https://admin.etic-insa.com` | repli sur la première origine d'`ALLOWED_ORIGINS` |
 | `FORWARDED_ALLOW_IPS` | sous-réseau de Traefik sur `dokploy-network` (`docker network inspect dokploy-network` → `Subnet`) | `*` : **refus** ; `127.0.0.1` (défaut) : avertissement — quotas par IP confondus avec le quota global, audit aveugle |
 | `BACKUP_S3_*` | voir « Sauvegardes » | avertissement : **aucune sauvegarde** |
+| `BACKUP_HEARTBEAT_*` | facultatif, voir « Sauvegardes » | vide : pas de signal de vie ; URL non `http(s)` ou intervalle < 60 s : **refus** du service backup |
 
 `API_PUBLIC_URL` et `ADMIN_FRONTEND_URL` doivent partager leur domaine enregistrable
 (`etic-insa.com`). Sinon le cookie SSO devient un cookie tiers et le SSO casse (avertissement au
@@ -350,6 +351,24 @@ Le détail (règles, contrat avec le reaper, surveillance) est dans
 - **Surveillance** : la page Sauvegardes est l'inventaire du bucket. Un échec, un retard, un envoi
   interrompu ou un bucket injoignable lève un incident critique. Un chien de garde passe toutes
   les 10 min.
+- **Signal de vie (supervision externe, optionnel)** : avec `BACKUP_HEARTBEAT_URL`, le service
+  appelle lui-même une URL, ce qui convient à tout outil de supervision par signal sans lui
+  ouvrir le socket Docker (exemples dans `.env.example`). Le signal est évalué toutes les
+  `BACKUP_HEARTBEAT_INTERVAL_SECONDS` (300 s par défaut, minimum 60) et juste après chaque
+  sauvegarde, planifiée ou lancée depuis la page Sauvegardes :
+  - **sain** : base joignable (même contrôle que le healthcheck Docker `/tmp/db-heartbeat`) et
+    dernier cycle bases comme médias réussi → appel de `BACKUP_HEARTBEAT_URL` ;
+  - **échec** sinon → appel de `BACKUP_HEARTBEAT_FAIL_URL` si elle est définie, rien sinon. Le
+    service reste en échec jusqu'à la prochaine sauvegarde réussie de la cible fautive, même
+    après un redémarrage (l'état repart du dernier bilan enregistré).
+
+  Régler l'outil de supervision pour alerter après environ **3 intervalles sans signal**
+  (15 min avec le défaut). Le signal continue pendant une sauvegarde longue. Une URL qui n'est
+  pas en `http(s)://` fait refuser le démarrage du service. Un envoi raté (délai de 5 s, sans
+  nouvelle tentative, dans un fil à part) ne gêne jamais les sauvegardes ; il est signalé
+  dans les journaux au plus une fois par heure. Les URL, qui
+  portent souvent un jeton, n'y apparaissent jamais. Les commandes ponctuelles
+  (`backup database`, `backup media`) n'envoient pas de signal.
 
 **Configuration** (Dokploy → Environment) :
 - `BACKUP_S3_ENDPOINT_URL` (`https://s3.sbg.io.cloud.ovh.net/`) ;
