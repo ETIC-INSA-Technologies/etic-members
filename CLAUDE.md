@@ -82,7 +82,7 @@ mock refusé par le backend).
 ETIC Docs (gestion documentaire des études, carte HubSpot + admin web) est un **client** de ce dépôt :
 il consomme le SSO (`/api/ext/v1/sso/*`) et l'annuaire externe (`/api/ext/v1/directory`), documentés
 dans `docs/etic-members-external/` ; la lecture des droits (`/api/ext/v1/authz`) lui est destinée.
-Il est accessible en lecture — chemin local (poste de Lino) : `/home/linov/etic-docs`, déclaré dans
+Il est accessible en lecture — chemin local (poste de Lino) : `/home/linov/etic_docs`, déclaré dans
 `.claude/settings.local.json` (non versionné, `permissions.additionalDirectories`).
 
 **Y aller avant de modifier un contrat qu'il consomme** — endpoints `/api/ext/v1/*`, flux SSO,
