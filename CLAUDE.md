@@ -7,7 +7,12 @@ Gestion des membres et RBAC de l'association ETIC : API FastAPI (`backend/`) + a
 **Fin de tâche : `scripts/verifier.sh [backend|contrat|frontend|images]`** (sans cible : tout). Il rejoue les contrôles
 de la CI, une ligne par étape, et **ne relance pas une étape dont les fichiers n'ont pas changé**
 depuis son dernier succès. `--corriger` applique d'abord les formateurs (en worktree seulement) ;
-`--force` ignore le cache. **Lire la dernière ligne** : `✔` tout a été joué ; `⚠` vert mais quelque
+`--force` ignore le cache. Le build Docker des images (plusieurs minutes) ne tourne que sur
+demande, `scripts/verifier.sh images` (ni sans cible ni par `--force`) ; sinon une ligne `–` le
+signale, sans avertissement. Le test complet des images à jour est celui de la CI, à chaque push
+et au passage planifié (un matin sur deux). Le demander en local seulement pour mettre au point
+un Dockerfile, l'entrypoint ou ce que l'image embarque.
+**Lire la dernière ligne** : `✔` tout a été joué (hors build Docker) ; `⚠` vert mais quelque
 chose reste à faire (étape non jouée, fichier régénéré à commiter, constat d'un contrôle :
 dépendances installées en retard — la commande est donnée —, vulnérabilité que la CI refusera).
 Un échec affiche la fin de son journal et le chemin du journal complet : le lire, ne pas relancer
@@ -40,7 +45,8 @@ Frontend (depuis `admin-frontend/`) :
   sous `.playwright-mcp/` : les relire avec `Read`, puis supprimer le dossier.
 
 Avant de pousser : `scripts/verifier.sh --force` rejoue tous les jobs de `.github/workflows/ci.yml`
-(format, contrat d'API, pip-audit, npm audit, images compris) sans cache. Toute modification de la
+(format, contrat d'API, pip-audit, npm audit, versions et cycles des images) sans cache, hors build
+Docker des images (`scripts/verifier.sh images` au besoin ; la CI le joue au push). Toute modification de la
 CI doit être reportée dans le bloc PROJET de `scripts/verifier.sh` (et dans
 `scripts/tester-images.sh` pour le job images).
 

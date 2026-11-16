@@ -62,7 +62,8 @@ set -uo pipefail
 # `tests-unitaires`…) : c'est ainsi qu'une étape non jouée est rattachée à sa cible.
 #
 # ETIC Members : chaque étape reprend une commande de `.github/workflows/ci.yml` (jobs backend,
-# frontend, images), de sorte que `✔` sur toutes les cibles implique une CI verte ; `⚠` nomme ce
+# frontend, images), de sorte que `✔` sur toutes les cibles implique une CI verte — sauf le build
+# Docker des images, trop long, joué seulement par `verifier.sh images` ; `⚠` nomme ce
 # qui la rougirait (audit du job audits, node_modules en retard sur le lockfile, openapi.gen.ts
 # régénéré à commiter, cycle de vie d'une image) ou une étape non jouée (images sans Docker :
 # code 3 si la cible est demandée explicitement). Le contrat d'API (gen:api), étape du job
@@ -130,6 +131,10 @@ corriger_projet() {
 #   <motif>  regex étendue : la dernière ligne du journal qui y répond sert de résumé
 #   <lus>    chemins (fichiers ou dossiers) et marqueurs `@…` que la commande lit
 #   --lourd                 prend le verrou commun à tous les worktrees pendant l'exécution
+#   --sur-demande           jouée seulement si sa cible est nommée (`verifier.sh images`), ni
+#                           par `tout` ni par `--force` : une ligne `–` la signale, sans
+#                           avertissement. Pour une étape de plusieurs minutes que la CI
+#                           rejoue à chaque push et au passage planifié (build Docker des images)
 #   --si <test> <raison>    jouée seulement si la commande <test> réussit ; sinon ⚠, sauf si
 #                           un succès est déjà en cache pour la même empreinte
 #   --ecrit <chemin>        la commande régénère ce chemin suivi, qu'elle lit aussi (code
@@ -317,10 +322,12 @@ etapes_projet() {
       'bash .github/scripts/versions-images.sh' \
       -- backend/Dockerfile backend/.python-version admin-frontend/Dockerfile \
       admin-frontend/.nvmrc admin-frontend/package.json .github/scripts/versions-images.sh
-    # Ce que lisent les deux contextes Docker (.dockerignore compris) et les scripts. En cache
-    # par contenu : une faille publiée depuis le dernier succès ne la relance pas (`--force`, ou
-    # le passage planifié de la CI).
-    etape --lourd --si 'docker info' 'Docker indisponible' \
+    # Build, scan et démarrage des images : plusieurs minutes, joués seulement par
+    # `verifier.sh images` (`--sur-demande`) ; le test complet des images à jour est celui de la
+    # CI, à chaque push et au passage planifié. Ce que lisent les deux contextes Docker
+    # (.dockerignore compris) et les scripts. En cache par contenu : une faille publiée depuis le
+    # dernier succès ne la relance pas (le passage planifié de la CI la voit).
+    etape --lourd --sur-demande --si 'docker info' 'Docker indisponible' \
       images "images : build, scan Trivy, démarrage" '✔|✘' 'scripts/tester-images.sh' \
       -- backend/Dockerfile backend/.dockerignore backend/.python-version backend/pyproject.toml \
       backend/uv.lock backend/app backend/seeds backend/alembic backend/alembic.ini \
@@ -562,10 +569,11 @@ empreinte() {
 declare -i en_cache=0 executees=0 echecs=0
 declare -a non_jouees=() # identifiants des étapes sautées faute de leur condition --si
 etape() {
-  local lourd=0 ecrit="" si="" raison="" id_large="" commande_large=""
+  local lourd=0 sur_demande=0 ecrit="" si="" raison="" id_large="" commande_large=""
   while [[ "$1" == --* ]]; do
     case "$1" in
       --lourd) lourd=1 && shift ;;
+      --sur-demande) sur_demande=1 && shift ;;
       --ecrit) ecrit=$2 && shift 2 ;;
       --si) si=$2 raison=$3 && shift 3 ;;
       --couverte-par) id_large=$2 commande_large=$3 && shift 3 ;;
@@ -582,6 +590,10 @@ etape() {
   fi
   shift 5
   lus_valides "etape $id" "$@"
+  if ((sur_demande)) && [[ " ${cibles[*]} " != *" ${id%%-*} "* ]]; then
+    printf '– %-26s non demandée : scripts/verifier.sh %s\n' "$libelle" "${id%%-*}"
+    return 0
+  fi
   local avant succes large
   # Un succès par empreinte, conservé : revenir à un état déjà vérifié (retrait d'un essai,
   # bascule de branche, fusion) ne relance rien non plus.
