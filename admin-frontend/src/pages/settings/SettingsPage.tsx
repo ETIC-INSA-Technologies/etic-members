@@ -3,6 +3,7 @@ import type { ComponentProps, FormEvent, ReactElement } from "react";
 import { useBlocker } from "react-router-dom";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
 import {
+  Button,
   ErrorBanner,
   FieldError,
   FieldLegend,
@@ -18,7 +19,6 @@ import {
   QueryErrorBanner,
   ResetButton,
   SaveBar,
-  SectionCard,
   Select,
   SelectContent,
   SelectItem,
@@ -29,8 +29,9 @@ import {
   useUnsavedChangesWarning,
 } from "@etic-insa/ui";
 import type { AppSettingsValues } from "../../types/api";
-import { BackupSubsection } from "./BackupSubsection";
+import { BackupSubsection, BackupTable, RESUME_SAUVEGARDES } from "./BackupSubsection";
 import { CronField } from "./CronField";
+import { SettingsSection } from "./SettingsSection";
 import { SettingsSkeleton } from "./SettingsSkeleton";
 import { RequirePermission } from "../../components/RequirePermission";
 import { getCurrentMandateYear } from "../../utils/mandateYear";
@@ -54,10 +55,29 @@ function formatMmdd(month: number, day: number): string {
   return `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/** « 1er avril », « 15 avril ». */
 function formatMmddLabel(value: string): string {
   const { month, day } = parseMmdd(value);
-  return `${day} ${MONTHS[month - 1] ?? ""}`.trim();
+  return `${day === 1 ? "1er" : day} ${MONTHS[month - 1] ?? ""}`.trim();
 }
+
+export type Section = "sauvegardes" | "envois" | "mandat";
+
+/** Les saisies de chaque section : une section repliée signale celle qui est refusée. */
+const SECTION_FIELDS: Record<Section, NumericKey[]> = {
+  sauvegardes: ["db_backup_max_count", "media_backup_max_count"],
+  envois: ["max_photo_size_bytes", "max_membership_form_size_bytes", "max_request_body_bytes"],
+  mandat: ["changeover_day", "mandate_start_year"],
+};
+
+const SECTIONS = Object.keys(SECTION_FIELDS) as Section[];
+
+/** Les sauvegardes s'ouvrent dépliées ; les deux autres sections se lisent à leur résumé. */
+const SECTIONS_INITIALES: Record<Section, boolean> = {
+  sauvegardes: true,
+  envois: false,
+  mandat: false,
+};
 
 /** Days in `month` (1-12). Uses a leap year, matching the backend's `date(2000, m, d)`. */
 function daysInMonth(month: number): number {
@@ -216,6 +236,7 @@ function SettingsPageContent() {
   // canonical (typed) values; `drafts` holds exactly what the user typed.
   const [form, setForm] = useState<AppSettingsValues | null>(null);
   const [drafts, setDrafts] = useState<Drafts | null>(null);
+  const [ouverts, setOuverts] = useState<Record<Section, boolean>>(SECTIONS_INITIALES);
 
   const serverValues: AppSettingsValues | null = useMemo(() => {
     if (!settingsQuery.data) return null;
@@ -254,18 +275,58 @@ function SettingsPageContent() {
     ),
   );
 
+  const toutOuvert = SECTIONS.every((cle) => ouverts[cle]);
+  // Le même en-tête pendant le chargement : rien ne saute à l'arrivée des données.
+  const enTete = (
+    <PageHeader
+      titre="Paramètres"
+      description={PAGE_SUBTITLE}
+      actions={
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() =>
+            setOuverts(
+              Object.fromEntries(SECTIONS.map((cle) => [cle, !toutOuvert])) as Record<
+                Section,
+                boolean
+              >,
+            )
+          }
+        >
+          {toutOuvert ? "Tout replier" : "Tout déplier"}
+        </Button>
+      }
+    />
+  );
+
   if (settingsQuery.isLoading || !form || !drafts || !settingsQuery.data || !serverValues) {
     return (
-      <PageContainer largeur="xl">
-        <PageHeader titre="Paramètres" description={PAGE_SUBTITLE} />
+      <PageContainer largeur="lg">
         {settingsQuery.isError ? (
-          <QueryErrorBanner requete={settingsQuery} />
+          <>
+            <PageHeader titre="Paramètres" description={PAGE_SUBTITLE} />
+            <QueryErrorBanner requete={settingsQuery} />
+          </>
         ) : (
-          <SettingsSkeleton />
+          <>
+            {enTete}
+            <SettingsSkeleton ouverts={ouverts} />
+          </>
         )}
       </PageContainer>
     );
   }
+
+  /** Ouverture d'une section, et son alerte : une saisie refusée qu'elle cache repliée. */
+  const section = (cle: Section) => ({
+    ouvert: ouverts[cle],
+    onOuvertChange: (ouvert: boolean) => setOuverts((prev) => ({ ...prev, [cle]: ouvert })),
+    alerte: SECTION_FIELDS[cle].some((key) => errors[key])
+      ? "Une valeur est à corriger."
+      : undefined,
+  });
 
   const defaults = settingsQuery.data.defaults;
   // Les défauts écrits comme ils s'affichent dans les champs (Mo pour les tailles, jour du
@@ -382,73 +443,79 @@ function SettingsPageContent() {
     });
   }
 
+  const anneeEnCours = getCurrentMandateYear(new Date(), form.mandate_changeover);
+
   return (
-    <PageContainer largeur="xl">
+    <PageContainer largeur="lg">
       <form className="flex flex-col gap-6" onSubmit={handleSubmit} noValidate>
-        <PageHeader titre="Paramètres" description={PAGE_SUBTITLE} />
+        {enTete}
 
         <ErrorBanner erreur={updateMutation.error} />
 
-        {/* Les deux sauvegardes se règlent exactement de la même façon : deux cartes
-            jumelles obligeaient à comparer de loin des champs identiques. Une seule carte,
-            deux colonnes séparées d'un filet, et ce que chacune sauvegarde se dit en
-            qualificatif du titre plutôt qu'en ligne d'introduction. */}
-        <SectionCard titre="Sauvegardes">
-          <div className="grid gap-6 md:grid-cols-2 md:divide-x md:[&>*:last-child]:pl-6 md:[&>*:first-child]:pr-6">
-            <BackupSubsection
-              titre="Base de données"
-              note="comptes, droits, mandats, journal…"
-            >
-              <CronField
-                idPrefix="db-cron"
-                value={form.db_backup_cron}
-                defaultValue={defaults.db_backup_cron}
-                onChange={(v) => set("db_backup_cron", v)}
-              />
-              <FormField
-                id="db-max"
-                libelle="Copies conservées"
-                erreur={errors.db_backup_max_count}
-                action={resetButton("db_backup_max_count", defaults.db_backup_max_count)}
-              >
-                <NumericInput
-                  className="max-w-24"
-                  value={drafts.db_backup_max_count}
-                  onChange={(raw) => setDraft("db_backup_max_count", raw)}
+        <div className="flex flex-col gap-3">
+          {/* Un tableau, une ligne par sauvegarde : elles se règlent de la même façon, les
+              champs se comparent en colonne. Le résumé dit ce que fait la section, pas ses
+              valeurs : elle s'ouvre dépliée, le tableau les montre. */}
+          <SettingsSection
+            titre="Sauvegardes"
+            resume={RESUME_SAUVEGARDES}
+            {...section("sauvegardes")}
+          >
+            <BackupTable>
+              <BackupSubsection titre="Base de données" note="comptes, droits, mandats, journal…">
+                <CronField
+                  idPrefix="db-cron"
+                  value={form.db_backup_cron}
+                  defaultValue={defaults.db_backup_cron}
+                  onChange={(v) => set("db_backup_cron", v)}
                 />
-              </FormField>
-            </BackupSubsection>
+                <FormField
+                  id="db-max"
+                  libelle="Copies conservées"
+                  erreur={errors.db_backup_max_count}
+                  action={resetButton("db_backup_max_count", defaults.db_backup_max_count)}
+                >
+                  <NumericInput
+                    className="max-w-24"
+                    value={drafts.db_backup_max_count}
+                    onChange={(raw) => setDraft("db_backup_max_count", raw)}
+                  />
+                </FormField>
+              </BackupSubsection>
 
-            <BackupSubsection
-              titre="Médias"
-              note="photos de profil, bulletins d'adhésion"
-            >
-              <CronField
-                idPrefix="media-cron"
-                value={form.media_backup_cron}
-                defaultValue={defaults.media_backup_cron}
-                onChange={(v) => set("media_backup_cron", v)}
-              />
-              <FormField
-                id="media-max"
-                libelle="Copies conservées"
-                erreur={errors.media_backup_max_count}
-                action={resetButton("media_backup_max_count", defaults.media_backup_max_count)}
-              >
-                <NumericInput
-                  className="max-w-24"
-                  value={drafts.media_backup_max_count}
-                  onChange={(raw) => setDraft("media_backup_max_count", raw)}
+              <BackupSubsection titre="Médias" note="photos de profil, bulletins d'adhésion">
+                <CronField
+                  idPrefix="media-cron"
+                  value={form.media_backup_cron}
+                  defaultValue={defaults.media_backup_cron}
+                  onChange={(v) => set("media_backup_cron", v)}
                 />
-              </FormField>
-            </BackupSubsection>
-          </div>
-        </SectionCard>
+                <FormField
+                  id="media-max"
+                  libelle="Copies conservées"
+                  erreur={errors.media_backup_max_count}
+                  action={resetButton("media_backup_max_count", defaults.media_backup_max_count)}
+                >
+                  <NumericInput
+                    className="max-w-24"
+                    value={drafts.media_backup_max_count}
+                    onChange={(raw) => setDraft("media_backup_max_count", raw)}
+                  />
+                </FormField>
+              </BackupSubsection>
+            </BackupTable>
+          </SettingsSection>
 
-        <div className="grid gap-6 lg:grid-cols-2">
           {/* Les trois plafonds se lisent ensemble : le global encadre les deux autres. */}
-          <SectionCard titre="Taille maximale des envois">
-            <div className="flex flex-col gap-5">
+          <SettingsSection
+            titre="Taille maximale des envois"
+            // Les tailles comme les champs les écrivent (Mo, deux décimales au plus).
+            resume={`Photo ${drafts.max_photo_size_bytes} Mo · Bulletin ${
+              drafts.max_membership_form_size_bytes
+            } Mo · Requête ${drafts.max_request_body_bytes} Mo`}
+            {...section("envois")}
+          >
+            <div className="grid gap-5 sm:grid-cols-3">
               <SizeField
                 id="max-photo"
                 label="Photo de profil"
@@ -483,78 +550,93 @@ function SettingsPageContent() {
                 onChange={(raw) => setDraft("max_request_body_bytes", raw)}
               />
             </div>
-          </SectionCard>
+          </SettingsSection>
 
-          <SectionCard titre="Mandat">
-            <div className="flex flex-col gap-5">
-              {/* Deux contrôles pour une date : un groupe nommé par sa légende, chaque contrôle
-                  nommé à part (Jour, Mois), le ↶ à leur droite et l'erreur sous les deux. Hors
-                  d'un `FormField`, le ↶ dit lui-même quel libellé citer et qui reprend le
-                  focus. */}
-              <FieldSet className="gap-2">
-                <FieldLegend id="changeover-legend" variant="label">
-                  Date de changement de mandat
-                </FieldLegend>
-                <div className="flex items-center gap-2">
+          <SettingsSection
+            titre="Mandat"
+            resume={`Bascule le ${formatMmddLabel(form.mandate_changeover)} · premier mandat ${
+              form.mandate_start_year
+            }`}
+            {...section("mandat")}
+          >
+            {/* Les colonnes des envois, au-dessus : la date, la première année, puis l'année en
+                cours, lue et non saisie (libellé estompé, pas de champ). Deux colonnes sur
+                tablette, empilées sur téléphone. */}
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                {/* Deux contrôles pour une date : un groupe nommé par sa légende, chaque contrôle
+                    nommé à part (Jour, Mois), le ↶ à leur droite et l'erreur sous les deux. Hors
+                    d'un `FormField`, le ↶ dit lui-même quel libellé citer et qui reprend le
+                    focus. */}
+                <FieldSet className="gap-2">
+                  <FieldLegend id="changeover-legend" variant="label">
+                    Date de changement de mandat
+                  </FieldLegend>
+                  <div className="flex items-center gap-2">
+                    <NumericInput
+                      id="changeover-day"
+                      aria-label="Jour"
+                      className="w-16"
+                      value={drafts.changeover_day}
+                      aria-invalid={errors.changeover_day ? true : undefined}
+                      aria-describedby={errors.changeover_day ? "changeover-error" : undefined}
+                      onChange={(raw) => setDraft("changeover_day", raw)}
+                    />
+                    <Select
+                      items={MONTH_ITEMS}
+                      value={String(month)}
+                      onValueChange={(value) => setMonth(Number(value))}
+                    >
+                      <SelectTrigger aria-label="Mois" className="w-36">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MONTH_ITEMS.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <ResetButton
+                      valeur={formatMmddLabel(defaults.mandate_changeover)}
+                      masque={atDefault("changeover_day")}
+                      libelleId="changeover-legend"
+                      cible="changeover-day"
+                      onRetablir={() => resetToDefault("changeover_day")}
+                    />
+                  </div>
+                  {errors.changeover_day ? (
+                    <FieldError id="changeover-error">{errors.changeover_day}</FieldError>
+                  ) : null}
+                </FieldSet>
+              </div>
+              <div>
+                <FormField
+                  id="mandate-start-year"
+                  libelle="Première année de mandat"
+                  erreur={errors.mandate_start_year}
+                  action={resetButton("mandate_start_year", defaults.mandate_start_year)}
+                >
                   <NumericInput
-                    id="changeover-day"
-                    aria-label="Jour"
-                    className="w-16"
-                    value={drafts.changeover_day}
-                    aria-invalid={errors.changeover_day ? true : undefined}
-                    aria-describedby={errors.changeover_day ? "changeover-error" : undefined}
-                    onChange={(raw) => setDraft("changeover_day", raw)}
+                    className="max-w-24"
+                    value={drafts.mandate_start_year}
+                    onChange={(raw) => setDraft("mandate_start_year", raw)}
                   />
-                  <Select
-                    items={MONTH_ITEMS}
-                    value={String(month)}
-                    onValueChange={(value) => setMonth(Number(value))}
-                  >
-                    <SelectTrigger aria-label="Mois" className="w-36">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MONTH_ITEMS.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <ResetButton
-                    valeur={formatMmddLabel(defaults.mandate_changeover)}
-                    masque={atDefault("changeover_day")}
-                    libelleId="changeover-legend"
-                    cible="changeover-day"
-                    onRetablir={() => resetToDefault("changeover_day")}
-                  />
-                </div>
-                {errors.changeover_day ? (
-                  <FieldError id="changeover-error">{errors.changeover_day}</FieldError>
-                ) : null}
-              </FieldSet>
-              <FormField
-                id="mandate-start-year"
-                libelle="Première année de mandat"
-                erreur={errors.mandate_start_year}
-                action={resetButton("mandate_start_year", defaults.mandate_start_year)}
-              >
-                <NumericInput
-                  className="max-w-24"
-                  value={drafts.mandate_start_year}
-                  onChange={(raw) => setDraft("mandate_start_year", raw)}
-                />
-              </FormField>
+                </FormField>
+              </div>
               {/* Ce que la date produit, plutôt qu'une phrase qui explique la règle : elle suit
                   la saisie et se vérifie d'un coup d'œil. */}
-              <p className="text-sm text-muted-foreground">
-                Année de mandat en cours :{" "}
-                <strong className="font-semibold text-foreground">
-                  {getCurrentMandateYear(new Date(), form.mandate_changeover)}
+              <div className="flex flex-col gap-2">
+                <span className="text-sm leading-snug text-muted-foreground">
+                  Année de mandat en cours
+                </span>
+                <strong className="flex h-8 items-center text-sm font-semibold">
+                  {anneeEnCours}
                 </strong>
-              </p>
+              </div>
             </div>
-          </SectionCard>
+          </SettingsSection>
         </div>
 
         <SaveBar

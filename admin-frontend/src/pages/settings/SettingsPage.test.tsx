@@ -58,13 +58,16 @@ describe("SettingsPage", () => {
     renderPage();
     expect(await screen.findAllByText("Chargement…")).toHaveLength(1);
     expect(screen.getByRole("heading", { name: "Paramètres" })).toBeInTheDocument();
-    // Les trois cartes, avec leurs vrais titres et libellés, sans aucun champ.
-    const titres = document.querySelectorAll("[data-slot=card-title]");
-    expect(Array.from(titres, (titre) => titre.textContent)).toEqual([
-      "Sauvegardes",
-      "Taille maximale des envois",
-      "Mandat",
-    ]);
+    // Les trois sections, avec leurs vrais titres et libellés, sans aucun champ.
+    // Le squelette est caché aux technologies d'assistance (`SkeletonZone`).
+    // Par leur nom : le texte d'un titre contient aussi le résumé de sa section.
+    const titres = screen.getAllByRole("heading", { level: 2, hidden: true });
+    expect(titres).toHaveLength(3);
+    titres.forEach((titre, i) =>
+      expect(titre).toHaveAccessibleName(
+        ["Sauvegardes", "Taille maximale des envois", "Mandat"][i],
+      ),
+    );
     expect(screen.getByText("Plafond global d'une requête")).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
@@ -96,8 +99,68 @@ describe("SettingsPage", () => {
     expect(resetLinks()).toHaveLength(0);
   });
 
+  it("replie les envois et le mandat à leur résumé, qui s'efface à l'ouverture", async () => {
+    renderPage();
+    const envois = "Photo 5 Mo · Bulletin 5 Mo · Requête 8 Mo";
+    expect(await screen.findByText(envois)).toBeInTheDocument();
+    expect(screen.getByText("Bascule le 1er avril · premier mandat 2010")).toBeInTheDocument();
+    // Les sauvegardes s'ouvrent dépliées, leur description effacée ; les champs repliés sont
+    // hors d'atteinte.
+    expect(screen.getByRole("button", { name: "Sauvegardes" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(
+      screen.queryByRole("textbox", { name: "Plafond global d'une requête" }),
+    ).not.toBeInTheDocument();
+
+    const section = screen.getByRole("button", { name: "Taille maximale des envois" });
+    expect(section).toHaveAccessibleDescription(envois);
+    fireEvent.click(section);
+    expect(
+      await screen.findByRole("textbox", { name: "Plafond global d'une requête" }),
+    ).toBeVisible();
+    // Le résumé se replie en fondu : resté dans la page, il n'est plus ni lu ni annoncé.
+    expect(section).not.toHaveAccessibleDescription();
+    expect(screen.getByText(envois).closest("[aria-hidden]")).not.toBeNull();
+  });
+
+  it("une section repliée sur une valeur refusée le dit à la place de son résumé", async () => {
+    renderPage();
+    const section = await screen.findByRole("button", { name: "Taille maximale des envois" });
+    fireEvent.click(section);
+    fireEvent.change(
+      await screen.findByRole("textbox", { name: "Plafond global d'une requête" }),
+      { target: { value: "abc" } },
+    );
+    expect(section).not.toHaveAccessibleDescription();
+
+    fireEvent.click(section);
+    await waitFor(() =>
+      expect(section).toHaveAccessibleDescription("Une valeur est à corriger."),
+    );
+  });
+
+  it("« Tout déplier » ouvre les trois sections, « Tout replier » les referme", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByLabelText("Copies conservées", { selector: "#db-max" });
+    await user.click(screen.getByRole("button", { name: "Tout déplier" }));
+    for (const nom of ["Sauvegardes", "Taille maximale des envois", "Mandat"]) {
+      expect(screen.getByRole("button", { name: nom }), nom).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    }
+    await user.click(screen.getByRole("button", { name: "Tout replier" }));
+    for (const nom of ["Sauvegardes", "Taille maximale des envois", "Mandat"]) {
+      expect(screen.getByRole("button", { name: nom })).toHaveAttribute("aria-expanded", "false");
+    }
+  });
+
   it("garde le retour au défaut sous une valeur refusée, avec l'erreur", async () => {
     renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Taille maximale des envois" }));
     // Par son rôle : le ↶ du champ cite aussi son libellé.
     const body = await screen.findByRole("textbox", { name: "Plafond global d'une requête" });
 
@@ -121,6 +184,7 @@ describe("SettingsPage", () => {
   it("rétablit le jour et le mois de la date de changement de mandat", async () => {
     const user = userEvent.setup();
     renderPage();
+    await user.click(await screen.findByRole("button", { name: "Mandat" }));
     const month = await screen.findByRole("combobox", { name: "Mois" });
 
     await user.click(month);
@@ -128,7 +192,7 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(month).toHaveTextContent("juin"));
     await user.click(
       await screen.findByRole("button", {
-        name: "Rétablir la valeur par défaut (1 avril) du champ Date de changement de mandat",
+        name: "Rétablir la valeur par défaut (1er avril) du champ Date de changement de mandat",
       }),
     );
 
@@ -141,6 +205,7 @@ describe("SettingsPage", () => {
     const user = userEvent.setup();
     renderPage();
     const copies = await screen.findByLabelText("Copies conservées", { selector: "#db-max" });
+    await user.click(screen.getByRole("button", { name: "Taille maximale des envois" }));
     const body = screen.getByRole("textbox", { name: "Plafond global d'une requête" });
 
     await user.clear(copies);
