@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { useBlocker } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import {
   Badge,
@@ -20,6 +21,8 @@ import {
   SelectValue,
   SkeletonPage,
   Textarea,
+  UnsavedChangesDialog,
+  useUnsavedChangesWarning,
 } from "@etic-insa/ui";
 
 import { meApi } from "../../api/me";
@@ -31,9 +34,24 @@ import { PermissionGroups } from "../../components/PermissionGroups";
 import { PhoneField } from "../../components/PhoneField";
 import { meDisplayName, meInitials } from "../../utils/memberName";
 import { ACCOUNT_TYPE_LABELS, GENDER_OPTIONS, NOTES_MAX_LENGTH } from "../../types/api";
-import type { Gender } from "../../types/api";
+import type { Gender, MeResponse, MeUpdateRequest } from "../../types/api";
 
 const GENDER_ITEMS = [{ value: "", label: "—" }, ...GENDER_OPTIONS];
+
+/** Ce que le formulaire change par rapport au profil enregistré, prêt pour `PATCH /me`. */
+function pendingChanges(
+  profile: MeResponse["profile"] | undefined,
+  draft: { gender: Gender | ""; phone: string; notes: string },
+): MeUpdateRequest {
+  const changes: MeUpdateRequest = {};
+  // Civilité et téléphone partent ensemble, comme avant la fusion des deux enregistrements.
+  if ((profile?.gender ?? "") !== draft.gender || (profile?.phone ?? "") !== draft.phone.trim()) {
+    changes.gender = draft.gender || null;
+    changes.phone = draft.phone.trim() || null;
+  }
+  if ((profile?.notes ?? "") !== draft.notes.trim()) changes.notes = draft.notes.trim() || null;
+  return changes;
+}
 
 function HelpText({ children }: { children: ReactNode }) {
   return <p className="text-sm text-muted-foreground">{children}</p>;
@@ -62,35 +80,60 @@ export function ProfilePage() {
   const [notes, setNotes] = useState("");
   const [confirmDeletePhoto, setConfirmDeletePhoto] = useState(false);
 
+  // Les valeurs enregistrées, telles que le formulaire les affiche : chargement et « Annuler ».
+  const saved = {
+    gender: me?.profile?.gender ?? "",
+    phone: me?.profile?.phone ?? "",
+    notes: me?.profile?.notes ?? "",
+  } as const;
+
   // Seed the form once `me` has loaded (and re-seed if it changes underneath us).
   useEffect(() => {
-    setPhone(me?.profile?.phone ?? "");
+    setPhone(saved.phone);
     setPhoneValid(true);
-  }, [me?.profile?.phone]);
+  }, [saved.phone]);
 
   useEffect(() => {
-    setGender(me?.profile?.gender ?? "");
-  }, [me?.profile?.gender]);
+    setGender(saved.gender);
+  }, [saved.gender]);
 
   useEffect(() => {
-    setNotes(me?.profile?.notes ?? "");
-  }, [me?.profile?.notes]);
+    setNotes(saved.notes);
+  }, [saved.notes]);
 
-  const saveProfile = useMutation({
-    mutationFn: () => meApi.update({ gender: gender || null, phone: phone.trim() || null }),
-    onSuccess: refresh,
-  });
+  // Un seul « Enregistrer » pour la page : informations personnelles et notes partent dans le
+  // même PATCH, chacune seulement si elle a changé.
+  const changes = pendingChanges(me?.profile, { gender, phone, notes });
+  const dirty = Object.keys(changes).length > 0;
 
-  // Notes get their own save: the field is common to both account types, so it lives outside
-  // the person-only "Informations personnelles" card (hidden for a functional account).
-  const saveNotes = useMutation({
-    mutationFn: () => meApi.update({ notes: notes.trim() || null }),
+  // Comme les Paramètres : fermer l'onglet (`beforeunload`) ou quitter la page par le menu
+  // (`useBlocker`) demande confirmation tant qu'il reste une saisie non enregistrée.
+  useUnsavedChangesWarning(dirty);
+  const blocker = useBlocker(
+    useCallback(
+      ({ currentLocation, nextLocation }) =>
+        dirty && currentLocation.pathname !== nextLocation.pathname,
+      [dirty],
+    ),
+  );
+  const save = useMutation({
+    mutationFn: (body: MeUpdateRequest) => meApi.update(body),
     onSuccess: refresh,
   });
   // Une saisie après un enregistrement efface « Enregistré », même si elle revient aux valeurs
   // enregistrées.
-  const forgetSaved = (mutation: { isSuccess: boolean; reset: () => void }) => {
-    if (mutation.isSuccess) mutation.reset();
+  const forgetSaved = () => {
+    if (save.isSuccess) save.reset();
+  };
+
+  /** « Annuler » : chaque champ revient à sa valeur enregistrée. */
+  const cancel = () => {
+    // L'erreur d'un enregistrement raté portait sur la saisie qu'on abandonne.
+    save.reset();
+    setGender(saved.gender);
+    setPhone(saved.phone);
+    setPhoneValid(true);
+    setNotes(saved.notes);
   };
 
   const uploadPhoto = useMutation({
@@ -120,8 +163,6 @@ export function ProfilePage() {
   // Absent without `eticmembers.profile.read`: the server does not send these fields at all,
   // so there is nothing to display or edit — only the rights sections stay meaningful.
   const profile = me.profile;
-  const dirty = (profile?.phone ?? "") !== phone.trim() || (profile?.gender ?? "") !== gender;
-  const notesDirty = (profile?.notes ?? "") !== notes.trim();
 
   return (
     <PageContainer largeur="lg">
@@ -177,10 +218,10 @@ export function ProfilePage() {
               <Select<Gender | "">
                 items={GENDER_ITEMS}
                 value={gender}
-                disabled={!canEdit || saveProfile.isPending}
+                disabled={!canEdit || save.isPending}
                 onValueChange={(value) => {
                   setGender(value ?? "");
-                  forgetSaved(saveProfile);
+                  forgetSaved();
                 }}
               >
                 <FormField libelle="Civilité" id="profile-gender">
@@ -199,27 +240,18 @@ export function ProfilePage() {
               <PhoneField
                 id="profile-phone"
                 value={phone}
-                disabled={!canEdit || saveProfile.isPending}
+                disabled={!canEdit || save.isPending}
                 placeholder={canEdit ? undefined : "Non renseigné"}
                 onChange={(value, valid) => {
                   setPhone(value);
                   setPhoneValid(valid);
-                  forgetSaved(saveProfile);
+                  forgetSaved();
                 }}
               />
             </div>
-            {canEdit ? (
-              // Un numéro incomplet n'est pas enregistré : le champ dit pourquoi.
-              <SaveBar
-                enCours={saveProfile.isPending}
-                desactive={!dirty || !phoneValid}
-                enregistre={saveProfile.isSuccess && !dirty}
-                onEnregistrer={() => saveProfile.mutate()}
-              />
-            ) : (
+            {!canEdit && (
               <HelpText>Vous n'avez pas la permission de modifier votre profil.</HelpText>
             )}
-            <ErrorBanner erreur={saveProfile.error} />
           </div>
         )}
       </SectionCard>
@@ -241,25 +273,37 @@ export function ProfilePage() {
                   rows={4}
                   value={notes}
                   maxLength={NOTES_MAX_LENGTH}
-                  disabled={saveNotes.isPending}
+                  disabled={save.isPending}
                   onChange={(e) => {
                     setNotes(e.target.value);
-                    forgetSaved(saveNotes);
+                    forgetSaved();
                   }}
                 />
               </FormField>
-              <SaveBar
-                enCours={saveNotes.isPending}
-                desactive={!notesDirty}
-                enregistre={saveNotes.isSuccess && !notesDirty}
-                onEnregistrer={() => saveNotes.mutate()}
-              />
-              <ErrorBanner erreur={saveNotes.error} />
             </div>
           ) : (
             <p className="text-sm whitespace-pre-wrap">{profile.notes}</p>
           )}
         </SectionCard>
+      ) : null}
+
+      {/* Un seul enregistrement pour les deux cartes modifiables, juste après elles : collé en
+          bas de l'écran tant qu'il y a des modifications. Un numéro incomplet bloque
+          l'enregistrement : le champ dit pourquoi. */}
+      {/* Enfant direct de la page : dans une enveloppe, `sticky` ne sortirait pas d'elle. */}
+      {profile && canEdit ? (
+        <>
+          <ErrorBanner erreur={save.error} />
+          <SaveBar
+            collante
+            modifie={dirty}
+            enCours={save.isPending}
+            desactive={!dirty || !phoneValid}
+            enregistre={save.isSuccess && !dirty}
+            onEnregistrer={() => save.mutate(changes)}
+            onAnnuler={dirty ? cancel : undefined}
+          />
+        </>
       ) : null}
 
       <SectionCard titre="Groupes">
@@ -295,6 +339,11 @@ export function ProfilePage() {
         titre="Supprimer la photo"
         description="Supprimer votre photo de profil ? Vos initiales seront affichées à la place."
         onConfirmer={() => deletePhoto.mutateAsync()}
+      />
+
+      <UnsavedChangesDialog
+        blocage={blocker}
+        description="Vos modifications du profil ne sont pas enregistrées. Si vous quittez la page, elles seront perdues."
       />
     </PageContainer>
   );

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -20,20 +20,15 @@ import {
   formaterTelephone,
   useColumnPrefs,
   useDataTable,
-  useDebouncedValue,
+  useListUrlState,
   usePersistedState,
+  useServerSorting,
 } from "@etic-insa/ui";
-import type {
-  DataTableColumnDef,
-  DataTableUnite,
-  RowSelectionState,
-  SortingState,
-} from "@etic-insa/ui";
+import type { DataTableColumnDef, DataTableUnite, RowSelectionState } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 import { useMembers } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
-import { usePagination } from "../../hooks/usePagination";
 import { membersApi } from "../../api/members";
 import { BoolBadge, MemberStatusBadge, SuperadminBadge } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -47,7 +42,6 @@ import type {
   Member,
   MemberBulkFilters,
   MemberStatus,
-  SortDir,
 } from "../../types/api";
 
 /** Columns the user can add next to the always-present name (or role). */
@@ -107,12 +101,23 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
 ];
 
 const ALL_KEYS = OPTIONAL_COLUMNS.map((c) => c.key);
+
+/** Sort keys read back from the URL (the backend's `SORT_KEYS`): the primary column, then every
+ *  sortable optional one. Anything else in `?tri=` falls back to the default order. */
+const SORT_KEYS = [
+  "name",
+  "role",
+  ...OPTIONAL_COLUMNS.filter((c) => c.sortable !== false).map((c) => c.key),
+];
 // Shown by default: how to reach them (e-mail), what they do (poste), where they stand
 // (statut) and whether the account is used (dernière connexion). Civilité and date de
 // naissance, rarely filled at creation, were mostly columns of dashes: they are opt-in, like
 // the external IDs. The list API carries no groups, hence no groups column.
 // Members who already customised their columns keep their stored choice (useColumnPrefs).
 const DEFAULT_VISIBLE = ["email", "current_positions", "status", "last_login_at"];
+
+/** Statut affiché à la première visite et après « Réinitialiser ». */
+const DEFAULT_STATUS: MemberStatus = "active";
 
 // Functional accounts have no person identity: their role is the primary column, so
 // the name/person-specific columns are neither offered nor selectable for that tab.
@@ -171,21 +176,27 @@ export function MemberListView({
   extraActions,
   loadingRows,
 }: MemberListViewProps) {
-  const [search, setSearch] = useState("");
+  // Search, group, sort and page live in the URL: opening a member then going back finds the
+  // list as it was left (a link or a reload too).
+  const [params, setParams] = useSearchParams();
+  const liste = useListUrlState({
+    params,
+    onParamsChange: (p) => setParams(p, { replace: true }),
+    clesTri: SORT_KEYS,
+    tri: "created_at",
+    sens: "desc",
+  });
+  const { decalage: offset, limite: pageSize, definirDecalage: setOffset } = liste;
+  const search = liste.filtre("recherche");
+  const group = liste.filtre("groupe");
   // Only active members on a first visit — after that, the last chosen status wins: an admin
   // working through the alumni should not have to re-pick the filter on every page load.
   // Per account type, like the columns, since the two tabs are used for different jobs.
   const [status, setStatus] = usePersistedState<MemberStatus | "">(
     `member-status-filter:${accountType}`,
-    "active",
+    DEFAULT_STATUS,
     { accepter: isStatusFilter },
   );
-  const [group, setGroup] = useState("");
-  const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
-  const [sort, setSort] = useState<{ by: string; dir: SortDir }>({
-    by: "created_at",
-    dir: "desc",
-  });
   const [selection, setSelection] = useState<RowSelectionState>({});
   const [toutSelectionne, setToutSelectionne] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -194,7 +205,6 @@ export function MemberListView({
   // Bulk actions are all "manage" ones: a read-only viewer gets no checkbox column at all.
   const canManage = hasPermission("eticmembers.members.manage");
 
-  const debouncedSearch = useDebouncedValue(search);
   const groupsQuery = useGroups();
   const queryClient = useQueryClient();
 
@@ -208,16 +218,16 @@ export function MemberListView({
   const filters: MemberBulkFilters = useMemo(
     () => ({
       account_type: accountType,
-      search: debouncedSearch || undefined,
+      search: search || undefined,
       status: status || undefined,
       group: group || undefined,
     }),
-    [accountType, debouncedSearch, status, group],
+    [accountType, search, status, group],
   );
   const membersQuery = useMembers({
     ...filters,
-    sort_by: sort.by,
-    sort_dir: sort.dir,
+    sort_by: liste.tri,
+    sort_dir: liste.sens,
     limit: pageSize,
     offset,
   });
@@ -229,7 +239,7 @@ export function MemberListView({
     // Rien à vider : même objet, pas de rendu de plus.
     setSelection((s) => (Object.keys(s).length > 0 ? {} : s));
     setToutSelectionne(false);
-  }, [filters, sort, offset, pageSize]);
+  }, [filters, liste.tri, liste.sens, offset, pageSize]);
 
   const availableKeys = useMemo(
     () => ALL_KEYS.filter((k) => !isFunctional || !FUNCTIONAL_HIDDEN_KEYS.has(k)),
@@ -292,23 +302,12 @@ export function MemberListView({
     ];
   }, [availableKeys, canManage, isFunctional, noun]);
 
-  const tri: SortingState = useMemo(() => [{ id: sort.by, desc: sort.dir === "desc" }], [sort]);
   const table = useDataTable({
     donnees: pageItems,
     colonnes,
     idLigne: (m) => m.id,
-    tri,
-    onTriChange: (maj) => {
-      const [suivant] = typeof maj === "function" ? maj(tri) : maj;
-      // Pas de « sans tri » : l'ordre par défaut de la liste reprend.
-      setSort(
-        suivant
-          ? { by: suivant.id, dir: suivant.desc ? "desc" : "asc" }
-          : { by: "created_at", dir: "desc" },
-      );
-      setOffset(0);
-    },
-    triManuel: true,
+    // Pas de « sans tri » : l'ordre par défaut de la liste reprend (première page, comme tout tri).
+    ...useServerSorting(liste),
     ...optionsTableau,
     selection,
     onSelectionChange: setSelection,
@@ -331,7 +330,9 @@ export function MemberListView({
     },
   });
 
-  const activeFilterCount = [search.trim(), status, group].filter(Boolean).length;
+  // The status is not in the URL (a remembered preference, see above): counted on its own, and
+  // only when it departs from its default — « Réinitialiser » brings it back there.
+  const activeFilterCount = liste.filtresActifs + (status !== DEFAULT_STATUS ? 1 : 0);
   const { compteur, barre: barreCompteur } = compteurOuBarre(
     membersQuery.isLoading,
     membersQuery.data
@@ -358,11 +359,8 @@ export function MemberListView({
       <div className="flex flex-col gap-4">
         <DataTableToolbar
           recherche={{
-            valeur: search,
-            onValeurChange: (valeur) => {
-              setSearch(valeur);
-              setOffset(0);
-            },
+            valeur: liste.recherche,
+            onValeurChange: liste.saisirRecherche,
             placeholder: isFunctional
               ? "Rechercher rôle, e-mail…"
               : "Rechercher nom, prénom, e-mail…",
@@ -383,10 +381,7 @@ export function MemberListView({
                 libelle="Filtrer par groupe"
                 libelleTous="Tous les groupes"
                 valeur={group || null}
-                onValeurChange={(valeur) => {
-                  setGroup(valeur ?? "");
-                  setOffset(0);
-                }}
+                onValeurChange={(valeur) => liste.definirFiltre("groupe", valeur ?? "")}
                 options={(groupsQuery.data?.items ?? []).map((g) => ({
                   valeur: g.code,
                   libelle: g.name,
@@ -396,10 +391,8 @@ export function MemberListView({
           }
           filtresActifs={activeFilterCount}
           onReinitialiser={() => {
-            setSearch("");
-            setStatus("");
-            setGroup("");
-            setOffset(0);
+            setStatus(DEFAULT_STATUS);
+            liste.reinitialiserFiltres();
           }}
           compteur={compteur}
         >
@@ -423,7 +416,7 @@ export function MemberListView({
             decalage={offset}
             limite={pageSize}
             onDecalageChange={setOffset}
-            onLimiteChange={setPageSize}
+            onLimiteChange={liste.definirLimite}
           />
         ) : null}
       </div>

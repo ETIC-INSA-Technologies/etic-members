@@ -22,12 +22,8 @@ const CRON_PRESETS: { label: string; value: string; plain: string }[] = [
 
 const CRON_OPTIONS = CRON_PRESETS.map(({ label, value }) => ({ valeur: value, libelle: label }));
 
-function cronPreset(value: string): string | null {
-  return CRON_PRESETS.find((preset) => preset.value === value.trim())?.value ?? null;
-}
-
-function cronPlain(value: string): string | null {
-  return CRON_PRESETS.find((preset) => preset.value === value.trim())?.plain ?? null;
+function findPreset(value: string) {
+  return CRON_PRESETS.find((preset) => preset.value === value.trim());
 }
 
 interface CronFieldProps {
@@ -50,36 +46,43 @@ interface CronFieldProps {
 export function CronField({ idPrefix, value, defaultValue, onChange }: CronFieldProps) {
   // À l'ouverture seulement : si l'état suivait la valeur, taper une expression égale à
   // un préréglage refermerait le dépliant sous le curseur.
-  const [openAdvanced, setOpenAdvanced] = useState(() => cronPreset(value) === null);
+  const [openAdvanced, setOpenAdvanced] = useState(() => findPreset(value) === undefined);
   const legendId = `${idPrefix}-legend`;
+  const presetsId = `${idPrefix}-presets`;
+  const preset = findPreset(value);
+  const defaultPreset = findPreset(defaultValue);
 
   return (
     <FieldSet className="gap-2">
       <FieldLegend id={legendId} variant="label">
         Cadence
       </FieldLegend>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1">
         <SegmentedControl
-          id={`${idPrefix}-preset`}
+          id={presetsId}
           aria-labelledby={legendId}
-          valeur={cronPreset(value)}
+          valeur={preset?.value ?? null}
           options={CRON_OPTIONS}
           onValeurChange={onChange}
         />
-        {/* Le focus revient au préréglage rétabli (ou au groupe, pour une expression libre). */}
+        {/* Le focus revient au préréglage rétabli (l'option choisie du groupe) ; un défaut
+            hors préréglage ouvre l'expression et y met le focus. */}
         <ResetButton
-          valeur={cronPlain(defaultValue) ?? defaultValue}
-          masque={value.trim() === defaultValue.trim()}
+          valeur={defaultPreset?.plain ?? defaultValue.trim()}
           libelleId={legendId}
-          cible={`${idPrefix}-preset`}
-          onRetablir={() => onChange(defaultValue)}
+          masque={value.trim() === defaultValue.trim()}
+          cible={defaultPreset ? presetsId : `${idPrefix}-input`}
+          onRetablir={() => {
+            if (!defaultPreset) setOpenAdvanced(true);
+            onChange(defaultValue);
+          }}
         />
       </div>
       <Disclosure
         ouvert={openAdvanced}
         onOuvertChange={setOpenAdvanced}
         titre={
-          cronPlain(value) ?? (
+          preset?.plain ?? (
             <>
               Expression CRON :&nbsp;<span className="font-mono">{value.trim() || "—"}</span>
             </>

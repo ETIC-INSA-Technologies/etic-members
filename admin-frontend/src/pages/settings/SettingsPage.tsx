@@ -307,7 +307,8 @@ function SettingsPageContent() {
 
   /** « Annuler » : retour aux valeurs enregistrées, saisies refusées comprises. */
   const cancel = () => {
-    forgetSaved();
+    // L'erreur d'un enregistrement raté portait sur la saisie qu'on abandonne.
+    updateMutation.reset();
     setForm(serverValues);
     setDrafts(draftsFrom(serverValues));
   };

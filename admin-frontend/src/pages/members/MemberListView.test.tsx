@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemberListView } from "./MemberListView";
 import { membersApi } from "../../api/members";
@@ -70,7 +70,13 @@ const PROTEGE = member("33333333-3333-3333-3333-333333333333", "Grace", "Hopper"
 
 function FicheStub() {
   const { id } = useParams();
-  return <p>Fiche {id}</p>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <p>Fiche {id}</p>
+      <button onClick={() => navigate(-1)}>Retour</button>
+    </>
+  );
 }
 
 function renderView() {
@@ -195,6 +201,42 @@ describe("MemberListView", () => {
     renderView();
     await user.click(await screen.findByText("ada@example.com"));
     expect(await screen.findByText(`Fiche ${ADA.id}`)).toBeInTheDocument();
+  });
+
+  it("retrouve recherche, tri et page au retour d'une fiche", async () => {
+    const user = userEvent.setup();
+    vi.mocked(membersApi.list).mockResolvedValue({
+      items: [ADA, ALAN, SELF],
+      total: 60,
+      limit: 25,
+      offset: 0,
+    });
+    renderView();
+    await user.type(await screen.findByRole("searchbox"), "ada");
+    // Recopiée après la pause de frappe, la recherche ramène en première page : l'attendre.
+    await waitFor(() =>
+      expect(membersApi.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ search: "ada" }),
+        expect.anything(),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: /^Nom/ }));
+    await user.click(screen.getByRole("button", { name: "Page 2" }));
+    const attendu = expect.objectContaining({
+      search: "ada",
+      sort_by: "name",
+      sort_dir: "asc",
+      offset: 25,
+    });
+    await waitFor(() =>
+      expect(membersApi.list).toHaveBeenLastCalledWith(attendu, expect.anything()),
+    );
+
+    await user.click(screen.getByText("ada@example.com"));
+    await user.click(await screen.findByRole("button", { name: "Retour" }));
+
+    expect(await screen.findByRole("searchbox")).toHaveValue("ada");
+    expect(membersApi.list).toHaveBeenLastCalledWith(attendu, expect.anything());
   });
 
   it("laisse sélectionner son propre compte, mais la suppression le refuse et propose de le retirer", async () => {
@@ -502,6 +544,31 @@ describe("MemberListView", () => {
       await screen.findByRole("alertdialog", { name: "Aucun membre à supprimer" }),
     ).toBeInTheDocument();
     expect(membersApi.removeMatching).toHaveBeenCalledTimes(1);
+  });
+
+  it("le statut par défaut, « Actif », n'est pas un filtre à réinitialiser ; Réinitialiser y revient", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await screen.findByText("Ada Lovelace");
+    expect(screen.queryByRole("button", { name: /Réinitialiser/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "Filtrer par statut" }));
+    await user.click(await screen.findByRole("option", { name: "Tous les statuts" }));
+    await waitFor(() =>
+      expect(membersApi.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: undefined }),
+        expect.anything(),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Réinitialiser/ }));
+    await waitFor(() =>
+      expect(membersApi.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "active" }),
+        expect.anything(),
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /Réinitialiser/ })).not.toBeInTheDocument();
   });
 
   it("oublie « tous les membres » quand un filtre change", async () => {
