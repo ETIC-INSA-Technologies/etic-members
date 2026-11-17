@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -13,12 +14,13 @@ import {
   createDataTableColumnHelper,
   dataTableActionsColumn,
   useDataTable,
+  useListUrlState,
+  useServerPagination,
 } from "@etic-insa/ui";
 import type { DataTableUnite } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
 import { usePermissionPrefixes, usePermissions } from "../../hooks/usePermissions";
 import { useAppLabel } from "../../hooks/useAppLabel";
-import { usePagination } from "../../hooks/usePagination";
 import { permissionsApi } from "../../api/permissions";
 import { CriticalRowActions } from "../../components/CriticalRowActions";
 import type { CriticalRowConfig, CriticalRowState } from "../../components/CriticalRowActions";
@@ -87,6 +89,8 @@ function PermissionRowActions({ permission }: { permission: Permission }) {
   ) : null;
 }
 
+// Pas de tri côté serveur : la clé n'existe que pour `useListUrlState`, jamais écrite dans l'URL.
+const CLES_TRI = ["code"] as const;
 const AUCUNE: Permission[] = [];
 const UNITE: DataTableUnite = { singulier: "permission", pluriel: "permissions" };
 const aide = createDataTableColumnHelper<Permission>();
@@ -111,13 +115,33 @@ const COLONNES = aide.columns([
 ]);
 
 function PermissionsListPageContent() {
-  const { pageSize, setPageSize, offset, setOffset } = usePagination(25);
+  // Page, taille et application filtrée vivent dans l'URL : revenir en arrière retrouve la liste.
+  const [params, setParams] = useSearchParams();
+  const liste = useListUrlState({
+    params,
+    onParamsChange: (p) => setParams(p, { replace: true }),
+    clesTri: CLES_TRI,
+    tri: "code",
+    sens: "asc",
+  });
+  const { decalage: offset, limite: pageSize } = liste;
   // "" = toutes les applications ; sinon un préfixe d'app (ex. "eticmembers").
-  const [appFilter, setAppFilter] = useState("");
+  const appFilter = liste.filtre("app");
   const permissionsQuery = usePermissions({
     limit: pageSize,
     offset,
     app: appFilter || undefined,
+  });
+  // Compteur et pagination de la page reçue ; un décalage au-delà du total (lien vers une page
+  // qui n'existe plus) ramène à la dernière page.
+  const page = useServerPagination({
+    decalage: offset,
+    limite: pageSize,
+    onDecalageChange: liste.definirDecalage,
+    onLimiteChange: liste.definirLimite,
+    requete: permissionsQuery,
+    unite: UNITE,
+    feminin: true,
   });
   const prefixesQuery = usePermissionPrefixes();
   const queryClient = useQueryClient();
@@ -125,11 +149,6 @@ function PermissionsListPageContent() {
 
   // Show the application's display name (ex. "ETIC Members") for a prefix, not its raw code.
   const appLabel = useAppLabel();
-
-  function changeAppFilter(value: string) {
-    setAppFilter(value);
-    setOffset(0);
-  }
 
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Permission | null>(null);
@@ -213,26 +232,16 @@ function PermissionsListPageContent() {
               libelle="Filtrer par application"
               libelleTous="Toutes les applications"
               valeur={appFilter || null}
-              onValeurChange={(valeur) => changeAppFilter(valeur ?? "")}
+              onValeurChange={(valeur) => liste.definirFiltre("app", valeur ?? "")}
               options={(prefixesQuery.data?.items ?? []).map((prefix) => ({
                 valeur: prefix,
                 libelle: appLabel(prefix),
               }))}
             />
           }
-          filtresActifs={appFilter ? 1 : 0}
-          onReinitialiser={() => changeAppFilter("")}
-          compteur={
-            permissionsQuery.data
-              ? {
-                  total: permissionsQuery.data.total,
-                  decalage: offset,
-                  nombre: items.length,
-                  unite: UNITE,
-                  feminin: true,
-                }
-              : undefined
-          }
+          filtresActifs={liste.filtresActifs}
+          onReinitialiser={liste.reinitialiserFiltres}
+          compteur={page.compteur}
         />
 
         <RowContext.Provider value={rowState}>
@@ -250,15 +259,7 @@ function PermissionsListPageContent() {
           />
         </RowContext.Provider>
 
-        {permissionsQuery.data ? (
-          <DataTablePagination
-            total={permissionsQuery.data.total}
-            decalage={offset}
-            limite={pageSize}
-            onDecalageChange={setOffset}
-            onLimiteChange={setPageSize}
-          />
-        ) : null}
+        {page.pagination ? <DataTablePagination {...page.pagination} /> : null}
       </div>
 
       {showCreate ? (

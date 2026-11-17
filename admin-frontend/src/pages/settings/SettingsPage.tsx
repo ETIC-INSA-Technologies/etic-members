@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ComponentProps, FormEvent, ReactElement } from "react";
 import { useBlocker } from "react-router-dom";
 import { useSettings, useUpdateSettings } from "../../hooks/useSettings";
@@ -10,10 +10,6 @@ import {
   FieldSet,
   FormField,
   Input,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  InputGroupText,
   PageContainer,
   PageHeader,
   QueryErrorBanner,
@@ -24,9 +20,12 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  UnitInput,
   UnsavedChangesDialog,
   formaterOctets,
-  useUnsavedChangesWarning,
+  lireNombre,
+  retablirDefautsMasque,
+  useUnsavedChangesGuard,
 } from "@etic-insa/ui";
 import type { AppSettingsValues } from "../../types/api";
 import { BackupSubsection, BackupTable, RESUME_SAUVEGARDES } from "./BackupSubsection";
@@ -118,14 +117,35 @@ type NumericKey =
 
 type Drafts = Record<NumericKey, string>;
 
+type CronKey = "db_backup_cron" | "media_backup_cron";
+
+/** Tous les champs de la page : les saisies chiffrées et les deux cadences. */
+type Field = NumericKey | CronKey;
+
+const FIELDS: readonly Field[] = [
+  "db_backup_cron",
+  "media_backup_cron",
+  ...SECTIONS.flatMap((section) => SECTION_FIELDS[section]),
+];
+
+/** Le réglage enregistré derrière un champ : le jour de changement est dans la date. */
+function settingOf(field: Field): keyof AppSettingsValues {
+  return field === "changeover_day" ? "mandate_changeover" : field;
+}
+
+function isCronField(field: Field): field is CronKey {
+  return field === "db_backup_cron" || field === "media_backup_cron";
+}
+
 type Errors = Partial<Record<NumericKey, string>>;
 
 const INTEGER_RE = /^\d+$/;
 const DECIMAL_RE = /^\d*[.,]?\d+$/;
 
-/** Accepts the French decimal comma as well as the dot. */
-function parseDecimal(raw: string): number {
-  return Number(raw.trim().replace(",", "."));
+/** Une taille saisie en Mo, en octets : virgule ou point décimal (`lireNombre`). Seulement
+ *  pour une saisie déjà validée par `sizeError`. */
+function sizeBytes(raw: string): number {
+  return mbToBytes(lireNombre(raw) ?? 0);
 }
 
 function integerError(raw: string, min: number, max?: number): string | undefined {
@@ -141,8 +161,10 @@ function integerError(raw: string, min: number, max?: number): string | undefine
 function sizeError(raw: string): string | undefined {
   const value = raw.trim();
   if (value === "") return "Valeur requise.";
+  // Format strict (chiffres, une virgule ou un point) : `lireNombre` admettrait aussi un signe
+  // et des espaces (« 1 0 » lu 10).
   if (!DECIMAL_RE.test(value)) return "Entrez un nombre (ex. 5 ou 5,5).";
-  if (mbToBytes(parseDecimal(value)) < MIN_SIZE_BYTES) return "La taille minimale est 1 Ko.";
+  if (sizeBytes(value) < MIN_SIZE_BYTES) return "La taille minimale est 1 Ko.";
   return undefined;
 }
 
@@ -178,10 +200,10 @@ function validateDrafts(drafts: Drafts, month: number): Errors {
     "max_request_body_bytes",
   ] as const;
   if (sizeKeys.every((key) => !errors[key])) {
-    const body = mbToBytes(parseDecimal(drafts.max_request_body_bytes));
+    const body = sizeBytes(drafts.max_request_body_bytes);
     const largestFile = Math.max(
-      mbToBytes(parseDecimal(drafts.max_photo_size_bytes)),
-      mbToBytes(parseDecimal(drafts.max_membership_form_size_bytes)),
+      sizeBytes(drafts.max_photo_size_bytes),
+      sizeBytes(drafts.max_membership_form_size_bytes),
     );
     if (body < largestFile) {
       errors.max_request_body_bytes =
@@ -262,18 +284,9 @@ function SettingsPageContent() {
   // ne le disait à personne : quitter la page ou fermer l'onglet emportait la saisie sans un mot.
   const dirty = serverValues !== null && form !== null && !sameValues(form, serverValues);
 
-  useUnsavedChangesWarning(dirty);
-
-  // `beforeunload` ne couvre que la fermeture de l'onglet : une navigation interne (un clic dans
-  // le menu) ne le déclenche pas. C'est `useBlocker` qui la retient — d'où le routeur « data »
-  // dans App.tsx, seul à le fournir.
-  const blocker = useBlocker(
-    useCallback(
-      ({ currentLocation, nextLocation }) =>
-        dirty && currentLocation.pathname !== nextLocation.pathname,
-      [dirty],
-    ),
-  );
+  // La fermeture de l'onglet comme une navigation interne (un clic dans le menu, retenu par
+  // `useBlocker`, d'où le routeur « data » dans App.tsx).
+  const blocker = useBlocker(useUnsavedChangesGuard(dirty));
 
   const toutOuvert = SECTIONS.every((cle) => ouverts[cle]);
   // Le même en-tête pendant le chargement : rien ne saute à l'arrivée des données.
@@ -383,12 +396,15 @@ function SettingsPageContent() {
 
   // Le ↶ général n'a rien à faire si la saisie vaut déjà tous les défauts, ni si l'enregistré
   // les vaut (« Annuler » y revient alors, et le ↶ ferait passer l'écran pour enregistré).
-  const allAtDefault =
-    (Object.keys(defaultDrafts) as NumericKey[]).every(atDefault) &&
-    // Même comparaison que le ↶ de `CronField`.
-    form.db_backup_cron.trim() === defaults.db_backup_cron.trim() &&
-    form.media_backup_cron.trim() === defaults.media_backup_cron.trim();
-  const savedAtDefault = sameValues(serverValues, { ...serverValues, ...defaults });
+  const resetAllHidden = retablirDefautsMasque(
+    FIELDS,
+    (field) =>
+      isCronField(field)
+        ? // Même comparaison que le ↶ de `CronField`.
+          form[field].trim() === defaults[field].trim()
+        : atDefault(field),
+    (field) => serverValues[settingOf(field)] === defaults[settingOf(field)],
+  );
 
   /** Une saisie après un enregistrement efface « Enregistré », même si elle revient aux valeurs
    *  enregistrées. */
@@ -419,7 +435,7 @@ function SettingsPageContent() {
           set("mandate_changeover", formatMmdd(month, Number(raw.trim())));
         break;
       default:
-        if (!sizeError(raw)) set(key, mbToBytes(parseDecimal(raw)));
+        if (!sizeError(raw)) set(key, sizeBytes(raw));
     }
   }
 
@@ -646,7 +662,7 @@ function SettingsPageContent() {
           desactive={!dirty || hasErrors}
           enregistre={updateMutation.isSuccess && !dirty}
           onAnnuler={dirty ? cancel : undefined}
-          retablirDefauts={{ onRetablir: resetAll, masque: allAtDefault || savedAtDefault }}
+          retablirDefauts={{ onRetablir: resetAll, masque: resetAllHidden }}
         />
       </form>
 
@@ -671,18 +687,12 @@ interface SizeFieldProps {
 function SizeField({ id, label, value, error, action, onChange }: SizeFieldProps) {
   return (
     <FormField id={id} libelle={label} erreur={error} action={action}>
-      <InputGroup className="max-w-36">
-        <InputGroupInput
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <InputGroupAddon align="inline-end">
-          <InputGroupText>Mo</InputGroupText>
-        </InputGroupAddon>
-      </InputGroup>
+      <UnitInput
+        unite="Mo"
+        className="max-w-36"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </FormField>
   );
 }

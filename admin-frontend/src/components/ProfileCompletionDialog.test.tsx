@@ -64,6 +64,30 @@ afterEach(() => {
 });
 
 describe("ProfileCompletionDialog", () => {
+  it("garde la saisie commencée, mais « Plus tard » ferme d'emblée sans saisie", async () => {
+    const user = userEvent.setup();
+    const onContinue = vi.fn();
+    auth.me = COMPLETE;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ProfileCompletionDialog onContinue={onContinue} />
+      </QueryClientProvider>,
+    );
+    await initialFocus();
+    const prenom = screen.getByRole("searchbox", { name: /^Prénom/ });
+    await user.type(prenom, "x");
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Abandonner la saisie ?")).toBeInTheDocument();
+    expect(onContinue).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Continuer la saisie" }));
+    await user.type(prenom, "{Backspace}");
+    await user.click(screen.getByRole("button", { name: "Plus tard" }));
+    await waitFor(() => expect(onContinue).toHaveBeenCalled());
+    clearProfilePromptDismissal();
+  });
+
   it("demande l'identité d'une personne, photo comprise mais facultative", () => {
     renderDialog(PERSON);
 

@@ -62,9 +62,14 @@ export function MandateFormModal({
   const [member, setMember] = useState<Member | null>(null);
   const memberId = lockedMemberId ?? member?.id ?? "";
   const [positionId, setPositionId] = useState(initial?.position_id ?? "");
-  const [mandateYear, setMandateYear] = useState(
-    initial?.mandate_year ?? mandateYearsQuery.data?.current ?? getCurrentMandateYear(),
+  // L'année d'origine est figée à l'ouverture : l'année courante, qui peut arriver du serveur
+  // après coup, ne doit pas faire passer un formulaire intact pour modifié.
+  const [initialYear] = useState(
+    () => initial?.mandate_year ?? mandateYearsQuery.data?.current ?? getCurrentMandateYear(),
   );
+  const [mandateYear, setMandateYear] = useState(initialYear);
+  const modifie =
+    member !== null || positionId !== (initial?.position_id ?? "") || mandateYear !== initialYear;
 
   const memberFixed = !!lockedMemberId;
 
@@ -98,6 +103,7 @@ export function MandateFormModal({
 
   return (
     <FormDialog
+      modifie={modifie}
       titre={mode === "edit" ? "Modifier le mandat" : "Créer un mandat"}
       // Monté par la page le temps de l'édition : la fermeture la prévient.
       ouvert

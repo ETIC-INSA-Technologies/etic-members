@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FormDialog } from "@etic-insa/ui";
 import { PermissionPicker } from "../../components/PermissionPicker";
+import { sameSet } from "../../utils/formDirty";
 import type { Application, Permission } from "../../types/api";
 
 interface ApplicationPermissionsModalProps {
@@ -37,6 +38,7 @@ export function ApplicationPermissionsModal({
 
   return (
     <FormDialog
+      modifie={!sameSet(permissions, initialPermissions)}
       titre="Droits de l'application"
       taille="xl"
       ouvert

@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { ErrorsTab } from "./ErrorsTab";
 import { systemApi } from "../../api/system";
 import { ErreurApi } from "@etic-insa/auth";
@@ -45,14 +46,24 @@ const RESOLVED: ServerEvent = {
   created_at: "2026-10-30T08:00:00Z",
 };
 
-function renderTab() {
+function UrlProbe() {
+  return <output data-testid="url">{useLocation().search}</output>;
+}
+
+function renderTab(url = "/server?tab=errors") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }
-  render(<ErrorsTab />, { wrapper: Wrapper });
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <ErrorsTab />
+      <UrlProbe />
+    </MemoryRouter>,
+    { wrapper: Wrapper },
+  );
 }
 
 const lastParams = () => vi.mocked(systemApi.listEvents).mock.lastCall?.[0];
@@ -97,11 +108,41 @@ describe("ErrorsTab", () => {
     renderTab();
     await screen.findByText("Requête lente");
     await user.type(screen.getByRole("searchbox", { name: "Filtrer par source" }), "backup");
+    // Recopiée dans l'URL après la pause de frappe (nulle en test : `setSearchDelay(0)`).
     await waitFor(() => expect(lastParams()).toMatchObject({ source: "backup" }));
 
     await user.click(screen.getByRole("combobox", { name: "Filtrer par statut" }));
     await user.click(await screen.findByRole("option", { name: "Toutes" }));
     await waitFor(() => expect(lastParams()).toMatchObject({ resolved: undefined }));
+  });
+
+  it("relit filtres et page depuis l'URL, garde l'onglet et revient en page 1 au changement", async () => {
+    const user = userEvent.setup();
+    renderTab("/server?tab=errors&niveau=critical&statut=toutes&recherche=backup&offset=50");
+    await screen.findByText("Requête lente");
+    expect(lastParams()).toMatchObject({
+      level: "critical",
+      source: "backup",
+      resolved: undefined,
+      offset: 50,
+    });
+    expect(screen.getByRole("searchbox", { name: "Filtrer par source" })).toHaveValue("backup");
+
+    await user.click(screen.getByRole("combobox", { name: "Filtrer par niveau" }));
+    await user.click(await screen.findByRole("option", { name: "Avertissement" }));
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ level: "warning", source: "backup", offset: 0 }),
+    );
+    const url = new URLSearchParams(screen.getByTestId("url").textContent ?? "");
+    expect(url.get("tab")).toBe("errors");
+    expect(url.get("niveau")).toBe("warning");
+    expect(url.get("statut")).toBe("toutes");
+    expect(url.has("offset")).toBe(false);
+
+    // Réinitialiser retire les filtres, pas l'onglet.
+    await user.click(screen.getByRole("button", { name: /Réinitialiser/ }));
+    await waitFor(() => expect(screen.getByTestId("url")).toHaveTextContent("?tab=errors"));
+    expect(screen.getByTestId("url").textContent).toBe("?tab=errors");
   });
 
   it("déplie le détail d'une erreur", async () => {

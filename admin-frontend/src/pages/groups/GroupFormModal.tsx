@@ -2,6 +2,7 @@ import { useState } from "react";
 import { FormDialog, FormField, Input, Textarea } from "@etic-insa/ui";
 import { PermissionPicker } from "../../components/PermissionPicker";
 import { toSnakeCode } from "../../utils/slug";
+import { sameSet, sameText } from "../../utils/formDirty";
 import type { Group } from "../../types/api";
 
 export interface GroupFormValues {
@@ -52,9 +53,15 @@ export function GroupFormModal({
 
   const isCreate = mode === "create";
   const lockWildcard = !isCreate && !!initial?.is_core;
+  const modifie =
+    !sameText(code, initial?.code) ||
+    !sameText(name, initial?.name) ||
+    !sameText(description, initial?.description) ||
+    !sameSet(permissions, initialPermissions ?? []);
 
   return (
     <FormDialog
+      modifie={modifie}
       titre={isCreate ? "Créer un groupe" : "Modifier le groupe"}
       taille="lg"
       ouvert

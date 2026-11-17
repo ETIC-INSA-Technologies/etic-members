@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useBlocker } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
@@ -22,7 +22,7 @@ import {
   SkeletonPage,
   Textarea,
   UnsavedChangesDialog,
-  useUnsavedChangesWarning,
+  useUnsavedChangesGuard,
 } from "@etic-insa/ui";
 
 import { meApi } from "../../api/me";
@@ -108,14 +108,7 @@ export function ProfilePage() {
 
   // Comme les Paramètres : fermer l'onglet (`beforeunload`) ou quitter la page par le menu
   // (`useBlocker`) demande confirmation tant qu'il reste une saisie non enregistrée.
-  useUnsavedChangesWarning(dirty);
-  const blocker = useBlocker(
-    useCallback(
-      ({ currentLocation, nextLocation }) =>
-        dirty && currentLocation.pathname !== nextLocation.pathname,
-      [dirty],
-    ),
-  );
+  const blocker = useBlocker(useUnsavedChangesGuard(dirty));
   const save = useMutation({
     mutationFn: (body: MeUpdateRequest) => meApi.update(body),
     onSuccess: refresh,

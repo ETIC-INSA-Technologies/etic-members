@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { LogsPage } from "./LogsPage";
 import { logsApi } from "../../api/logs";
 import { ErreurApi } from "@etic-insa/auth";
@@ -45,12 +46,22 @@ const SYSTEM: LogEntry = {
   user_agent: null,
 };
 
-function renderPage() {
+function UrlProbe() {
+  return <output data-testid="url">{useLocation().search}</output>;
+}
+
+function renderPage(url = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function Wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }
-  render(<LogsPage />, { wrapper: Wrapper });
+  render(
+    <MemoryRouter initialEntries={[url]}>
+      <LogsPage />
+      <UrlProbe />
+    </MemoryRouter>,
+    { wrapper: Wrapper },
+  );
 }
 
 const lastListParams = () => vi.mocked(logsApi.list).mock.lastCall?.[0];
@@ -124,6 +135,32 @@ describe("LogsPage", () => {
     await waitFor(() =>
       expect(lastListParams()).toMatchObject({ action: undefined, resource_type: undefined }),
     );
+  });
+
+  it("relit filtres et page depuis l'URL, et revient en page 1 au changement de filtre", async () => {
+    const user = userEvent.setup();
+    renderPage("/?action=group.created&offset=50");
+    await screen.findByText("Ada Lovelace");
+    expect(lastListParams()).toEqual({
+      action: "group.created",
+      resource_type: undefined,
+      limit: 50,
+      offset: 50,
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "Filtrer par type de ressource" }));
+    await user.click(await screen.findByRole("option", { name: "member" }));
+    await waitFor(() =>
+      expect(lastListParams()).toMatchObject({
+        action: "group.created",
+        resource_type: "member",
+        offset: 0,
+      }),
+    );
+    const url = new URLSearchParams(screen.getByTestId("url").textContent ?? "");
+    expect(url.get("action")).toBe("group.created");
+    expect(url.get("ressource")).toBe("member");
+    expect(url.has("offset")).toBe(false);
   });
 
   it("dit qu'aucun événement ne correspond", async () => {

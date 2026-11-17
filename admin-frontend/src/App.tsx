@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from "react-router-dom";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { creerQueryClient } from "@etic-insa/auth";
 import { LienProvider } from "@etic-insa/ui";
 import { RouterLink } from "./components/RouterLink";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
@@ -26,14 +27,11 @@ import { ServerPage } from "./pages/server/ServerPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
+// Politique commune des applications ETIC (une nouvelle tentative, plus jamais sur un refus 4xx
+// — 429 compris, qui était retenté ; mutations jamais rejouées), sauf la fraîcheur : une page
+// relit ses données à chaque ouverture, comme avant, pour voir aussitôt ce qu'un autre
+// administrateur a changé.
+const queryClient = creerQueryClient({ staleTime: 0 });
 
 /**
  * Landing route. "Comptes membres" is the natural home of an administrator, but a member

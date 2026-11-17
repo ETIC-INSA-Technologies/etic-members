@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { FormDialog, FormField, Input, Textarea } from "@etic-insa/ui";
+import { sameText } from "../../utils/formDirty";
 import type { Permission } from "../../types/api";
 
 export interface PermissionFormValues {
@@ -26,6 +27,11 @@ export function PermissionFormModal({ mode, initial, onSubmit, onClose }: Permis
 
   return (
     <FormDialog
+      modifie={
+        !sameText(code, initial?.code) ||
+        !sameText(name, initial?.name) ||
+        !sameText(description, initial?.description)
+      }
       titre={mode === "create" ? "Créer une permission" : "Modifier la permission"}
       ouvert
       onOuvertChange={(ouvert) => {

@@ -99,4 +99,25 @@ describe("MandateFormModal", () => {
     expect(await screen.findByText("Ce membre a déjà un mandat cette année.")).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("garde la saisie : Échap demande d'abandonner une fois le poste choisi, pas avant", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderModal({ initial: { mandate_year: "2026-2027" } });
+    await screen.findByRole("button", { name: "Créer" });
+    await user.click(screen.getByRole("combobox", { name: "Poste" }));
+    await user.click(await screen.findByRole("option", { name: /Trésorier/ }));
+    expect(screen.getByLabelText("Pôle")).toHaveValue("Bureau");
+    await user.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(await screen.findByText("Abandonner la saisie ?")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("ferme directement sans saisie", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderModal({ initial: { mandate_year: "2026-2027" } });
+    await screen.findByRole("button", { name: "Créer" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.queryByText("Abandonner la saisie ?")).not.toBeInTheDocument();
+  });
 });

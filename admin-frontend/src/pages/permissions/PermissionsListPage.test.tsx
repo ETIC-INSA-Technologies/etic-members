@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PermissionsListPage } from "./PermissionsListPage";
 import { permissionsApi } from "../../api/permissions";
@@ -55,7 +55,11 @@ const CRITIQUE = permission({
   is_system: true,
 });
 
-function renderPage() {
+function UrlProbe() {
+  return <output data-testid="url">{useLocation().search}</output>;
+}
+
+function renderPage(url = "/") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -63,8 +67,9 @@ function renderPage() {
     return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   }
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[url]}>
       <PermissionsListPage />
+      <UrlProbe />
     </MemoryRouter>,
     { wrapper: Wrapper },
   );
@@ -109,6 +114,53 @@ describe("PermissionsListPage", () => {
         expect.anything(),
       ),
     );
+  });
+
+  it("relit application, taille et page depuis l'URL, et revient en page 1 au changement de filtre", async () => {
+    const user = userEvent.setup();
+    vi.mocked(permissionsApi.list).mockResolvedValue({
+      items: [LECTURE, CRITIQUE],
+      total: 60,
+      limit: 10,
+      offset: 10,
+    });
+    renderPage("/?app=eticmembers&offset=10&limit=10");
+    await screen.findByText("Lire les membres");
+    expect(permissionsApi.list).toHaveBeenLastCalledWith(
+      { limit: 10, offset: 10, app: "eticmembers" },
+      expect.anything(),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Filtrer par application" }));
+    await user.click(await screen.findByRole("option", { name: "ETIC Docs" }));
+    await waitFor(() =>
+      expect(permissionsApi.list).toHaveBeenLastCalledWith(
+        { limit: 10, offset: 0, app: "eticdocs" },
+        expect.anything(),
+      ),
+    );
+    const url = new URLSearchParams(screen.getByTestId("url").textContent ?? "");
+    expect(url.get("app")).toBe("eticdocs");
+    expect(url.get("limit")).toBe("10");
+    expect(url.has("offset")).toBe(false);
+  });
+
+  it("ramène à la dernière page un lien vers une page qui n'existe plus", async () => {
+    // Le lien vise le rang 200 ; il ne reste que 30 permissions, 25 par page.
+    vi.mocked(permissionsApi.list).mockImplementation(async (params) =>
+      params?.offset === 200
+        ? { items: [], total: 30, limit: 25, offset: 200 }
+        : { items: [LECTURE, CRITIQUE], total: 30, limit: 25, offset: params?.offset ?? 0 },
+    );
+    renderPage("/?offset=200");
+    await waitFor(() =>
+      expect(permissionsApi.list).toHaveBeenLastCalledWith(
+        { limit: 25, offset: 25, app: undefined },
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByText("Lire les membres")).toBeInTheDocument();
+    expect(new URLSearchParams(screen.getByTestId("url").textContent ?? "").get("offset")).toBe("25");
   });
 
   it("crée une permission, le code mis en minuscules", async () => {

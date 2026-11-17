@@ -22,6 +22,7 @@ import {
   useDataTable,
   useListUrlState,
   usePersistedState,
+  useServerPagination,
   useServerSorting,
 } from "@etic-insa/ui";
 import type { DataTableColumnDef, DataTableUnite, RowSelectionState } from "@etic-insa/ui";
@@ -232,6 +233,16 @@ export function MemberListView({
     offset,
   });
   const pageItems = membersQuery.data?.items ?? AUCUN;
+  // Compteur et pagination de la page reçue ; un décalage au-delà du total (lien vers une page
+  // qui n'existe plus, suppression qui vide la dernière) ramène à la dernière page.
+  const page = useServerPagination({
+    decalage: offset,
+    limite: pageSize,
+    onDecalageChange: setOffset,
+    onLimiteChange: liste.definirLimite,
+    requete: membersQuery,
+    unite,
+  });
 
   // Selection is scoped to the rows on screen (server-side paging): any change of filter, sort
   // or page makes it stale, so drop it — « tous les éléments » too.
@@ -333,12 +344,7 @@ export function MemberListView({
   // The status is not in the URL (a remembered preference, see above): counted on its own, and
   // only when it departs from its default — « Réinitialiser » brings it back there.
   const activeFilterCount = liste.filtresActifs + (status !== DEFAULT_STATUS ? 1 : 0);
-  const { compteur, barre: barreCompteur } = compteurOuBarre(
-    membersQuery.isLoading,
-    membersQuery.data
-      ? { total: membersQuery.data.total, decalage: offset, nombre: pageItems.length, unite }
-      : undefined,
-  );
+  const { compteur, barre: barreCompteur } = compteurOuBarre(membersQuery.isLoading, page.compteur);
 
   return (
     <PageContainer>
@@ -410,15 +416,7 @@ export function MemberListView({
           onActiverLigne={(m) => navigate(`/members/${m.id}`)}
         />
 
-        {membersQuery.data ? (
-          <DataTablePagination
-            total={membersQuery.data.total}
-            decalage={offset}
-            limite={pageSize}
-            onDecalageChange={setOffset}
-            onLimiteChange={liste.definirLimite}
-          />
-        ) : null}
+        {page.pagination ? <DataTablePagination {...page.pagination} /> : null}
       </div>
 
       {canManage ? (

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Badge,
@@ -17,13 +18,14 @@ import {
   dataTableActionsColumn,
   formaterHorodatage,
   useDataTable,
+  useListUrlState,
+  useServerPagination,
 } from "@etic-insa/ui";
 import type { DataTableUnite, RowSelectionState, StatusTon } from "@etic-insa/ui";
 import { CheckIcon } from "lucide-react";
 import { compteurOuBarre } from "../../components/Skeletons";
 import { useServerEvents } from "../../hooks/useSystem";
 import { systemApi } from "../../api/system";
-import { usePagination } from "../../hooks/usePagination";
 import { MONO } from "../../utils/classes";
 import type { ServerEvent, ServerEventLevel } from "../../types/api";
 
@@ -52,6 +54,15 @@ const LEVEL_OPTIONS = (Object.keys(LEVEL_LABELS) as ServerEventLevel[]).map((lev
 }));
 
 type StatusFilter = "all" | "open" | "resolved";
+
+/** Valeurs de `?statut=` : « Non résolues », l'état par défaut, n'est jamais écrit. */
+const STATUS_PARAMS = { all: "toutes", resolved: "resolues" } as const;
+
+// Pas de tri côté serveur : la clé n'existe que pour `useListUrlState`, jamais écrite dans l'URL.
+const CLES_TRI = ["created_at"] as const;
+// `tab` désigne l'onglet de la page /server (ServerPage) : ni filtre ni disposition, la
+// réinitialisation des filtres le garde.
+const PARAMS_VUE = ["tab"] as const;
 
 // « Toutes » est l'entrée sans filtre du Select ; « Non résolues » reste l'état par défaut.
 const STATUS_OPTIONS = [
@@ -160,10 +171,29 @@ function ResolveButton({
 }
 
 export function ErrorsTab() {
-  const [level, setLevel] = useState<"" | ServerEventLevel>("");
-  const [source, setSource] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("open");
-  const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
+  // Page, taille, recherche et filtres vivent dans l'URL, à côté de `?tab=errors` qu'ils
+  // gardent ; ServerPage repart de `?tab=` seul en changeant d'onglet.
+  const [params, setParams] = useSearchParams();
+  const liste = useListUrlState({
+    params,
+    onParamsChange: (p) => setParams(p, { replace: true }),
+    clesTri: CLES_TRI,
+    tri: "created_at",
+    sens: "desc",
+    limite: 50,
+    vue: PARAMS_VUE,
+  });
+  const { decalage: offset, limite: pageSize } = liste;
+  const rawLevel = liste.filtre("niveau");
+  const level = (Object.hasOwn(LEVEL_LABELS, rawLevel) ? rawLevel : "") as "" | ServerEventLevel;
+  const source = liste.filtre("recherche");
+  const rawStatus = liste.filtre("statut");
+  const status: StatusFilter =
+    rawStatus === STATUS_PARAMS.all
+      ? "all"
+      : rawStatus === STATUS_PARAMS.resolved
+        ? "resolved"
+        : "open";
   const [selection, setSelection] = useState<RowSelectionState>({});
   const queryClient = useQueryClient();
 
@@ -175,6 +205,17 @@ export function ErrorsTab() {
     offset,
   });
   const items = eventsQuery.data?.items ?? AUCUNE;
+  // Compteur et pagination de la page reçue ; un décalage au-delà du total ramène à la dernière
+  // page.
+  const page = useServerPagination({
+    decalage: offset,
+    limite: pageSize,
+    onDecalageChange: liste.definirDecalage,
+    onLimiteChange: liste.definirLimite,
+    requete: eventsQuery,
+    unite: UNITE,
+    feminin: true,
+  });
 
   // Selection is scoped to the rows currently on screen (server-side paging), so a
   // filter/page change makes a stale selection meaningless — drop it.
@@ -277,18 +318,7 @@ export function ErrorsTab() {
   const selectedIds = items.filter((evt) => selection[evt.id]).map((evt) => evt.id);
   // La barre en attendant les nombres ; les lignes fantômes du tableau annoncent déjà le
   // chargement.
-  const { compteur, barre: barreCompteur } = compteurOuBarre(
-    eventsQuery.isLoading,
-    eventsQuery.data
-      ? {
-          total: eventsQuery.data.total,
-          decalage: offset,
-          nombre: items.length,
-          unite: UNITE,
-          feminin: true,
-        }
-      : undefined,
-  );
+  const { compteur, barre: barreCompteur } = compteurOuBarre(eventsQuery.isLoading, page.compteur);
 
   return (
     <div className="flex flex-col gap-4">
@@ -297,11 +327,8 @@ export function ErrorsTab() {
 
       <DataTableToolbar
         recherche={{
-          valeur: source,
-          onValeurChange: (valeur) => {
-            setSource(valeur);
-            setOffset(0);
-          },
+          valeur: liste.recherche,
+          onValeurChange: liste.saisirRecherche,
           placeholder: "Filtrer par source (ex. backup, exception)",
           libelle: "Filtrer par source",
         }}
@@ -311,32 +338,28 @@ export function ErrorsTab() {
               libelle="Filtrer par niveau"
               libelleTous="Tous les niveaux"
               valeur={level || null}
-              onValeurChange={(valeur) => {
-                setLevel((valeur ?? "") as "" | ServerEventLevel);
-                setOffset(0);
-              }}
+              onValeurChange={(valeur) => liste.definirFiltre("niveau", valeur ?? "")}
               options={LEVEL_OPTIONS}
             />
             <DataTableSelectFilter
               libelle="Filtrer par statut"
               libelleTous="Toutes"
               valeur={status === "all" ? null : status}
-              onValeurChange={(valeur) => {
-                setStatus((valeur ?? "all") as StatusFilter);
-                setOffset(0);
-              }}
+              onValeurChange={(valeur) =>
+                liste.definirFiltre(
+                  "statut",
+                  valeur === "open"
+                    ? ""
+                    : STATUS_PARAMS[valeur === "resolved" ? "resolved" : "all"],
+                )
+              }
               options={STATUS_OPTIONS}
             />
           </>
         }
-        // Le statut par défaut (« Non résolues ») n'est pas un filtre choisi.
-        filtresActifs={[level, source.trim(), status !== "open"].filter(Boolean).length}
-        onReinitialiser={() => {
-          setLevel("");
-          setSource("");
-          setStatus("open");
-          setOffset(0);
-        }}
+        // Le statut par défaut (« Non résolues ») n'est pas écrit dans l'URL : il ne compte pas.
+        filtresActifs={liste.filtresActifs}
+        onReinitialiser={liste.reinitialiserFiltres}
         compteur={compteur}
       >
         {barreCompteur}
@@ -353,15 +376,7 @@ export function ErrorsTab() {
         rendreDetail={rendreDetail}
       />
 
-      {eventsQuery.data ? (
-        <DataTablePagination
-          total={eventsQuery.data.total}
-          decalage={offset}
-          limite={pageSize}
-          onDecalageChange={setOffset}
-          onLimiteChange={setPageSize}
-        />
-      ) : null}
+      {page.pagination ? <DataTablePagination {...page.pagination} /> : null}
 
       <DataTableBulkActions table={table} unite={UNITE} feminin>
         <Button

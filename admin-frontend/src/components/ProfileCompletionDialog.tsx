@@ -21,6 +21,7 @@ import { filesApi } from "../api/files";
 import { useAuth } from "../auth/AuthContext";
 import { AvatarEditor } from "./AvatarEditor";
 import { PHONE_INVALID_MESSAGE, PhoneField } from "./PhoneField";
+import { sameText } from "../utils/formDirty";
 import { dismissProfilePrompt } from "../utils/profileCompletion";
 import { meInitials } from "../utils/memberName";
 import { GENDER_OPTIONS } from "../types/api";
@@ -62,6 +63,8 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
   const [birthDate, setBirthDate] = useState<Date | undefined>(() =>
     lireDateIso(me?.profile?.birth_date),
   );
+  // Date tapée mais illisible : sans valeur, elle compte quand même comme une saisie.
+  const [birthDateTyped, setBirthDateTyped] = useState(false);
   const [role, setRole] = useState(me?.profile?.role ?? "");
   // A successful save closes the dialog too: that closing is not an « ignore ».
   const saved = useRef(false);
@@ -106,8 +109,22 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
 
   if (!me) return null;
 
+  // « Plus tard » reste un choix volontaire et sans saisie ferme tout de suite ; la garde ne
+  // se pose que si la personne a commencé à remplir (écart avec le profil d'origine). La photo
+  // se téléverse sur-le-champ : elle n'est pas de la saisie en attente.
+  const modifie = isFunctional
+    ? !sameText(role, me.profile?.role)
+    : gender !== (me.profile?.gender ?? "") ||
+      !sameText(firstName, me.profile?.first_name) ||
+      !sameText(lastName, me.profile?.last_name) ||
+      !sameText(phone, me.profile?.phone) ||
+      // Une date tapée mais illisible n'a pas de valeur : c'est quand même une saisie.
+      birthDateTyped ||
+      !sameText(ecrireDateIso(birthDate), me.profile?.birth_date);
+
   return (
     <FormDialog
+      modifie={modifie}
       titre="Complétez votre profil"
       taille="lg"
       ouvert
@@ -221,7 +238,10 @@ export function ProfileCompletionDialog({ onContinue }: ProfileCompletionDialogP
             <FormField libelle="Date de naissance" id="completion-birth-date" obligatoire>
               <DatePicker
                 valeur={birthDate}
-                onValeurChange={(date) => setBirthDate(date)}
+                onValeurChange={(date, { invalide }) => {
+                  setBirthDate(date);
+                  setBirthDateTyped(invalide);
+                }}
                 listesMoisAnnee
               />
             </FormField>

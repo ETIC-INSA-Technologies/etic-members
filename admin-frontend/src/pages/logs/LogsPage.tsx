@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   DataTable,
   DataTablePagination,
@@ -15,10 +16,11 @@ import {
   normaliser,
   normaliserRecherche,
   useDataTable,
+  useListUrlState,
+  useServerPagination,
 } from "@etic-insa/ui";
 import type { DataTableUnite } from "@etic-insa/ui";
 import { useLogs, useLogFacets } from "../../hooks/useLogs";
-import { usePagination } from "../../hooks/usePagination";
 import { RequirePermission } from "../../components/RequirePermission";
 import { auditActionLabel } from "../../utils/auditActions";
 import { MONO } from "../../utils/classes";
@@ -33,6 +35,8 @@ export function LogsPage() {
 }
 
 const UNITE: DataTableUnite = { singulier: "événement", pluriel: "événements" };
+// Pas de tri côté serveur : la clé n'existe que pour `useListUrlState`, jamais écrite dans l'URL.
+const CLES_TRI = ["created_at"] as const;
 const AUCUN: LogEntry[] = [];
 const AUCUNE_ACTION: string[] = [];
 const aide = createDataTableColumnHelper<LogEntry>();
@@ -117,15 +121,35 @@ function LogDetail({ log }: { log: LogEntry }) {
 const rendreDetail = (log: LogEntry) => <LogDetail log={log} />;
 
 function LogsPageContent() {
-  const [action, setAction] = useState<string | null>(null);
-  const [resourceType, setResourceType] = useState<string | null>(null);
-  const { pageSize, setPageSize, offset, setOffset } = usePagination(50);
+  // Page, taille et filtres vivent dans l'URL : revenir en arrière retrouve le journal filtré.
+  const [params, setParams] = useSearchParams();
+  const liste = useListUrlState({
+    params,
+    onParamsChange: (p) => setParams(p, { replace: true }),
+    clesTri: CLES_TRI,
+    tri: "created_at",
+    sens: "desc",
+    limite: 50,
+  });
+  const { decalage: offset, limite: pageSize } = liste;
+  const action = liste.filtre("action") || null;
+  const resourceType = liste.filtre("ressource") || null;
 
   const logsQuery = useLogs({
     action: action ?? undefined,
     resource_type: resourceType ?? undefined,
     limit: pageSize,
     offset,
+  });
+  // Compteur et pagination de la page reçue ; un décalage au-delà du total ramène à la dernière
+  // page.
+  const page = useServerPagination({
+    decalage: offset,
+    limite: pageSize,
+    onDecalageChange: liste.definirDecalage,
+    onLimiteChange: liste.definirLimite,
+    requete: logsQuery,
+    unite: UNITE,
   });
   const facetsQuery = useLogFacets();
   const actions = facetsQuery.data?.actions ?? AUCUNE_ACTION;
@@ -169,10 +193,7 @@ function LogsPageContent() {
                 placeholder="Filtrer par action"
                 className="w-full sm:w-72"
                 valeur={action}
-                onValeurChange={(valeur) => {
-                  setAction(valeur);
-                  setOffset(0);
-                }}
+                onValeurChange={(valeur) => liste.definirFiltre("action", valeur ?? "")}
                 rechercher={rechercherAction}
                 libelleElement={auditActionLabel}
                 idElement={(a) => a}
@@ -190,30 +211,14 @@ function LogsPageContent() {
                 libelle="Filtrer par type de ressource"
                 libelleTous="Tous les types de ressource"
                 valeur={resourceType}
-                onValeurChange={(valeur) => {
-                  setResourceType(valeur);
-                  setOffset(0);
-                }}
+                onValeurChange={(valeur) => liste.definirFiltre("ressource", valeur ?? "")}
                 options={resourceTypeOptions}
               />
             </>
           }
-          filtresActifs={[action, resourceType].filter(Boolean).length}
-          onReinitialiser={() => {
-            setAction(null);
-            setResourceType(null);
-            setOffset(0);
-          }}
-          compteur={
-            logsQuery.data
-              ? {
-                  total: logsQuery.data.total,
-                  decalage: offset,
-                  nombre: logsQuery.data.items.length,
-                  unite: UNITE,
-                }
-              : undefined
-          }
+          filtresActifs={liste.filtresActifs}
+          onReinitialiser={liste.reinitialiserFiltres}
+          compteur={page.compteur}
         />
 
         <DataTable
@@ -227,15 +232,7 @@ function LogsPageContent() {
           rendreDetail={rendreDetail}
         />
 
-        {logsQuery.data ? (
-          <DataTablePagination
-            total={logsQuery.data.total}
-            decalage={offset}
-            limite={pageSize}
-            onDecalageChange={setOffset}
-            onLimiteChange={setPageSize}
-          />
-        ) : null}
+        {page.pagination ? <DataTablePagination {...page.pagination} /> : null}
       </div>
     </PageContainer>
   );

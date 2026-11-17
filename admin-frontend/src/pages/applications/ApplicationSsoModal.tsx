@@ -27,13 +27,28 @@ interface ApplicationSsoModalProps {
 }
 
 /** La connexion des membres à une application via ETIC Members, et ses URLs de retour. */
+/** Les URLs de retour saisies : une par ligne, rognées, lignes vides ignorées. */
+function parseRedirectUris(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 export function ApplicationSsoModal({ application, onSubmit, onClose }: ApplicationSsoModalProps) {
   const [ssoEnabled, setSsoEnabled] = useState(application.sso_enabled);
   const [redirectUris, setRedirectUris] = useState(application.redirect_uris.join("\n"));
   const ssoId = useId();
 
+  // Les URLs sont comparées telles qu'elles partent.
+  const uris = parseRedirectUris(redirectUris);
+  const modifie =
+    ssoEnabled !== application.sso_enabled ||
+    uris.join("\n") !== application.redirect_uris.join("\n");
+
   return (
     <FormDialog
+      modifie={modifie}
       titre="Connexion SSO"
       ouvert
       onOuvertChange={(ouvert) => {
@@ -42,10 +57,7 @@ export function ApplicationSsoModal({ application, onSubmit, onClose }: Applicat
       onEnvoyer={() =>
         onSubmit({
           sso_enabled: ssoEnabled,
-          redirect_uris: redirectUris
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean),
+          redirect_uris: uris,
         })
       }
     >
