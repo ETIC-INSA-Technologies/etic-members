@@ -1,5 +1,4 @@
 import { Suspense, lazy } from "react";
-import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   DetailItem,
@@ -27,6 +26,8 @@ import { usageTone } from "../../utils/usageTone";
 import type { SystemMetrics } from "../../types/api";
 import { Explained, TONE } from "./usageDisplay";
 import { MetricsSkeleton } from "./ServerSkeletons";
+// Type seul (effacé à la compilation) : n'entraîne pas recharts dans le paquet principal.
+import type { ResourceProps } from "./ResourceCharts";
 
 // Les graphiques (et recharts, ~420 Ko) ne se chargent qu'avec l'onglet, pas avec le reste
 // de l'admin.
@@ -34,7 +35,7 @@ const SystemCharts = lazy(() => import("./ResourceCharts"));
 
 /*
  * L'onglet montre les quatre états clés (tuiles) et les ressources du serveur en graphiques
- * (courbe du processeur, anneaux de la mémoire et du disque ; vert, orange dès 80 %, rouge
+ * (courbe du processeur, anneaux de la mémoire et de chaque disque ; vert, orange dès 80 %, rouge
  * dès 90 %). Le panneau de verdict, en tête, n'apparaît que s'il y a des points d'attention
  * et les nomme : quand tout va bien, tuiles et jauges le disent déjà chacune, un bandeau
  * « tout va bien » ferait doublon. Tuiles, graphiques et panneau lisent le même état,
@@ -53,30 +54,35 @@ const EXPLICATIONS = {
     "Connexions ouvertes en ce moment sur cette base, y compris celles que l'API garde prêtes pour répondre plus vite. Quelques-unes à quelques dizaines, c'est normal ; un nombre qui grimpe sans jamais redescendre signale des connexions qui ne se referment pas.",
 } as const;
 
-/** Les ressources du serveur, dans l'ordre des points d'attention. */
-const RESOURCES = {
-  cpu: {
-    label: "Processeur",
-    feminin: false,
-    explication:
-      "Charge moyenne de la dernière minute, rapportée au nombre de cœurs : à 100 %, tous les cœurs travaillent sans répit ; au-delà, des tâches attendent leur tour et l'application ralentit.",
-  },
-  memory: {
-    label: "Mémoire (RAM)",
-    feminin: true,
-    explication:
-      "Mémoire vive occupée sur l'ensemble du serveur, pas seulement par l'application. Près de 100 %, le serveur ralentit, puis peut arrêter des programmes pour en libérer.",
-  },
-  disk: {
-    label: "Disque",
-    feminin: false,
-    explication:
-      "Occupation du disque du serveur. Plein, la base de données ne peut plus rien enregistrer et les envois de fichiers (photos, bulletins) échouent.",
-  },
-} as const;
+type HostDisk = SystemMetrics["system"]["disks"][number];
 
-type ResourceKey = keyof typeof RESOURCES;
-const RESOURCE_KEYS = Object.keys(RESOURCES) as ResourceKey[];
+/** Libellé et explication d'un disque selon ce qu'il porte : en production, le système et
+ * les fichiers (volume des médias) sont sur deux disques distincts ; ailleurs, souvent un seul. */
+function diskDescription({ roles }: HostDisk): { label: string; explication: string } {
+  const system = roles.includes("system");
+  const media = roles.includes("media");
+  if (system && media) {
+    return {
+      label: "Disque",
+      explication:
+        "Occupation du disque du serveur. Plein, l'application ne peut plus rien écrire et les envois de fichiers (photos, bulletins) échouent.",
+    };
+  }
+  if (media) {
+    // Les volumes Docker sont tous sur ce disque : les fichiers de l'application, mais aussi
+    // la base ETIC Data (constaté sur le VPS ; l'API ne voit que le volume des médias).
+    return {
+      label: "Disque des données",
+      explication:
+        "Disque des volumes du serveur : les photos et les bulletins d'adhésion, mais aussi la base de données. Plein, la base ne peut plus rien enregistrer et les envois de fichiers échouent.",
+    };
+  }
+  return {
+    label: "Disque système",
+    explication:
+      "Disque du système du serveur, qui porte l'application elle-même. Plein, elle ne peut plus écrire ses fichiers de travail et peut cesser de répondre.",
+  };
+}
 
 /** Nom lisible du moteur rapporté par le backend (nom du dialecte SQLAlchemy). */
 const MOTEURS: Record<string, string> = { postgresql: "PostgreSQL", sqlite: "SQLite" };
@@ -116,16 +122,49 @@ function backupsStatus(b: SystemMetrics["backups"]): {
   return { valeur: "À jour", ton: "success", indication, issue: null };
 }
 
-/** Taux d'occupation des ressources, `null` quand le système ne le donne pas. */
-function resourceRatios(m: SystemMetrics): Record<ResourceKey, number | null> {
-  const { memory, disk, load_1m, cpu_count } = m.system;
+/** Les ressources du serveur, dans l'ordre des points d'attention (processeur, mémoire, puis
+ * un anneau par disque distinct), avec leur taux d'occupation, `null` quand le système ne le
+ * donne pas. */
+function resourceUsages(m: SystemMetrics): { cpu: ResourceProps; fills: ResourceProps[] } {
+  const { memory, disks, load_1m, cpu_count } = m.system;
+  const memoryUsed =
+    memory.total_bytes && memory.available_bytes !== null
+      ? memory.total_bytes - memory.available_bytes
+      : null;
   return {
-    cpu: load_1m !== null && cpu_count ? load_1m / cpu_count : null,
-    memory:
-      memory.total_bytes && memory.available_bytes !== null
-        ? (memory.total_bytes - memory.available_bytes) / memory.total_bytes
-        : null,
-    disk: disk.total_bytes > 0 ? disk.used_bytes / disk.total_bytes : null,
+    cpu: {
+      label: "Processeur",
+      feminin: false,
+      explication:
+        "Charge moyenne de la dernière minute, rapportée au nombre de cœurs : à 100 %, tous les cœurs travaillent sans répit ; au-delà, des tâches attendent leur tour et l'application ralentit.",
+      ratio: load_1m !== null && cpu_count ? load_1m / cpu_count : null,
+      detail:
+        load_1m === null
+          ? "Charge indisponible sur ce système"
+          : cpu_count
+            ? compte(cpu_count, "cœur")
+            : // Sans nombre de cœurs, pas de pourcentage : la charge brute reste une mesure.
+              `Charge brute sur 1 min : ${load_1m.toFixed(2)} (nombre de cœurs inconnu)`,
+    },
+    fills: [
+      {
+        label: "Mémoire (RAM)",
+        feminin: true,
+        explication:
+          "Mémoire vive occupée sur l'ensemble du serveur, pas seulement par l'application. Près de 100 %, le serveur ralentit, puis peut arrêter des programmes pour en libérer.",
+        ratio: memoryUsed !== null && memory.total_bytes ? memoryUsed / memory.total_bytes : null,
+        detail:
+          memoryUsed !== null && memory.total_bytes
+            ? `${formaterOctets(memoryUsed)} sur ${formaterOctets(memory.total_bytes)}`
+            : "Mémoire indisponible sur ce système",
+      },
+      ...disks.map((d) => ({
+        ...diskDescription(d),
+        feminin: false,
+        ratio: d.total_bytes > 0 ? d.used_bytes / d.total_bytes : null,
+        detail: `${formaterOctets(d.used_bytes)} sur ${formaterOctets(d.total_bytes)}`,
+      })),
+    ],
   };
 }
 
@@ -135,7 +174,7 @@ function deriveStatus(m: SystemMetrics) {
   return {
     openTotal: open_critical + open_error + open_warning,
     backups: backupsStatus(m.backups),
-    ratios: resourceRatios(m),
+    usages: resourceUsages(m),
   };
 }
 
@@ -165,11 +204,10 @@ function buildIssues(m: SystemMetrics, s: Status): Issue[] {
   if (s.backups.issue) {
     issues.push({ ton: "destructive", text: s.backups.issue, href: "/server?tab=backups" });
   }
-  for (const key of RESOURCE_KEYS) {
-    const ratio = s.ratios[key];
+  for (const { label, ratio } of [s.usages.cpu, ...s.usages.fills]) {
     const { ton } = TONE[usageTone(ratio)];
     if (ton === "destructive" || ton === "warning") {
-      issues.push({ ton, text: `${RESOURCES[key].label} à ${formaterPourcentage(ratio)}` });
+      issues.push({ ton, text: `${label} à ${formaterPourcentage(ratio)}` });
     }
   }
   return [
@@ -221,26 +259,6 @@ export function MetricsTab() {
 
 function Metrics({ m }: { m: SystemMetrics }) {
   const s = deriveStatus(m);
-  const { memory, disk, cpu_count, load_1m } = m.system;
-  const details: Record<ResourceKey, ReactNode> = {
-    cpu:
-      load_1m === null
-        ? "Charge indisponible sur ce système"
-        : cpu_count
-          ? compte(cpu_count, "cœur")
-          : // Sans nombre de cœurs, pas de pourcentage : la charge brute reste une mesure.
-            `Charge brute sur 1 min : ${load_1m.toFixed(2)} (nombre de cœurs inconnu)`,
-    memory:
-      s.ratios.memory !== null && memory.total_bytes !== null && memory.available_bytes !== null
-        ? `${formaterOctets(memory.total_bytes - memory.available_bytes)} sur ${formaterOctets(memory.total_bytes)}`
-        : "Mémoire indisponible sur ce système",
-    disk: `${formaterOctets(disk.used_bytes)} sur ${formaterOctets(disk.total_bytes)}`,
-  };
-  const resource = (key: ResourceKey) => ({
-    ...RESOURCES[key],
-    ratio: s.ratios[key],
-    detail: details[key],
-  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -294,7 +312,7 @@ function Metrics({ m }: { m: SystemMetrics }) {
           )}
         >
           <Suspense fallback={<Skeleton className="h-72 w-full" />}>
-            <SystemCharts cpu={resource("cpu")} memory={resource("memory")} disk={resource("disk")} />
+            <SystemCharts cpu={s.usages.cpu} fills={s.usages.fills} />
           </Suspense>
         </ErrorBoundary>
       </SectionCard>

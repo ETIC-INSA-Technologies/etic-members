@@ -3,10 +3,10 @@ of the backups — read from the S3 bucket, the only place they exist — and of
 media storage.
 
 Everything here is read-only and stdlib-based (no psutil): load average and memory come
-from the OS, disk from ``shutil.disk_usage``, the database size from ``pg_database_size``
-(PostgreSQL only). The bucket is read through ``services/backup_storage`` (boto3, listage
-en cache 60 s) and degrades — ``available: False`` + the error — instead of failing the page
-when the endpoint does not answer.
+from the OS, disks (system and media, one entry per distinct disk) from ``os.statvfs``,
+the database size from ``pg_database_size`` (PostgreSQL only). The bucket is read through
+``services/backup_storage`` (boto3, listage en cache 60 s) and degrades — ``available:
+False`` + the error — instead of failing the page when the endpoint does not answer.
 
 Disposition des sauvegardes : voir ``services/backup_storage.py``. Cadences et rétentions
 viennent de ``app_settings`` — les mêmes lignes que le service backup obéit — donc la page
@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import os
 import platform
-import shutil
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -222,6 +221,55 @@ def _db_backup_statuses(
     return statuses, aggregated
 
 
+def _usage(st: os.statvfs_result) -> dict[str, int]:
+    """Mêmes calculs que ``shutil.disk_usage``, depuis un ``statvfs`` déjà lu."""
+    return {
+        "total_bytes": st.f_blocks * st.f_frsize,
+        "used_bytes": (st.f_blocks - st.f_bfree) * st.f_frsize,
+        "free_bytes": st.f_bavail * st.f_frsize,
+    }
+
+
+def _disk_usage(path: str | Path) -> dict[str, int]:
+    return _usage(os.statvfs(path))
+
+
+def _disks() -> list[dict[str, Any]]:
+    """Un relevé par disque distinct parmi ceux que l'application occupe : celui du système
+    (``/`` du conteneur) et celui des médias (``MEDIA_ROOT``, un volume).
+
+    En production, le volume des médias est sur un second disque : mesurer ``/`` seul
+    l'ignorait. Deux chemins sur un même disque n'en font qu'un relevé, qui porte les deux
+    rôles. Le critère est ``f_fsid`` : ``/`` d'un conteneur est un overlay au ``st_dev``
+    propre, mais son ``statfs`` rend l'identifiant du système de fichiers sous-jacent (vérifié
+    sur le VPS). ``st_dev`` sert de secours là où ``f_fsid`` vaut 0 (non fourni).
+
+    ``/`` rend le disque qui porte la couche inscriptible du conteneur, qui dépend du stockage
+    de Docker : sur le VPS (images containerd sous ``/var/lib/containerd``), le disque système,
+    tandis que les volumes (médias, mais aussi la base ETIC Data) sont sur le second disque.
+
+    Volume des médias absent ou illisible : le disque système seul, sans rôle « médias »
+    usurpé ; la page Stockage signale déjà l'absence (``available: False``), et l'instantané
+    ne doit pas échouer pour autant.
+    """
+    sys_st = os.statvfs("/")
+    try:
+        media = Path(settings.MEDIA_ROOT)
+        media_st = os.statvfs(media) if media.is_dir() else None
+        same = media_st is not None and (
+            (sys_st.f_fsid != 0 and sys_st.f_fsid == media_st.f_fsid)
+            or os.stat("/").st_dev == os.stat(media).st_dev
+        )
+    except OSError:  # montage défaillant (EIO, droits) : on ne le mesure pas
+        media_st, same = None, False
+    if same:
+        return [{"roles": ["system", "media"], **_usage(sys_st)}]
+    disks: list[dict[str, Any]] = [{"roles": ["system"], **_usage(sys_st)}]
+    if media_st is not None:
+        disks.append({"roles": ["media"], **_usage(media_st)})
+    return disks
+
+
 def _last_db_backup_at(cat: Catalogue) -> datetime | None:
     """Horodatage de la sauvegarde de base COMPLÈTE la plus récente, toutes bases confondues."""
     return max(
@@ -267,8 +315,6 @@ def collect_metrics(db: Session) -> dict[str, Any]:
 
     load = cpu_history.read_loadavg()  # la même lecture que la courbe de la page
 
-    disk = shutil.disk_usage("/")
-
     # Open incidents by level + volume of the last 24h (server_events table).
     open_by_level = dict(
         db.execute(
@@ -301,11 +347,7 @@ def collect_metrics(db: Session) -> dict[str, Any]:
             "load_5m": load[1] if load else None,
             "load_15m": load[2] if load else None,
             "memory": _memory_info(),
-            "disk": {
-                "total_bytes": disk.total,
-                "used_bytes": disk.used,
-                "free_bytes": disk.free,
-            },
+            "disks": _disks(),
         },
         "database": _db_metrics(db),
         "incidents": {
@@ -611,20 +653,17 @@ def storage_inventory(db: Session) -> dict[str, Any]:
     - ``temp``: in-progress atomic-write temp file (transient, normally short-lived).
     """
     root = Path(settings.MEDIA_ROOT)
-    disk = shutil.disk_usage("/")
+    available = root.is_dir()
     info: dict[str, Any] = {
         "generated_at": datetime.now(UTC),
-        "available": root.is_dir(),
+        "available": available,
         "directory": str(root),
         "total_count": 0,
         "total_size_bytes": 0,
         "photos": {"count": 0, "size_bytes": 0},
         "membership_forms": {"count": 0, "size_bytes": 0},
-        "disk": {
-            "total_bytes": disk.total,
-            "used_bytes": disk.used,
-            "free_bytes": disk.free,
-        },
+        # Le disque où sont les fichiers, pas celui du système (un autre en production).
+        "disk": _disk_usage(root if available else "/"),
         "files": [],
     }
     if not info["available"]:

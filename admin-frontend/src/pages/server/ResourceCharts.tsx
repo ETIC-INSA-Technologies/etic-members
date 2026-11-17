@@ -67,7 +67,14 @@ function ResourceTitle({
  * Une ressource qui se remplit (mémoire, disque), en ligne : l'anneau dans la couleur de son
  * état avec le pourcentage au centre, puis le libellé, le badge et le détail chiffré.
  */
-function UsageRing({ label, explication, feminin, ratio, detail }: ResourceProps) {
+function UsageRing({
+  label,
+  explication,
+  feminin,
+  ratio,
+  detail,
+  compact,
+}: ResourceProps & { compact: boolean }) {
   const tone = TONE[usageTone(ratio)];
   return (
     <div role="group" aria-label={label} className="flex min-w-0 items-center gap-5">
@@ -75,7 +82,7 @@ function UsageRing({ label, explication, feminin, ratio, detail }: ResourceProps
         valeur={ratio === null ? null : ratio * 100}
         ton={tone.ton}
         libelle={`${label} : ${formaterPourcentage(ratio)}`}
-        className="lg:size-36"
+        className={compact ? "lg:size-26" : "lg:size-36"}
       >
         <span className={cn("lg:text-2xl", tone.texte)}>{formaterPourcentage(ratio)}</span>
       </ProgressRing>
@@ -121,7 +128,10 @@ function CpuTooltip({ active, payload }: { active?: boolean; payload?: ReadonlyA
   );
 }
 
-const CHART_HEIGHT = "h-52";
+/** Hauteur de la courbe, réglée avec les anneaux de `SystemCharts` : la carte du processeur
+ * et la colonne des anneaux font à peu près la même hauteur sur grand écran, à 2 comme à 3
+ * anneaux. */
+const CHART_HEIGHT = "h-60";
 
 /** Sans configuration de séries : la bulle et la légende sont propres à la page, et les traits
  *  prennent la couleur d'accent. */
@@ -350,23 +360,28 @@ function CpuHistoryCard({ label, explication, feminin, ratio, detail }: Resource
 
 /**
  * La section Système, d'un seul tenant (sans carte par ressource) : la courbe du processeur
- * à gauche, mémoire et disque l'un sous l'autre à droite (empilés sur téléphone). Seul
+ * à gauche, mémoire et disques l'un sous l'autre à droite (empilés sur téléphone). Seul
  * export du module : `MetricsTab` le charge par un unique `React.lazy`.
  */
-export default function SystemCharts({
-  cpu,
-  memory,
-  disk,
-}: Record<"cpu" | "memory" | "disk", ResourceProps>) {
+export default function SystemCharts({ cpu, fills }: { cpu: ResourceProps; fills: ResourceProps[] }) {
+  // Deux disques (système et données, en production) font trois anneaux : plus petits et plus
+  // serrés, pour que la colonne garde la hauteur de la carte du processeur (`CHART_HEIGHT`).
+  const compact = fills.length > 2;
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <CpuHistoryCard {...cpu} />
-      {/* Le bloc est centré dans sa colonne (large sur grand écran) ; ses deux lignes
-          restent alignées entre elles, anneau sous anneau. */}
+      {/* Le bloc est centré dans sa colonne (large sur grand écran) ; ses lignes restent
+          alignées entre elles, anneau sous anneau. */}
       <div className="flex items-center justify-center">
-        <div className="flex w-fit max-w-full flex-col gap-6 lg:gap-8">
-          <UsageRing {...memory} />
-          <UsageRing {...disk} />
+        <div
+          className={cn(
+            "flex w-fit max-w-full flex-col gap-6",
+            compact ? "lg:gap-4" : "lg:gap-12",
+          )}
+        >
+          {fills.map((f) => (
+            <UsageRing key={f.label} {...f} compact={compact} />
+          ))}
         </div>
       </div>
     </div>

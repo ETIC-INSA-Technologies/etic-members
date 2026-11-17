@@ -2896,6 +2896,21 @@ export interface components {
             /** Pole */
             pole: string;
         };
+        /**
+         * HostDiskMetrics
+         * @description Un disque distinct du serveur, avec ce qu'il porte : ``system`` (``/`` du conteneur)
+         *     et/ou ``media`` (photos, bulletins). Les deux quand ils partagent le même disque.
+         */
+        HostDiskMetrics: {
+            /** Total Bytes */
+            total_bytes: number;
+            /** Used Bytes */
+            used_bytes: number;
+            /** Free Bytes */
+            free_bytes: number;
+            /** Roles */
+            roles: ("system" | "media")[];
+        };
         /** IncidentMetrics */
         IncidentMetrics: {
             /** Open Critical */
@@ -4585,7 +4600,8 @@ export interface components {
             /** Load 15M */
             load_15m?: number | null;
             memory: components["schemas"]["MemoryMetrics"];
-            disk: components["schemas"]["DiskMetrics"];
+            /** Disks */
+            disks: components["schemas"]["HostDiskMetrics"][];
         };
         /** SystemMetricsOut */
         SystemMetricsOut: {

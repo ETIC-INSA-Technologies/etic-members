@@ -156,19 +156,100 @@ def test_metrics_snapshot(client, make_member, grant_permission):
     h = auth_headers(m.google_sub, m.email)
 
     server_events.record(source="exception", level="critical", message="open incident")
+    from pathlib import Path
+
+    from app.core.config import settings
+
+    Path(settings.MEDIA_ROOT).mkdir(parents=True)  # sans lui, seul le disque système compte
 
     resp = client.get("/api/v1/system/metrics", headers=h)
     assert resp.status_code == 200
     body = resp.json()
     assert body["database"]["reachable"] is True
     assert body["database"]["latency_ms"] is not None
-    assert body["system"]["disk"]["total_bytes"] > 0
+    disks = body["system"]["disks"]
+    assert disks and all(d["total_bytes"] > 0 for d in disks)
+    assert sorted(r for d in disks for r in d["roles"]) == ["media", "system"]
     assert body["app"]["uptime_seconds"] >= 0
     assert body["incidents"]["open_critical"] >= 1
     assert body["incidents"]["last_24h"] >= 1
     # No backup storage configured in tests: freshness is unknown, not an alarm.
     assert body["backups"]["storage_configured"] is False
     assert body["backups"]["db_backup_overdue"] is None
+
+
+def _fake_disks(monkeypatch, tmp_path, media: tuple[int, int, int] | None):
+    """``/`` sur un disque (st_dev 1, f_fsid 11, 100 blocs de 1 octet) et MEDIA_ROOT sur
+    ``media`` = (st_dev, f_fsid, blocs), ou dossier absent si ``None``. ``os`` n'est remplacé
+    que dans le module testé, pas pour tout le processus."""
+    from types import SimpleNamespace
+
+    from app.core.config import settings
+    from app.services import system as system_service
+
+    root = tmp_path / "media-root"
+    if media is not None:
+        root.mkdir()
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(root))
+    layout = {"/": (1, 11, 100), str(root): media}
+
+    def statvfs(p):
+        _dev, fsid, blocks = layout[str(p)]
+        return SimpleNamespace(
+            f_blocks=blocks, f_frsize=1, f_fsid=fsid, f_bfree=blocks // 4, f_bavail=blocks // 4
+        )
+
+    fake_os = SimpleNamespace(
+        stat=lambda p: SimpleNamespace(st_dev=layout[str(p)][0]), statvfs=statvfs
+    )
+    monkeypatch.setattr(system_service, "os", fake_os)
+    return system_service._disks()
+
+
+def test_disks_one_entry_per_physical_disk(monkeypatch, tmp_path):
+    # Production : le volume des médias est sur un second disque.
+    disks = _fake_disks(monkeypatch, tmp_path, (2, 22, 50))
+    assert [(d["roles"], d["total_bytes"]) for d in disks] == [(["system"], 100), (["media"], 50)]
+    assert disks[0]["used_bytes"] == 75 and disks[0]["free_bytes"] == 25
+
+
+def test_disks_same_size_but_distinct_kept_apart(monkeypatch, tmp_path):
+    # Deux volumes provisionnés à la même taille restent deux disques.
+    disks = _fake_disks(monkeypatch, tmp_path, (2, 22, 100))
+    assert [d["roles"] for d in disks] == [["system"], ["media"]]
+
+
+def test_disks_overlay_root_merged_by_fsid(monkeypatch, tmp_path):
+    # ``/`` d'un conteneur est un overlay (st_dev propre) dont le statfs rend le f_fsid du
+    # système de fichiers dessous.
+    disks = _fake_disks(monkeypatch, tmp_path, (7, 11, 100))
+    assert [d["roles"] for d in disks] == [["system", "media"]]
+
+
+def test_disks_same_device_merged_without_fsid(monkeypatch, tmp_path):
+    # f_fsid non fourni (0) : même st_dev suffit à reconnaître le même disque.
+    disks = _fake_disks(monkeypatch, tmp_path, (1, 0, 100))
+    assert [d["roles"] for d in disks] == [["system", "media"]]
+
+
+def test_disks_media_missing_reports_system_only(monkeypatch, tmp_path):
+    disks = _fake_disks(monkeypatch, tmp_path, None)
+    assert [d["roles"] for d in disks] == [["system"]]
+
+
+def test_disks_media_unreadable_reports_system_only(monkeypatch, tmp_path):
+    from app.services import system as system_service
+
+    _fake_disks(monkeypatch, tmp_path, (2, 22, 50))
+
+    def broken(p):
+        if str(p) != "/":
+            raise OSError(5, "Input/output error")
+        return original("/")
+
+    original = system_service.os.statvfs
+    monkeypatch.setattr(system_service.os, "statvfs", broken)
+    assert [d["roles"] for d in system_service._disks()] == [["system"]]
 
 
 # --- Backups inventory (/system/backups) ----------------------------------------

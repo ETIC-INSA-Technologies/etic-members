@@ -37,7 +37,9 @@ const METRICS: SystemMetrics = {
     load_5m: 1,
     load_15m: 0.5,
     memory: { total_bytes: 8 * GO, available_bytes: 6 * GO },
-    disk: { total_bytes: 100 * GO, used_bytes: 95 * GO, free_bytes: 5 * GO },
+    disks: [
+      { roles: ["system", "media"], total_bytes: 100 * GO, used_bytes: 95 * GO, free_bytes: 5 * GO },
+    ],
   },
   database: {
     engine: "PostgreSQL 17",
@@ -159,7 +161,9 @@ describe("MetricsTab", () => {
       system: {
         ...METRICS.system,
         load_1m: 0.4,
-        disk: { total_bytes: 100 * GO, used_bytes: 40 * GO, free_bytes: 60 * GO },
+        disks: [
+          { roles: ["system", "media"], total_bytes: 100 * GO, used_bytes: 40 * GO, free_bytes: 60 * GO },
+        ],
       },
       incidents: { open_critical: 0, open_error: 0, open_warning: 0, last_24h: 0 },
       backups: { ...METRICS.backups, db_backup_overdue: false },
@@ -181,6 +185,29 @@ describe("MetricsTab", () => {
     expect(within(screen.getByRole("group", { name: "Disque" })).getByText("Critique")).toBeInTheDocument();
     expect(screen.getByText("95 Go sur 100 Go")).toBeInTheDocument();
     expect(within(carteMemoire).getByText("2 Go sur 8 Go")).toBeInTheDocument();
+  });
+
+  it("montre un anneau par disque quand système et fichiers sont sur deux disques", async () => {
+    vi.mocked(systemApi.metrics).mockResolvedValue({
+      ...METRICS,
+      system: {
+        ...METRICS.system,
+        disks: [
+          { roles: ["system"], total_bytes: 100 * GO, used_bytes: 40 * GO, free_bytes: 60 * GO },
+          { roles: ["media"], total_bytes: 50 * GO, used_bytes: 47.5 * GO, free_bytes: 2.5 * GO },
+        ],
+      },
+    });
+    renderTab();
+    const systeme = await screen.findByRole("group", { name: "Disque système" });
+    expect(within(systeme).getByText("40 Go sur 100 Go")).toBeInTheDocument();
+    const fichiers = screen.getByRole("group", { name: "Disque des données" });
+    expect(within(fichiers).getByText("Critique")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Disque" })).not.toBeInTheDocument();
+    // Le point d'attention nomme le disque en cause.
+    const liste = screen.getByRole("list", { name: "Points d'attention" });
+    const points = within(liste).getAllByRole("listitem").map((li) => li.textContent);
+    expect(points).toContain(`Disque des données à ${PCT_95}`);
   });
 
   it("montre la charge du processeur et sa courbe sur la période choisie", async () => {

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -59,13 +59,20 @@ class DiskMetrics(BaseModel):
     free_bytes: int
 
 
+class HostDiskMetrics(DiskMetrics):
+    """Un disque distinct du serveur, avec ce qu'il porte : ``system`` (``/`` du conteneur)
+    et/ou ``media`` (photos, bulletins). Les deux quand ils partagent le même disque."""
+
+    roles: list[Literal["system", "media"]]
+
+
 class SystemHostMetrics(BaseModel):
     cpu_count: int | None = None
     load_1m: float | None = None
     load_5m: float | None = None
     load_15m: float | None = None
     memory: MemoryMetrics
-    disk: DiskMetrics
+    disks: list[HostDiskMetrics]
 
 
 class DatabaseMetrics(BaseModel):
