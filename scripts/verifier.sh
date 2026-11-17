@@ -332,7 +332,8 @@ etapes_projet() {
       -- backend/Dockerfile backend/.dockerignore backend/.python-version backend/pyproject.toml \
       backend/uv.lock backend/app backend/seeds backend/alembic backend/alembic.ini \
       backend/docker-entrypoint.sh admin-frontend .github/scripts/versions-images.sh \
-      .github/scripts/scanner-images.sh .github/scripts/demarrer-api.sh .github/trivy \
+      .github/scripts/scanner-images.sh .github/scripts/demarrer-api.sh \
+      .github/scripts/sonder-admin.sh .github/trivy \
       scripts/tester-images.sh scripts/init-dev-etic-data.sh scripts/init_db_roles.sql \
       docker-compose.yml
   fi

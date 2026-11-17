@@ -91,13 +91,8 @@ port=$(docker port "$front" 80/tcp | head -1 | sed 's/.*://')
 curl --fail --silent --output /dev/null --retry 30 --retry-delay 1 --retry-max-time 30 \
   --retry-all-errors "http://127.0.0.1:$port/" ||
   echec "le conteneur admin-frontend n'a pas répondu sur / en 30 s" "$front"
-# Une requête d'API mal routée vers l'admin : 404 JSON, jamais l'admin en 200 HTML.
-for chemin in /api/route-inexistante /health; do
-  reponse=$(curl --silent --output /dev/null --write-out '%{http_code} %{content_type}' \
-    "http://127.0.0.1:$port$chemin" || true)
-  [[ $reponse == "404 application/json" ]] ||
-    echec "l'admin répond « $reponse » à $chemin" "$front"
-done
+bash .github/scripts/sonder-admin.sh "$port" ||
+  echec "réponse inattendue de l'admin (ci-dessus)" "$front"
 
 etape "Le conteneur api, contre une base initialisée comme ETIC Data"
 bash .github/scripts/demarrer-api.sh "$api" || echec "l'api n'a pas démarré (journaux ci-dessus)"

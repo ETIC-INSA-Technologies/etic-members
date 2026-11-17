@@ -12,7 +12,7 @@ applications satellites (SSO, annuaire, lecture des droits).
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | conventions de code, carte permission → endpoint (§9), anti-élévation de privilège (§10), SSO (§13), sauvegardes en détail (§3.1) |
 | [`DATABASE.md`](DATABASE.md) | modèle de données |
 | [`CAHIER_DES_CHARGES.md`](CAHIER_DES_CHARGES.md) | exigences fonctionnelles |
-| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.2.0), `DIRECTORY_API.md` (v1.1.1), `ARCHITECTURE_REFERENCE.md` (v1.2.0) |
+| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.2.0), `DIRECTORY_API.md` (v1.1.1), `ARCHITECTURE_REFERENCE.md` (v1.2.1) |
 | [`docs/etic-data/README.md`](docs/etic-data/README.md) | l'instance PostgreSQL mutualisée ETIC Data |
 
 ## Stack
@@ -243,10 +243,16 @@ le routage se règle dans l'interface Dokploy.
    curl -sS -w '\n%{http_code} %{content_type}\n' https://auth.etic-insa.com/api/health
    ```
 
-   Du HTML (la page de l'admin) : la règle `/api` manque ou ne vise pas le service `api`. Un
-   `404 application/json` portant `api_not_routed` : la requête a atteint le nginx de l'admin,
-   qui ne sert jamais l'interface sous `/api`. `"database":"error"` : l'API répond mais pas ETIC
-   Data (journaux de `api`).
+   Du HTML (la page de l'admin) : la règle `/api` manque ou ne vise pas le service `api`.
+   `"database":"error"` : l'API répond mais pas ETIC Data (journaux de `api`).
+
+   Le nginx de l'admin ne sert jamais l'interface sous ces chemins ; il répond `404
+   application/json`, enveloppe d'erreur habituelle, avec l'un de ces deux codes :
+
+   | Code | Chemins | Diagnostic |
+   |---|---|---|
+   | `api_not_routed` | `/api`, `/api/…` (pas `/apiculture`) | la requête a atteint l'admin au lieu de l'API : la règle `/api` du proxy manque ou ne vise pas le service `api` |
+   | `not_found` | `/health`, `/health/` | ancien chemin de santé, supprimé : le routage est sain, c'est l'URL qui est fausse ; utiliser `/api/health` |
 
 ### Supervision
 
@@ -259,8 +265,9 @@ URL à donner à l'outil de supervision (Uptime Kuma, type « HTTP(s) – Mot-cl
 La réponse est `200` même base injoignable (`"database":"error"`) : c'est le mot-clé, pas le code
 HTTP, qui signale la panne de base. Le `HEALTHCHECK` de l'image `api` lit la même URL dans le
 conteneur, sur le seul code HTTP (une base tombée ne doit pas faire redémarrer l'API en boucle).
-L'ancien `/health` n'existe plus : l'API y répond `404`, le nginx de l'admin `404` JSON. Le
-service `backup` a son propre signal de vie, sortant (`BACKUP_HEARTBEAT_*`, voir « Sauvegardes »).
+L'ancien `/health` n'existe plus : l'API y répond `404`, le nginx de l'admin `404` JSON
+`not_found` (voir « Déployer », étape « Vérifier »). Le service `backup` a son propre signal de
+vie, sortant (`BACKUP_HEARTBEAT_*`, voir « Sauvegardes »).
 
 ### Ce que la production reçoit
 

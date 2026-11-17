@@ -1,6 +1,11 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
-> **v1.2.0** — 2026-11-17 · toute `1.2.x` décrit les mêmes conventions
+> **v1.2.1** — 2026-11-17 · toute `1.2.x` décrit les mêmes conventions
+>
+> `1.2.1` : le `404` JSON du nginx du frontend distingue deux cas (§10). `api_not_routed`, sur
+> `/api` et `/api/…` seulement : défaut de routage du proxy. `not_found`, sur `/health` et
+> `/health/` : ancien chemin de santé, qui renvoie à `/api/health`. `1.2.0` prenait `/health`
+> dans le premier, dont le diagnostic envoyait chercher une règle de proxy qui ne manquait pas.
 >
 > `1.2.0` : la sonde de santé passe de `/health` (racine, supprimé) à **`GET /api/health`**,
 > seul chemin, sous le préfixe routé vers l'API et hors de la version. Tout ce que l'API sert
@@ -386,9 +391,11 @@ Dependabot est branché sur les deux écosystèmes.
   **sans** `stripPath` : l'API attend `/api/v1/…` en entier) vers le service API ; `/` (tout le
   reste) vers le frontend. Tout ce que l'API sert publiquement est sous `/api`, sonde de santé
   comprise. Un hôte dédié à l'API (`Path: /`, comme `auth.etic-insa.com`) satisfait aussi la
-  première règle. Le nginx du frontend répond **`404` JSON** à `/api`, `/api/…` et `/health`,
-  jamais son repli SPA : une requête d'API mal routée échoue visiblement au lieu de recevoir
-  l'interface en `200` HTML.
+  première règle. Le nginx du frontend répond **`404` JSON** (enveloppe d'erreur habituelle)
+  à `/api`, `/api/…` et `/health`, jamais son repli SPA : une requête d'API mal routée échoue
+  visiblement au lieu de recevoir l'interface en `200` HTML. `api_not_routed` sur `/api` et
+  `/api/…` seulement (pas `/apiculture`) : la règle `/api` du proxy manque. `not_found` sur
+  `/health(/)`, ancien chemin : le routage est sain, la santé est sur `/api/health`.
 - **Supervision** : `GET https://<hôte de l'API>/api/health`, mot-clé `"database":"ok"`. Corps
   compact `{"status":"ok","database":"ok"}` ; `200` même base injoignable
   (`"database":"error"`), d'où le mot-clé plutôt que le seul code HTTP. Le `HEALTHCHECK` du
