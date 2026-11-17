@@ -82,7 +82,7 @@ mock refusé par le backend).
 ETIC Docs (gestion documentaire des études, carte HubSpot + admin web) est un **client** de ce dépôt :
 il consomme le SSO (`/api/ext/v1/sso/*`) et l'annuaire externe (`/api/ext/v1/directory`), documentés
 dans `docs/etic-members-external/` ; la lecture des droits (`/api/ext/v1/authz`) lui est destinée.
-Il est accessible en lecture — chemin local (poste de l'utilisateur) : `/home/linov/etic_docs`, déclaré dans
+Il est accessible — chemin local (poste de l'utilisateur) : `/home/linov/etic_docs`, déclaré dans
 `.claude/settings.local.json` (non versionné, `permissions.additionalDirectories`).
 
 **Y aller avant de modifier un contrat qu'il consomme** — endpoints `/api/ext/v1/*`, flux SSO,
@@ -91,7 +91,7 @@ scopes M2M, formats des jetons et des réponses, codes de permission. Son usage 
 `backend/app/integrations/` (même arborescence `backend/app/{api,auth,core,models,schemas,services}`
 qu'ici) : un changement ici qui le casse est une régression, pas un détail d'intégration.
 
-Ne rien y modifier : c'est une référence, pas une dépendance de build.
+Ce n'est pas une dépendance de build ; une modification s'y fait selon son propre `CLAUDE.md`.
 
 ## Travail en parallèle
 
