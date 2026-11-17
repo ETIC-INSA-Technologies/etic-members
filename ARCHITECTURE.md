@@ -303,7 +303,7 @@ Chaque feature a son routeur dans `app/api/v1/` (un fichier par feature, avec so
 `prefix`/`tags`). `app/api/v1/__init__.py` importe chaque `router` et les agrège dans un unique
 `api_v1 = APIRouter(prefix="/api/v1")`, monté par `main.py`.
 
-Prefixes: `/auth`, `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/positions`, `/settings`, `/system`, `/audit-logs`, `/health` (health is unprefixed, mounted at root `/health`). All business endpoints live under `/api/v1`. The logs feature keeps the network path `/audit-logs` (not `/logs`) so ad-blocker/privacy filters that block `/logs` don't break it; the admin-UI route and label are still "Logs".
+Prefixes: `/auth`, `/me`, `/authz`, `/members`, `/groups`, `/permissions`, `/applications`, `/mandate`, `/poles`, `/positions`, `/settings`, `/system`, `/audit-logs`. All business endpoints live under `/api/v1`. The health probe is `GET /api/health`, outside the version prefix but under `/api` (README « Supervision »). The logs feature keeps the network path `/audit-logs` (not `/logs`) so ad-blocker/privacy filters that block `/logs` don't break it; the admin-UI route and label are still "Logs".
 
 ## 5. Cross-cutting APIs every feature router uses (provided by the socle)
 

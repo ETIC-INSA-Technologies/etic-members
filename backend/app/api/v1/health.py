@@ -1,4 +1,8 @@
-"""Health endpoint (cahier §21.5). Mounted at the root, not under /api/v1."""
+"""Sonde de santé (cahier §21.5) : ``GET /api/health``, seul chemin de santé.
+
+Sous ``/api``, le préfixe routé vers l'API, hors de ``/api/v1`` : la sonde ne dépend pas de la
+version. Supervision, HEALTHCHECK du Dockerfile et CI : README « Supervision ».
+"""
 
 from __future__ import annotations
 
@@ -14,9 +18,9 @@ logger = get_logger("app.health")
 router = APIRouter(tags=["health"])
 
 
-@router.get("/health")
+@router.get("/api/health")
 def health(db: Session = Depends(get_db)) -> dict[str, str]:
-    """Return API + database availability. Never raises; reports 'error' on DB failure."""
+    """Disponibilité de l'API et de la base ; 200 même base en erreur (``"database":"error"``)."""
     database = "ok"
     try:
         db.execute(text("SELECT 1"))

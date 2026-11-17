@@ -1,6 +1,12 @@
 # Architecture et choix techniques d'ETIC Members — référence pour une application sœur
 
-> **v1.1.2** — 2026-10-21 · toute `1.1.x` décrit les mêmes conventions
+> **v1.2.0** — 2026-11-17 · toute `1.2.x` décrit les mêmes conventions
+>
+> `1.2.0` : la sonde de santé passe de `/health` (racine, supprimé) à **`GET /api/health`**,
+> seul chemin, sous le préfixe routé vers l'API et hors de la version. Tout ce que l'API sert
+> publiquement est sous `/api` : le proxy n'a que deux règles, `/api` (préfixe, sans
+> `stripPath`) vers l'API et `/` vers le frontend, et le nginx du frontend répond `404` JSON à
+> `/api/…` et `/health` au lieu du repli SPA (§10).
 >
 > `1.1.2` : limiteur de débit — une requête refusée par un plafond n'est décomptée dans aucun
 > autre (une seule IP saturait le global pour tous) ; sur les chemins à secret d'application,
@@ -92,7 +98,9 @@ etic-docs/
 
 Chaque feature a son routeur avec son propre `prefix`/`tags` ; `api/v1/__init__.py` les agrège
 dans un unique `api_v1 = APIRouter(prefix="/api/v1")` monté par `main.py`. Les endpoints métier
-vivent tous sous `/api/v1` ; `/health` est monté à la racine.
+vivent tous sous `/api/v1`. La sonde de santé, `GET /api/health`, est déclarée hors de ce
+préfixe, mais sous `/api` : elle n'a pas à connaître la version de l'API, et rien de public
+n'est servi hors de `/api` (§10).
 
 Exemple de routeur (forme canonique à reproduire) :
 
@@ -374,6 +382,18 @@ Dependabot est branché sur les deux écosystèmes.
   rôles séparés : migrations (owner), runtime (app, DML seul), sauvegardes (lecture seule).
   TLS et routage assurés par le **Traefik de Dokploy** sur un réseau externe : la
   stack n'embarque pas son propre reverse proxy.
+- **Routage : deux règles, ni plus ni moins**, valables pour tout proxy. `/api` (préfixe,
+  **sans** `stripPath` : l'API attend `/api/v1/…` en entier) vers le service API ; `/` (tout le
+  reste) vers le frontend. Tout ce que l'API sert publiquement est sous `/api`, sonde de santé
+  comprise. Un hôte dédié à l'API (`Path: /`, comme `auth.etic-insa.com`) satisfait aussi la
+  première règle. Le nginx du frontend répond **`404` JSON** à `/api`, `/api/…` et `/health`,
+  jamais son repli SPA : une requête d'API mal routée échoue visiblement au lieu de recevoir
+  l'interface en `200` HTML.
+- **Supervision** : `GET https://<hôte de l'API>/api/health`, mot-clé `"database":"ok"`. Corps
+  compact `{"status":"ok","database":"ok"}` ; `200` même base injoignable
+  (`"database":"error"`), d'où le mot-clé plutôt que le seul code HTTP. Le `HEALTHCHECK` du
+  `Dockerfile` et la CI lisent le même chemin. Contrôle de fin de déploiement : ce `curl` doit
+  renvoyer du JSON, pas du HTML.
 - Migrations Alembic et **seed idempotent** joués au démarrage du conteneur. Le seed est
   délibérément **minimal** : uniquement ce sans quoi l'application ne fonctionne pas
   (permissions cœur, groupe superadministrateur, admin de bootstrap). Les upserts sont

@@ -202,7 +202,7 @@ class RedactionFilter(logging.Filter):
 # probe: one uvicorn access line per call would bury everything else in `docker logs`.
 # Only their SUCCESSES are dropped — a 4xx/5xx (bad secret, rate limit, crash) still
 # prints — and the audit journal keeps its own bounded trace of who read what.
-_QUIET_ACCESS_PREFIXES = ("/api/ext/v1/", "/api/v1/health")
+_QUIET_ACCESS_PREFIXES = ("/api/ext/v1/", "/api/health")
 
 
 class QuietSatelliteAccessFilter(logging.Filter):

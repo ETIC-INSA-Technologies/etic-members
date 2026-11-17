@@ -602,7 +602,7 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
 
-    app.include_router(health_router)  # /health at root
+    app.include_router(health_router)  # /api/health : sous /api, hors de la version
     # ``responses`` déclare l'enveloppe d'erreur DANS l'OpenAPI. Ce n'est pas de la
     # documentation décorative : le frontend dérive ses types de ce schéma, et il branche sa
     # logique sur ``error.code`` (« draft_conflict » -> proposer de recharger, « plan_changed »

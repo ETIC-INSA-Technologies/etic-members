@@ -7,9 +7,9 @@ authentifiés — jamais derrière un montage statique public.
 Endpoints **synchrones** (``def``), comme les ~89 autres du projet : Starlette les exécute dans
 le threadpool. Les uploads faisaient auparavant des I/O disque bloquantes (``write`` + ``fsync``
 de plusieurs Mio) DANS la boucle d'événements, seuls ``async def`` du projet : pendant le
-``fsync``, plus aucune requête n'était servie, pas même ``/health``. Le corps de l'upload est déjà
-tamponné par Starlette dans un ``SpooledTemporaryFile`` : le service le relit en flux (blocs de
-64 Kio), sans jamais matérialiser le fichier entier en RAM.
+``fsync``, plus aucune requête n'était servie, pas même ``/api/health``. Le corps de l'upload
+est déjà tamponné par Starlette dans un ``SpooledTemporaryFile`` : le service le relit en flux
+(blocs de 64 Kio), sans jamais matérialiser le fichier entier en RAM.
 """
 
 from __future__ import annotations

@@ -12,7 +12,7 @@ applications satellites (SSO, annuaire, lecture des droits).
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | conventions de code, carte permission → endpoint (§9), anti-élévation de privilège (§10), SSO (§13), sauvegardes en détail (§3.1) |
 | [`DATABASE.md`](DATABASE.md) | modèle de données |
 | [`CAHIER_DES_CHARGES.md`](CAHIER_DES_CHARGES.md) | exigences fonctionnelles |
-| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.1.0), `DIRECTORY_API.md` (v1.1.0), `ARCHITECTURE_REFERENCE.md` (v1.1.1) |
+| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.2.0), `DIRECTORY_API.md` (v1.1.1), `ARCHITECTURE_REFERENCE.md` (v1.2.0) |
 | [`docs/etic-data/README.md`](docs/etic-data/README.md) | l'instance PostgreSQL mutualisée ETIC Data |
 
 ## Stack
@@ -119,7 +119,7 @@ uvicorn app.main:app --reload
 Puis l'admin, depuis `admin-frontend/` : `npm run dev` (elle vise `http://localhost:8000/api/v1`
 par défaut).
 
-- API : `http://localhost:8000/api/v1` · santé : `/health` → `{"status":"ok","database":"ok"}` ·
+- API : `http://localhost:8000/api/v1` · santé : `/api/health` → `{"status":"ok","database":"ok"}` ·
   Swagger : `/docs` (fermé quand `APP_ENV=production`).
 - **Rôles de base** : les migrations tournent avec le rôle **owner** (`DATABASE_URL_OWNER`, DDL),
   l'application avec le rôle **app** (`DATABASE_URL`, DML seul). Sans `DATABASE_URL_OWNER`,
@@ -218,15 +218,49 @@ le routage se règle dans l'interface Dokploy.
 1. **Service Compose** pointant sur ce dépôt (`docker-compose.yml`).
 2. **Environment** : coller `.env.example`, remplir les vrais secrets. Dokploy en fait le `.env`
    de la racine, utilisé pour l'interpolation `${VAR}` et comme `env_file` d'`api` et `backup`.
-3. **Domains** :
-   - service `api` → `auth.etic-insa.com`, port conteneur `8000`, HTTPS + `letsencrypt` ;
-   - service `admin-frontend` → `admin.etic-insa.com`, port conteneur `80`, HTTPS +
-     `letsencrypt`.
+3. **Domains** : deux règles de proxy, **ni plus ni moins** (dans Dokploy comme derrière tout
+   autre proxy) :
+
+   | Chemin | Service, port du conteneur |
+   |---|---|
+   | `/api` (préfixe, **sans** `stripPath`) | `api`, 8000 |
+   | `/` (tout le reste) | `admin-frontend`, 80 |
+
+   Tout ce que l'API sert publiquement est sous `/api`, sonde de santé comprise : aucune autre
+   règle n'est à ajouter. Le préfixe n'est pas retiré : l'API attend `/api/v1/…` en entier.
+   Les deux règles peuvent vivre sur un même domaine, ou sur deux. ETIC utilise deux domaines,
+   chacun en `Path: /`, HTTPS + `letsencrypt` : `auth.etic-insa.com` → `api`:8000 (il reçoit
+   donc `/api`) et `admin.etic-insa.com` → `admin-frontend`:80.
 
    Les DNS pointent sur l'hôte Dokploy. `ALLOWED_ORIGINS` et `VITE_API_BASE_URL` doivent suivre
    ces hôtes. L'URI de redirection Google (`https://admin.etic-insa.com/auth/callback`) se
    déclare dans la console Google Cloud (voir `GOOGLE_CLIENT_ID` dans `.env.example`).
 4. **Deploy** : Dokploy construit, démarre et branche les domaines.
+5. **Vérifier** (après chaque déploiement et tout changement de domaine ou de routage) :
+
+   ```bash
+   # Attendu : 200 application/json {"status":"ok","database":"ok"} — surtout pas de HTML.
+   curl -sS -w '\n%{http_code} %{content_type}\n' https://auth.etic-insa.com/api/health
+   ```
+
+   Du HTML (la page de l'admin) : la règle `/api` manque ou ne vise pas le service `api`. Un
+   `404 application/json` portant `api_not_routed` : la requête a atteint le nginx de l'admin,
+   qui ne sert jamais l'interface sous `/api`. `"database":"error"` : l'API répond mais pas ETIC
+   Data (journaux de `api`).
+
+### Supervision
+
+URL à donner à l'outil de supervision (Uptime Kuma, type « HTTP(s) – Mot-clé ») :
+
+| URL | Mot-clé attendu |
+|---|---|
+| `https://<hôte de l'API>/api/health` (ici `https://auth.etic-insa.com/api/health`) | `"database":"ok"` |
+
+La réponse est `200` même base injoignable (`"database":"error"`) : c'est le mot-clé, pas le code
+HTTP, qui signale la panne de base. Le `HEALTHCHECK` de l'image `api` lit la même URL dans le
+conteneur, sur le seul code HTTP (une base tombée ne doit pas faire redémarrer l'API en boucle).
+L'ancien `/health` n'existe plus : l'API y répond `404`, le nginx de l'admin `404` JSON. Le
+service `backup` a son propre signal de vie, sortant (`BACKUP_HEARTBEAT_*`, voir « Sauvegardes »).
 
 ### Ce que la production reçoit
 
@@ -468,7 +502,7 @@ chaque route est dans [`ARCHITECTURE.md` §9](ARCHITECTURE.md).
 
 | Endpoint | Accès |
 |---|---|
-| `GET /health` (à la racine) | public |
+| `GET /api/health` (hors de `/api/v1`) | public : sonde de santé, voir « Supervision » |
 | `POST /api/v1/auth/google/token` | public : échange du code Google, émet la session |
 | `POST /auth/logout`, `POST /auth/sso/session` | session ; le cookie SSO est posé ici |
 | `GET /auth/sso/authorize` | navigation, cookie SSO : émet un code à usage unique pour un satellite (`302`) |

@@ -159,7 +159,7 @@ if [ "$API_STARTED" = 1 ]; then
   setsid nohup uvicorn app.main:app --port "$API_PORT" > "$RUN_DIR/api.log" 2>&1 &
   echo $! > "$RUN_DIR/api.pgid"
 fi
-wait_for "http://localhost:$API_PORT/health" "l'API" "$RUN_DIR/api.log"
+wait_for "http://localhost:$API_PORT/api/health" "l'API" "$RUN_DIR/api.log"
 
 # --- Admin (Vite) ---------------------------------------------------------------------
 if listening "$UI_PORT"; then

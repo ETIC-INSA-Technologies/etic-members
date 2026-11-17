@@ -495,7 +495,7 @@ def check_startup_configuration(settings: Settings) -> list[str]:
 
     Appelée depuis le ``lifespan`` de l'application (main.py) : une exception ici fait
     échouer le démarrage d'uvicorn, ce qui est le but. Sans cette garde, une API avec un
-    secret vide démarrait, répondait ``/health`` — et personne ne pouvait se connecter ;
+    secret vide démarrait, répondait ``/api/health`` — et personne ne pouvait se connecter ;
     on le découvrait au premier login (500 ``server_misconfigured``). Un service qui ne
     peut pas remplir sa fonction doit refuser de démarrer, pas prétendre être en bonne santé.
 

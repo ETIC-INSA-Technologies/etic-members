@@ -809,7 +809,7 @@ def test_startup_refused_on_placeholder_secret(env):
 
 @pytest.mark.parametrize("env", ["development", "test", "production"])
 def test_startup_refused_on_empty_secret(env):
-    """Avec un secret vide, l'app démarrait, répondait /health… et personne ne pouvait
+    """Avec un secret vide, l'app démarrait, répondait à la sonde de santé… et personne ne pouvait
     se connecter. Un service qui ne peut pas remplir sa fonction refuse de démarrer."""
     with pytest.raises(StartupConfigurationError):
         check_startup_configuration(_valid_settings(APP_ENV=env, INTERNAL_JWT_SECRET=""))
@@ -1025,7 +1025,7 @@ def test_rate_limiter_ignores_unlimited_paths(client, make_member):
 
 def test_api_responses_carry_a_strict_csp(client):
     """Faille n°4 : l'API ne rend aucun document, donc elle n'a rien à laisser charger."""
-    resp = client.get("/health")
+    resp = client.get("/api/health")
     csp = resp.headers["Content-Security-Policy"]
     assert "default-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp

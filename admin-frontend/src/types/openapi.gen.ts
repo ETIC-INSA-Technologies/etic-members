@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/health": {
+    "/api/health": {
         parameters: {
             query?: never;
             header?: never;
@@ -13,9 +13,9 @@ export interface paths {
         };
         /**
          * Health
-         * @description Return API + database availability. Never raises; reports 'error' on DB failure.
+         * @description Disponibilité de l'API et de la base ; 200 même base en erreur (``"database":"error"``).
          */
-        get: operations["health_health_get"];
+        get: operations["health_api_health_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4609,7 +4609,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    health_health_get: {
+    health_api_health_get: {
         parameters: {
             query?: never;
             header?: never;

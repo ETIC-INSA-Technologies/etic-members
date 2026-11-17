@@ -87,7 +87,7 @@ def test_the_crash_is_still_relayed_to_the_server(cors_app):
 
 
 def test_a_405_keeps_its_allow_header(client):
-    resp = client.delete("/health")
+    resp = client.delete("/api/health")
     assert resp.status_code == 405
     assert resp.json()["error"]["code"] == "method_not_allowed"
     assert resp.headers["allow"] == "GET"
@@ -110,18 +110,17 @@ def test_details_is_always_present(client):
 
 
 def test_request_id_is_echoed_sanitized_or_generated(client):
-    assert client.get("/health", headers={"X-Request-ID": "abc-123"}).headers["x-request-id"] == (
-        "abc-123"
-    )
+    echoed = client.get("/api/health", headers={"X-Request-ID": "abc-123"})
+    assert echoed.headers["x-request-id"] == "abc-123"
     # A line break or a quote could forge a log line: only [A-Za-z0-9._-] survive, 64 max.
-    forged = client.get("/health", headers={"X-Request-ID": 'a"b\tc' + "x" * 100})
+    forged = client.get("/api/health", headers={"X-Request-ID": 'a"b\tc' + "x" * 100})
     assert forged.headers["x-request-id"] == "abc" + "x" * 61
-    generated = client.get("/health").headers["x-request-id"]
+    generated = client.get("/api/health").headers["x-request-id"]
     assert uuid.UUID(generated)
 
 
 def test_request_id_is_readable_by_the_admin(cors_app):
-    resp = TestClient(cors_app).get("/health", headers={"Origin": ORIGIN})
+    resp = TestClient(cors_app).get("/api/health", headers={"Origin": ORIGIN})
     assert "x-request-id" in resp.headers["access-control-expose-headers"].lower()
 
 

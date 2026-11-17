@@ -21,7 +21,7 @@ from tests.conftest import REDIRECT, app_headers
 
 def test_no_response_is_cacheable(client):
     """RFC 6749 §5.1 for the token responses, and nothing served here is cachable anyway."""
-    assert client.get("/health").headers["cache-control"] == "no-store"
+    assert client.get("/api/health").headers["cache-control"] == "no-store"
     assert client.get("/api/v1/me").headers["cache-control"] == "no-store"  # even a 401
 
 
@@ -29,9 +29,9 @@ def test_hsts_is_sent_in_production_only(client, monkeypatch):
     """The Dokploy proxy does not send HSTS: the API must, but only in production."""
     from app.core.config import settings
 
-    assert "strict-transport-security" not in client.get("/health").headers
+    assert "strict-transport-security" not in client.get("/api/health").headers
     monkeypatch.setattr(settings, "APP_ENV", "production")
-    assert client.get("/health").headers["strict-transport-security"] == "max-age=31536000"
+    assert client.get("/api/health").headers["strict-transport-security"] == "max-age=31536000"
 
 
 def test_docs_are_still_served_with_no_store(client):

@@ -275,8 +275,8 @@ jobs:
           exit "$code"
 
       # Ce qu'un build seul ne dit pas : que le hook de l'entrypoint rend la CSP et env-config.js,
-      # puis que nginx sert l'application.
-      - name: Le conteneur admin-frontend démarre et répond sur /
+      # puis que nginx sert l'application — et pas sous /api.
+      - name: Le conteneur admin-frontend démarre, répond sur / et refuse /api/…
         if: ${{ !cancelled() && steps.build-front.outcome == 'success' }}
         run: |
           docker run --detach --name etic-members-admin-ci --publish 8080:80 \
@@ -288,9 +288,18 @@ jobs:
             docker logs etic-members-admin-ci
             exit 1
           }
+          # Une requête d'API mal routée vers l'admin : 404 JSON, jamais l'admin en 200 HTML.
+          for chemin in /api/route-inexistante /health; do
+            reponse=$(curl --silent --output /dev/null --write-out '%{http_code} %{content_type}' \
+              "http://127.0.0.1:8080$chemin" || true)
+            if [[ $reponse != "404 application/json" ]]; then
+              echo "::error::l'admin répond « $reponse » à $chemin"
+              exit 1
+            fi
+          done
 
       # Le chemin d'un déploiement, contre une base initialisée comme ETIC Data ; ce qui n'est pas
       # éprouvé : en tête du script.
-      - name: Le conteneur api migre, seede et répond sur /health
+      - name: Le conteneur api migre, seede et répond sur /api/health
         if: ${{ !cancelled() && steps.build-api.outcome == 'success' }}
         run: bash .github/scripts/demarrer-api.sh etic-members-api:ci

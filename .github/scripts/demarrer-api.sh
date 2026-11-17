@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Démarre une image api contre une base jetable initialisée comme ETIC Data, et sonde /health.
+# Démarre une image api contre une base jetable initialisée comme ETIC Data, et sonde /api/health.
 #
 # La base : l'image postgres du service `postgres` de docker-compose.yml (profil `dev`, celle que
 # suivent Dependabot et cycles-images.sh), avec les mêmes montages que lui : bases eticmembers et
@@ -57,7 +57,7 @@ pret || {
   exit 1
 }
 
-echo "── $image migre, seede et répond sur /health"
+echo "── $image migre, seede et répond sur /api/health"
 url="$base:5432/eticmembers"
 docker run --detach --name "$nom" --network "$nom" --publish 127.0.0.1::8000 \
   --user 0:0 --env APP_ENV=development \
@@ -67,23 +67,26 @@ docker run --detach --name "$nom" --network "$nom" --publish 127.0.0.1::8000 \
   --env DATABASE_URL_OWNER="postgresql+psycopg://eticmembers_owner:eticmembers_owner@$url" \
   "$image" > /dev/null
 
-# /health répond 200 même base injoignable (`"database":"error"`) : on exige `"database":"ok"`.
-# Un conteneur sorti (garde de configuration, migration, seed) arrête l'attente aussitôt.
+# /api/health répond 200 même base injoignable : on exige `"status":"ok"` et `"database":"ok"`
+# (README « Supervision »). Un conteneur sorti (garde de configuration, migration, seed) arrête
+# l'attente aussitôt.
 port=""
 for _ in $(seq 1 90); do
   if [[ "$(docker inspect --format '{{.State.Running}}' "$nom" 2> /dev/null)" != true ]]; then
-    echo "::error::le conteneur api s'est arrêté avant de répondre sur /health" >&2
+    echo "::error::le conteneur api s'est arrêté avant de répondre sur /api/health" >&2
     journaux "$nom"
     exit 1
   fi
   [[ -n "$port" ]] || port=$(docker port "$nom" 8000/tcp 2> /dev/null | head -1 | sed 's/.*://')
-  if [[ -n "$port" ]] &&
-    curl --fail --silent "http://127.0.0.1:$port/health" 2> /dev/null | grep -q '"database":"ok"'; then
-    echo "✔ api : migrée, seedée, /health en 200 avec la base"
-    exit 0
+  if [[ -n "$port" ]]; then
+    sante=$(curl --fail --silent "http://127.0.0.1:$port/api/health" 2> /dev/null || true)
+    if [[ $sante == *'"status":"ok"'* && $sante == *'"database":"ok"'* ]]; then
+      echo "✔ api : migrée, seedée, /api/health en 200 avec la base"
+      exit 0
+    fi
   fi
   sleep 1
 done
-echo "::error::le conteneur api n'a pas répondu sur /health (base ok) en 90 s" >&2
+echo "::error::le conteneur api n'a pas répondu sur /api/health (base ok) en 90 s" >&2
 journaux "$nom"
 exit 1

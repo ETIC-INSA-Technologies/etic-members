@@ -2684,7 +2684,7 @@ Le système doit exposer ou permettre de vérifier :
 Endpoint recommandé :
 
 ```http
-GET /health
+GET /api/health
 ```
 
 Réponse :
@@ -2835,7 +2835,7 @@ Les tokens ou identifiants sensibles présents accidentellement dans des headers
 
 Les phases de construction initiales (1 à 5) sont **livrées** : authentification Google,
 RBAC complet, API `/me` + `/authz/check`, interface d’administration couvrant tout le §17.1,
-audit, incidents serveur, sauvegardes automatisées (base + médias) et `/health`.
+audit, incidents serveur, sauvegardes automatisées (base + médias) et la sonde de santé (`/api/health`).
 
 ## Reste à faire — intégration des applications satellites
 

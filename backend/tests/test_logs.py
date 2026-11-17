@@ -196,7 +196,8 @@ def test_access_log_drops_successful_satellite_calls_only():
 
     assert not quiet.filter(line("/api/ext/v1/sso/introspect", 200))
     assert not quiet.filter(line("/api/ext/v1/authz/permissions?member_id=x", 200))
-    assert not quiet.filter(line("/api/v1/health", 200))
+    assert not quiet.filter(line("/api/health", 200))
+    assert quiet.filter(line("/api/health", 503))
     assert quiet.filter(line("/api/ext/v1/sso/token", 400))
     assert quiet.filter(line("/api/ext/v1/directory/members", 429))
     assert quiet.filter(line("/api/v1/members", 200))
