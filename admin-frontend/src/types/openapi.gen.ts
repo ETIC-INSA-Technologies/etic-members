@@ -1609,6 +1609,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ext/v1/directory/members/{member_id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Member Photo
+         * @description One member's profile photo (JPEG, PNG or WebP, as uploaded) — 404 without one.
+         *
+         *     Served ``no-store`` like the rest of the API: unlike the admin avatar, a satellite reads
+         *     it once per use (a generated document), there is no list to spare re-downloads for.
+         */
+        get: operations["get_member_photo_api_ext_v1_directory_members__member_id__photo_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ext/v1/directory/reference": {
         parameters: {
             query?: never;
@@ -2267,6 +2290,8 @@ export interface components {
             email?: string | null;
             /** Phone */
             phone?: string | null;
+            /** Has Photo */
+            has_photo?: boolean | null;
         };
         /**
          * ExtDirectoryOfficersResponse
@@ -15702,6 +15727,107 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ExtDirectoryMember"];
                 };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_member_photo_api_ext_v1_directory_members__member_id__photo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Requête malformée. */
             400: {

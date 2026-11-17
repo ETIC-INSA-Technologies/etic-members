@@ -19,6 +19,7 @@ from tests.conftest import app_headers, attach_app_permission, auth_headers
 
 READ = "eticmembers.directory.read"
 CONTACT = "eticmembers.directory.contact"
+PHOTO = "eticmembers.directory.photo"
 
 BASE = "/api/ext/v1/directory"
 
@@ -281,7 +282,7 @@ def test_requested_but_empty_field_is_explicit_null(client, make_app, make_membe
 
 def test_full_field_surface_leaks_nothing(client, make_app, make_member, make_position):
     """With every scope and every field, the JSON keys are exactly FIELD_PERMISSIONS."""
-    app, secret = directory_app(make_app, READ, CONTACT)
+    app, secret = directory_app(make_app, READ, CONTACT, PHOTO)
     member = make_member(gender="female")
     set_member_fields(member, slack_id="U1", hubspot_id="H1", phone="0600000000")
     add_mandate(member, make_position(code="respo_dsi", pole="si"))
@@ -436,6 +437,90 @@ def test_member_detail(client, make_app, make_member, make_position):
 
     resp = client.get(f"{BASE}/members/{uuid.uuid4()}", headers=app_headers(app, secret))
     assert resp.status_code == 404
+
+
+# --- Photo ---------------------------------------------------------------------------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def give_photo(member: Member, media_root) -> None:
+    """Store a photo the way ``files.validate_and_store_photo`` lays it out on disk."""
+    (media_root / "photos").mkdir(exist_ok=True)
+    (media_root / "photos" / f"{member.id}.bin").write_bytes(PNG)
+    set_member_fields(member, profile_picture_url=f"/api/v1/members/{member.id}/photo")
+
+
+def test_has_photo_needs_photo_scope_and_is_opt_in(
+    client, make_app, make_member, monkeypatch, tmp_path
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    member = make_member()
+    give_photo(member, tmp_path)
+
+    app, secret = directory_app(make_app, READ)
+    resp = client.get(
+        f"{BASE}/members/{member.id}",
+        params={"fields": "id,has_photo"},
+        headers=app_headers(app, secret),
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["details"]["required_permissions"] == [PHOTO]
+
+    attach_app_permission(app, PHOTO)
+    headers = app_headers(app, secret)
+    assert "has_photo" not in client.get(f"{BASE}/members/{member.id}", headers=headers).json()
+    item = client.get(
+        f"{BASE}/members/{member.id}", params={"fields": "id,has_photo"}, headers=headers
+    ).json()
+    assert item["has_photo"] is True
+
+    without = make_member()
+    item = client.get(
+        f"{BASE}/members/{without.id}", params={"fields": "has_photo"}, headers=headers
+    ).json()
+    assert item["has_photo"] is False
+
+    # An external picture URL (auto-enrolment) has no file the photo route could serve.
+    external = make_member()
+    set_member_fields(external, profile_picture_url="https://lh3.googleusercontent.com/a/x")
+    item = client.get(
+        f"{BASE}/members/{external.id}", params={"fields": "has_photo"}, headers=headers
+    ).json()
+    assert item["has_photo"] is False
+
+
+def test_photo_file_requires_photo_scope(client, make_app, make_member, monkeypatch, tmp_path):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    member = make_member()
+    give_photo(member, tmp_path)
+
+    app, secret = directory_app(make_app, READ, CONTACT)
+    url = f"{BASE}/members/{member.id}/photo"
+    assert client.get(url, headers=app_headers(app, secret)).status_code == 403
+
+    attach_app_permission(app, PHOTO)
+    resp = client.get(url, headers=app_headers(app, secret))
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "image/png"
+    assert resp.content == PNG
+
+
+def test_photo_file_404_without_photo_or_member(
+    client, make_app, make_member, monkeypatch, tmp_path
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "MEDIA_ROOT", str(tmp_path))
+    app, secret = directory_app(make_app, PHOTO)
+    headers = app_headers(app, secret)
+    member = make_member()
+    assert client.get(f"{BASE}/members/{member.id}/photo", headers=headers).status_code == 404
+    assert client.get(f"{BASE}/members/{uuid.uuid4()}/photo", headers=headers).status_code == 404
 
 
 # --- Reference -----------------------------------------------------------------------

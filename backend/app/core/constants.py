@@ -55,6 +55,9 @@ CORE_PERMISSION_CODES: frozenset[str] = frozenset(
         # `contact` ouvre en plus l'e-mail et le téléphone.
         "eticmembers.directory.read",
         "eticmembers.directory.contact",
+        # `photo` ouvre le champ `has_photo` et le téléchargement de la photo de profil
+        # (GET /api/ext/v1/directory/members/{id}/photo) : documents générés qui la portent.
+        "eticmembers.directory.photo",
         # Lecture des droits d'un membre par une application (/api/ext/v1/authz) : scope
         # d'application, attaché aux applications satellites via application_permissions —
         # jamais à des groupes de membres. Permet à un satellite d'obtenir les permissions

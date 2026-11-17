@@ -37,9 +37,10 @@ la connexion des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activ�
 - **Authentification = les deux en-têtes d'application** (`X-Application-Code` /
   `X-Application-Secret`), sur chaque appel. Aucun jeton utilisateur ici. Enregistrement de
   l'app et obtention des identifiants : `AUTHENTICATION.md` §2.
-- **Deux scopes** gouvernent ce qui est lisible ; par défaut on ne voit que le socle, et
-  **jamais** l'e-mail ni le téléphone sans les demander explicitement (§2).
-- **Lecture seule, rate-limitée (sauf `GET /directory/members/{id}`, §3.3), journalisée.**
+- **Trois scopes** gouvernent ce qui est lisible ; par défaut on ne voit que le socle, et
+  **jamais** l'e-mail, le téléphone ni `has_photo` sans les demander explicitement (§2).
+- **Lecture seule, rate-limitée (sauf `GET /directory/members/{id}` et sa photo, §3.3,
+  §3.5), journalisée.**
   Paginez, mettez en cache ce qui change rarement, et demandez uniquement les champs
   nécessaires.
 - **Arbre de décision rapide :**
@@ -47,6 +48,7 @@ la connexion des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activ�
     `GET /directory/officers` (`seats=` pour n'en demander que certains)
   - besoin d'une liste filtrée de membres → `GET /directory/members`
   - un membre précis par son id → `GET /directory/members/{id}`
+  - sa photo de profil → `GET /directory/members/{id}/photo` (scope photo)
   - les valeurs de filtres disponibles (pôles, postes, catégories, statuts) →
     `GET /directory/reference`
 
@@ -69,21 +71,22 @@ ETIC_APP_SECRET=<secret affiché à la création>
 
 ## 2. Scopes et champs
 
-L'accès est découpé en deux **scopes**, à rattacher à l'application depuis l'admin (carte
+L'accès est découpé en trois **scopes**, à rattacher à l'application depuis l'admin (carte
 « Droits rattachés » de la fiche de l'application). Le rattachement d'une permission à une
-application exige `eticmembers.access.manage` ; ces deux scopes étant des permissions cœur
+application exige `eticmembers.access.manage` ; ces scopes étant des permissions cœur
 (`is_system`), leur rattachement exige en plus `eticmembers.critical.manage` :
 
 | Scope | Champs ouverts |
 |---|---|
 | `eticmembers.directory.read` | `id`, `first_name`, `last_name`, `display_name`, `gender`, `status`, `account_type`, `role`, `position`, `pole`, `mandate_year`, `slack_id`, `hubspot_id` |
 | `eticmembers.directory.contact` | `email`, `phone` |
+| `eticmembers.directory.photo` | `has_photo` (booléen) ; ouvre aussi `GET /directory/members/{id}/photo` (§3.5) |
 
 Le paramètre `fields=` (liste CSV) choisit les champs retournés :
 
 - **Sans `fields`** : seuls les champs de `directory.read` sont servis — **même si** l'app
-  détient le scope contact. L'e-mail et le téléphone ne sont renvoyés que **demandés
-  explicitement** (le contact reste opt-in).
+  détient les scopes contact ou photo. L'e-mail, le téléphone et `has_photo` ne sont renvoyés
+  que **demandés explicitement** (ces niveaux restent opt-in).
 - **Champ inconnu** → `422` (`details.unknown_fields`, `details.allowed_fields`). **Champ hors
   scope** → `403 forbidden` explicite (jamais d'omission silencieuse ; `details.fields` liste les
   champs refusés, `details.required_permissions` les scopes manquants).
@@ -110,13 +113,15 @@ requête** (paramètre `mandate_year`, défaut : année courante). `position` =
 
 ## 3. Endpoints
 
-Tous en lecture seule, préfixe `/api/ext/v1`, scope minimal `eticmembers.directory.read`.
+Tous en lecture seule, préfixe `/api/ext/v1`, scope minimal `eticmembers.directory.read` — sauf
+la photo, qui exige `eticmembers.directory.photo` seul.
 
 | Méthode & chemin | Rôle |
 |---|---|
 | `GET /directory/officers` | président / secrétaire général / trésorier de l'année courante (siège vacant = `null`) |
 | `GET /directory/members` | liste paginée filtrable (enveloppe `Paginated` : `items`, `total`, `limit`, `offset`) |
 | `GET /directory/members/{id}` | un membre précis (ex. un `member_id` issu de l'introspection SSO) |
+| `GET /directory/members/{id}/photo` | sa photo de profil (§3.5) |
 | `GET /directory/reference` | référentiels filtrables : pôles, postes, catégories, statuts |
 
 ### 3.1 `GET /directory/officers`
@@ -193,6 +198,14 @@ Renvoie les vocabulaires contrôlés pour construire les filtres : `poles`, `pos
 (chaque poste avec son pôle), `position_categories`, `statuses`. À appeler une fois et à
 mettre en cache.
 
+### 3.5 `GET /directory/members/{id}/photo`
+
+La photo de profil d'un membre, telle que déposée : `image/jpeg`, `image/png` ou `image/webp`
+(le `Content-Type` le dit). Scope `eticmembers.directory.photo` seul. Membre servi quel que
+soit son statut, comme §3.3 ; membre inconnu ou sans photo → `404 not_found` (le champ
+`has_photo` le dit sans télécharger). Servie `no-store`, comme le reste de l'API : la lire au
+moment de l'usage, ne pas la conserver.
+
 ---
 
 ## 4. Erreurs et bonnes pratiques
@@ -202,11 +215,12 @@ mettre en cache.
 | En-têtes d'identifiants d'app absents | `401 unauthenticated` « Identification application requise. » |
 | `code` inconnu ou secret faux (indistinguables) | `401 unauthenticated` « Identifiants d'application invalides. » |
 | App révoquée (secret valide) | `403 application_revoked` |
-| Scope `eticmembers.directory.read` manquant | `403 forbidden`, `details.required_permission` |
+| Scope `eticmembers.directory.read` manquant (`.photo` pour la photo) | `403 forbidden`, `details.required_permission` |
 | Champ demandé hors scope (`fields=email` sans le scope contact…) | `403 forbidden`, `details.fields` + `details.required_permissions`. Aucun **filtre** ne déclenche de `403` : `search` ignore simplement l'e-mail sans le scope contact |
 | Champ inconnu, siège inconnu (`seats`), filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `sort_dir`, `mandate_year`, `limit`/`offset` hors bornes…) | `422` |
 | `GET /directory/members/{id}` : id inconnu / pas un UUID | `404 not_found` / `422` (membre servi quel que soit son statut) |
-| Trop de requêtes (`/members` : 60/min par IP et par application, 300 global ; `/officers`, `/reference` : 30/min par IP et par application, 120 global ; global et par application ne comptent que les identifiants valides ; `/members/{id}` non plafonné) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
+| `GET /directory/members/{id}/photo` : id inconnu ou membre sans photo | `404 not_found` |
+| Trop de requêtes (`/members` : 60/min par IP et par application, 300 global ; `/officers`, `/reference` : 30/min par IP et par application, 120 global ; global et par application ne comptent que les identifiants valides ; `/members/{id}` et `/members/{id}/photo` non plafonnés) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
 
 Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details"}}`, `details`
 toujours présent (`{}` s'il est vide, depuis le 2026-11-16 : il était omis auparavant).

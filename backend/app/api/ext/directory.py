@@ -3,8 +3,9 @@
 Satellites query precise member data sets: current officers for legal documents, member
 lists filtered by pole/position for automations (n8n)… Every route requires the
 ``eticmembers.directory.read`` app scope; the ``fields`` parameter widens the returned
-columns up to what the app's scopes allow (email/phone need ``…directory.contact``) — see
-``services/directory.FIELD_PERMISSIONS``. Responses serialize with ``exclude_unset``: an
+columns up to what the app's scopes allow (email/phone need ``…directory.contact``,
+``has_photo`` ``…directory.photo``) — see ``services/directory.FIELD_PERMISSIONS``. The
+photo file route requires ``…directory.photo`` alone. Responses serialize with ``exclude_unset``: an
 absent key means "not requested", a ``null`` means "requested but empty".
 """
 
@@ -13,6 +14,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.auth.ext_deps import require_app_permission
@@ -27,7 +29,7 @@ from app.schemas.ext import (
     ExtDirectoryOfficersResponse,
     ExtDirectoryReferenceResponse,
 )
-from app.services import directory
+from app.services import directory, files
 
 router = APIRouter(prefix="/directory", tags=["ext-directory"])
 
@@ -160,6 +162,29 @@ def get_member(
         db, app=app, endpoint="member", fields=selected, request=request
     )
     return directory.serialize_member(member, mandate, selected)
+
+
+@router.get("/members/{member_id}/photo", response_class=FileResponse)
+def get_member_photo(
+    request: Request,
+    member_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    app_scopes: tuple[Application, set[str]] = Depends(
+        require_app_permission(directory.DIRECTORY_PHOTO)
+    ),
+) -> FileResponse:
+    """One member's profile photo (JPEG, PNG or WebP, as uploaded) — 404 without one.
+
+    Served ``no-store`` like the rest of the API: unlike the admin avatar, a satellite reads
+    it once per use (a generated document), there is no list to spare re-downloads for.
+    """
+    app, _ = app_scopes
+    member = directory.get_directory_member(db, member_id)
+    path, content_type, _ = files.get_photo_file(member)
+    directory.record_directory_read(
+        db, app=app, endpoint="member_photo", fields=(), request=request
+    )
+    return FileResponse(path, media_type=content_type)
 
 
 @router.get("/reference", response_model=ExtDirectoryReferenceResponse)

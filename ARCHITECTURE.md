@@ -377,7 +377,7 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
 | `GET /auth/sso/authorize` | navigation navigateur, session lue dans le cookie SSO (`auth/sso_cookie.py`) — émission d'un code SSO pour une app satellite, `302` (voir §13). `state` obligatoire (16–512), PKCE S256 optionnel. Débit : 30/min par IP, 300 global |
 | `POST /auth/sso/session` | authenticated active member — pose le cookie SSO depuis le Bearer (session antérieure au cookie, mode mock). Débit : 30/min par IP, 300 global |
-| `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*`, + scope `eticmembers.directory.link` pour `PATCH /me` ; scopes `eticmembers.directory.read`/`.contact` pour `/directory/*` ; scope `eticmembers.authz.read` pour `/authz/*`) — API externe des satellites, voir §13 |
+| `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*`, + scope `eticmembers.directory.link` pour `PATCH /me` ; scopes `eticmembers.directory.read`/`.contact`/`.photo` pour `/directory/*` ; scope `eticmembers.authz.read` pour `/authz/*`) — API externe des satellites, voir §13 |
 | `POST /authz/check` | authenticated |
 | `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
 | `POST /members`, `PATCH /members/{id}`, `POST /members/{id}/disable`, `DELETE /members/{id}`, `POST /members/delete` et `POST /members/delete-matching` (suppression **définitive**, en cascade : mandats, appartenances aux groupes, codes et jetons de rafraîchissement SSO, changement de statut programmé ; ses traces d'audit et brouillons passent à NULL), `POST /members/status` et `POST /members/status-matching` (désactivation ou réactivation groupée, `status` = `disabled` ou `active` : **un seul sens par appel**, jamais une bascule — les membres déjà dans ce statut restent tels quels et ne sont pas comptés ; désactiver tue leurs sessions : sur l'API admin, la session ouverte d'un membre désactivé reçoit un `401` — révoquée — et non le `403` « Compte désactivé », réservé à une connexion nouvelle et à `/auth/sso/authorize` ; l'admin la ferme donc sur « Session expirée »). Personne ne supprime ni ne désactive son propre compte, depuis la fiche, le `PATCH` du statut ou un lot : 409 `self_delete` / `self_disable` (`members.require_not_self`). Deux exceptions voulues, pour la désactivation seulement : la passation (statut programmé au jour de bascule — un admin sortant planifie son départ) et l'import CSV (un fichier dit le statut de chacun, l'admin compris ; la réponse porte alors `self_disabled` et la page le déconnecte). Par ids (`/members/delete`, `/members/status`), tout ou rien : son propre compte (supprimer, désactiver) ou un membre protégé hors d'autorité fait échouer le lot. Par filtres (`*-matching`, « sélectionner les N éléments » de la liste) : les filtres de `GET /members`, `account_type` **obligatoire** ; son propre compte et les membres protégés hors d'autorité (sans `eticmembers.critical.manage`) y sont **exclus**, pas refusés — l'admin ne peut décocher des lignes qu'il ne voit pas ; `expected_count` (l'`affected` de `POST /members/matching/preview`, pour l'action `delete`, `disable` ou `enable`) doit valoir le nombre réellement visé, sinon 409 et rien n'est fait. Dans les deux modes, garde-fous tenus pour tout le lot en une lecture (deux instructions SQL par membre : l'écriture et son journal) ; le dernier superadministrateur actif fait toujours échouer le lot ; une entrée de journal par membre (`member.deleted`, `member.disabled`, ou `member.updated` pour une réactivation, comme la route du membre seul), une seule transaction | `eticmembers.members.manage` |
@@ -653,6 +653,7 @@ exposé tel quel.
 | `PATCH /api/ext/v1/me/preferences` | identifiants d'application + Bearer jeton d'app (thème du membre connecté, sans scope, non journalisé) |
 | `GET /api/ext/v1/directory/officers` | identifiants d'application + scope `eticmembers.directory.read` |
 | `GET /api/ext/v1/directory/members`, `GET /api/ext/v1/directory/members/{id}` | identifiants d'application + scope `eticmembers.directory.read` (+ `…directory.contact` pour email/téléphone) |
+| `GET /api/ext/v1/directory/members/{id}/photo` | identifiants d'application + scope `eticmembers.directory.photo` |
 | `GET /api/ext/v1/directory/reference` | identifiants d'application + scope `eticmembers.directory.read` |
 | `GET /api/ext/v1/authz/permissions?member_id=` | identifiants d'application + scope `eticmembers.authz.read` (permissions bornées au périmètre de l'app appelante, non journalisé) |
 
@@ -693,15 +694,16 @@ scopes de l'app (`rbac.app_visible_permission_codes` — jamais de wildcard appl
   (enrichir un membre connu, ex. issu de l'introspection), `/reference` (référentiels
   filtrables : pôles, postes, catégories, statuts).
 - **Sélection de champs par scopes** : le paramètre `fields=` (CSV) choisit les colonnes
-  retournées ; chaque champ exige un des deux scopes (`services/directory.FIELD_PERMISSIONS`) —
+  retournées ; chaque champ exige un des scopes (`services/directory.FIELD_PERMISSIONS`) —
   `eticmembers.directory.read` (identité, organisation, slack_id/hubspot_id ; champs par
-  défaut) et `…directory.contact` (email, téléphone, servis uniquement demandés
+  défaut), `…directory.contact` (email, téléphone, servis uniquement demandés
   explicitement ; la recherche ne couvre l'email qu'avec ce scope — sinon oracle
-  d'e-mails). Champ inconnu → 422 ; champ hors scope → **403 explicite**, jamais
+  d'e-mails) et `…directory.photo` (`has_photo`, demandé explicitement ; ouvre aussi le
+  fichier, `GET /directory/members/{id}/photo`, servi `no-store`). Champ inconnu → 422 ; champ hors scope → **403 explicite**, jamais
   d'omission silencieuse (une clé absente signifie toujours « non demandé » : réponses
   sérialisées `exclude_unset`, un champ demandé mais vide est un `null` explicite).
   `google_sub`, `birth_date`, URLs média et champs admin ne sont exposés sous aucun scope.
-- **Attacher les scopes** : les deux codes sont des permissions core `is_system` semées
+- **Attacher les scopes** : ces codes sont des permissions core `is_system` semées
   par le seed, attachées aux apps via `POST /api/v1/applications/{id}/permissions`
   (`access.manage` **+** `critical.manage` — ouvrir la base membres à un satellite est un
   geste critique ; le retrait exige la même autorité). Côté admin, la fiche

@@ -2,9 +2,10 @@
 
 Satellite applications (legal-document generation, n8n automations…) read precise member
 data sets here, authenticated by app credentials alone — no user token. Access is gated
-per *field tier*: every exposed field maps to one of the two ``eticmembers.directory.*``
+per *field tier*: every exposed field maps to one of the ``eticmembers.directory.*``
 scopes in ``FIELD_PERMISSIONS`` (``read`` = identity, positions, technical ids;
-``contact`` additionally opens email/phone), the ``fields`` query parameter selects what
+``contact`` additionally opens email/phone; ``photo`` the ``has_photo`` flag and the photo
+file itself), the ``fields`` query parameter selects what
 is returned, and requesting a field beyond the calling app's scopes is an explicit 403
 (never a silent omission: an absent key must always mean "not requested", so a consumer
 can tell a misconfigured scope from a member without a Slack id).
@@ -43,6 +44,7 @@ from app.services.members import _direct_members_of_group, _position_members_of_
 
 DIRECTORY_READ = "eticmembers.directory.read"
 DIRECTORY_CONTACT = "eticmembers.directory.contact"
+DIRECTORY_PHOTO = "eticmembers.directory.photo"
 
 # Every field the directory can ever emit, mapped to the app scope it requires. This dict
 # is the exhaustive contract: a Member column absent from it (google_sub, token_version,
@@ -65,10 +67,11 @@ FIELD_PERMISSIONS: dict[str, str] = {
     "hubspot_id": DIRECTORY_READ,
     "email": DIRECTORY_CONTACT,
     "phone": DIRECTORY_CONTACT,
+    "has_photo": DIRECTORY_PHOTO,
 }
 
 # What an omitted ``fields`` parameter returns: everything the base scope covers. The
-# contact tier stays opt-in even when the app holds the scope — email/phone are only ever
+# contact and photo tiers stay opt-in even when the app holds the scope — they are only ever
 # served explicitly requested.
 DEFAULT_FIELDS: tuple[str, ...] = tuple(
     field for field, scope in FIELD_PERMISSIONS.items() if scope == DIRECTORY_READ
@@ -300,6 +303,10 @@ def serialize_member(
             )
         elif field == "mandate_year":
             values[field] = mandate.mandate_year if mandate is not None else None
+        elif field == "has_photo":
+            # The photo route serves only a stored file (`files.get_photo_file`): an external
+            # URL (auto-enrolment copies the Google picture) is no photo for a satellite.
+            values[field] = member.profile_picture_url == f"/api/v1/members/{member.id}/photo"
         else:
             values[field] = getattr(member, field)
     return ExtDirectoryMember(**values)

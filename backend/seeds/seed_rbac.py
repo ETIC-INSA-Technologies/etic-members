@@ -158,6 +158,13 @@ PERMISSIONS: list[tuple[str, str, str, str, bool]] = [
         "directory",
         True,
     ),
+    (
+        "eticmembers.directory.photo",
+        "Annuaire : photo",
+        "API satellites : photo de profil des membres.",
+        "directory",
+        True,
+    ),
     # Droits d'un membre (/api/ext/v1/authz) : scope d'application, même règle que
     # l'annuaire — attaché aux applications, jamais à des groupes.
     (

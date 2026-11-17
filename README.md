@@ -524,7 +524,7 @@ chaque route est dans [`ARCHITECTURE.md` §9](ARCHITECTURE.md).
 | `POST /sso/token` (`authorization_code` / `refresh_token`), `/sso/revoke`, `/sso/introspect` | jetons utilisateur par application : échange du code (PKCE optionnel), rafraîchissement avec rotation, révocation et introspection (toujours 200) |
 | `GET /me`, `/me/permissions`, `PATCH /me` | la vue de l'application sur le membre connecté, permissions filtrées par application ; `PATCH` rattache l'id HubSpot (scope `eticmembers.directory.link`) |
 | `GET /authz/permissions?member_id=` | permissions d'un membre dans le périmètre de l'application, avec ses seuls identifiants (scope `eticmembers.authz.read`) |
-| `GET /directory/members`, `/directory/members/{id}`, `/directory/officers`, `/directory/reference` | annuaire, bureau en cours, listes de référence (scopes `directory.read` / `directory.contact`) |
+| `GET /directory/members`, `/directory/members/{id}`, `/directory/members/{id}/photo`, `/directory/officers`, `/directory/reference` | annuaire, photo, bureau en cours, listes de référence (scopes `directory.read` / `directory.contact` / `directory.photo`) |
 
 ## Contrat transverse pour le code des fonctionnalités
 

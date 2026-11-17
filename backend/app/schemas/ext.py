@@ -254,6 +254,8 @@ class ExtDirectoryMember(BaseModel):
     # eticmembers.directory.contact
     email: str | None = None
     phone: str | None = None
+    # eticmembers.directory.photo — the file itself: GET /directory/members/{id}/photo.
+    has_photo: bool | None = None
 
 
 class ExtDirectoryOfficersResponse(BaseModel):
