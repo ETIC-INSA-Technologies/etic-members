@@ -18,6 +18,7 @@ import {
   formaterDateHeure,
   useColumnPrefs,
   useDataTable,
+  EmptyValue,
 } from "@etic-insa/ui";
 import type { DataTableUnite, SortingState } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
@@ -215,7 +216,7 @@ export function PositionsSection() {
         meta: { libelle: "Groupes obligatoires" },
         cell: ({ row }) =>
           row.original.groups.length === 0 ? (
-            <span className="text-muted-foreground">—</span>
+            <EmptyValue />
           ) : (
             <span className="flex flex-wrap gap-1">
               {row.original.groups.map((code) => (

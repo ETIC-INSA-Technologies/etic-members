@@ -13,6 +13,7 @@ import {
   createDataTableColumnHelper,
   formaterDateHeure,
   useDataTable,
+  EmptyValue,
 } from "@etic-insa/ui";
 import type { DataTableUnite } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
@@ -70,7 +71,7 @@ const COLONNES = aide.columns([
           {row.original.base_url}
         </span>
       ) : (
-        <span className="text-muted-foreground">—</span>
+        <EmptyValue />
       ),
   }),
   aide.accessor(ssoState, {

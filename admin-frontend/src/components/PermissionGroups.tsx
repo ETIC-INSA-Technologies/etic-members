@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { Badge } from "@etic-insa/ui";
+import { Badge, EmptyValue } from "@etic-insa/ui";
 
 interface PermissionGroupsProps {
   permissions: string[];
@@ -52,7 +52,7 @@ export function PermissionGroups({ permissions }: PermissionGroupsProps) {
               // Le joker du superadministrateur : un tiret laisserait croire à une absence.
               <span className="text-sm text-muted-foreground">Toutes les permissions</span>
             ) : group.actions.length === 0 ? (
-              <span className="text-sm text-muted-foreground">—</span>
+              <EmptyValue className="text-sm" />
             ) : (
               group.actions.map((action) => (
                 <Badge key={action} variant="secondary" className="font-mono">

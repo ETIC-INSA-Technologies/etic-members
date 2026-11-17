@@ -10,14 +10,20 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ProgressRing, SegmentedControl, Skeleton, StatusBadge, cn } from "@etic-insa/ui";
+import {
+  ProgressRing,
+  SegmentedControl,
+  Skeleton,
+  StatusBadge,
+  cn,
+  formaterPourcentage,
+} from "@etic-insa/ui";
 import { ChartContainer } from "@etic-insa/ui/charts";
 import type { ChartConfig } from "@etic-insa/ui/charts";
 import { useCpuHistory } from "../../hooks/useSystem";
 import { USAGE_THRESHOLDS, usageTone } from "../../utils/usageTone";
 import type { Tone } from "../../utils/usageTone";
 import type { CpuHistoryPoint } from "../../types/api";
-import { formatPct } from "./format";
 import { Explained, TONE } from "./usageDisplay";
 
 /*
@@ -68,10 +74,10 @@ function UsageRing({ label, explication, feminin, ratio, detail }: ResourceProps
       <ProgressRing
         valeur={ratio === null ? null : ratio * 100}
         ton={tone.ton}
-        libelle={`${label} : ${formatPct(ratio)}`}
+        libelle={`${label} : ${formaterPourcentage(ratio)}`}
         className="lg:size-36"
       >
-        <span className={cn("lg:text-2xl", tone.texte)}>{formatPct(ratio)}</span>
+        <span className={cn("lg:text-2xl", tone.texte)}>{formaterPourcentage(ratio)}</span>
       </ProgressRing>
       <div className="flex min-w-0 flex-col gap-1.5">
         <ResourceTitle label={label} explication={explication} feminin={feminin} tone={tone} />
@@ -306,7 +312,7 @@ function CpuHistoryCard({ label, explication, feminin, ratio, detail }: Resource
           <ResourceTitle label={label} explication={explication} feminin={feminin} tone={tone} />
           <p className="flex flex-wrap items-baseline gap-x-3">
             <span className={cn("text-3xl font-semibold tracking-tight tabular-nums", tone.texte)}>
-              {formatPct(ratio)}
+              {formaterPourcentage(ratio)}
             </span>
             <span className="text-sm text-muted-foreground tabular-nums">{detail}</span>
             {/* La moyenne de la période choisie, à côté de la charge du moment : elle suit le
@@ -315,7 +321,7 @@ function CpuHistoryCard({ label, explication, feminin, ratio, detail }: Resource
               <span className="text-sm text-muted-foreground tabular-nums">
                 Moyenne {since === null ? `sur ${hours} h` : `depuis ${heure(since)}`} :{" "}
                 <span className={cn("font-medium", TONE[usageTone(average / 100)].texte)}>
-                  {formatPct(average / 100)}
+                  {formaterPourcentage(average / 100)}
                 </span>
               </span>
             ) : null}

@@ -11,6 +11,7 @@ import {
   createDataTableColumnHelper,
   dataTableActionsColumn,
   useDataTable,
+  EmptyValue,
 } from "@etic-insa/ui";
 import type { DataTableUnite } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
@@ -141,7 +142,7 @@ export function PolesSection() {
         id: "positions",
         header: ({ column }) => <DataTableColumnHeader column={column} libelle="Postes" />,
         meta: { libelle: "Postes", className: "text-right tabular-nums" },
-        cell: ({ getValue }) => getValue() ?? "—",
+        cell: ({ getValue }) => getValue() ?? <EmptyValue />,
       }),
       ...(canManage ? [actions] : []),
     ]);

@@ -12,6 +12,7 @@ import {
   createDataTableColumnHelper,
   dataTableActionsColumn,
   useDataTable,
+  EmptyValue,
 } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
 import { useGroups } from "../../hooks/useGroups";
@@ -82,7 +83,7 @@ const COLONNES = aide.columns([
     header: "Description",
     enableSorting: false,
     meta: { className: "min-w-48 whitespace-normal text-muted-foreground" },
-    cell: ({ row }) => row.original.description || "—",
+    cell: ({ row }) => row.original.description || <EmptyValue />,
   }),
   dataTableActionsColumn<Group>({ actions: (g) => <GroupRowActions group={g} /> }),
 ]);

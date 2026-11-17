@@ -1,4 +1,4 @@
-import { Badge, ConfirmDialog, compte } from "@etic-insa/ui";
+import { Badge, ConfirmDialog, compte, getEmptyValue } from "@etic-insa/ui";
 import { ArrowRightIcon } from "lucide-react";
 import { personDisplayName } from "../../../utils/memberName";
 import { displayValueOrEmpty } from "./fieldValue";
@@ -200,7 +200,7 @@ export function MemberImportSummaryDialog({
                   {row.mandate_action === "create" ? (
                     <Change
                       label={`Poste ${plan.mandate_year}`}
-                      before="—"
+                      before={getEmptyValue()}
                       after={row.position ?? ""}
                     />
                   ) : null}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -11,6 +11,7 @@ import {
   DataTableSelectFilter,
   DataTableToolbar,
   DataTableViewOptions,
+  EmptyValue,
   PageContainer,
   PageHeader,
   createDataTableColumnHelper,
@@ -20,7 +21,6 @@ import {
   formaterTelephone,
   useColumnPrefs,
   useDataTable,
-  useListUrlState,
   usePersistedState,
   useServerPagination,
   useServerSorting,
@@ -30,6 +30,7 @@ import { PlusIcon } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 import { useMembers } from "../../hooks/useMembers";
 import { useGroups } from "../../hooks/useGroups";
+import { useListeUrl } from "../../hooks/useListeUrl";
 import { membersApi } from "../../api/members";
 import { BoolBadge, MemberStatusBadge, SuperadminBadge } from "../../components/MemberBadges";
 import { PermissionGate } from "../../components/PermissionGate";
@@ -58,12 +59,12 @@ const MONO = "font-mono text-xs";
 
 // Every column is optional and reorderable — only the name is fixed.
 const OPTIONAL_COLUMNS: OptionalColumn[] = [
-  { key: "first_name", label: "Prénom", render: (m) => m.first_name || "—" },
-  { key: "last_name", label: "Nom de famille", render: (m) => m.last_name || "—" },
+  { key: "first_name", label: "Prénom", render: (m) => m.first_name || <EmptyValue /> },
+  { key: "last_name", label: "Nom de famille", render: (m) => m.last_name || <EmptyValue /> },
   {
     key: "gender",
     label: "Civilité",
-    render: (m) => (m.gender ? GENDER_LABELS[m.gender] : "—"),
+    render: (m) => (m.gender ? GENDER_LABELS[m.gender] : <EmptyValue />),
   },
   { key: "email", label: "E-mail", render: (m) => m.email },
   {
@@ -71,7 +72,7 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
     label: "Poste",
     // Trié côté serveur comme les autres : le poste de l'année de mandat en cours, par ordre
     // alphabétique. Les membres sans poste ferment la liste dans les deux sens (services/members).
-    render: (m) => (m.current_positions.length > 0 ? m.current_positions.join(", ") : "—"),
+    render: (m) => (m.current_positions.length > 0 ? m.current_positions.join(", ") : <EmptyValue />),
   },
   { key: "status", label: "Statut", render: (m) => <MemberStatusBadge status={m.status} /> },
   {
@@ -79,19 +80,19 @@ const OPTIONAL_COLUMNS: OptionalColumn[] = [
     label: "E-mail vérifié",
     render: (m) => <BoolBadge value={m.email_verified} trueLabel="Vérifié" falseLabel="Non vérifié" />,
   },
-  { key: "phone", label: "Téléphone", render: (m) => formaterTelephone(m.phone) || "—" },
+  { key: "phone", label: "Téléphone", render: (m) => formaterTelephone(m.phone) || <EmptyValue /> },
   { key: "birth_date", label: "Date de naissance", render: (m) => formaterDate(m.birth_date) },
   {
     key: "hubspot_id",
     label: "ID HubSpot",
     sortable: false,
-    render: (m) => (m.hubspot_id ? <span className={MONO}>{m.hubspot_id}</span> : "—"),
+    render: (m) => (m.hubspot_id ? <span className={MONO}>{m.hubspot_id}</span> : <EmptyValue />),
   },
   {
     key: "slack_id",
     label: "ID Slack",
     sortable: false,
-    render: (m) => (m.slack_id ? <span className={MONO}>{m.slack_id}</span> : "—"),
+    render: (m) => (m.slack_id ? <span className={MONO}>{m.slack_id}</span> : <EmptyValue />),
   },
   { key: "created_at", label: "Création du compte", render: (m) => formaterDateHeure(m.created_at) },
   {
@@ -179,14 +180,7 @@ export function MemberListView({
 }: MemberListViewProps) {
   // Search, group, sort and page live in the URL: opening a member then going back finds the
   // list as it was left (a link or a reload too).
-  const [params, setParams] = useSearchParams();
-  const liste = useListUrlState({
-    params,
-    onParamsChange: (p) => setParams(p, { replace: true }),
-    clesTri: SORT_KEYS,
-    tri: "created_at",
-    sens: "desc",
-  });
+  const liste = useListeUrl({ clesTri: SORT_KEYS, tri: "created_at", sens: "desc" });
   const { decalage: offset, limite: pageSize, definirDecalage: setOffset } = liste;
   const search = liste.filtre("recherche");
   const group = liste.filtre("groupe");
@@ -236,21 +230,19 @@ export function MemberListView({
   // Compteur et pagination de la page reçue ; un décalage au-delà du total (lien vers une page
   // qui n'existe plus, suppression qui vide la dernière) ramène à la dernière page.
   const page = useServerPagination({
-    decalage: offset,
-    limite: pageSize,
-    onDecalageChange: setOffset,
-    onLimiteChange: liste.definirLimite,
+    ...liste.pagination,
     requete: membersQuery,
     unite,
   });
 
   // Selection is scoped to the rows on screen (server-side paging): any change of filter, sort
-  // or page makes it stale, so drop it — « tous les éléments » too.
+  // or page makes it stale, so drop it — « tous les éléments » too. `liste.selection` covers the
+  // URL's filters, search and sort; the status (stored apart) and the page are added.
   useEffect(() => {
     // Rien à vider : même objet, pas de rendu de plus.
     setSelection((s) => (Object.keys(s).length > 0 ? {} : s));
     setToutSelectionne(false);
-  }, [filters, liste.tri, liste.sens, offset, pageSize]);
+  }, [liste.selection, status, accountType, offset, pageSize]);
 
   const availableKeys = useMemo(
     () => ALL_KEYS.filter((k) => !isFunctional || !FUNCTIONAL_HIDDEN_KEYS.has(k)),

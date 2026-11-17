@@ -2,9 +2,9 @@ import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } fr
 import { QueryClientProvider } from "@tanstack/react-query";
 import { creerQueryClient } from "@etic-insa/auth";
 import { LienProvider } from "@etic-insa/ui";
-import { RouterLink } from "./components/RouterLink";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { RouterLink } from "./components/RouterLink";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";

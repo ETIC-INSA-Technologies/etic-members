@@ -23,6 +23,7 @@ import {
   Textarea,
   UnsavedChangesDialog,
   useUnsavedChangesGuard,
+  EmptyValue,
 } from "@etic-insa/ui";
 
 import { meApi } from "../../api/me";
@@ -186,7 +187,7 @@ export function ProfilePage() {
               <p className="text-sm break-words text-muted-foreground">
                 {me.email} · {ACCOUNT_TYPE_LABELS[me.account_type]}
               </p>
-              {isFunctional ? <p className="text-sm">Rôle : {profile?.role || "—"}</p> : null}
+              {isFunctional ? <p className="text-sm">Rôle : {profile?.role || <EmptyValue />}</p> : null}
             </div>
           </div>
           <ErrorBanner erreur={uploadPhoto.error} />

@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
   EmptyState,
+  EmptyValue,
   ExplainedBadge,
   Loading,
   QueryErrorBanner,
@@ -237,9 +238,11 @@ export function StorageTab() {
             return f.member_label && f.member_id ? (
               <DataTableCellLink href={`/members/${f.member_id}`}>{f.member_label}</DataTableCellLink>
             ) : (
-              <span className="text-muted-foreground">
-                {f.status === "temp" ? "—" : "Membre supprimé"}
-              </span>
+              f.status === "temp" ? (
+                <EmptyValue />
+              ) : (
+                <span className="text-muted-foreground">Membre supprimé</span>
+              )
             );
           },
         }),
@@ -262,7 +265,7 @@ export function StorageTab() {
           enableSorting: false,
           cell: ({ row }) => {
             const ct = row.original.content_type;
-            return ct ? (CONTENT_TYPE_LABELS[ct] ?? ct) : "—";
+            return ct ? (CONTENT_TYPE_LABELS[ct] ?? ct) : <EmptyValue />;
           },
         }),
         aide.accessor("size_bytes", {

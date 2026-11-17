@@ -29,6 +29,8 @@ import {
   formaterOctets,
   participe,
   useDataTable,
+  EmptyValue,
+  nombreFr,
 } from "@etic-insa/ui";
 import type { DataTableColumnDef, StatusTon } from "@etic-insa/ui";
 import { HardDriveDownloadIcon } from "lucide-react";
@@ -397,7 +399,7 @@ function databaseColumns(maxCount: number) {
             <span className="text-muted-foreground">({formaterAnciennete(row.original.last_backup_at, { arrondie: true })})</span>
           </>
         ) : (
-          "—"
+          <EmptyValue />
         ),
     }),
     aideBase.accessor("count", {
@@ -453,7 +455,7 @@ const ARCHIVE_COLUMNS = aideArchive.columns([
     header: "Fichiers",
     enableSorting: false,
     meta: NUM,
-    cell: ({ row }) => row.original.file_count?.toLocaleString("fr-FR") ?? "—",
+    cell: ({ row }) => row.original.file_count == null ? <EmptyValue /> : nombreFr(row.original.file_count),
   }),
   aideArchive.accessor("size_bytes", {
     header: "Taille",
@@ -578,7 +580,7 @@ function MediaCard({ media, storage }: { media: MediaBackupsInfo; storage: Backu
                   {last?.file_count ? (
                     <span className="text-muted-foreground">
                       {" "}
-                      · {last.file_count.toLocaleString("fr-FR")} fichiers
+                      · {nombreFr(last.file_count)} fichiers
                     </span>
                   ) : null}
                 </>

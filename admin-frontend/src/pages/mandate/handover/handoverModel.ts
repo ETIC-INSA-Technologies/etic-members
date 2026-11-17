@@ -1,3 +1,4 @@
+import { getEmptyValue } from "@etic-insa/ui";
 import type { SegmentedControlOption } from "@etic-insa/ui";
 import type { HandoverDecisionKind, MemberStatus } from "../../../types/api";
 
@@ -92,7 +93,7 @@ export function poleLabelOf(
   poleNameByCode: Map<string, string>,
   code: string | null | undefined,
 ): string {
-  return code ? (poleNameByCode.get(code) ?? code) : "—";
+  return code ? (poleNameByCode.get(code) ?? code) : getEmptyValue();
 }
 
 let additionSeq = 0;

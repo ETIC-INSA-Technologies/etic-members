@@ -12,6 +12,7 @@ import {
   TableCell,
   TableRow,
   TooltipButton,
+  EmptyValue,
 } from "@etic-insa/ui";
 import { Trash2Icon, XIcon } from "lucide-react";
 import { BoardBadge, MemberStatusBadge } from "../../../components/MemberBadges";
@@ -81,7 +82,7 @@ function RefCells({
         if (row === null) {
           return (
             <TableCell key={key}>
-              <Muted>{key === "position" ? "Aucun mandat" : "—"}</Muted>
+              {key === "position" ? <Muted>Aucun mandat</Muted> : <EmptyValue />}
             </TableCell>
           );
         }
@@ -190,7 +191,7 @@ export const HandoverRowLine = memo(function HandoverRowLine({
         ) : d.decision === "leave" ? (
           <Muted>Aucun mandat</Muted>
         ) : (
-          <Muted>—</Muted>
+          <EmptyValue />
         )}
         {existing && d.decision && d.decision !== "leave" ? (
           <div className="mt-1">
@@ -218,7 +219,7 @@ export const HandoverRowLine = memo(function HandoverRowLine({
       {showFuturePole ? (
         <TableCell>
           {d.decision === "leave" ? (
-            <Muted>—</Muted>
+            <EmptyValue />
           ) : (
             poleLabelOf(
               poleNameByCode,
@@ -235,7 +236,7 @@ export const HandoverRowLine = memo(function HandoverRowLine({
             onChange={(status) => onStatus(row.mandate_id, status)}
           />
         ) : (
-          <Muted>—</Muted>
+          <EmptyValue />
         )}
       </TableCell>
     </TableRow>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Disclosure,
+  EmptyValue,
   FieldDescription,
   FieldLegend,
   FieldSet,
@@ -84,7 +85,7 @@ export function CronField({ idPrefix, value, defaultValue, onChange }: CronField
         titre={
           preset?.plain ?? (
             <>
-              Expression CRON :&nbsp;<span className="font-mono">{value.trim() || "—"}</span>
+              Expression CRON :&nbsp;<span className="font-mono">{value.trim() || <EmptyValue />}</span>
             </>
           )
         }

@@ -1,14 +1,10 @@
 /**
- * Formats propres à la page Serveur. Octets, durées et anciennetés viennent de
- * `@etic-insa/ui` (`formaterOctets`, `formaterDuree`, `formaterAnciennete`…).
+ * Formats propres à la page Serveur. Octets, durées, anciennetés et pourcentages viennent de
+ * `@etic-insa/ui` (`formaterOctets`, `formaterDuree`, `formaterAnciennete`,
+ * `formaterPourcentage`…).
  */
 
 import { formaterDureeArrondie } from "@etic-insa/ui";
-
-/** A 0–1 ratio as a rounded percentage ("87 %"), "—" when unknown. */
-export function formatPct(ratio: number | null): string {
-  return ratio === null ? "—" : `${Math.round(ratio * 100)} %`;
-}
 
 /** "dans 6 h", "dans 12 min" — le compte à rebours d'une échéance à venir. */
 export function formatCountdown(iso: string | null | undefined): string | null {

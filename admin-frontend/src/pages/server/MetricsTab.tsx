@@ -16,13 +16,15 @@ import {
   formaterDuree,
   formaterHorodatage,
   formaterOctets,
+  formaterPourcentage,
+  getEmptyValue,
+  nombreFr,
   participe,
 } from "@etic-insa/ui";
 import type { StatusTon } from "@etic-insa/ui";
 import { useSystemMetrics } from "../../hooks/useSystem";
 import { usageTone } from "../../utils/usageTone";
 import type { SystemMetrics } from "../../types/api";
-import { formatPct } from "./format";
 import { Explained, TONE } from "./usageDisplay";
 import { MetricsSkeleton } from "./ServerSkeletons";
 
@@ -167,7 +169,7 @@ function buildIssues(m: SystemMetrics, s: Status): Issue[] {
     const ratio = s.ratios[key];
     const { ton } = TONE[usageTone(ratio)];
     if (ton === "destructive" || ton === "warning") {
-      issues.push({ ton, text: `${RESOURCES[key].label} à ${formatPct(ratio)}` });
+      issues.push({ ton, text: `${RESOURCES[key].label} à ${formaterPourcentage(ratio)}` });
     }
   }
   return [
@@ -250,7 +252,7 @@ function Metrics({ m }: { m: SystemMetrics }) {
           valeur={m.database.reachable ? "Opérationnelle" : "Injoignable"}
           ton={m.database.reachable ? "success" : "destructive"}
           href="/server?tab=storage"
-          indication={m.database.latency_ms !== null ? `Latence ${m.database.latency_ms.toLocaleString("fr-FR")} ms` : "—"}
+          indication={m.database.latency_ms !== null ? `Latence ${nombreFr(m.database.latency_ms)} ms` : getEmptyValue()}
         />
 
         <StatTile

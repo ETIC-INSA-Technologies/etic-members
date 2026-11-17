@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
 import {
   DataTable,
   DataTablePagination,
@@ -7,6 +6,7 @@ import {
   DataTableToolbar,
   DetailItem,
   DetailList,
+  EmptyValue,
   PageContainer,
   PageHeader,
   SearchSelect,
@@ -16,10 +16,10 @@ import {
   normaliser,
   normaliserRecherche,
   useDataTable,
-  useListUrlState,
   useServerPagination,
 } from "@etic-insa/ui";
 import type { DataTableUnite } from "@etic-insa/ui";
+import { useListeUrl } from "../../hooks/useListeUrl";
 import { useLogs, useLogFacets } from "../../hooks/useLogs";
 import { RequirePermission } from "../../components/RequirePermission";
 import { auditActionLabel } from "../../utils/auditActions";
@@ -58,7 +58,7 @@ const COLONNES = aide.columns([
     header: "Acteur",
     enableSorting: false,
     cell: ({ row }) =>
-      row.original.actor_label ?? (row.original.actor_member_id ? "Inconnu" : "—"),
+      row.original.actor_label ?? (row.original.actor_member_id ? "Inconnu" : <EmptyValue />),
   }),
   aide.accessor("action", {
     header: "Action",
@@ -122,10 +122,7 @@ const rendreDetail = (log: LogEntry) => <LogDetail log={log} />;
 
 function LogsPageContent() {
   // Page, taille et filtres vivent dans l'URL : revenir en arrière retrouve le journal filtré.
-  const [params, setParams] = useSearchParams();
-  const liste = useListUrlState({
-    params,
-    onParamsChange: (p) => setParams(p, { replace: true }),
+  const liste = useListeUrl({
     clesTri: CLES_TRI,
     tri: "created_at",
     sens: "desc",
@@ -144,10 +141,7 @@ function LogsPageContent() {
   // Compteur et pagination de la page reçue ; un décalage au-delà du total ramène à la dernière
   // page.
   const page = useServerPagination({
-    decalage: offset,
-    limite: pageSize,
-    onDecalageChange: liste.definirDecalage,
-    onLimiteChange: liste.definirLimite,
+    ...liste.pagination,
     requete: logsQuery,
     unite: UNITE,
   });

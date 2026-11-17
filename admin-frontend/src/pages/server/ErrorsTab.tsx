@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Badge,
@@ -18,12 +17,12 @@ import {
   dataTableActionsColumn,
   formaterHorodatage,
   useDataTable,
-  useListUrlState,
   useServerPagination,
 } from "@etic-insa/ui";
 import type { DataTableUnite, RowSelectionState, StatusTon } from "@etic-insa/ui";
 import { CheckIcon } from "lucide-react";
 import { compteurOuBarre } from "../../components/Skeletons";
+import { useListeUrl } from "../../hooks/useListeUrl";
 import { useServerEvents } from "../../hooks/useSystem";
 import { systemApi } from "../../api/system";
 import { MONO } from "../../utils/classes";
@@ -173,10 +172,7 @@ function ResolveButton({
 export function ErrorsTab() {
   // Page, taille, recherche et filtres vivent dans l'URL, à côté de `?tab=errors` qu'ils
   // gardent ; ServerPage repart de `?tab=` seul en changeant d'onglet.
-  const [params, setParams] = useSearchParams();
-  const liste = useListUrlState({
-    params,
-    onParamsChange: (p) => setParams(p, { replace: true }),
+  const liste = useListeUrl({
     clesTri: CLES_TRI,
     tri: "created_at",
     sens: "desc",
@@ -208,20 +204,18 @@ export function ErrorsTab() {
   // Compteur et pagination de la page reçue ; un décalage au-delà du total ramène à la dernière
   // page.
   const page = useServerPagination({
-    decalage: offset,
-    limite: pageSize,
-    onDecalageChange: liste.definirDecalage,
-    onLimiteChange: liste.definirLimite,
+    ...liste.pagination,
     requete: eventsQuery,
     unite: UNITE,
     feminin: true,
   });
 
   // Selection is scoped to the rows currently on screen (server-side paging), so a
-  // filter/page change makes a stale selection meaningless — drop it.
+  // filter/page change makes a stale selection meaningless — drop it. `liste.selection` changes
+  // with the filters and the search only, the page is added.
   useEffect(() => {
     setSelection((s) => (Object.keys(s).length > 0 ? {} : s));
-  }, [level, source, status, offset, pageSize]);
+  }, [liste.selection, offset, pageSize]);
 
   const resolveMutation = useMutation({
     mutationKey: RESOLVE_KEY,

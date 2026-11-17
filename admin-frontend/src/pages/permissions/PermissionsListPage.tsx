@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -8,19 +7,20 @@ import {
   DataTablePagination,
   DataTableSelectFilter,
   DataTableToolbar,
+  EmptyValue,
   ErrorBanner,
   PageContainer,
   PageHeader,
   createDataTableColumnHelper,
   dataTableActionsColumn,
   useDataTable,
-  useListUrlState,
   useServerPagination,
 } from "@etic-insa/ui";
 import type { DataTableUnite } from "@etic-insa/ui";
 import { PlusIcon } from "lucide-react";
 import { usePermissionPrefixes, usePermissions } from "../../hooks/usePermissions";
 import { useAppLabel } from "../../hooks/useAppLabel";
+import { useListeUrl } from "../../hooks/useListeUrl";
 import { permissionsApi } from "../../api/permissions";
 import { CriticalRowActions } from "../../components/CriticalRowActions";
 import type { CriticalRowConfig, CriticalRowState } from "../../components/CriticalRowActions";
@@ -107,7 +107,7 @@ const COLONNES = aide.columns([
     header: "Description",
     enableSorting: false,
     meta: { className: "min-w-48 whitespace-normal text-muted-foreground" },
-    cell: ({ row }) => row.original.description || "—",
+    cell: ({ row }) => row.original.description || <EmptyValue />,
   }),
   dataTableActionsColumn<Permission>({
     actions: (p) => <PermissionRowActions permission={p} />,
@@ -116,29 +116,18 @@ const COLONNES = aide.columns([
 
 function PermissionsListPageContent() {
   // Page, taille et application filtrée vivent dans l'URL : revenir en arrière retrouve la liste.
-  const [params, setParams] = useSearchParams();
-  const liste = useListUrlState({
-    params,
-    onParamsChange: (p) => setParams(p, { replace: true }),
-    clesTri: CLES_TRI,
-    tri: "code",
-    sens: "asc",
-  });
-  const { decalage: offset, limite: pageSize } = liste;
+  const liste = useListeUrl({ clesTri: CLES_TRI, tri: "code", sens: "asc" });
   // "" = toutes les applications ; sinon un préfixe d'app (ex. "eticmembers").
   const appFilter = liste.filtre("app");
   const permissionsQuery = usePermissions({
-    limit: pageSize,
-    offset,
+    limit: liste.limite,
+    offset: liste.decalage,
     app: appFilter || undefined,
   });
   // Compteur et pagination de la page reçue ; un décalage au-delà du total (lien vers une page
   // qui n'existe plus) ramène à la dernière page.
   const page = useServerPagination({
-    decalage: offset,
-    limite: pageSize,
-    onDecalageChange: liste.definirDecalage,
-    onLimiteChange: liste.definirLimite,
+    ...liste.pagination,
     requete: permissionsQuery,
     unite: UNITE,
     feminin: true,
@@ -249,7 +238,7 @@ function PermissionsListPageContent() {
             table={table}
             libelle="Permissions"
             requete={permissionsQuery}
-            lignesChargement={pageSize}
+            lignesChargement={liste.limite}
             vide="Aucune permission."
             unite={UNITE}
             feminin

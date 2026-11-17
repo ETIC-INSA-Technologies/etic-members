@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MetricsTab } from "./MetricsTab";
 import { systemApi } from "../../api/system";
 import { ErreurApi } from "@etic-insa/auth";
+import { formaterPourcentage } from "@etic-insa/ui";
 import type { CpuHistory, SystemMetrics } from "../../types/api";
 
 vi.mock("../../api/system", () => ({
@@ -23,6 +24,9 @@ const HISTORY: CpuHistory = {
 };
 
 const GO = 1024 ** 3;
+// Comme à l'écran (`formaterPourcentage`, espace insécable avant « % »).
+const PCT_25 = formaterPourcentage(0.25);
+const PCT_95 = formaterPourcentage(0.95);
 
 const METRICS: SystemMetrics = {
   generated_at: "2026-10-30T09:15:00Z",
@@ -138,8 +142,8 @@ describe("MetricsTab", () => {
     expect(points).toEqual([
       "3 erreurs ouvertes, dont 1 critique",
       "Sauvegardes en retard",
-      "Processeur à 95 %",
-      "Disque à 95 %",
+      `Processeur à ${PCT_95}`,
+      `Disque à ${PCT_95}`,
     ]);
     expect(screen.getByRole("link", { name: "3 erreurs ouvertes, dont 1 critique" })).toHaveAttribute(
       "href",
@@ -169,11 +173,11 @@ describe("MetricsTab", () => {
 
   it("montre mémoire et disque en anneaux colorés, avec leur état", async () => {
     renderTab();
-    expect(await screen.findByRole("img", { name: "Mémoire (RAM) : 25 %" })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: `Mémoire (RAM) : ${PCT_25}` })).toBeInTheDocument();
     const carteMemoire = screen.getByRole("group", { name: "Mémoire (RAM)" });
     expect(within(carteMemoire).getByText("Normale")).toBeInTheDocument();
     expect(within(carteMemoire).getByText("25 %")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Disque : 95 %" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: `Disque : ${PCT_95}` })).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Disque" })).getByText("Critique")).toBeInTheDocument();
     expect(screen.getByText("95 Go sur 100 Go")).toBeInTheDocument();
     expect(within(carteMemoire).getByText("2 Go sur 8 Go")).toBeInTheDocument();
