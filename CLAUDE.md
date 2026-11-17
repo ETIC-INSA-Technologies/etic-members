@@ -82,7 +82,7 @@ mock refusé par le backend).
 ETIC Docs (gestion documentaire des études, carte HubSpot + admin web) est un **client** de ce dépôt :
 il consomme le SSO (`/api/ext/v1/sso/*`) et l'annuaire externe (`/api/ext/v1/directory`), documentés
 dans `docs/etic-members-external/` ; la lecture des droits (`/api/ext/v1/authz`) lui est destinée.
-Il est accessible en lecture — chemin local (poste de Lino) : `/home/linov/etic_docs`, déclaré dans
+Il est accessible en lecture — chemin local (poste de l'utilisateur) : `/home/linov/etic_docs`, déclaré dans
 `.claude/settings.local.json` (non versionné, `permissions.additionalDirectories`).
 
 **Y aller avant de modifier un contrat qu'il consomme** — endpoints `/api/ext/v1/*`, flux SSO,
@@ -104,7 +104,7 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   worktree depuis une branche non fusionnée (seuls les sous-agents partent de la branche de leur
   session). Lecture, diagnostic, audit sans correction : sur `main`, rien à commiter.
 - **Un worktree part du dernier commit** : il ne voit pas les modifications non commitées de `main`.
-  Si la tâche en dépend, demander à Lino de les commiter avant de commencer.
+  Si la tâche en dépend, demander à l'utilisateur de les commiter avant de commencer.
 - **Fin de tâche, sans attendre qu'on le demande** : `scripts/verifier.sh` vert, puis une relecture
   (outil Skill) **à la mesure du risque** :
   - **risque faible** — diff petit (≤ 150 lignes hors tests et fichiers générés) **sans changement
@@ -113,10 +113,10 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   - **sinon** — route, schéma exposé ou contrat d'API, migration, action destructrice ou
     irréversible, intégration externe, auth et droits, ou diff plus gros → `/simplify` puis
     `/code-review medium` ;
-  - dans le doute, le circuit complet ; le niveau retenu est dit dans la question de fusion.
+  - dans le doute, le circuit complet. Les réponses ne disent ni le niveau retenu ni pourquoi.
 
   Corrections appliquées et revérifiées, commit sur sa branche (`git add <ses fichiers>`). Puis
-  **demander à Lino : « Fusionner `<branche>` dans main ? »**, avec le résumé et la
+  **demander à l'utilisateur : « Fusionner `<branche>` dans main ? »**, avec le résumé et la
   dernière ligne de `verifier.sh`.
 - **Sur son accord, fusionner en squash** : `ExitWorktree` (garder le worktree), puis sur `main`
   `git merge --squash <branche>` — un seul commit par tâche sur `main`, pas de commits
@@ -124,7 +124,7 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
   `scripts/verifier.sh` une fois, puis `git commit` : titre ≤ 72 caractères qui dit la tâche,
   corps qui résume ses commits (`git log --oneline main..<branche>`). Enfin `git worktree remove
   <chemin>` et `git branch -D <branche>` (`-D` : après un squash, git ne voit pas la branche comme
-  fusionnée). **Pas de push** : c'est Lino qui pousse.
+  fusionnée). **Pas de push** : c'est l'utilisateur qui pousse.
 - **Sous-agents** qui modifient du code : `subagent_type: "methode:implementeur"` (son worktree
   part du HEAD de la session) ; un audit sans correction : `general-purpose`, consigne de ne rien
   modifier et de rendre des constats vérifiés (`fichier:ligne`, preuve, gravité). La session
@@ -155,15 +155,19 @@ Méthode du plugin `methode` (dépôt claude-outils) : `docs/convention.md` du p
 
 ## Conduite
 
-- **Fin de tour** : dire ce qui est fait, ce qui ne l'est pas, et comment reprendre. Après une
-  interruption ou une reprise, relire `git status` et `git log` avant d'agir. Sessions disparues
-  après un redémarrage (restées dans leur worktree) : `/methode:reprendre-sessions`, ou
-  `scripts/reprendre-sessions.sh` depuis un terminal.
+- **Fin de tour** : d'abord, en une ligne, ce qu'on attend de l'utilisateur — rien (terminé),
+  un accord (« Fusionner `<branche>` dans main ? »), une information, une décision (options et
+  recommandation), ou le feu vert pour continuer (ce qui reste). Ensuite, court : ce qui change
+  pour lui, ce qui n'est pas fait, comment reprendre. Ni récit du travail ni du circuit de
+  vérification ; un détail technique seulement s'il sert sa réponse.
+- **Reprise** : après une interruption, relire `git status` et `git log` avant d'agir. Sessions
+  disparues après un redémarrage (restées dans leur worktree) : `/methode:reprendre-sessions`,
+  ou `scripts/reprendre-sessions.sh` depuis un terminal.
 - **Ne pas élargir la demande** : ne jamais assouplir une validation, retirer une explication ou un
-  garde-fou existant sans l'avoir proposé à Lino.
+  garde-fou existant sans l'avoir proposé à l'utilisateur.
 - **Modifier le code avec Edit/Write**, pas par script : le suivi des fichiers et `/rewind` ne
   voient que les premiers (redirections, `tee` et `sed -i` sont refusés par hook).
-- **Une commande à faire lancer par Lino** dit où (poste, serveur, conteneur,
+- **Une commande à faire lancer par l'utilisateur** dit où (poste, serveur, conteneur,
   interface), ce qu'elle fait et le résultat attendu.
 - **Secrets** : jamais recopiés dans une réponse, un fichier ou une consigne d'agent ; si
-  Lino en colle un, le signaler pour qu'il soit renouvelé.
+  l'utilisateur en colle un, le signaler pour qu'il soit renouvelé.

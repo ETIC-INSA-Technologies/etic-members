@@ -36,7 +36,7 @@ export default defineConfig({
     // navigateur : la mise en page se contrôle au navigateur, pas ici.
     environment: 'happy-dom',
     setupFiles: ['./src/test/setup.ts'],
-    // Par défaut, un worker par thread logique moins un (15 sur le poste de Lino), chacun avec son
+    // Par défaut, un worker par thread logique moins un (15 sur le poste de développement), chacun avec son
     // DOM (~145 Mo sous jsdom) : ce pic a suffi à saturer la VM WSL. Huit au plus.
     maxWorkers: 8,
     // Le barrel d'@etic-insa/ui tire des milliers de modules, que Node relit pour chaque fichier
