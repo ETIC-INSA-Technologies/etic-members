@@ -100,7 +100,7 @@ describe("MandateFormModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("garde la saisie : Échap demande d'abandonner une fois le poste choisi, pas avant", async () => {
+  it("« Annuler » ferme sans confirmation, même après le choix d'un poste", async () => {
     const user = userEvent.setup();
     const { onClose } = renderModal({ initial: { mandate_year: "2026-2027" } });
     await screen.findByRole("button", { name: "Créer" });
@@ -108,16 +108,6 @@ describe("MandateFormModal", () => {
     await user.click(await screen.findByRole("option", { name: /Trésorier/ }));
     expect(screen.getByLabelText("Pôle")).toHaveValue("Bureau");
     await user.click(screen.getByRole("button", { name: "Annuler" }));
-    expect(await screen.findByText("Abandonner la saisie ?")).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it("ferme directement sans saisie", async () => {
-    const user = userEvent.setup();
-    const { onClose } = renderModal({ initial: { mandate_year: "2026-2027" } });
-    await screen.findByRole("button", { name: "Créer" });
-    await user.keyboard("{Escape}");
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(screen.queryByText("Abandonner la saisie ?")).not.toBeInTheDocument();
   });
 });

@@ -6,7 +6,7 @@ import { PoleFormModal } from "./PoleFormModal";
 afterEach(cleanup);
 
 describe("PoleFormModal", () => {
-  it("garde la saisie : Échap demande d'abandonner, sauf si le nom est revenu à l'initial", async () => {
+  it("Échap ferme sans confirmation, même après une saisie", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(
@@ -20,12 +20,6 @@ describe("PoleFormModal", () => {
     const nom = await screen.findByRole("textbox", { name: /^Nom du pôle/ });
     await waitFor(() => expect(nom).toHaveFocus());
     await user.type(nom, "s");
-    await user.keyboard("{Escape}");
-    expect(await screen.findByText("Abandonner la saisie ?")).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "Continuer la saisie" }));
-    await user.type(nom, "{Backspace}");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });

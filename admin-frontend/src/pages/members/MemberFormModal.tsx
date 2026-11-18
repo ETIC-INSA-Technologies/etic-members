@@ -20,7 +20,6 @@ import {
 } from "@etic-insa/ui";
 import { PHONE_INVALID_MESSAGE, PhoneField } from "../../components/PhoneField";
 import { EMAIL_INVALID_MESSAGE, isValidEmail } from "../../utils/email";
-import { sameText } from "../../utils/formDirty";
 import { selfLock } from "../../utils/ownAccount";
 import { MemberStatusSelectContent } from "../../components/MemberStatusSelectContent";
 import {
@@ -145,25 +144,6 @@ export function MemberFormModal({
 
   const isFunctional = accountType === "functional";
 
-  // La saisie diffère-t-elle de l'état initial ? Comparée comme à l'envoi (rognée, vide ≡
-  // absent) : revenir à la valeur d'origine rend le formulaire intact. Le préremplissage du
-  // prénom et du nom par l'e-mail compte, comme toute saisie.
-  const modifie =
-    !sameText(email, initial?.email) ||
-    gender !== (initial?.gender ?? "") ||
-    !sameText(firstName, initial?.first_name) ||
-    !sameText(lastName, initial?.last_name) ||
-    !sameText(phone, initial?.phone) ||
-    // Une date tapée mais illisible n'a pas de valeur : c'est quand même une saisie.
-    birthDateInvalid ||
-    !sameText(ecrireDateIso(birthDate), initial?.birth_date) ||
-    !sameText(role, initial?.role) ||
-    status !== (initial?.status ?? "active") ||
-    accountType !== (initial?.account_type ?? defaultAccountType ?? "person") ||
-    !sameText(hubspotId, initial?.hubspot_id) ||
-    !sameText(slackId, initial?.slack_id) ||
-    !sameText(notes, initial?.notes);
-
   // Une adresse mal formée, un numéro incomplet ou une date illisible bloquent l'envoi (le
   // bouton dit pourquoi), même repliés à la création. Un compte fonctionnel n'envoie ni
   // numéro ni date.
@@ -287,7 +267,6 @@ export function MemberFormModal({
     <FormDialog
       titre={mode === "create" ? "Ajouter un membre" : "Modifier le membre"}
       taille="lg"
-      modifie={modifie}
       ouvert
       onOuvertChange={(open) => {
         if (!open) onClose();

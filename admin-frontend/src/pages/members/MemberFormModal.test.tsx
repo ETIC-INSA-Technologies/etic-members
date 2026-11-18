@@ -26,7 +26,7 @@ const ADA = {
 } as unknown as MemberDetail;
 
 describe("MemberFormModal", () => {
-  it("garde la saisie : Échap demande d'abandonner, sauf si tout est revenu à l'initial", async () => {
+  it("Échap ferme sans confirmation, même après une saisie", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     render(<MemberFormModal mode="edit" initial={ADA} onSubmit={resolved()} onClose={onClose} />);
@@ -35,12 +35,6 @@ describe("MemberFormModal", () => {
       expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement),
     );
     await user.type(prenom, "x");
-    await user.keyboard("{Escape}");
-    expect(await screen.findByText("Abandonner la saisie ?")).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "Continuer la saisie" }));
-    await user.type(prenom, "{Backspace}");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });

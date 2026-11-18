@@ -17,7 +17,6 @@ import { usePoles } from "../../hooks/usePoles";
 import { MANDATE_TYPE_OPTIONS } from "../../types/api";
 import type { MandateType } from "../../types/api";
 import { CHECKBOX_LIST_CLASS } from "../../utils/checkboxList";
-import { sameSet, sameText } from "../../utils/formDirty";
 
 // Categories whose holder sits on the board — mirrors backend BOARD_CATEGORIES so the UI can
 // preview the derived "fait partie du CA" flag before saving.
@@ -65,13 +64,6 @@ export function PositionFormModal({ mode, initial, onSubmit, onClose }: Position
 
   return (
     <FormDialog
-      modifie={
-        !sameText(name, initial?.name) ||
-        category !== (initial?.category ?? "other") ||
-        pole !== (initial?.pole ?? "") ||
-        !sameText(description, initial?.description) ||
-        !sameSet(groups, initial?.groups ?? [])
-      }
       titre={mode === "edit" ? "Modifier le poste" : "Créer un poste"}
       libelleEnvoyer={mode === "edit" ? "Enregistrer" : "Créer"}
       envoiDesactive={!name.trim() || !pole}

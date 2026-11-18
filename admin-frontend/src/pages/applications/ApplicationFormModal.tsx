@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { FormDialog, FormField, Input, Textarea } from "@etic-insa/ui";
 import { toSnakeCode } from "../../utils/slug";
-import { sameText } from "../../utils/formDirty";
 import type { Application } from "../../types/api";
 
 export interface ApplicationFormValues {
@@ -35,12 +34,6 @@ export function ApplicationFormModal({ mode, initial, onSubmit, onClose }: Appli
 
   return (
     <FormDialog
-      modifie={
-        !sameText(code, initial?.code) ||
-        !sameText(name, initial?.name) ||
-        !sameText(description, initial?.description) ||
-        !sameText(baseUrl, initial?.base_url)
-      }
       titre={isCreate ? "Déclarer une application" : "Modifier l'application"}
       ouvert
       onOuvertChange={(ouvert) => {

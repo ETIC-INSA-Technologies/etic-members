@@ -40,15 +40,8 @@ export function ApplicationSsoModal({ application, onSubmit, onClose }: Applicat
   const [redirectUris, setRedirectUris] = useState(application.redirect_uris.join("\n"));
   const ssoId = useId();
 
-  // Les URLs sont comparées telles qu'elles partent.
-  const uris = parseRedirectUris(redirectUris);
-  const modifie =
-    ssoEnabled !== application.sso_enabled ||
-    uris.join("\n") !== application.redirect_uris.join("\n");
-
   return (
     <FormDialog
-      modifie={modifie}
       titre="Connexion SSO"
       ouvert
       onOuvertChange={(ouvert) => {
@@ -57,7 +50,7 @@ export function ApplicationSsoModal({ application, onSubmit, onClose }: Applicat
       onEnvoyer={() =>
         onSubmit({
           sso_enabled: ssoEnabled,
-          redirect_uris: uris,
+          redirect_uris: parseRedirectUris(redirectUris),
         })
       }
     >

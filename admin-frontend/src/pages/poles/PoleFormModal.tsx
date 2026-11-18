@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { FormDialog, FormField, Input } from "@etic-insa/ui";
-import { sameText } from "../../utils/formDirty";
 
 export interface PoleFormValues {
   name: string;
@@ -22,7 +21,6 @@ export function PoleFormModal({ mode, initial, onSubmit, onClose }: PoleFormModa
 
   return (
     <FormDialog
-      modifie={!sameText(name, initial?.name)}
       titre={mode === "edit" ? "Modifier le pôle" : "Créer un pôle"}
       taille="sm"
       libelleEnvoyer={mode === "edit" ? "Enregistrer" : "Créer"}

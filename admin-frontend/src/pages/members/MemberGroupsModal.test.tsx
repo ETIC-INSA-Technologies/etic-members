@@ -88,16 +88,10 @@ describe("MemberGroupsModal", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("garde la saisie : Échap demande d'abandonner, sauf si la sélection est revenue à l'initial", async () => {
+  it("Échap ferme sans confirmation, même après une modification", async () => {
     const user = userEvent.setup();
     const onClose = renderModal(vi.fn());
     const tresorerie = await screen.findByRole("checkbox", { name: "TRESORERIE" });
-    await user.click(tresorerie);
-    await user.keyboard("{Escape}");
-    expect(await screen.findByText("Abandonner la saisie ?")).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "Continuer la saisie" }));
     await user.click(tresorerie);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(onClose).toHaveBeenCalled());

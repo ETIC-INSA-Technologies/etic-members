@@ -4,7 +4,6 @@ import { groupOptionLabel } from "../../components/MemberBadges";
 import { useGroups } from "../../hooks/useGroups";
 import type { InheritedGroup } from "../../types/api";
 import { CHECKBOX_LIST_CLASS } from "../../utils/checkboxList";
-import { sameSet } from "../../utils/formDirty";
 
 interface MemberGroupsModalProps {
   /** Groups granted directly to the member; pre-checked and editable. */
@@ -46,7 +45,6 @@ export function MemberGroupsModal({
 
   return (
     <FormDialog
-      modifie={!sameSet(groups, initialGroups)}
       titre="Groupes du membre"
       ouvert
       onOuvertChange={(ouvert) => {
