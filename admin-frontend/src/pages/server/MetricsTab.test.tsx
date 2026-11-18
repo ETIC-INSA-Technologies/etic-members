@@ -175,14 +175,15 @@ describe("MetricsTab", () => {
     expect(screen.queryByRole("list", { name: "Points d'attention" })).not.toBeInTheDocument();
   });
 
-  it("montre mémoire et disque en anneaux colorés, avec leur état", async () => {
+  it("montre mémoire et disque en anneaux colorés, l'état dans leur nom et sans badge", async () => {
     renderTab();
-    expect(await screen.findByRole("img", { name: `Mémoire (RAM) : ${PCT_25}` })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: `Mémoire (RAM) : ${PCT_25}, normale` })).toBeInTheDocument();
     const carteMemoire = screen.getByRole("group", { name: "Mémoire (RAM)" });
-    expect(within(carteMemoire).getByText("Normale")).toBeInTheDocument();
+    // L'anneau est déjà coloré : pas de badge d'état en plus.
+    expect(within(carteMemoire).queryByText("Normale")).not.toBeInTheDocument();
     expect(within(carteMemoire).getByText("25 %")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: `Disque : ${PCT_95}` })).toBeInTheDocument();
-    expect(within(screen.getByRole("group", { name: "Disque" })).getByText("Critique")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: `Disque : ${PCT_95}, critique` })).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Disque" })).queryByText("Critique")).not.toBeInTheDocument();
     expect(screen.getByText("95 Go sur 100 Go")).toBeInTheDocument();
     expect(within(carteMemoire).getByText("2 Go sur 8 Go")).toBeInTheDocument();
   });
@@ -202,7 +203,7 @@ describe("MetricsTab", () => {
     const systeme = await screen.findByRole("group", { name: "Disque système" });
     expect(within(systeme).getByText("40 Go sur 100 Go")).toBeInTheDocument();
     const fichiers = screen.getByRole("group", { name: "Disque des données" });
-    expect(within(fichiers).getByText("Critique")).toBeInTheDocument();
+    expect(within(fichiers).getByRole("img", { name: `Disque des données : ${PCT_95}, critique` })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Disque" })).not.toBeInTheDocument();
     // Le point d'attention nomme le disque en cause.
     const liste = screen.getByRole("list", { name: "Points d'attention" });

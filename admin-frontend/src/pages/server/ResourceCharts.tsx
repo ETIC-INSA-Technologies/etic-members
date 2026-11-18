@@ -45,27 +45,29 @@ export interface ResourceProps {
   detail: ReactNode;
 }
 
-/** Libellé expliqué suivi du badge d'état. */
+/** Libellé expliqué, suivi du badge d'état si `tone` est fourni. */
 function ResourceTitle({
   label,
   explication,
   feminin,
   tone,
-}: Pick<ResourceProps, "label" | "explication" | "feminin"> & { tone: (typeof TONE)[Tone] }) {
+}: Pick<ResourceProps, "label" | "explication" | "feminin"> & { tone?: (typeof TONE)[Tone] }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Explained explication={explication}>
         {/* Un cran au-dessus du détail qu'il coiffe (text-sm, text-base en grand écran). */}
         <span className="text-base font-semibold lg:text-lg">{label}</span>
       </Explained>
-      {tone.etat ? <StatusBadge ton={tone.ton}>{tone.etat[feminin ? 1 : 0]}</StatusBadge> : null}
+      {tone?.etat ? <StatusBadge ton={tone.ton}>{tone.etat[feminin ? 1 : 0]}</StatusBadge> : null}
     </div>
   );
 }
 
 /**
  * Une ressource qui se remplit (mémoire, disque), en ligne : l'anneau dans la couleur de son
- * état avec le pourcentage au centre, puis le libellé, le badge et le détail chiffré.
+ * état avec le pourcentage au centre, puis le libellé et le détail chiffré. Pas de badge :
+ * l'anneau porte déjà l'état par sa couleur (le texte du centre aussi, dès « Élevé ») ; le
+ * lecteur d'écran l'entend dans le nom de l'anneau.
  */
 function UsageRing({
   label,
@@ -76,18 +78,19 @@ function UsageRing({
   compact,
 }: ResourceProps & { compact: boolean }) {
   const tone = TONE[usageTone(ratio)];
+  const etat = tone.etat ? `, ${tone.etat[feminin ? 1 : 0].toLowerCase()}` : "";
   return (
     <div role="group" aria-label={label} className="flex min-w-0 items-center gap-5">
       <ProgressRing
         valeur={ratio === null ? null : ratio * 100}
         ton={tone.ton}
-        libelle={`${label} : ${formaterPourcentage(ratio)}`}
+        libelle={`${label} : ${formaterPourcentage(ratio)}${etat}`}
         className={compact ? "lg:size-26" : "lg:size-36"}
       >
         <span className={cn("lg:text-2xl", tone.texte)}>{formaterPourcentage(ratio)}</span>
       </ProgressRing>
       <div className="flex min-w-0 flex-col gap-1.5">
-        <ResourceTitle label={label} explication={explication} feminin={feminin} tone={tone} />
+        <ResourceTitle label={label} explication={explication} feminin={feminin} />
         <p className="text-sm text-muted-foreground tabular-nums lg:text-base">{detail}</p>
       </div>
     </div>
