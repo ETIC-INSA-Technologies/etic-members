@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { toSnakeCode } from "./slug";
+import { toSnakeCode, toSnakeCodeInput } from "./slug";
 
 // The backend rejects any code that isn't `^[a-z0-9_]+$` with a 422, so the real
 // contract this helper must honour is: whatever a human types, the output matches.
@@ -39,5 +39,23 @@ describe("toSnakeCode", () => {
     // The caller must treat this as "no code" — it would be a 422 if submitted.
     expect(toSnakeCode("!!!")).toBe("");
     expect(toSnakeCode("   ")).toBe("");
+  });
+});
+
+describe("toSnakeCodeInput", () => {
+  it("keeps a trailing separator so the next keystroke can follow it", () => {
+    expect(toSnakeCodeInput("pole_")).toBe("pole_");
+    expect(toSnakeCodeInput("pole-")).toBe("pole_");
+    expect(toSnakeCodeInput("pole ")).toBe("pole_");
+  });
+
+  it("lets a code with separators be typed one key at a time", () => {
+    let value = "";
+    for (const key of "Pôle-Com x") value = toSnakeCodeInput(value + key);
+    expect(value).toBe("pole_com_x");
+  });
+
+  it("drops leading separators and collapses runs", () => {
+    expect(toSnakeCodeInput("_-a__-b")).toBe("a_b");
   });
 });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FormDialog, FormField, Input, Textarea } from "@etic-insa/ui";
 import { PermissionPicker } from "../../components/PermissionPicker";
-import { toSnakeCode } from "../../utils/slug";
+import { toSnakeCode, toSnakeCodeInput } from "../../utils/slug";
 import type { Group } from "../../types/api";
 
 export interface GroupFormValues {
@@ -61,7 +61,7 @@ export function GroupFormModal({
       onOuvertChange={(ouvert) => {
         if (!ouvert) onClose();
       }}
-      onEnvoyer={() => onSubmit({ code, name, description, permissions })}
+      onEnvoyer={() => onSubmit({ code: toSnakeCode(code), name, description, permissions })}
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <FormField
@@ -72,7 +72,7 @@ export function GroupFormModal({
           <Input
             name="code"
             value={code}
-            onChange={(e) => setCode(toSnakeCode(e.target.value))}
+            onChange={(e) => setCode(toSnakeCodeInput(e.target.value))}
             disabled={!isCreate}
             pattern="[a-z0-9_]+"
           />

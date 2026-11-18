@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { FormDialog, FormField, Input, Textarea } from "@etic-insa/ui";
-import { toSnakeCode } from "../../utils/slug";
+import { toSnakeCode, toSnakeCodeInput } from "../../utils/slug";
 import type { Application } from "../../types/api";
 
 export interface ApplicationFormValues {
@@ -39,7 +39,7 @@ export function ApplicationFormModal({ mode, initial, onSubmit, onClose }: Appli
       onOuvertChange={(ouvert) => {
         if (!ouvert) onClose();
       }}
-      onEnvoyer={() => onSubmit({ code, name, description, base_url: baseUrl })}
+      onEnvoyer={() => onSubmit({ code: toSnakeCode(code), name, description, base_url: baseUrl })}
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <FormField libelle="Code" obligatoire>
@@ -48,7 +48,7 @@ export function ApplicationFormModal({ mode, initial, onSubmit, onClose }: Appli
             spellCheck={false}
             autoComplete="off"
             value={code}
-            onChange={(e) => setCode(toSnakeCode(e.target.value))}
+            onChange={(e) => setCode(toSnakeCodeInput(e.target.value))}
             disabled={!isCreate}
           />
         </FormField>
