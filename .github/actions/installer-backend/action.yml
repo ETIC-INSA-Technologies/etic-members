@@ -26,7 +26,7 @@ runs:
 
     # setup-uv ne publie pas de tag majeur flottant (`@v10` n'existe pas) : épinglée par SHA,
     # que Dependabot (écosystème github-actions) met à jour avec le commentaire de version.
-    - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+    - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
         version: ${{ steps.uv.outputs.version }}
         enable-cache: true
