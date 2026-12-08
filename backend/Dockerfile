@@ -2,7 +2,7 @@
 
 # uv ne sert qu'à lire `uv.lock` au build, dans l'étage `export` : ni uv ni son cache n'entrent
 # dans l'image finale. Même uv que la CI : voir `.github/scripts/version-uv.sh`.
-FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 # Versions et hashes de `uv.lock`, sans l'extra `dev`. `--locked` : un lock en retard sur
 # `pyproject.toml` fait échouer le build, comme la CI. Le paquet lui-même n'est pas exporté
