@@ -519,9 +519,10 @@ GET /api/ext/v1/me/permissions              Authorization: Bearer <access_token>
 ```
 
 `GET /me` renvoie le profil réduit, les groupes effectifs, `current_mandate` (année, poste,
-catégorie, pôle) ou `null`, l'historique `mandates` (plus ancien d'abord), les
-permissions filtrées — la même liste que l'introspection — et les `preferences`
-d'interface du membre. `GET /me/permissions` est la variante légère (juste `member_id`,
+catégorie, pôle du membre, `null` s'il n'a pas de mandat cette année — pour le mandat en cours
+d'ETIC et ses dates : `GET /mandates/current`, `DIRECTORY_API.md` §3.6), l'historique
+`mandates` (plus ancien d'abord), les permissions filtrées — la même liste que l'introspection
+— et les `preferences` d'interface du membre. `GET /me/permissions` est la variante légère (juste `member_id`,
 `permissions`, `is_superadmin`) pour re-vérifier fréquemment un droit.
 
 **Préférences d'interface partagées.** `preferences.theme` (`system`, `light` ou `dark`) est

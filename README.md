@@ -12,7 +12,7 @@ applications satellites (SSO, annuaire, lecture des droits).
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | conventions de code, carte permission → endpoint (§9), anti-élévation de privilège (§10), SSO (§13), sauvegardes en détail (§3.1) |
 | [`DATABASE.md`](DATABASE.md) | modèle de données |
 | [`CAHIER_DES_CHARGES.md`](CAHIER_DES_CHARGES.md) | exigences fonctionnelles |
-| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.2.0), `DIRECTORY_API.md` (v1.1.1), `ARCHITECTURE_REFERENCE.md` (v1.2.1) |
+| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.2.0), `DIRECTORY_API.md` (v1.2.0), `ARCHITECTURE_REFERENCE.md` (v1.2.1) |
 | [`docs/etic-data/README.md`](docs/etic-data/README.md) | l'instance PostgreSQL mutualisée ETIC Data |
 
 ## Stack
@@ -525,6 +525,7 @@ chaque route est dans [`ARCHITECTURE.md` §9](ARCHITECTURE.md).
 | `GET /me`, `/me/permissions`, `PATCH /me` | la vue de l'application sur le membre connecté, permissions filtrées par application ; `PATCH` rattache l'id HubSpot (scope `eticmembers.directory.link`) |
 | `GET /authz/permissions?member_id=` | permissions d'un membre dans le périmètre de l'application, avec ses seuls identifiants (scope `eticmembers.authz.read`) |
 | `GET /directory/members`, `/directory/members/{id}`, `/directory/members/{id}/photo`, `/directory/officers`, `/directory/reference` | annuaire, photo, bureau en cours, listes de référence (scopes `directory.read` / `directory.contact` / `directory.photo`) |
+| `GET /mandates/current` | mandat en cours d'ETIC : année, premier et dernier jour (scope `directory.read`) |
 
 ## Contrat transverse pour le code des fonctionnalités
 

@@ -655,6 +655,7 @@ exposé tel quel.
 | `GET /api/ext/v1/directory/members`, `GET /api/ext/v1/directory/members/{id}` | identifiants d'application + scope `eticmembers.directory.read` (+ `…directory.contact` pour email/téléphone) |
 | `GET /api/ext/v1/directory/members/{id}/photo` | identifiants d'application + scope `eticmembers.directory.photo` |
 | `GET /api/ext/v1/directory/reference` | identifiants d'application + scope `eticmembers.directory.read` |
+| `GET /api/ext/v1/mandates/current` | identifiants d'application + scope `eticmembers.directory.read` (mandat en cours d'ETIC et ses dates, aucune donnée personnelle) |
 | `GET /api/ext/v1/authz/permissions?member_id=` | identifiants d'application + scope `eticmembers.authz.read` (permissions bornées au périmètre de l'app appelante, non journalisé) |
 
 `GET /api/ext/v1/me` renvoie le profil réduit (jamais `google_sub` ni les champs

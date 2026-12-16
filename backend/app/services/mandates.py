@@ -28,7 +28,7 @@ import calendar
 import re
 import uuid
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import Request
@@ -110,15 +110,50 @@ def guard_position_holding(
         require_no_self_escalation(db, actor_member_id, member_id, position.groups, via="position")
 
 
-def mandate_year_at(changeover: str, today: date | None = None) -> str:
-    """The mandate year containing ``today`` for a given changeover day (validated ``MM-DD``).
+def _mandate_start(changeover: str, start_year: int) -> date:
+    """First day of mandate ``start_year-(start_year+1)`` for a changeover (validated ``MM-DD``).
 
-    Pure: the one place the "which year are we in" rule lives, shared by the live and the
-    cached readers below."""
+    Pure: the one place the "where does a mandate begin" rule lives — the year and period
+    readers below derive from it. A ``02-29`` changeover begins on 1st March in a common year.
+    (``changeover_date``, used to schedule the handover, clamps to the 28th instead.)"""
     month, day = (int(part) for part in changeover.split("-"))
+    if (month, day) == (2, 29) and not calendar.isleap(start_year):
+        return date(start_year, 3, 1)
+    return date(start_year, month, day)
+
+
+def _mandate_start_year(changeover: str, today: date | None) -> int:
     today = today or date.today()
-    start_year = today.year if (today.month, today.day) >= (month, day) else today.year - 1
+    if today >= _mandate_start(changeover, today.year):
+        return today.year
+    return today.year - 1
+
+
+def mandate_year_at(changeover: str, today: date | None = None) -> str:
+    """The mandate year containing ``today`` for a given changeover day (validated ``MM-DD``),
+    shared by the live and the cached readers below."""
+    start_year = _mandate_start_year(changeover, today)
     return f"{start_year}-{start_year + 1}"
+
+
+def mandate_period_at(changeover: str, today: date | None = None) -> tuple[str, date, date]:
+    """``(mandate_year, start, end)`` of the mandate containing ``today`` — both days inclusive:
+    it ends the day before the next one begins.
+
+    Only one changeover is configured, with no history: the bounds of every mandate, past
+    ones included, follow the current setting."""
+    start_year = _mandate_start_year(changeover, today)
+    return (
+        f"{start_year}-{start_year + 1}",
+        _mandate_start(changeover, start_year),
+        _mandate_start(changeover, start_year + 1) - timedelta(days=1),
+    )
+
+
+def current_mandate_period(db: Session, today: date | None = None) -> tuple[str, date, date]:
+    """:func:`mandate_period_at` for the configured ``mandate_changeover`` (live read, like
+    :func:`current_mandate_year`)."""
+    return mandate_period_at(app_settings.get_value(db, "mandate_changeover"), today)
 
 
 def current_mandate_year(db: Session, today: date | None = None) -> str:
