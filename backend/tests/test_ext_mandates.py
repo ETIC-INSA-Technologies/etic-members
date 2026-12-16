@@ -8,7 +8,7 @@ app scope.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -25,71 +25,38 @@ URL = "/api/ext/v1/mandates/current"
 # --- Period logic ---------------------------------------------------------------------
 
 
-def test_period_on_an_ordinary_day():
-    assert mandate_period_at("04-01", date(2026, 12, 16)) == (
-        "2026-2027",
-        date(2026, 4, 1),
-        date(2027, 3, 31),
-    )
-
-
-def test_period_on_the_changeover_day_is_the_new_mandate():
-    assert mandate_period_at("04-01", date(2026, 4, 1)) == (
-        "2026-2027",
-        date(2026, 4, 1),
-        date(2027, 3, 31),
-    )
-
-
-def test_period_on_the_eve_of_the_changeover_is_the_previous_mandate():
-    assert mandate_period_at("04-01", date(2026, 3, 31)) == (
-        "2025-2026",
-        date(2025, 4, 1),
-        date(2026, 3, 31),
-    )
-
-
 @pytest.mark.parametrize(
-    ("today", "expected"),
+    ("changeover", "today", "expected"),
     [
-        (date(2026, 9, 14), ("2025-2026", date(2025, 9, 15), date(2026, 9, 14))),  # eve
-        (date(2026, 9, 15), ("2026-2027", date(2026, 9, 15), date(2027, 9, 14))),  # changeover
-        (date(2027, 1, 10), ("2026-2027", date(2026, 9, 15), date(2027, 9, 14))),  # ordinary
+        # Default changeover (1st April): ordinary day, changeover day, its eve.
+        ("04-01", date(2026, 12, 16), ("2026-2027", date(2026, 4, 1), date(2027, 3, 31))),
+        ("04-01", date(2026, 4, 1), ("2026-2027", date(2026, 4, 1), date(2027, 3, 31))),
+        ("04-01", date(2026, 3, 31), ("2025-2026", date(2025, 4, 1), date(2026, 3, 31))),
+        # Another changeover (15th September): same three cases.
+        ("09-15", date(2027, 1, 10), ("2026-2027", date(2026, 9, 15), date(2027, 9, 14))),
+        ("09-15", date(2026, 9, 15), ("2026-2027", date(2026, 9, 15), date(2027, 9, 14))),
+        ("09-15", date(2026, 9, 14), ("2025-2026", date(2025, 9, 15), date(2026, 9, 14))),
+        # 29th February: begins on 1st March in a common year.
+        ("02-29", date(2027, 2, 28), ("2026-2027", date(2026, 3, 1), date(2027, 2, 28))),
+        ("02-29", date(2028, 2, 29), ("2028-2029", date(2028, 2, 29), date(2029, 2, 28))),
     ],
 )
-def test_period_with_a_changeover_other_than_april(today, expected):
-    assert mandate_period_at("09-15", today) == expected
+def test_period(changeover, today, expected):
+    assert mandate_period_at(changeover, today) == expected
 
 
-def test_period_always_contains_the_day_and_agrees_with_the_year_rule():
-    """Every day of two years, for several changeovers (``02-29`` included): the bounds hold
-    the day and the year is the one the rest of the application computes."""
-    day = date(2026, 1, 1)
-    for changeover in ("04-01", "01-01", "12-31", "02-29", "03-01"):
-        current = day
-        while current.year < 2029:
-            year, start, end = mandate_period_at(changeover, current)
-            assert year == mandate_year_at(changeover, current)
-            assert start <= current <= end
-            assert start.year == int(year[:4])
-            # Contiguous: the day after ``end`` opens the next mandate.
-            after = date.fromordinal(end.toordinal() + 1)
-            assert mandate_period_at(changeover, after)[1] == after
-            current = date.fromordinal(current.toordinal() + 1)
-
-
-def test_leap_day_changeover_starts_on_march_1st_in_a_common_year():
-    """``02-29``: the year rule switches on 1st March when February has 28 days."""
-    assert mandate_period_at("02-29", date(2027, 2, 28)) == (
-        "2026-2027",
-        date(2026, 3, 1),
-        date(2027, 2, 28),
-    )
-    assert mandate_period_at("02-29", date(2028, 2, 29)) == (
-        "2028-2029",
-        date(2028, 2, 29),
-        date(2029, 2, 28),
-    )
+@pytest.mark.parametrize("changeover", ["04-01", "01-01", "12-31", "02-29", "03-01"])
+def test_period_contains_the_day_and_is_contiguous(changeover):
+    """Every day of three years: the bounds hold the day, the year is the application's, and
+    the day after ``end`` opens the next mandate."""
+    current = date(2026, 1, 1)
+    while current.year < 2029:
+        year, start, end = mandate_period_at(changeover, current)
+        assert year == mandate_year_at(changeover, current)
+        assert start <= current <= end
+        after = end + timedelta(days=1)
+        assert mandate_period_at(changeover, after)[1] == after
+        current += timedelta(days=1)
 
 
 # --- Route ----------------------------------------------------------------------------
