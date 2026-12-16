@@ -243,7 +243,8 @@ class RateLimitRule:
 #   même mal authentifiée, coûte un hachage + du SQL, et ces chemins sont une surface de
 #   brute-force du secret d'application. Plafonds par IP larges (un satellite légitime
 #   pagine depuis une seule IP). /directory/members/{id} n'est pas couvrable par ce lookup
-#   par chemin exact — même lacune acceptée que /api/ext/v1/me.
+#   par chemin exact — même lacune acceptée que /api/ext/v1/me. /mandates/current : même
+#   scope d'application, même surface, mêmes plafonds que /directory/reference.
 # /api/ext/v1/authz/permissions : droits d'un membre, authentifié par le seul secret
 #   d'application — donc même surface de brute-force que ci-dessus, et appelé à chaque rendu
 #   d'une carte CRM côté satellite. Le member_id est un paramètre de requête précisément pour
@@ -268,6 +269,7 @@ _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/ext/v1/directory/members": RateLimitRule(per_ip=60, per_endpoint=300, per_app=60),
     "/api/ext/v1/directory/officers": RateLimitRule(per_ip=30, per_endpoint=120, per_app=30),
     "/api/ext/v1/directory/reference": RateLimitRule(per_ip=30, per_endpoint=120, per_app=30),
+    "/api/ext/v1/mandates/current": RateLimitRule(per_ip=30, per_endpoint=120, per_app=30),
     "/api/ext/v1/authz/permissions": RateLimitRule(per_ip=120, per_endpoint=600, per_app=120),
 }
 

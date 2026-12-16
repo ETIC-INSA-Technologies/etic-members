@@ -28,7 +28,7 @@ import calendar
 import re
 import uuid
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import Request
@@ -119,6 +119,36 @@ def mandate_year_at(changeover: str, today: date | None = None) -> str:
     today = today or date.today()
     start_year = today.year if (today.month, today.day) >= (month, day) else today.year - 1
     return f"{start_year}-{start_year + 1}"
+
+
+def mandate_period_at(changeover: str, today: date | None = None) -> tuple[str, date, date]:
+    """``(mandate_year, start, end)`` of the mandate containing ``today`` — both days inclusive.
+
+    The year comes from :func:`mandate_year_at`; the bounds follow the same comparison, so
+    ``start <= today <= end`` always holds: a mandate begins on the first day whose
+    ``(month, day)`` reaches the changeover, and ends the day before the next one begins. A
+    ``02-29`` changeover therefore begins on 1st March in a non-leap year (the day
+    :func:`mandate_year_at` switches), not on the 28th.
+
+    Only one changeover is configured, with no history: the bounds of every mandate, past
+    ones included, follow the current setting."""
+    year = mandate_year_at(changeover, today)
+    start_year = int(year.split("-")[0])
+    month, day = (int(part) for part in changeover.split("-"))
+
+    def first_day(y: int) -> date:
+        try:
+            return date(y, month, day)
+        except ValueError:  # 02-29 on a non-leap year
+            return date(y, month + 1, 1)
+
+    return year, first_day(start_year), first_day(start_year + 1) - timedelta(days=1)
+
+
+def current_mandate_period(db: Session, today: date | None = None) -> tuple[str, date, date]:
+    """:func:`mandate_period_at` for the configured ``mandate_changeover`` (live read, like
+    :func:`current_mandate_year`)."""
+    return mandate_period_at(app_settings.get_value(db, "mandate_changeover"), today)
 
 
 def current_mandate_year(db: Session, today: date | None = None) -> str:

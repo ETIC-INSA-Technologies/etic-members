@@ -9,6 +9,7 @@ lean (data minimization, cahier §16.1.1).
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -279,3 +280,15 @@ class ExtDirectoryReferenceResponse(BaseModel):
     positions: list[ExtDirectoryPositionRef]
     position_categories: list[str]
     statuses: list[str]
+
+
+class ExtCurrentMandateResponse(BaseModel):
+    """ETIC's current mandate (``GET /mandates/current``): the one containing today's date,
+    whoever is asking — not a member's own mandate (``/me`` ``current_mandate``)."""
+
+    #: ``YYYY-YYYY``, the format of every ``mandate_year`` of the API.
+    mandate_year: str
+    #: First day of the mandate, inclusive (the changeover day).
+    start: date
+    #: Last day of the mandate, inclusive (the eve of the next changeover).
+    end: date

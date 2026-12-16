@@ -1,6 +1,10 @@
 # Lire les données membres via l'annuaire (API externe)
 
-> **v1.1.1** — 2026-10-21 · toute `1.1.x` décrit le même contrat
+> **v1.2.0** — 2026-12-16 · toute `1.2.x` décrit le même contrat
+>
+> `1.2.0` : ajout **non cassant** de `GET /mandates/current` (§3.6) : le mandat en cours d'ETIC
+> (année et dates de début et de fin), calculé par ETIC Members à partir de sa date de bascule.
+> Même scope `eticmembers.directory.read`, aucune donnée personnelle. Le reste est inchangé.
 >
 > `1.1.1` : limiteur de débit durci, **contrat inchangé** (même `429`) : un plafond par
 > application s'ajoute, et le global ne compte plus que les requêtes aux identifiants valides
@@ -51,6 +55,8 @@ la connexion des utilisateurs via SSO). Le SSO n'a **pas** besoin d'être activ�
   - sa photo de profil → `GET /directory/members/{id}/photo` (scope photo)
   - les valeurs de filtres disponibles (pôles, postes, catégories, statuts) →
     `GET /directory/reference`
+  - le mandat en cours d'ETIC et ses dates (indépendamment de tout membre) →
+    `GET /mandates/current`
 
 ---
 
@@ -123,6 +129,7 @@ la photo, qui exige `eticmembers.directory.photo` seul.
 | `GET /directory/members/{id}` | un membre précis (ex. un `member_id` issu de l'introspection SSO) |
 | `GET /directory/members/{id}/photo` | sa photo de profil (§3.5) |
 | `GET /directory/reference` | référentiels filtrables : pôles, postes, catégories, statuts |
+| `GET /mandates/current` | mandat en cours d'ETIC : `mandate_year`, `start`, `end` (§3.6) |
 
 ### 3.1 `GET /directory/officers`
 
@@ -206,6 +213,36 @@ soit son statut, comme §3.3 ; membre inconnu ou sans photo → `404 not_found` 
 `has_photo` le dit sans télécharger). Servie `no-store`, comme le reste de l'API : la lire au
 moment de l'usage, ne pas la conserver.
 
+### 3.6 `GET /mandates/current`
+
+Le mandat **d'ETIC** qui contient la date du jour — pas celui d'un membre : `current_mandate`
+de `GET /me` (`AUTHENTICATION.md` §3.6) est le mandat du membre connecté, absent s'il n'en a
+pas, et peut déjà porter sur l'année suivante pendant une passation. Ici, la réponse ne dépend
+que de la date et du réglage d'ETIC Members ; elle ne contient aucune donnée personnelle.
+Scope `eticmembers.directory.read`, aucun paramètre.
+
+```bash
+curl -H "X-Application-Code: mon_app" -H "X-Application-Secret: $ETIC_APP_SECRET" \
+  "https://auth.etic-insa.com/api/ext/v1/mandates/current"
+# → {"mandate_year": "2026-2027", "start": "2026-04-01", "end": "2027-03-31"}
+```
+
+| Champ | Contenu |
+|---|---|
+| `mandate_year` | `YYYY-YYYY`, même format que tous les `mandate_year` de l'API (`/me`, annuaire) |
+| `start` | premier jour du mandat, **inclus** (`YYYY-MM-DD`) : le jour de bascule |
+| `end` | dernier jour du mandat, **inclus** : la veille de la bascule suivante |
+
+- **Calcul.** Un mandat `YYYY-(YYYY+1)` commence le jour de bascule de l'année `YYYY`. Ce jour
+  est le réglage « Date de bascule du mandat » des paramètres d'ETIC Members (`MM-JJ`, 1er avril
+  par défaut) — le même qui décide de l'année courante partout ailleurs (droits hérités des
+  postes, bureau, annuaire). La date du jour est celle de Paris.
+- **Un seul réglage, sans historique.** Modifier la date de bascule déplace aussitôt `start` et
+  `end` (et peut changer `mandate_year` si la nouvelle date est déjà passée ou pas encore
+  atteinte). Relisez la route plutôt que de calculer vous-même la bascule suivante.
+- **Bascule au `02-29`** : une année non bissextile, le mandat commence le 1er mars.
+- La réponse change au plus une fois par jour : la mettre en cache jusqu'au lendemain suffit.
+
 ---
 
 ## 4. Erreurs et bonnes pratiques
@@ -220,7 +257,7 @@ moment de l'usage, ne pas la conserver.
 | Champ inconnu, siège inconnu (`seats`), filtre invalide (`status`, `account_type`, `position_category`, `sort_by`, `sort_dir`, `mandate_year`, `limit`/`offset` hors bornes…) | `422` |
 | `GET /directory/members/{id}` : id inconnu / pas un UUID | `404 not_found` / `422` (membre servi quel que soit son statut) |
 | `GET /directory/members/{id}/photo` : id inconnu ou membre sans photo | `404 not_found` |
-| Trop de requêtes (`/members` : 60/min par IP et par application, 300 global ; `/officers`, `/reference` : 30/min par IP et par application, 120 global ; global et par application ne comptent que les identifiants valides ; `/members/{id}` et `/members/{id}/photo` non plafonnés) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
+| Trop de requêtes (`/members` : 60/min par IP et par application, 300 global ; `/officers`, `/reference`, `/mandates/current` : 30/min par IP et par application, 120 global ; global et par application ne comptent que les identifiants valides ; `/members/{id}` et `/members/{id}/photo` non plafonnés) | `429`, `code: rate_limited`, `details.retry_after_seconds` + en-tête `Retry-After` |
 
 Les erreurs suivent l'enveloppe standard `{"error": {"code", "message", "details"}}`, `details`
 toujours présent (`{}` s'il est vide, depuis le 2026-11-16 : il était omis auparavant).
