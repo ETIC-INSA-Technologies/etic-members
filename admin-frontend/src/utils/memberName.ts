@@ -1,3 +1,4 @@
+import { initiales } from "@etic-insa/ui";
 import type { AccountType, MeResponse } from "../types/api";
 
 interface NameParts {
@@ -72,6 +73,21 @@ export function meDisplayName(me: MeResponse): string {
     email: me.email,
     account_type: me.account_type,
   });
+}
+
+/** De quoi reconnaître un compte connecté dans une liste de comptes. */
+export interface AccountIdentity {
+  memberId: string;
+  name: string;
+  email: string;
+  initials: string;
+}
+
+/** Initiales du nom affiché, comme pour les comptes que seul le cookie SSO connaît : un compte de
+ *  poste montre celles de son rôle, pas la première lettre de son adresse. */
+export function meIdentity(me: MeResponse): AccountIdentity {
+  const name = meDisplayName(me);
+  return { memberId: me.member_id, name, email: me.email, initials: initiales(name, me.email) };
 }
 
 export function meInitials(me: MeResponse): string {

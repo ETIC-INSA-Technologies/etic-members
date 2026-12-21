@@ -11,8 +11,8 @@ vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({ me: auth.me, refresh: vi.fn(), logout: vi.fn() }),
 }));
 
-const update = vi.hoisted(() => vi.fn());
-vi.mock("../api/me", () => ({ meApi: { update } }));
+const { update, updateAs } = vi.hoisted(() => ({ update: vi.fn(), updateAs: vi.fn() }));
+vi.mock("../api/me", () => ({ meApi: { update, updateAs } }));
 
 const PERSON = {
   member_id: "11111111-1111-1111-1111-111111111111",
@@ -80,6 +80,30 @@ describe("ProfileCompletionDialog", () => {
     await user.click(screen.getByRole("button", { name: "Plus tard" }));
     await waitFor(() => expect(onContinue).toHaveBeenCalled());
     clearProfilePromptDismissal();
+  });
+
+  it("complète un autre compte avec son jeton, sans toucher au compte actif", async () => {
+    const user = userEvent.setup();
+    const onContinue = vi.fn();
+    auth.me = COMPLETE;
+    updateAs.mockResolvedValue({});
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProfileCompletionDialog
+          account={{ me: { ...FUNCTIONAL, email: "si@example.org" }, token: "tok-role" }}
+          onContinue={onContinue}
+        />
+      </QueryClientProvider>,
+    );
+    await initialFocus();
+    expect(screen.getByText("si@example.org")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Se déconnecter" })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText(/^Rôle/), "Responsable SI");
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(onContinue).toHaveBeenCalled());
+    expect(updateAs).toHaveBeenCalledWith("tok-role", { role: "Responsable SI" });
+    expect(update).not.toHaveBeenCalled();
+    expect(isProfilePromptDismissed()).toBe(false);
   });
 
   it("demande l'identité d'une personne, photo comprise mais facultative", () => {

@@ -3,11 +3,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, act } from "react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { LoginPage } from "./LoginPage";
+import { AccountSessionExpiredError } from "../auth/AuthContext";
 import { startGoogleLogin } from "../auth/googleAuth";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
+import { ssoApi } from "../api/sso";
+import type { ParkedAccount } from "../auth/tokenStorage";
+import type { MeResponse } from "../types/api";
 
-const auth = { isAuthenticated: false, isLoading: false, sessionExpired: false };
-vi.mock("../auth/AuthContext", () => ({ useAuth: () => auth }));
+const auth = {
+  me: null as MeResponse | null,
+  isAuthenticated: false,
+  isLoading: false,
+  sessionExpired: false,
+  otherAccounts: [] as ParkedAccount[],
+  loginWithToken: vi.fn(),
+  switchAccount: vi.fn(),
+  establishSsoFor: vi.fn(),
+  forgetAccount: vi.fn(),
+};
+vi.mock("../auth/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/AuthContext")>()),
+  useAuth: () => auth,
+}));
+vi.mock("../api/sso", () => ({ ssoApi: { accounts: vi.fn() } }));
 vi.mock("../auth/googleAuth", () => ({ startGoogleLogin: vi.fn() }));
 vi.mock("../auth/ssoResumeNavigation", () => ({ continueAfterLogin: vi.fn() }));
 // `useNavigate` réel par défaut ; un test le remplace pour observer le bouton « Continuer ».
@@ -31,6 +49,13 @@ beforeEach(() => {
   auth.isAuthenticated = false;
   auth.isLoading = false;
   auth.sessionExpired = false;
+  auth.me = null;
+  auth.otherAccounts = [];
+  auth.loginWithToken.mockReset();
+  auth.switchAccount.mockReset().mockResolvedValue(undefined);
+  auth.establishSsoFor.mockReset().mockResolvedValue(undefined);
+  auth.forgetAccount.mockReset();
+  vi.mocked(ssoApi.accounts).mockReset().mockResolvedValue([]);
   vi.mocked(startGoogleLogin).mockReset().mockResolvedValue(undefined);
   vi.mocked(continueAfterLogin).mockReset().mockResolvedValue(undefined);
   vi.mocked(useNavigate).mockReset(); // retour à l'implémentation réelle
@@ -150,6 +175,168 @@ describe("LoginPage — retour à la page d'origine (next)", () => {
     await act(async () => {});
     expect(continueAfterLogin).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Se connecter avec Google/ })).toBeInTheDocument();
+  });
+});
+
+const PERSON = {
+  member_id: "perso",
+  account_type: "person",
+  email: "ada@example.org",
+  profile: { first_name: "Ada", last_name: "Lovelace" },
+} as unknown as MeResponse;
+const ROLE: ParkedAccount = {
+  memberId: "role",
+  name: "Responsable SI",
+  email: "si@example.org",
+  initials: "S",
+  token: "tok-role",
+  persist: false,
+};
+
+describe("LoginPage — choix du compte pour une application", () => {
+  const CHOOSE = `${LOGIN_WITH_RESUME}&choose_account=1`;
+
+  it("propose les comptes du navigateur et part avec celui choisi", async () => {
+    // Un onglet ouvert par l'application : aucune session ici, seul le cookie les connaît.
+    vi.mocked(ssoApi.accounts).mockResolvedValue([
+      { member_id: "perso", display_name: "Ada Lovelace", email: "ada@example.org" },
+      { member_id: "role", display_name: "Responsable SI", email: "si@example.org" },
+    ]);
+    renderAt(CHOOSE);
+    fireEvent.click(await screen.findByRole("button", { name: /Responsable SI/ }));
+    await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
+    expect(auth.establishSsoFor).toHaveBeenCalledWith("role");
+    expect(vi.mocked(continueAfterLogin).mock.calls[0][0]).toBe(`${RESUME}&account=role`);
+    expect(auth.switchAccount).not.toHaveBeenCalled();
+  });
+
+  it("ne repart pas d'office avec le compte actif, et ne liste pas deux fois un compte", async () => {
+    auth.isAuthenticated = true;
+    auth.me = PERSON;
+    auth.otherAccounts = [ROLE];
+    vi.mocked(ssoApi.accounts).mockResolvedValue([
+      { member_id: "perso", display_name: "Ada Lovelace", email: "ada@example.org" },
+    ]);
+    renderAt(CHOOSE);
+    const list = await screen.findByRole("list", { name: "Comptes" });
+    expect(list.querySelectorAll("li")).toHaveLength(2);
+    expect(continueAfterLogin).not.toHaveBeenCalled();
+  });
+
+  it("demande aussi quand l'API a perdu ses cookies mais que deux comptes sont connectés ici", async () => {
+    auth.isAuthenticated = true;
+    auth.me = PERSON;
+    auth.otherAccounts = [ROLE];
+    renderAt(LOGIN_WITH_RESUME);
+    expect(await screen.findByRole("button", { name: /Ada Lovelace/ })).toBeInTheDocument();
+    expect(continueAfterLogin).not.toHaveBeenCalled();
+  });
+
+  it("garde les comptes de cet onglet quand la liste ne se charge pas", async () => {
+    auth.isAuthenticated = true;
+    auth.me = PERSON;
+    vi.mocked(ssoApi.accounts).mockRejectedValue(new Error("Impossible de contacter l'API."));
+    renderAt(CHOOSE);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Impossible de contacter l'API.");
+    expect(screen.getByRole("button", { name: /Ada Lovelace/ })).toBeEnabled();
+  });
+
+  it("reconnecte le compte choisi si sa session a expiré, sans perdre l'application", async () => {
+    auth.otherAccounts = [ROLE];
+    auth.establishSsoFor.mockRejectedValue(new AccountSessionExpiredError(ROLE));
+    renderAt(CHOOSE);
+    fireEvent.click(await screen.findByRole("button", { name: /Responsable SI/ }));
+    await waitFor(() =>
+      expect(startGoogleLogin).toHaveBeenCalledWith(false, RESUME, null, { email: "si@example.org" }),
+    );
+    expect(continueAfterLogin).not.toHaveBeenCalled();
+  });
+
+  it("affiche toute autre erreur sans partir", async () => {
+    auth.otherAccounts = [ROLE];
+    auth.establishSsoFor.mockRejectedValue(new Error("Impossible de contacter l'API."));
+    renderAt(CHOOSE);
+    fireEvent.click(await screen.findByRole("button", { name: /Responsable SI/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Impossible de contacter l'API.");
+    expect(startGoogleLogin).not.toHaveBeenCalled();
+  });
+
+  it("ne dit déconnecté qu'un compte que le cookie ne connaît pas non plus", async () => {
+    auth.otherAccounts = [
+      { ...ROLE, token: null },
+      { ...ROLE, memberId: "bureau", name: "Bureau", email: "bureau@example.org", token: null },
+    ];
+    vi.mocked(ssoApi.accounts).mockResolvedValue([
+      { member_id: "role", display_name: "Responsable SI", email: "si@example.org" },
+    ]);
+    renderAt(CHOOSE);
+    expect(await screen.findByRole("button", { name: /Bureau.*Déconnecté$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Responsable SI/ }));
+    await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
+    expect(startGoogleLogin).not.toHaveBeenCalled();
+  });
+
+  it("ne demande pas de choisir quand l'autre compte est déconnecté", async () => {
+    auth.isAuthenticated = true;
+    auth.me = PERSON;
+    auth.otherAccounts = [{ ...ROLE, token: null }];
+    renderAt(LOGIN_WITH_RESUME);
+    await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
+  });
+
+  it("garde la reprise en passant par Google pour un autre compte", async () => {
+    renderAt(CHOOSE);
+    fireEvent.click(await screen.findByRole("button", { name: "Utiliser un autre compte" }));
+    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(false, RESUME, null));
+  });
+});
+
+describe("LoginPage — plusieurs comptes dans ETIC Members", () => {
+  it("ajoute un compte sans repartir avec celui déjà connecté", async () => {
+    auth.isAuthenticated = true;
+    auth.me = PERSON;
+    renderAt("/login?add_account=1");
+    expect(screen.getByRole("heading", { name: "Ajouter un compte" })).toBeInTheDocument();
+    await act(async () => {});
+    expect(continueAfterLogin).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Se connecter avec Google" }));
+    await waitFor(() => expect(startGoogleLogin).toHaveBeenCalledWith(false, null, null));
+  });
+
+  it("après une déconnexion, propose l'autre compte connecté sans le prendre d'office", async () => {
+    auth.otherAccounts = [ROLE];
+    renderAt("/login");
+    await act(async () => {});
+    expect(auth.switchAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Responsable SI/ }));
+    await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
+    expect(auth.switchAccount).toHaveBeenCalledWith("role");
+  });
+
+  it("reconnecte un compte déconnecté d'un clic, ou le retire de la liste", async () => {
+    auth.otherAccounts = [{ ...ROLE, token: null }];
+    renderAt("/login");
+    fireEvent.click(screen.getByRole("button", { name: "Retirer Responsable SI de la liste" }));
+    expect(auth.forgetAccount).toHaveBeenCalledWith("role");
+    expect(startGoogleLogin).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Déconnecté$/ }));
+    await waitFor(() =>
+      expect(startGoogleLogin).toHaveBeenCalledWith(false, null, null, { email: "si@example.org" }),
+    );
+    expect(auth.switchAccount).not.toHaveBeenCalled();
+  });
+
+  it("à l'ajout d'un compte, ne propose que ceux à reconnecter", () => {
+    auth.isAuthenticated = true;
+    auth.me = PERSON;
+    auth.otherAccounts = [
+      ROLE,
+      { ...ROLE, memberId: "bureau", name: "Bureau", email: "bureau@example.org", token: null },
+    ];
+    renderAt("/login?add_account=1");
+    expect(screen.getByRole("button", { name: /Bureau.*Déconnecté$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Responsable SI/ })).not.toBeInTheDocument();
   });
 });
 

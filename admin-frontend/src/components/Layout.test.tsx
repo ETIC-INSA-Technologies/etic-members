@@ -2,7 +2,7 @@ import { StrictMode, act } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { LienProvider } from "@etic-insa/ui";
 
 import { Layout } from "./Layout";
@@ -11,9 +11,18 @@ import { resumeSso } from "../auth/ssoResumeNavigation";
 import { setMobileViewport } from "@etic-insa/ui/test";
 
 // Droits du compte connecté : tous par défaut, un test en retire en remplissant `denied`.
-const auth = vi.hoisted(() => ({ denied: new Set<string>(), photoVersion: 0, hasPhoto: false }));
-vi.mock("../auth/AuthContext", () => ({
+const auth = vi.hoisted(() => ({
+  denied: new Set<string>(),
+  photoVersion: 0,
+  hasPhoto: false,
+  otherAccounts: [] as { memberId: string; name: string; token: string | null }[],
+  logoutAll: vi.fn(),
+}));
+vi.mock("../auth/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/AuthContext")>()),
   useAuth: () => ({
+    otherAccounts: auth.otherAccounts,
+    logoutAll: auth.logoutAll,
     me: {
       member_id: "00000000-0000-4000-8000-000000000001",
       account_type: "person",
@@ -47,15 +56,26 @@ vi.mock("../hooks/useMembers", () => ({
 }));
 
 // L'invite de complétion de profil : fermée par défaut, un test l'ouvre en basculant `needed`.
-const profilePrompt = vi.hoisted(() => ({ needed: false }));
+const ME_ID = "00000000-0000-4000-8000-000000000001";
+const profilePrompt = vi.hoisted(() => ({ needed: false, incomplete: new Set<string>() }));
 vi.mock("../utils/profileCompletion", () => ({
   isProfilePromptDismissed: () => false,
-  shouldPromptProfileCompletion: () => profilePrompt.needed,
+  shouldPromptProfileCompletion: (me: { member_id: string } | null) =>
+    profilePrompt.needed || profilePrompt.incomplete.has(me?.member_id ?? ""),
 }));
+const getAs = vi.hoisted(() => vi.fn());
+vi.mock("../api/me", () => ({ meApi: { getAs } }));
 // Réduite à ses deux issues : le Layout ne s'intéresse qu'au moment où elle se referme.
 vi.mock("./ProfileCompletionDialog", () => ({
-  ProfileCompletionDialog: ({ onContinue }: { onContinue: () => void }) => (
+  ProfileCompletionDialog: ({
+    account,
+    onContinue,
+  }: {
+    account?: { me: { member_id: string } };
+    onContinue: () => void;
+  }) => (
     <div role="dialog" aria-label="Compléter mon profil">
+      <p>profil de {account?.me.member_id ?? "l'actif"}</p>
       <button type="button" onClick={onContinue}>
         Enregistrer
       </button>
@@ -67,6 +87,14 @@ vi.mock("./ProfileCompletionDialog", () => ({
 }));
 
 vi.mock("../auth/ssoResumeNavigation", () => ({ resumeSso: vi.fn() }));
+
+function LoginProbe() {
+  return <div>login{useLocation().search}</div>;
+}
+
+function SwitchProbe() {
+  return <div>changement vers {useLocation().state.memberId}</div>;
+}
 
 function renderLayout(initialPath = "/members", { strict = false } = {}) {
   // Les liens passent par le routeur grâce au `LienProvider` de `Root` (App.tsx), repris ici.
@@ -80,7 +108,10 @@ function renderLayout(initialPath = "/members", { strict = false } = {}) {
             <Route path="/profile" element={<div>Page profil</div>} />
             <Route path="/settings" element={<div>Page paramètres</div>} />
             <Route path="/members/:id" element={<div>Page fiche</div>} />
+            <Route path="/" element={<div>Page accueil</div>} />
           </Route>
+          <Route path="/login" element={<LoginProbe />} />
+          <Route path="/switch-account" element={<SwitchProbe />} />
         </Routes>
       </MemoryRouter>
     </LienProvider>
@@ -92,10 +123,14 @@ beforeEach(() => {
   auth.denied.clear();
   auth.photoVersion = 0;
   auth.hasPhoto = false;
+  auth.otherAccounts = [];
   lireBlob.mockReset().mockResolvedValue(new Blob(["x"]));
   URL.createObjectURL = vi.fn(() => "blob:photo");
   URL.revokeObjectURL = vi.fn();
   profilePrompt.needed = false;
+  profilePrompt.incomplete = new Set();
+  auth.logoutAll.mockReset().mockResolvedValue(undefined);
+  getAs.mockReset().mockResolvedValue({ member_id: "role", permissions: [] });
   vi.mocked(resumeSso).mockReset().mockResolvedValue(undefined);
 });
 
@@ -253,6 +288,135 @@ describe("Layout — coquille", () => {
 
     expect(screen.getByText("Page groupes")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("navigation")).not.toBeInTheDocument());
+  });
+});
+
+describe("Layout — plusieurs comptes", () => {
+  const ROLE = {
+    memberId: "role",
+    name: "Responsable SI",
+    email: "si@example.org",
+    initials: "S",
+    token: "tok-role" as string | null,
+  };
+
+  async function openAccountMenu() {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Ada Lovelace, menu du compte" }));
+    return user;
+  }
+
+  /** La liste des comptes est un sous-menu, ouvert au clavier. */
+  async function openAccountList() {
+    const user = await openAccountMenu();
+    (await screen.findByRole("menuitem", { name: "Changer de compte" })).focus();
+    await user.keyboard("{ArrowRight}");
+    return user;
+  }
+
+  it("propose d'ajouter un compte, sans rien à changer quand il n'y en a qu'un", async () => {
+    renderLayout();
+    const user = await openAccountMenu();
+    const add = await screen.findByRole("menuitem", { name: "Ajouter un compte" });
+    expect(screen.queryByRole("menuitem", { name: "Changer de compte" })).not.toBeInTheDocument();
+    await user.click(add);
+    expect(screen.getByText("login?add_account=1")).toBeInTheDocument();
+  });
+
+  it("envoie vers le changement de compte, par une navigation", async () => {
+    auth.otherAccounts = [ROLE];
+    renderLayout("/groups");
+    await openAccountList();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Passer à Responsable SI, si@example.org" }));
+    expect(await screen.findByText("changement vers role")).toBeInTheDocument();
+  });
+
+  it("range l'ajout d'un compte sous la liste quand il y en a plusieurs", async () => {
+    auth.otherAccounts = [ROLE];
+    renderLayout("/groups");
+    await openAccountMenu();
+    await screen.findByRole("menuitem", { name: "Changer de compte" });
+    expect(screen.queryByRole("menuitem", { name: "Ajouter un compte" })).not.toBeInTheDocument();
+    cleanup();
+    renderLayout("/groups");
+    await openAccountList();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Ajouter un compte" }));
+    expect(await screen.findByText("login?add_account=1")).toBeInTheDocument();
+  });
+
+  it("garde un compte déconnecté dans le menu : le choisir passe par la même page", async () => {
+    auth.otherAccounts = [{ ...ROLE, token: null }];
+    renderLayout("/groups");
+    await openAccountList();
+    const entry = await screen.findByRole("menuitem", {
+      name: "Se reconnecter à Responsable SI, si@example.org",
+    });
+    // Rien d'autre à déconnecter que le compte actif.
+    expect(screen.queryByText("Déconnecter tous les comptes")).not.toBeInTheDocument();
+    fireEvent.click(entry);
+    expect(await screen.findByText("changement vers role")).toBeInTheDocument();
+  });
+
+  it("déconnecte tous les comptes, après confirmation", async () => {
+    auth.otherAccounts = [ROLE];
+    renderLayout("/groups");
+    const user = await openAccountMenu();
+    await user.click(await screen.findByRole("menuitem", { name: "Déconnecter tous les comptes" }));
+    expect(auth.logoutAll).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Déconnecter tous les comptes" }));
+    await waitFor(() => expect(auth.logoutAll).toHaveBeenCalledTimes(1));
+  });
+});
+
+/** L'application s'ouvre avec un autre compte que celui d'ETIC Members : c'est son profil à lui
+ *  qui compte, dans un sens comme dans l'autre. */
+describe("Layout — profil du compte choisi pour l'application", () => {
+  const FOR_ROLE = `${RESUME}&account=role`;
+  const PATH = `/profile?resume=${encodeURIComponent(FOR_ROLE)}`;
+  const ROLE = { memberId: "role", name: "Responsable SI", token: "tok-role" as string | null };
+
+  it("ne demande rien pour le compte actif quand c'est l'autre qui s'ouvre", async () => {
+    profilePrompt.incomplete = new Set([ME_ID]);
+    auth.otherAccounts = [ROLE];
+    renderLayout(PATH);
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledWith(FOR_ROLE));
+    expect(getAs).toHaveBeenCalledWith("tok-role");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("demande le profil de l'autre, puis repart", async () => {
+    profilePrompt.incomplete = new Set(["role"]);
+    auth.otherAccounts = [ROLE];
+    renderLayout(PATH);
+    expect(await screen.findByText("profil de role")).toBeInTheDocument();
+    expect(resumeSso).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledWith(FOR_ROLE));
+  });
+
+  it.each([
+    ["déconnecté ici", () => void (auth.otherAccounts = [{ ...ROLE, token: null }])],
+    ["inconnu ici", () => void (auth.otherAccounts = [])],
+    [
+      "illisible",
+      () => {
+        auth.otherAccounts = [ROLE];
+        getAs.mockRejectedValue(new Error("Panne."));
+      },
+    ],
+  ])("ne fait pas attendre l'application pour un compte %s", async (_cas, prepare) => {
+    profilePrompt.incomplete = new Set([ME_ID, "role"]);
+    prepare();
+    renderLayout(PATH);
+    await waitFor(() => expect(resumeSso).toHaveBeenCalledWith(FOR_ROLE));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("demande comme d'habitude quand le compte choisi est l'actif", async () => {
+    profilePrompt.incomplete = new Set([ME_ID]);
+    renderLayout(`/profile?resume=${encodeURIComponent(`${RESUME}&account=${ME_ID}`)}`);
+    expect(screen.getByText("profil de l'actif")).toBeInTheDocument();
+    expect(resumeSso).not.toHaveBeenCalled();
   });
 });
 

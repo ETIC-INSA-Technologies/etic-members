@@ -343,6 +343,8 @@ export type GroupPermissionsResponse = Res<Schemas["GroupPermissionsResponse"]>;
 // Session (échange du code Google contre un jeton de session ETIC)
 
 export type SessionTokenResponse = Res<Schemas["SessionTokenResponse"]>;
+/** Compte connecté dans ce navigateur, tel que le choix de compte du SSO l'affiche. */
+export type SsoAccount = Res<Schemas["SsoAccount"]>;
 
 // Applications satellites
 

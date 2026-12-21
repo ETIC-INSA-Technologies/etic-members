@@ -18,7 +18,7 @@ import pytest
 
 from app.api.v1 import auth as auth_api
 from app.auth.google import GoogleIdentity
-from app.auth.sso_cookie import COOKIE_NAME
+from app.auth.sso_cookie import COOKIE_NAME, account_cookie_name
 from app.core.config import (
     PLACEHOLDER_SECRETS,
     Settings,
@@ -288,11 +288,13 @@ def test_cookie_is_not_accepted_by_any_other_route(https, make_member):
     member = make_member()
     establish_cookie(https, member)
     # Force the cookie onto a path the browser would never send it to.
-    token = https.cookies.get(COOKIE_NAME)
-    resp = https.get("/api/v1/me", cookies={COOKIE_NAME: token})
-    assert resp.status_code == 401
-    resp = https.post("/api/v1/auth/logout", cookies={COOKIE_NAME: token})
-    assert resp.status_code == 401
+    name = account_cookie_name(member.google_sub)
+    token = https.cookies.get(name)
+    for cookies in ({name: token}, {COOKIE_NAME: token}):
+        resp = https.get("/api/v1/me", cookies=cookies)
+        assert resp.status_code == 401
+        resp = https.post("/api/v1/auth/logout", cookies=cookies)
+        assert resp.status_code == 401
     # The legacy POST /sso/authorize is gone: the path only answers navigations.
     resp = https.post(AUTHORIZE, json={"app_code": "cave", "redirect_uri": REDIRECT})
     assert resp.status_code == 405
@@ -302,7 +304,7 @@ def test_cookie_attributes_are_locked_down(https, make_member):
     member = make_member()
     resp = establish_cookie(https, member, exp=int(time.time()) + 600)
     header = resp.headers["set-cookie"].lower()
-    assert header.startswith(f"{COOKIE_NAME}=")
+    assert header.startswith(f"{account_cookie_name(member.google_sub)}=")
     assert "httponly" in header and "secure" in header and "samesite=lax" in header
     assert "path=/api/v1/auth/sso" in header
     assert "domain=" not in header  # host cookie
@@ -320,10 +322,14 @@ def test_logout_clears_the_cookie(https, make_member, make_app):
     establish_cookie(https, member)
     resp = https.post("/api/v1/auth/logout", headers=auth_headers(member.google_sub, member.email))
     assert resp.status_code == 204
-    header = resp.headers["set-cookie"].lower()
-    assert header.startswith(f"{COOKIE_NAME}=") and "max-age=0" in header
-    assert "path=/api/v1/auth/sso" in header
-    assert not https.cookies.get(COOKIE_NAME)
+    headers = [h.lower() for h in resp.headers.get_list("set-cookie")]
+    # The account's own cookie, and the single cookie of earlier versions.
+    assert [h.split("=")[0] for h in headers] == [
+        account_cookie_name(member.google_sub),
+        COOKIE_NAME,
+    ]
+    assert all("max-age=0" in h and "path=/api/v1/auth/sso" in h for h in headers)
+    assert not https.cookies
     assert authorize(https).headers["location"].startswith(f"{ADMIN_URL}/login?")
 
 
@@ -343,7 +349,7 @@ def test_logout_of_a_disabled_member_still_clears_the_cookie(https, make_member,
     resp = https.post("/api/v1/auth/logout", headers=auth_headers(member.google_sub, member.email))
     assert resp.status_code == 204, resp.text
     assert "max-age=0" in resp.headers["set-cookie"].lower()
-    assert not https.cookies.get(COOKIE_NAME)
+    assert not https.cookies
     session = SessionLocal()
     try:
         assert session.get(Member, member.id).token_version == version
@@ -392,7 +398,7 @@ def test_google_login_sets_the_cookie_with_the_session_token(https, monkeypatch,
         },
     )
     assert resp.status_code == 200
-    assert https.cookies.get(COOKIE_NAME) == resp.json()["access_token"]
+    assert https.cookies.get(account_cookie_name(identity.sub)) == resp.json()["access_token"]
     header = resp.headers["set-cookie"].lower()
     assert f"max-age={settings.SESSION_REMEMBER_ME_TTL_SECONDS}" in header
     assert "httponly" in header and "path=/api/v1/auth/sso" in header
@@ -449,6 +455,214 @@ def test_complete_profile_is_not_held(https, make_member, make_app, grant_permis
         session.close()
     establish_cookie(https, member)
     assert authorize(https).headers["location"].startswith(REDIRECT + "?")
+
+
+# --- Several accounts in one browser ----------------------------------------------------------
+
+
+ACCOUNTS = "/api/v1/auth/sso/accounts"
+
+
+def _member_of_code(https, resp, app, secret) -> str:
+    """The member the code in ``resp``'s redirect was issued for."""
+    assert resp.status_code == 302 and resp.headers["location"].startswith(REDIRECT + "?")
+    code = parse_qs(urlsplit(resp.headers["location"]).query)["code"][0]
+    exchanged = https.post(
+        "/api/ext/v1/sso/token",
+        json={"code": code, "redirect_uri": REDIRECT},
+        headers=app_headers(app, secret),
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    return exchanged.json()["member"]["id"]
+
+
+def _chooser_resume(resp) -> str:
+    """The resume URL of a redirect to the SPA's account chooser."""
+    assert resp.status_code == 302
+    location = urlsplit(resp.headers["location"])
+    assert f"{location.scheme}://{location.netloc}{location.path}" == f"{ADMIN_URL}/login"
+    query = parse_qs(location.query)
+    assert query["choose_account"] == ["1"]
+    return query["resume"][0]
+
+
+def test_two_accounts_are_asked_for_then_the_chosen_one_is_used(https, make_member, make_app):
+    """The point of the feature: one browser, one account per application. Never a silent
+    pick between two identities, and choosing one leaves the other connected."""
+    app, secret = make_app()
+    person, role = make_member(), make_member()
+    establish_cookie(https, person)
+    establish_cookie(https, role)
+
+    resume = _chooser_resume(authorize(https))
+    assert "account" not in parse_qs(urlsplit(resume).query)
+    for member in (role, person):
+        resp = https.get(
+            f"{resume.replace(API_URL, '')}&account={member.id}", follow_redirects=False
+        )
+        assert _member_of_code(https, resp, app, secret) == str(member.id)
+
+
+def test_only_the_account_used_counts_as_a_login(https, make_member, make_app):
+    make_app()
+    used, other = make_member(), make_member()
+    establish_cookie(https, used)
+    establish_cookie(https, other)
+    session = SessionLocal()
+    try:
+        for member in (used, other):
+            session.get(Member, member.id).last_login_at = None
+        session.commit()
+        authorize(https, account=str(used.id))
+        session.expire_all()
+        assert session.get(Member, used.id).last_login_at is not None
+        assert session.get(Member, other.id).last_login_at is None
+    finally:
+        session.close()
+
+
+def test_prompt_select_account_asks_even_with_one_account(https, make_member, make_app):
+    make_app()
+    establish_cookie(https, make_member())
+    resume = _chooser_resume(authorize(https, prompt="select_account"))
+    assert "prompt" not in parse_qs(urlsplit(resume).query)
+
+
+def test_prompt_select_account_without_session_is_a_plain_login(https, make_app):
+    make_app()
+    resp = authorize(https, prompt="select_account")
+    assert set(parse_qs(urlsplit(resp.headers["location"]).query)) == {"resume"}
+
+
+def test_unknown_prompt_is_refused(https, make_app):
+    make_app()
+    assert authorize(https, prompt="none").status_code == 422
+
+
+def test_account_grants_nothing_without_its_cookie(https, make_member, make_app):
+    """``account`` only selects among the sessions proven by cookie."""
+    make_app()
+    connected, stranger = make_member(), make_member()
+    resp = authorize(https, account=str(stranger.id))
+    assert resp.headers["location"].startswith(f"{ADMIN_URL}/login?resume=")
+    establish_cookie(https, connected)
+    # Not a "cookies blocked" error either, marker or not: a session is there, just not this one.
+    _chooser_resume(authorize(https, account=str(stranger.id), _sso_attempt="1"))
+
+
+def test_disabled_account_does_not_block_the_other(https, make_member, make_app):
+    app, secret = make_app()
+    disabled, active = make_member(), make_member()
+    establish_cookie(https, disabled)
+    session = SessionLocal()
+    try:
+        members_service.set_status(session, session.get(Member, disabled.id), "disabled")
+        session.commit()
+    finally:
+        session.close()
+    # Alone, it can still be left for another account.
+    resp = authorize(https, prompt="select_account")
+    assert resp.status_code == 302
+    establish_cookie(https, active)
+    assert _member_of_code(https, authorize(https), app, secret) == str(active.id)
+
+
+def test_logout_leaves_the_other_account_connected(https, make_member, make_app):
+    app, secret = make_app()
+    leaving, staying = make_member(), make_member()
+    establish_cookie(https, leaving)
+    establish_cookie(https, staying)
+    resp = https.post(
+        "/api/v1/auth/logout", headers=auth_headers(leaving.google_sub, leaving.email)
+    )
+    assert resp.status_code == 204
+    assert _member_of_code(https, authorize(https), app, secret) == str(staying.id)
+
+
+def test_profile_hold_is_about_the_chosen_account_only(
+    https, make_member, make_app, grant_permission
+):
+    """Several accounts connected: the one going to the application decides, and the resume
+    names it — the SPA prompts for it, and the way back does not ask which account again."""
+    app, secret = make_app()
+    grant_permission("membres", "eticmembers.profile.read")
+    grant_permission("membres", "eticmembers.profile.update")
+    incomplete = make_member(groups=["membres"])
+    other = make_member()  # no permission to complete anything: never held
+    establish_cookie(https, incomplete)
+    establish_cookie(https, other)
+
+    resp = authorize(https, account=str(other.id))
+    assert _member_of_code(https, resp, app, secret) == str(other.id)
+
+    resp = authorize(https, account=str(incomplete.id))
+    location = urlsplit(resp.headers["location"])
+    assert f"{location.scheme}://{location.netloc}{location.path}" == f"{ADMIN_URL}/profile"
+    resume = parse_qs(location.query)["resume"][0]
+    assert parse_qs(urlsplit(resume).query)["account"] == [str(incomplete.id)]
+    resp = https.get(resume.replace(API_URL, ""), follow_redirects=False)
+    assert _member_of_code(https, resp, app, secret) == str(incomplete.id)
+
+
+LOGOUT_ALL = "/api/v1/auth/sso/logout"
+
+
+def test_logout_all_disconnects_every_account_of_the_browser(https, make_member, make_app):
+    """Including an account the SPA holds no token for any more: only its cookie tells."""
+    make_app()
+    active, cookie_only = make_member(), make_member()
+    establish_cookie(https, active)
+    establish_cookie(https, cookie_only)
+
+    resp = https.post(LOGOUT_ALL, headers=auth_headers(active.google_sub, active.email))
+    assert resp.status_code == 204
+    assert https.get(ACCOUNTS).json() == []
+    assert authorize(https).headers["location"].startswith(f"{ADMIN_URL}/login?resume=")
+    # Revoked, not only forgotten by this browser (a mock token carries no version to check).
+    session = SessionLocal()
+    try:
+        for member in (active, cookie_only):
+            assert session.get(Member, member.id).token_version > 1
+    finally:
+        session.close()
+
+
+def test_logout_all_needs_more_than_the_cookies(https, make_member):
+    """A page of a sibling subdomain is same-site: the browser would attach the cookies to its
+    POST. Without a Bearer, nobody is logged out."""
+    member = make_member()
+    establish_cookie(https, member)
+    assert https.post(LOGOUT_ALL).status_code == 401
+    assert [a["member_id"] for a in https.get(ACCOUNTS).json()] == [str(member.id)]
+
+
+def test_logout_all_ignores_unreadable_cookies(https, make_member):
+    member, other = make_member(), make_member()
+    establish_cookie(https, other)
+    https.cookies.set(account_cookie_name("dead"), "not-a-token")
+    resp = https.post(LOGOUT_ALL, headers=auth_headers(member.google_sub, member.email))
+    assert resp.status_code == 204
+    assert https.get(ACCOUNTS).json() == []
+
+
+def test_accounts_lists_the_connected_accounts_without_any_token(https, make_member):
+    assert https.get(ACCOUNTS).json() == []
+    first, second = make_member(), make_member()
+    establish_cookie(https, first)
+    establish_cookie(https, second)
+    resp = https.get(ACCOUNTS)
+    assert resp.status_code == 200
+    accounts = resp.json()
+    assert {a["member_id"] for a in accounts} == {str(first.id), str(second.id)}
+    assert all(set(a) == {"member_id", "email", "display_name"} for a in accounts)
+
+
+def test_accounts_counts_the_earlier_single_cookie_once(https, make_member):
+    """A session opened before the per-account cookies: still read, not listed twice."""
+    member = make_member()
+    establish_cookie(https, member)
+    https.cookies.set(COOKIE_NAME, https.cookies.get(account_cookie_name(member.google_sub)))
+    assert [a["member_id"] for a in https.get(ACCOUNTS).json()] == [str(member.id)]
 
 
 # --- Startup guard ----------------------------------------------------------------------------

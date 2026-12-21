@@ -78,8 +78,39 @@ export interface paths {
          *     effacé, sinon il survivait à la déconnexion. Le jeton doit tout de même être authentique
          *     (signature, expiration) : un site tiers ne pose pas d'en-tête ``Authorization`` et ne peut
          *     donc pas déconnecter quelqu'un à son insu.
+         *
+         *     Seul le compte du jeton est déconnecté : un autre compte ouvert dans le même navigateur
+         *     garde sa session et son cookie SSO (tous d'un coup : ``POST /auth/sso/logout``).
          */
         post: operations["logout_api_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sso/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sso Logout All
+         * @description Déconnecte **tous** les comptes de ce navigateur, avec la portée de ``POST /auth/logout``
+         *     pour chacun (toutes les sessions du membre).
+         *
+         *     Les comptes sont ceux des cookies SSO — sous ``/auth/sso``, seul chemin où le navigateur les
+         *     envoie : le SPA peut avoir perdu le jeton d'un compte dont le cookie, lui, vaut encore.
+         *
+         *     Le Bearer d'un de ces comptes reste exigé, comme pour ``/auth/logout`` : avec les seuls
+         *     cookies, une page d'un autre sous-domaine (même site, donc cookies joints) pourrait
+         *     déconnecter quelqu'un à son insu. Son compte est déconnecté aussi.
+         */
+        post: operations["sso_logout_all_api_v1_auth_sso_logout_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -112,6 +143,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/sso/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sso Accounts
+         * @description The accounts this browser is connected to, for the SPA's account chooser.
+         *
+         *     Read from the SSO cookies, not from a Bearer: the chooser may open in a tab of a satellite
+         *     while no admin tab holds a session token any more. Never returns a token, and only the
+         *     SPA's origins may read the answer (CORS). Empty without a valid session.
+         */
+        get: operations["sso_accounts_api_v1_auth_sso_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/sso/authorize": {
         parameters: {
             query?: never;
@@ -133,7 +188,11 @@ export interface paths {
          *        or trivial one protects nothing). PKCE is optional but, when used, S256 only —
          *        ``plain`` (RFC 7636's default when the method is omitted) is refused as
          *        ``invalid_request``: it would bind the code to a value visible in the redirect.
-         *     2. Valid cookie → one-time code → ``302`` to the whitelisted ``redirect_uri``.
+         *     2. One connected account → one-time code → ``302`` to the whitelisted ``redirect_uri``.
+         *        Several accounts, or ``prompt=select_account`` → ``302`` to the SPA's account chooser
+         *        (``/login?choose_account=1&resume=<this URL>``), which comes back with ``account=<member
+         *        id>``: the server never picks between two identities on its own. ``account`` only
+         *        selects among the sessions the browser proves by cookie; it grants nothing by itself.
          *     3. No/invalid cookie → ``302`` to the SPA's ``/login?resume=<this URL>``; the SPA comes
          *        back here after login (``window.location.assign``). The resume URL carries a marker:
          *        being called again with it and still no cookie means the browser blocks cookies —
@@ -141,7 +200,8 @@ export interface paths {
          *        message can be shown, not another bounce (no loop) and not a bare JSON page.
          *     4. Incomplete profile (product rule kept from the SPA page) → ``302`` to the SPA's
          *        ``/profile?resume=…`` first; the return trip carries a marker so the prompt is not
-         *        held a second time.
+         *        held a second time. It also carries ``account``: the SPA prompts for THAT account, not
+         *        for its own current one, and the way back does not ask which account again.
          *
          *     A disabled member is a ``403`` (a session they cannot use is not "anonymous").
          */
@@ -4467,6 +4527,21 @@ export interface components {
              */
             reason: "excluded_by_admin" | "already_up_to_date";
         };
+        /**
+         * SsoAccount
+         * @description An account this browser is connected to, as the SSO account chooser shows it.
+         */
+        SsoAccount: {
+            /**
+             * Member Id
+             * Format: uuid
+             */
+            member_id: string;
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string;
+        };
         /** SsoIntrospectRequest */
         SsoIntrospectRequest: {
             /** Token */
@@ -4916,6 +4991,105 @@ export interface operations {
             };
         };
     };
+    sso_logout_all_api_v1_auth_sso_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     sso_session_api_v1_auth_sso_session_post: {
         parameters: {
             query?: never;
@@ -5015,6 +5189,107 @@ export interface operations {
             };
         };
     };
+    sso_accounts_api_v1_auth_sso_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SsoAccount"][];
+                };
+            };
+            /** @description Requête malformée. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentification requise ou session révoquée. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permission insuffisante, ou compte désactivé. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ressource introuvable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflit (doublon, brouillon modifié entre-temps, plan périmé…). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Corps de requête trop volumineux. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Validation échouée. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Trop de requêtes. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Erreur interne. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     sso_authorize_redirect_api_v1_auth_sso_authorize_get: {
         parameters: {
             query: {
@@ -5023,6 +5298,8 @@ export interface operations {
                 state: string;
                 code_challenge?: string | null;
                 code_challenge_method?: string | null;
+                prompt?: "select_account" | null;
+                account?: string | null;
                 _sso_attempt?: string | null;
                 _profile_prompted?: string | null;
             };

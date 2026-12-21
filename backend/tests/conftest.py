@@ -155,13 +155,13 @@ def https_client(app) -> TestClient:
 
 def establish_cookie(https: TestClient, member, **claims):
     """Mock-mode login: the SPA holds a Bearer and asks the API to set the SSO cookie."""
-    from app.auth.sso_cookie import COOKIE_NAME
+    from app.auth.sso_cookie import account_cookie_name
 
     resp = https.post(
         "/api/v1/auth/sso/session", headers=auth_headers(member.google_sub, member.email, **claims)
     )
     assert resp.status_code == 204, resp.text
-    assert https.cookies.get(COOKIE_NAME)
+    assert https.cookies.get(account_cookie_name(member.google_sub))
     return resp
 
 

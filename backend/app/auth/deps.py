@@ -51,7 +51,7 @@ _LAST_LOGIN_THROTTLE = timedelta(minutes=5)
 _AUDITED_DENIAL_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
-def _touch_last_login(db: Session, member: Member) -> None:
+def touch_last_login(db: Session, member: Member) -> None:
     """Record that ``member`` just authenticated, throttled to one write per window."""
     now = clock.now()
     last = member.last_login_at
@@ -148,6 +148,9 @@ def resolve_member_from_token(
     disabled: ``revoked_before_disabled`` picks which answer wins. The admin API asks for the
     401 (see :func:`get_current_member`); the SSO cookie keeps the 403 its external contract
     documents (docs/etic-members-external/AUTHENTICATION.md, ``/authorize``).
+
+    ``last_login_at`` is left to the caller (:func:`touch_last_login`): the SSO endpoints look
+    at every account the browser is connected to, and only the one used has "just logged in".
     """
     try:
         identity = verify_token(token, settings)
@@ -178,8 +181,6 @@ def resolve_member_from_token(
         raise AppError("unauthenticated", exc.message, 401) from exc
     if revoked_before_disabled:
         _require_enabled(member)
-
-    _touch_last_login(db, member)
     return member
 
 
@@ -198,9 +199,11 @@ def get_current_member(request: Request, db: Session = Depends(get_db)) -> Membe
     admin ends a session on a 401 (« Session expirée », then « Compte désactivé » at the
     next login), whichever path disabled the member — a 403 left it open on failing pages.
     """
-    return resolve_member_from_token(
+    member = resolve_member_from_token(
         db, _extract_bearer_token(request), revoked_before_disabled=True
     )
+    touch_last_login(db, member)
+    return member
 
 
 def require_permission(code: str) -> Callable[..., Member]:

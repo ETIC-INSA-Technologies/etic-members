@@ -21,9 +21,10 @@ export const DELAI_APPEL_LONG_MS = 120_000;
  * - Sur tout 401, le jeton est oublié et `EVENEMENT_NON_AUTHENTIFIE` (`@etic-insa/auth`) part :
  *   `AuthContext` ouvre la fenêtre de reconnexion.
  * - Aucune politique de cookie par défaut : l'API est Bearer seulement et `fetch` (`same-origin`)
- *   n'envoie aucun cookie. `credentials: "include"` est réservé, par requête, aux trois appels
- *   qui posent ou effacent le cookie SSO (connexion, déconnexion, `/auth/sso/session`) : sans
- *   lui, le navigateur ignorerait le `Set-Cookie` d'une réponse d'une autre origine.
+ *   n'envoie aucun cookie. `credentials: "include"` est réservé, par requête, aux appels
+ *   qui posent, effacent ou lisent le cookie SSO (connexion, déconnexions, `/auth/sso/session`,
+ *   `/auth/sso/accounts`) : sans lui, le navigateur ignorerait le `Set-Cookie` d'une réponse
+ *   d'une autre origine.
  */
 const OPTIONS_API: OptionsClientHttp = {
   base: API_BASE_URL,
@@ -42,6 +43,14 @@ export const api = creerClientHttp(OPTIONS_API);
  * opérations de masse, plutôt qu'un `delaiMax` répété appel par appel.
  */
 export const apiLong = creerClientHttp({ ...OPTIONS_API, delaiMax: DELAI_APPEL_LONG_MS });
+
+/**
+ * Le client au nom d'un compte **qui n'est pas l'actif** (compte en attente, jeton tout juste
+ * obtenu) : il porte ce jeton-là, et un 401 ne dit rien de la session en cours — ni jeton oublié,
+ * ni fenêtre « Session expirée ».
+ */
+export const apiAs = (token: string) =>
+  creerClientHttp({ base: API_BASE_URL, jeton: () => token });
 
 /**
  * Gabarit de chemin d'API dont chaque valeur interpolée est encodée comme **un** segment

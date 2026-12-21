@@ -34,6 +34,8 @@ logger = get_logger("seeds.dev_admin")
 # Doit rester synchronisé avec admin-frontend/src/auth/mockAuth.ts.
 DEV_ADMIN_SUB = "dev-admin"
 DEV_ADMIN_EMAIL = "dev-admin@etic-insa.com"
+DEV_ROLE_SUB = "dev-role"
+DEV_ROLE_EMAIL = "dev-role@etic-insa.com"
 
 # Champs exigés par ``services.members.is_profile_complete`` (prénom et nom posés à la création).
 _DEV_PROFILE = {"gender": "male", "phone": "0600000000", "birth_date": date(2000, 1, 1)}
@@ -79,10 +81,35 @@ def seed_dev_admin(db: Session) -> Member:
     return member
 
 
+def seed_dev_role(db: Session) -> Member:
+    """Le second compte connectable en mock : un compte de poste, sans droit particulier, pour
+    essayer deux comptes connectés à la fois."""
+    if settings.is_production:
+        raise RuntimeError("seed_dev_role est interdit en production (APP_ENV=production).")
+
+    member = db.execute(
+        select(Member).where(Member.google_sub == DEV_ROLE_SUB)
+    ).scalar_one_or_none()
+    if member is None:
+        member = Member(
+            google_sub=DEV_ROLE_SUB,
+            email=DEV_ROLE_EMAIL,
+            email_verified=True,
+            account_type="functional",
+            role="Responsable SI (dev)",
+            status="active",
+        )
+        db.add(member)
+        db.flush()
+        logger.info("Compte de poste de dev créé : %s", DEV_ROLE_EMAIL)
+    return member
+
+
 def main() -> None:
     db = SessionLocal()
     try:
         member = seed_dev_admin(db)
+        seed_dev_role(db)
         db.commit()
         print(f"Superadmin de dev prêt : {member.email} (sub={DEV_ADMIN_SUB}).")
     except Exception:

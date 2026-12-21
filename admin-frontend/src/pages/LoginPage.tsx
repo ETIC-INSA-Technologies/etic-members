@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { startGoogleLogin } from "../auth/googleAuth";
-import { devAdminToken } from "../auth/mockAuth";
-import { useAuth } from "../auth/AuthContext";
+import { devAdminToken, devRoleToken } from "../auth/mockAuth";
+import { AccountSessionExpiredError, useAuth } from "../auth/AuthContext";
+import { AccountChoices } from "../components/AccountChoices";
+import type { AccountChoice } from "../components/AccountChoices";
+import { SsoAccountChoices } from "../components/SsoAccountChoices";
 import {
   Button,
   Card,
@@ -20,12 +23,27 @@ import {
 } from "@etic-insa/ui";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
 import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
-import { readLoginNext, readSsoResume } from "../utils/ssoResume";
+import {
+  isAccountChoice,
+  isAddingAccount,
+  readLoginNext,
+  readSsoResume,
+  withSsoAccount,
+} from "../utils/ssoResume";
 import { describeLoginError } from "./loginError";
 import logoUrl from "../assets/etic-logo.svg";
 
 export function LoginPage() {
-  const { isAuthenticated: hasMember, sessionExpired, isLoading, loginWithToken } = useAuth();
+  const {
+    isAuthenticated: hasMember,
+    sessionExpired,
+    isLoading,
+    loginWithToken,
+    otherAccounts,
+    switchAccount,
+    establishSsoFor,
+    forgetAccount,
+  } = useAuth();
   // Une session expirée garde `me` (cf. AuthContext) : ici elle compte pour « non connecté », sinon
   // le login repartirait aussitôt vers `next` sans rien demander.
   const isAuthenticated = hasMember && !sessionExpired;
@@ -43,6 +61,20 @@ export function LoginPage() {
   const next = resume ? null : readLoginNext(location.search);
   // …or the API gave up on the SSO round-trip and says why (`/login?error=<code>`).
   const urlError = describeLoginError(new URLSearchParams(location.search).get("error"));
+  // …or the account menu wants one more account, next to the current one.
+  const adding = isAddingAccount(location.search);
+  // Which account goes to the waiting application? Asked by the API (several SSO cookies, or the
+  // application's « Changer de compte »), or here when its cookies are gone but this browser still
+  // holds several sessions. Never decided for the user.
+  const choosing =
+    !!resume &&
+    (isAccountChoice(location.search) ||
+      (isAuthenticated && otherAccounts.some((account) => account.token)));
+  // Les comptes de la page, hors choix pour une application : ceux avec qui continuer ou se
+  // reconnecter ; à côté d'un compte connecté (ajout), seulement ceux à reconnecter.
+  const knownAccounts = otherAccounts
+    .map((account) => ({ ...account, disconnected: !account.token }))
+    .filter((account) => !isAuthenticated || account.disconnected);
 
   // Already connected (e.g. sent here by the API while another tab holds the session): go
   // straight back to the pending SSO round-trip, or to the landing page. A network failure
@@ -54,10 +86,10 @@ export function LoginPage() {
   // which would only loop back here.
   const claimNavigation = useOncePerPageShow();
   useEffect(() => {
-    if (!isAuthenticated || urlError) return;
+    if (!isAuthenticated || urlError || choosing || adding) return;
     if (!claimNavigation()) return;
     continueAfterLogin(resume, navigate, { next }).catch((err) => setError(err));
-  }, [isAuthenticated, urlError, resume, next, navigate, claimNavigation]);
+  }, [isAuthenticated, urlError, choosing, adding, resume, next, navigate, claimNavigation]);
 
   // Un retour arrière depuis Google restaure la page du bfcache telle qu'on l'a quittée, `busy`
   // compris : sans ce réarmement, bouton Google et case « Rester connecté » resteraient figés.
@@ -69,29 +101,64 @@ export function LoginPage() {
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
-  async function handleGoogleLogin() {
+  async function run(action: () => Promise<void>) {
     setError(null);
     setBusy(true);
     try {
-      await startGoogleLogin(rememberMe, resume, next);
+      await action();
     } catch (err) {
       setError(err);
       setBusy(false);
     }
   }
 
-  // Connexion développeur (mock) : forge un jeton local et ouvre la session sans Google. Le
-  // `useEffect` ci-dessus prend le relais dès que `isAuthenticated` passe à vrai et navigue.
-  async function handleMockLogin() {
-    setError(null);
-    setBusy(true);
-    try {
-      await loginWithToken(devAdminToken(), rememberMe);
-    } catch (err) {
-      setError(err);
-      setBusy(false);
+  const handleGoogleLogin = () => run(() => startGoogleLogin(rememberMe, resume, next));
+
+  // Le compte choisi part vers l'application ; le compte actif d'ETIC Members ne change pas.
+  async function resumeAs(memberId: string) {
+    await establishSsoFor(memberId);
+    await continueAfterLogin(withSsoAccount(resume, memberId), navigate, { establish: false });
+  }
+
+  // Après une déconnexion : continuer avec un autre compte encore connecté.
+  async function continueAs(memberId: string) {
+    await switchAccount(memberId);
+    // La reprise nomme peut-être déjà un compte : c'est celui-ci qu'on vient de choisir.
+    if (claimNavigation()) {
+      await continueAfterLogin(withSsoAccount(resume, memberId), navigate, { next });
     }
   }
+
+  // Un compte déconnecté, ou qui se révèle l'être, part chez Google se reconnecter, sans détour : le
+  // choisir était la demande. La suite (`resume`, `next`) est la même qu'avec une session valide.
+  const choose = (account: AccountChoice, proceed: (memberId: string) => Promise<void>) =>
+    run(async () => {
+      if (!account.disconnected) {
+        try {
+          return await proceed(account.memberId);
+        } catch (err) {
+          if (!(err instanceof AccountSessionExpiredError)) throw err;
+        }
+      }
+      await startGoogleLogin(rememberMe, resume, next, { email: account.email });
+    });
+
+  // Connexion développeur (mock) : forge un jeton local et ouvre la session sans Google. Le
+  // `useEffect` ci-dessus prend le relais dès que `isAuthenticated` passe à vrai et navigue —
+  // sauf pour un compte choisi ou ajouté, que cet effet laisse passer.
+  const handleMockLogin = (token: string) =>
+    run(async () => {
+      const account = await loginWithToken(token, rememberMe, { background: choosing });
+      if (choosing) await resumeAs(account.member_id);
+      else if (adding) navigate("/", { replace: true });
+    });
+
+  const title = choosing ? "Choisir un compte" : adding ? "Ajouter un compte" : "ETIC Members";
+  const subtitle = choosing
+    ? "Le compte à utiliser dans l'application"
+    : adding
+      ? "Vos autres comptes restent connectés"
+      : "Interface d'administration";
 
   return (
     <CenteredScreen>
@@ -102,8 +169,8 @@ export function LoginPage() {
           {/* Le logo est large (202×109) : en haut à droite, il équilibre le bloc de titre. */}
           <div className="flex items-start justify-between gap-4">
             <div className="flex flex-col gap-1">
-              <h1 className="text-2xl font-semibold tracking-tight">ETIC Members</h1>
-              <CardDescription>Interface d'administration</CardDescription>
+              <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+              <CardDescription>{subtitle}</CardDescription>
             </div>
             <img src={logoUrl} alt="" width={74} height={40} className="h-10 w-auto shrink-0" />
           </div>
@@ -116,12 +183,24 @@ export function LoginPage() {
             // session. Pas de bouton tant qu'on ne sait pas — il ferait repartir vers Google un
             // utilisateur déjà connecté.
             <Loading libelle="Vérification de la session…" />
-          ) : isAuthenticated && urlError ? (
+          ) : isAuthenticated && urlError && !choosing && !adding ? (
             <Button size="lg" className="h-11 w-full text-base" onClick={() => navigate("/", { replace: true })}>
               Continuer vers ETIC Members
             </Button>
           ) : (
             <>
+              {choosing ? (
+                <SsoAccountChoices disabled={busy} onChoose={(account) => choose(account, resumeAs)} />
+              ) : knownAccounts.length > 0 ? (
+                <AccountChoices
+                  label="Comptes"
+                  accounts={knownAccounts}
+                  disabled={busy}
+                  onChoose={(account) => choose(account, continueAs)}
+                  onForget={forgetAccount}
+                />
+              ) : null}
+
               <Button
                 variant="outline"
                 size="lg"
@@ -130,7 +209,9 @@ export function LoginPage() {
                 disabled={busy}
               >
                 <GoogleIcon />
-                Se connecter avec Google
+                {choosing || knownAccounts.length > 0
+                  ? "Utiliser un autre compte"
+                  : "Se connecter avec Google"}
               </Button>
 
               <Field orientation="horizontal">
@@ -154,10 +235,27 @@ export function LoginPage() {
               {import.meta.env.DEV && (
                 // Dev uniquement (jamais dans un build de production) : connexion mock sans Google,
                 // adossée à `AUTH_MODE=mock` côté backend. Voir auth/mockAuth.ts.
-                <Button size="lg" className="h-11 w-full text-base" onClick={handleMockLogin} disabled={busy}>
-                  Connexion développeur (mock)
-                </Button>
+                <>
+                  <Button
+                    size="lg"
+                    className="h-11 w-full text-base"
+                    onClick={() => handleMockLogin(devAdminToken())}
+                    disabled={busy}
+                  >
+                    Connexion développeur (mock)
+                  </Button>
+                  {/* Un second compte, pour essayer le changement de compte. */}
+                  <Button variant="link" onClick={() => handleMockLogin(devRoleToken())} disabled={busy}>
+                    Compte de poste (mock)
+                  </Button>
+                </>
               )}
+
+              {adding && isAuthenticated ? (
+                <Button variant="ghost" onClick={() => navigate("/", { replace: true })} disabled={busy}>
+                  Annuler
+                </Button>
+              ) : null}
             </>
           )}
         </CardContent>

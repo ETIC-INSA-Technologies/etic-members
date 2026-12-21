@@ -12,7 +12,7 @@ applications satellites (SSO, annuaire, lecture des droits).
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | conventions de code, carte permission → endpoint (§9), anti-élévation de privilège (§10), SSO (§13), sauvegardes en détail (§3.1) |
 | [`DATABASE.md`](DATABASE.md) | modèle de données |
 | [`CAHIER_DES_CHARGES.md`](CAHIER_DES_CHARGES.md) | exigences fonctionnelles |
-| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.2.0), `DIRECTORY_API.md` (v1.2.0), `ARCHITECTURE_REFERENCE.md` (v1.2.1) |
+| [`docs/etic-members-external/`](docs/etic-members-external/) | contrats remis aux satellites : `AUTHENTICATION.md` (v2.3.0), `DIRECTORY_API.md` (v1.2.0), `ARCHITECTURE_REFERENCE.md` (v1.2.1) |
 | [`docs/etic-data/README.md`](docs/etic-data/README.md) | l'instance PostgreSQL mutualisée ETIC Data |
 
 ## Stack
@@ -492,7 +492,8 @@ qu'une sauvegarde en est une.
   ETag/`304`.
 - **Limitation de débit** : en mémoire, mono-process, par IP et globale par endpoint, avec `429`
   et `Retry-After`. Elle couvre :
-  - `/api/v1/auth/google/token`, `/auth/sso/authorize`, `/auth/sso/session` ;
+  - `/api/v1/auth/google/token`, `/auth/sso/authorize`, `/auth/sso/session`, `/auth/sso/accounts`,
+    `/auth/sso/logout` ;
   - `/api/ext/v1/sso/{token,revoke,introspect}` ;
   - `/api/ext/v1/directory/{members,officers,reference}` ;
   - `/api/ext/v1/authz/permissions`.
@@ -512,7 +513,9 @@ chaque route est dans [`ARCHITECTURE.md` §9](ARCHITECTURE.md).
 | `GET /api/health` (hors de `/api/v1`) | public : sonde de santé, voir « Supervision » |
 | `POST /api/v1/auth/google/token` | public : échange du code Google, émet la session |
 | `POST /auth/logout`, `POST /auth/sso/session` | session ; le cookie SSO est posé ici |
-| `GET /auth/sso/authorize` | navigation, cookie SSO : émet un code à usage unique pour un satellite (`302`) |
+| `GET /auth/sso/authorize` | navigation, cookies SSO : émet un code à usage unique pour un satellite (`302`) |
+| `GET /auth/sso/accounts` | cookies SSO : les comptes connectés dans ce navigateur, sans jeton |
+| `POST /auth/sso/logout` | session et cookies SSO : déconnecte tous les comptes de ce navigateur |
 | `GET`/`PATCH /me`, `PATCH /me/preferences`, `GET /me/groups`, `/me/permissions` | membre actif authentifié (le bloc `profile` exige `profile.read`, `PATCH /me` exige `profile.update`) |
 | `POST /authz/check` | authentifié |
 | `/members` (photo, bulletin et import CSV compris), `/groups`, `/permissions`, `/applications`, `/mandate` (passation comprise), `/poles`, `/positions`, `/audit-logs`, `/settings`, `/system` | `require_permission(...)` par route |

@@ -46,6 +46,16 @@ afterEach(() => {
  * ne rend pas notre query string. Perdu, un login satellite finit sur ETIC Members.
  */
 describe("googleAuth — resume SSO", () => {
+  it("fait choisir un compte, sauf pour en reconnecter un : Google va droit à celui-là", async () => {
+    const paramsOf = (call: number) => new URL(assign.mock.calls[call][0]).searchParams;
+    await startGoogleLogin();
+    expect(paramsOf(0).get("prompt")).toBe("select_account");
+    expect(paramsOf(0).has("login_hint")).toBe(false);
+    await startGoogleLogin(false, null, null, { email: "si@example.org" });
+    expect(paramsOf(1).get("login_hint")).toBe("si@example.org");
+    expect(paramsOf(1).has("prompt")).toBe(false);
+  });
+
   it("pose le resume au départ, le rend à l'arrivée, et le garde jusqu'à ce qu'on l'efface", async () => {
     await startGoogleLogin(true, RESUME);
     expect(sessionStorage.getItem(RESUME_KEY)).toBe(RESUME);

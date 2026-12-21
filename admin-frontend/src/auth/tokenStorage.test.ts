@@ -4,12 +4,14 @@ import {
   clearToken,
   getToken,
   requestSessionFromPeers,
+  setParkedAccounts,
   setToken,
   subscribeSession,
 } from "./tokenStorage";
 
 const CHANNEL_NAME = "etic-admin:session";
 const KEY = "etic_admin_token";
+const PARKED_KEY = "etic_admin_parked_accounts";
 
 /** Stand-in for "another tab": a second BroadcastChannel on the same name. In a single test
  * realm two channels of the same name exchange messages (but never receive their own posts),
@@ -150,6 +152,35 @@ describe("tokenStorage cross-tab", () => {
     // broadcastLogout only signals peers; the local clear is the caller's job.
     await vi.waitFor(() => expect(peer.received).toContainEqual({ type: "logout" }));
     peer.chan.close();
+  });
+
+  it("keeps each parked account in the area of its own « Rester connecté », and shares the list", async () => {
+    const account = (memberId: string, persist: boolean) => ({
+      memberId,
+      name: memberId,
+      email: `${memberId}@example.org`,
+      initials: "X",
+      token: `tok-${memberId}`,
+      persist,
+    });
+    const accounts = [account("court", false), account("long", true)];
+    const peer = peerTab();
+    setParkedAccounts(accounts);
+    expect(JSON.parse(sessionStorage.getItem(PARKED_KEY)!)).toEqual([accounts[0]]);
+    expect(JSON.parse(localStorage.getItem(PARKED_KEY)!)).toEqual([accounts[1]]);
+    await vi.waitFor(() => expect(peer.received).toContainEqual({ type: "accounts", accounts }));
+
+    // A tab holding its own token still asks for those it cannot read.
+    peer.received.length = 0;
+    const unsub = subscribeSession({ onToken: vi.fn(), onLogout: vi.fn() });
+    peer.chan.postMessage({ type: "request-accounts" });
+    await vi.waitFor(() => expect(peer.received).toEqual([{ type: "accounts", accounts }]));
+    unsub();
+    peer.chan.close();
+
+    setParkedAccounts([]);
+    expect(sessionStorage.getItem(PARKED_KEY)).toBeNull();
+    expect(localStorage.getItem(PARKED_KEY)).toBeNull();
   });
 
   it("does not deliver a tab its own broadcast", async () => {

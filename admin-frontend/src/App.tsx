@@ -9,6 +9,7 @@ import { ProtectedRoute } from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 import { LoginPage } from "./pages/LoginPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
+import { SwitchAccountPage } from "./pages/SwitchAccountPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
 import { FunctionalAccountsPage } from "./pages/members/FunctionalAccountsPage";
 import { MemberDetailPage } from "./pages/members/MemberDetailPage";
@@ -82,6 +83,7 @@ const router = createBrowserRouter([
     children: [
       { path: "/login", element: <LoginPage /> },
       { path: "/auth/callback", element: <AuthCallbackPage /> },
+      { path: "/switch-account", element: <SwitchAccountPage /> },
       {
         element: <ProtectedRoute />,
         children: [

@@ -1,6 +1,13 @@
 # Authentifier une application satellite et ses utilisateurs
 
-> **v2.2.0** — 2026-11-16 · toute `2.2.x` décrit le même contrat
+> **v2.3.0** — 2026-12-16 · toute `2.3.x` décrit le même contrat
+>
+> `2.3.0` : **ajout compatible**, plusieurs comptes connectés à la fois dans un navigateur (son
+> compte personnel et celui d'un poste, par exemple). `GET /authorize` accepte
+> `prompt=select_account` (§3.2), à mettre derrière un bouton « Changer de compte ». Quand
+> plusieurs comptes sont connectés, ETIC Members demande lequel utiliser avant de rediriger,
+> même sans ce paramètre : le satellite n'a rien à changer, et garde le compte choisi jusqu'à
+> la fin de sa propre session.
 >
 > `2.2.0` : **ajout compatible**, enveloppe d'erreur et corrélation. `error.details` est
 > désormais **toujours présent** (`{}` quand il est vide) au lieu d'être omis. Toute réponse
@@ -324,6 +331,7 @@ https://auth.etic-insa.com/api/v1/auth/sso/authorize
 | `state` | **obligatoire**, aléatoire, **16 à 512 caractères** — absent ou plus court : `422`, sans redirection. C'est l'anti-CSRF du callback : un `state` trivial ne protège rien |
 | `code_challenge` | optionnel — PKCE (RFC 7636) : `BASE64URL(SHA-256(code_verifier))` sans `=`, 43 à 128 caractères de `[A-Za-z0-9._~-]` (`422` sinon). Le `code_verifier` (43 à 128 caractères du même alphabet, aléatoire) reste côté backend et sera envoyé à l'échange (§3.3) |
 | `code_challenge_method` | `S256`, **obligatoire dès que `code_challenge` est présent** et interdit sans lui. `plain` (ou toute autre méthode ≠ `S256`) — ou une méthode absente avec un challenge — répond `400 invalid_request` : il lierait le code à une valeur visible dans la redirection. Une valeur de plus de 5 caractères est refusée en `422` |
+| `prompt` | optionnel — `select_account` (seule valeur, `422` sinon) : faire choisir le compte, même si un seul est connecté. C'est ainsi qu'un utilisateur passe d'un compte à l'autre, ou en connecte un de plus, depuis votre application |
 
 C'est un endpoint de l'**API** (une navigation, réponses `302`) : il lit la session ETIC
 Members dans un cookie que le login de l'admin a posé, sans dépendre de l'interface
@@ -332,6 +340,14 @@ d'administration. Si l'utilisateur n'a pas de session, ETIC Members l'envoie se 
 `redirect_uri` avec `code` et `state` (le `state` est renvoyé tel quel). **Il n'y a pas
 d'autre URL d'autorisation** : l'ancienne page `https://admin.etic-insa.com/authorize` a été
 supprimée.
+
+**Plusieurs comptes.** Un navigateur peut être connecté à plusieurs comptes ETIC Members. Dans
+ce cas, l'utilisateur choisit celui qui ouvre votre application avant d'y être ramené. Le choix
+ne vaut que pour elle : une autre application peut rester ouverte sous un autre compte. Pour en
+changer, envoyez-le sur `/authorize` avec `prompt=select_account`, en gardant votre session
+jusqu'au callback — s'il renonce en route, il retrouve l'application telle quelle. Au
+callback, le `member.id` peut donc différer de celui de la session en place : remplacez-la
+entièrement, et révoquez l'ancienne chaîne de rafraîchissement (§3.9).
 
 **PKCE, pourquoi l'adopter.** Sans PKCE, un code intercepté entre la redirection et le
 callback (journal de proxy, historique, extension) suffit à quiconque détient aussi les
@@ -363,7 +379,8 @@ envoyé se reconnecter, puis ramené ici.
 > téléphone, date de naissance — ou rôle pour un compte fonctionnel) et que le membre peut lire
 > et enregistrer son profil (`eticmembers.profile.read`, et `eticmembers.profile.update` ou
 > `eticmembers.members.manage`), ETIC Members affiche
-> d'abord une fenêtre de complétion de profil : la redirection n'a lieu qu'après
+> d'abord une fenêtre de complétion de profil, pour le compte qui ouvre votre application et lui
+> seul s'il y en a plusieurs : la redirection n'a lieu qu'après
 > « Sauvegarder » ou « Ignorer ». Rien à faire côté satellite — le flux reste identique,
 > seulement différé.
 
@@ -831,6 +848,7 @@ authentifier une requête utilisateur (elle ne prouve rien sur l'appelant).
 | | `state` | string, 16–512 car. | **obligatoire**, renvoyé tel quel au callback |
 | | `code_challenge` | string, 43–128 car. de `[A-Za-z0-9._~-]` | optionnel (PKCE S256) |
 | | `code_challenge_method` | `"S256"` | obligatoire avec `code_challenge`, interdit sans |
+| | `prompt` | `"select_account"` | optionnel : faire choisir le compte |
 | Réponse | `302` | | vers `redirect_uri?code=…&state=…` (ou vers le login / le profil de l'admin d'abord) |
 
 **`GET /api/ext/v1/authz/permissions`** (identifiants d'application seuls, cf. §4)

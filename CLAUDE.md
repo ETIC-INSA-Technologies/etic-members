@@ -59,7 +59,8 @@ s'ils tournent déjà), migrations, superadmin de dev **au profil complet** (le 
 votre profil » ne s'ouvre donc plus), base = conteneur postgres de dev (ou `DATABASE_URL`).
 `scripts/dev-ui.sh stop` pour arrêter. Puis, sur `/login`, cliquer **« Connexion développeur
 (mock) »** (bouton visible uniquement en build de dev, `import.meta.env.DEV`) : il connecte
-`dev-admin@etic-insa.com` (superadmin).
+`dev-admin@etic-insa.com` (superadmin). « Compte de poste (mock) » connecte `dev-role@etic-insa.com`,
+sans droit : le second compte, pour essayer deux comptes à la fois.
 
 Il crée aussi des données factices (`backend/seeds/seed_dev_data.py`, refusé en production) :
 ~35 membres `@example.org` (actifs, anciens, désactivés), groupes, pôles et postes, mandats sur
@@ -73,7 +74,7 @@ chaque appel (plusieurs agents en parallèle ne se gênent pas, mais rien n'est 
 de se connecter par ce bouton avant de naviguer.
 
 Mécanique : le bouton forge un jeton mock (`admin-frontend/src/auth/mockAuth.ts`) dont le `sub`
-correspond au membre créé par le seed (`backend/seeds/seed_dev_admin.py`) ; garder ces deux
+correspond au membre créé par le seed (`backend/seeds/seed_dev_admin.py`) ; garder leurs
 constantes synchronisées. Rien de tout ceci n'existe en production (bouton absent du build, jeton
 mock refusé par le backend).
 

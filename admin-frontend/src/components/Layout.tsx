@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AppShell, ErrorBanner, useAuthObjectUrl } from "@etic-insa/ui";
-import type { AppShellEntreeCompte, AppShellSection } from "@etic-insa/ui";
+import type { AppShellAutreCompte, AppShellEntreeCompte, AppShellSection } from "@etic-insa/ui";
 import {
   CalendarIcon,
   IdCardIcon,
@@ -20,10 +20,11 @@ import { useAuth } from "../auth/AuthContext";
 import { chargerPhoto } from "./Avatar";
 import { useOncePerPageShow } from "../hooks/useOncePerPageShow";
 import { useMember } from "../hooks/useMembers";
+import { useSsoProfileAccount } from "../hooks/useSsoProfileAccount";
 import { ProfileCompletionDialog } from "./ProfileCompletionDialog";
 import logoUrl from "../assets/etic-members.svg";
 import { resumeSso } from "../auth/ssoResumeNavigation";
-import { readSsoResume } from "../utils/ssoResume";
+import { ADD_ACCOUNT_SEARCH, readSsoResume } from "../utils/ssoResume";
 import { meDisplayName, meInitials } from "../utils/memberName";
 import { ownMemberPath } from "../utils/ownMemberPath";
 import {
@@ -114,30 +115,38 @@ const APPLICATION = {
 };
 
 export function Layout() {
-  const { me, hasPermission, logout, setTheme, photoVersion } = useAuth();
+  const { me, hasPermission, logout, logoutAll, otherAccounts, setTheme, photoVersion } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const path = location.pathname;
 
   // Profile-completion prompt: shown once per login when required info is missing
   // ("Ignorer" silences it for the session — see utils/profileCompletion.ts).
-  const [profilePromptClosed, setProfilePromptClosed] = useState(isProfilePromptDismissed);
-  const showProfilePrompt =
-    !profilePromptClosed && shouldPromptProfileCompletion(me, hasPermission);
-
+  //
   // Satellite SSO held on an incomplete profile: the API sent the browser to
   // `/profile?resume=<its authorization URL>`. Once the prompt is answered (saved or ignored) —
   // or if there was nothing to prompt — go back to the API, which then issues the code. Only a
   // network failure keeps us here: it is shown rather than turned into a browser error page.
+  // The profile asked for is then that of the account the application opens with.
   const ssoResume = readSsoResume(location.search);
+  const ssoAccount = useSsoProfileAccount(ssoResume);
+  const otherAccount = typeof ssoAccount === "object" ? ssoAccount : null;
+  const [profilePromptClosed, setProfilePromptClosed] = useState(false);
+  const isProfileMissing =
+    ssoAccount === "active"
+      ? !isProfilePromptDismissed() && shouldPromptProfileCompletion(me, hasPermission)
+      : !!otherAccount;
+  const showProfilePrompt = isProfileMissing && !profilePromptClosed;
+
   // Once per page display: not doubled by StrictMode, re-armed by a bfcache restore.
   const [ssoResumeError, setSsoResumeError] = useState<unknown>(null);
   const claimSsoResume = useOncePerPageShow();
   useEffect(() => {
-    if (!ssoResume || showProfilePrompt) return;
+    if (!ssoResume || showProfilePrompt || ssoAccount === "loading") return;
     if (!claimSsoResume()) return;
     resumeSso(ssoResume).catch((err) => setSsoResumeError(err));
-  }, [ssoResume, showProfilePrompt, claimSsoResume]);
+  }, [ssoResume, ssoAccount, showProfilePrompt, claimSsoResume]);
 
   // The member detail page (/members/:id) serves both account types, so the URL alone
   // can't say which nav item to highlight. Read the member from the same query the page
@@ -189,6 +198,19 @@ export function Layout() {
       })),
   })).filter((section) => section.liens.length > 0);
 
+  // Session expirée : le compte affiché est aussi dans la liste, mais la fenêtre de reconnexion
+  // s'en charge.
+  const others: AppShellAutreCompte[] = otherAccounts
+    .filter((account) => account.memberId !== me?.member_id)
+    .map((account) => ({
+      id: account.memberId,
+      nom: account.name,
+      detail: account.email,
+      initiales: account.initials,
+      deconnecte: !account.token,
+      onChoisir: () => navigate("/switch-account", { state: { memberId: account.memberId } }),
+    }));
+
   const accountEntries: AppShellEntreeCompte[] = [
     ...(ownPath ? [{ libelle: "Mon profil", href: ownPath, icone: UserIcon }] : []),
     ...(hasPermission("eticmembers.settings.manage")
@@ -211,7 +233,11 @@ export function Layout() {
                 photo,
                 actif: isAccountPageActive,
                 entrees: accountEntries,
+                autresComptes: others,
+                onAjouterCompte: () =>
+                  navigate({ pathname: "/login", search: ADD_ACCOUNT_SEARCH }),
                 onSeDeconnecter: logout,
+                onToutDeconnecter: logoutAll,
               }
             : undefined
         }
@@ -223,7 +249,10 @@ export function Layout() {
       </AppShell>
 
       {showProfilePrompt ? (
-        <ProfileCompletionDialog onContinue={() => setProfilePromptClosed(true)} />
+        <ProfileCompletionDialog
+          account={otherAccount ?? undefined}
+          onContinue={() => setProfilePromptClosed(true)}
+        />
       ) : null}
     </>
   );

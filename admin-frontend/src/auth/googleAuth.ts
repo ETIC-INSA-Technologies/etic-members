@@ -30,11 +30,16 @@ export function getRedirectUri(): string {
  *
  * `rememberMe` is carried across the redirect and replayed to the backend, which
  * decides the resulting session's lifetime (2 hours, or 30 days when ticked).
+ *
+ * `email` reconnects a known account: Google goes straight to it. Only a hint — the account that
+ * comes back is whichever the user signed in with. `replace` drops the current page from the
+ * history, for a page that leaves by itself: coming back to it would only leave again.
  */
 export async function startGoogleLogin(
   rememberMe = false,
   resume: string | null = null,
   next: string | null = null,
+  { email, replace = false }: { email?: string; replace?: boolean } = {},
 ): Promise<void> {
   if (!GOOGLE_CLIENT_ID) {
     throw new Error(
@@ -60,10 +65,13 @@ export async function startGoogleLogin(
     code_challenge: challenge,
     code_challenge_method: "S256",
     state,
-    prompt: "select_account",
+    // L'un ou l'autre : `select_account` ferait choisir malgré le compte indiqué.
+    ...(email ? { login_hint: email } : { prompt: "select_account" }),
   });
 
-  window.location.assign(`${GOOGLE_AUTH_ENDPOINT}?${params.toString()}`);
+  const url = `${GOOGLE_AUTH_ENDPOINT}?${params.toString()}`;
+  if (replace) window.location.replace(url);
+  else window.location.assign(url);
 }
 
 export interface CompletedLogin {

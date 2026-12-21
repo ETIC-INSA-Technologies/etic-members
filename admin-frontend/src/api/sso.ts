@@ -1,4 +1,5 @@
-import { api } from "./client";
+import { api, apiAs } from "./client";
+import type { SsoAccount } from "../types/api";
 
 export const ssoApi = {
   /**
@@ -8,4 +9,9 @@ export const ssoApi = {
    * sessions and cleared cookies.
    */
   establishSession: () => api.post<void>("/auth/sso/session", undefined, { credentials: "include" }),
+  /** Same, for an account that is not the active one. */
+  establishSessionAs: (token: string) =>
+    apiAs(token).post<void>("/auth/sso/session", undefined, { credentials: "include" }),
+  /** The accounts this browser is connected to, read from the SSO cookies by the API. */
+  accounts: () => api.get<SsoAccount[]>("/auth/sso/accounts", { credentials: "include" }),
 };

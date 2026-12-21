@@ -88,7 +88,7 @@ etic_members/
         google.py            # Google OIDC ID-token verification (real + dev mock)
         session.py           # ETIC session tokens (admin frontend)
         app_tokens.py        # per-application user tokens (satellites, SSO)
-        sso_cookie.py        # path-restricted session cookie read by GET /auth/sso/authorize only
+        sso_cookie.py        # path-restricted session cookies, one per account (/auth/sso/* only)
         tokens.py            # bearer-token dispatch by issuer
         deps.py              # get_current_member, require_permission (+ get_calling_application, inutilisé)
         ext_deps.py          # require_application, require_app_permission, get_ext_member (external API)
@@ -377,6 +377,8 @@ Convention : chaque code de permission est préfixé par le nom de code de l'app
 | `POST /auth/google/token` | public — échange code OAuth → ID token, point d'entrée qui délivre le premier jeton (aucune permission) |
 | `GET /auth/sso/authorize` | navigation navigateur, session lue dans le cookie SSO (`auth/sso_cookie.py`) — émission d'un code SSO pour une app satellite, `302` (voir §13). `state` obligatoire (16–512), PKCE S256 optionnel. Débit : 30/min par IP, 300 global |
 | `POST /auth/sso/session` | authenticated active member — pose le cookie SSO depuis le Bearer (session antérieure au cookie, mode mock). Débit : 30/min par IP, 300 global |
+| `GET /auth/sso/accounts` | cookies SSO — comptes connectés dans ce navigateur (`member_id`, `email`, `display_name`, jamais de jeton), pour le choix de compte du SPA ; liste vide sans session. Débit : 30/min par IP, 300 global |
+| `POST /auth/sso/logout` | Bearer d'un compte (authentique, même révoqué) + cookies SSO — déconnecte **tous** les comptes de ce navigateur, chacun avec la portée de `POST /auth/logout`. Débit : 30/min par IP, 300 global |
 | `/api/ext/v1/*` | identifiants d'application (+ jeton d'app pour `/me*`, + scope `eticmembers.directory.link` pour `PATCH /me` ; scopes `eticmembers.directory.read`/`.contact`/`.photo` pour `/directory/*` ; scope `eticmembers.authz.read` pour `/authz/*`) — API externe des satellites, voir §13 |
 | `POST /authz/check` | authenticated |
 | `GET /members` `GET /members/{id}` | `eticmembers.members.read` |
@@ -534,11 +536,40 @@ signature). Testé dans `tests/test_sso.py`.
    de la famille, dont l'`id` sert de `family_id` depuis la migration `0032` (verrouiller toute
    la famille coûtait une ligne par rafraîchissement passé, jusqu'à ~720 sur 30 jours).
 
+### Plusieurs comptes connectés
+
+Un navigateur peut tenir plusieurs sessions (son compte personnel et celui d'un poste) et les
+répartir entre applications.
+
+- **Serveur** : un cookie SSO par compte. `GET /auth/sso/authorize` n'émet un code sans rien
+  demander que si **un seul** compte est connecté. S'il y en a plusieurs, ou avec
+  `prompt=select_account`, il renvoie vers `<ADMIN_FRONTEND_URL>/login?choose_account=1&resume=…` ;
+  le SPA revient avec `account=<member_id>`. Le serveur ne tranche jamais entre deux identités,
+  et `account` ne fait que désigner une des sessions prouvées par cookie (paramètre interne,
+  hors contrat). L'invite de profil porte sur le compte choisi : `/profile?resume=…&account=…`,
+  et le SPA le lit et le complète avec son jeton à lui, sans en faire le compte actif
+  (`useSsoProfileAccount`). S'il n'a pas ce jeton, il laisse partir l'application sans rien
+  demander, plutôt que d'interroger un autre compte.
+- **SPA** (`tokenStorage`, `AuthContext`) : un compte **actif**, commun à tous les onglets, et les
+  autres **en attente** avec leur jeton et leur propre « Rester connecté ». Changer de compte
+  vérifie d'abord la session visée, puis échange les rôles, vide le cache react-query et remonte
+  les pages (une saisie du compte précédent ne doit pas partir au nom du suivant). Une connexion
+  demandée par un satellite ne change pas le compte actif.
+- **Compte déconnecté** : session expirée ou fermée, le compte reste dans la liste sans jeton,
+  marqué « Déconnecté ». Le choisir ouvre Google sur ce compte (`login_hint`) ; la page de login
+  permet de le retirer. Un compte sans « Rester connecté » ne survit pas à la fermeture de
+  l'onglet (`sessionStorage`), même dans cette liste.
+- **Déconnexion** : celle du compte actif seulement. La page de login propose de continuer avec
+  un autre, sans jamais le faire d'elle-même. « Déconnecter tous les comptes » passe par
+  `POST /auth/sso/logout`, sous le chemin des cookies SSO : lui seul voit un compte dont le SPA
+  n'a plus le jeton.
+
 ### Le cookie SSO — pourquoi il n'ouvre pas de CSRF
 
 La session admin ne voyage qu'en `Authorization: Bearer` (lu depuis le web storage par le
 SPA) ; une navigation de navigateur n'en porte aucun. L'endpoint d'autorisation reçoit donc
-un **cookie**, et un seul, volontairement étroit (`auth/sso_cookie.py`) :
+un **cookie** par compte connecté (`etic_sso_session_<empreinte du sub>` ; l'ancien
+`etic_sso_session` est encore lu), volontairement étroit (`auth/sso_cookie.py`) :
 
 - **même jeton** que celui rendu dans le corps du login (aucun second format :
   `verify_token` + `check_token_version` s'appliquent tels quels, via
@@ -551,9 +582,12 @@ un **cookie**, et un seul, volontairement étroit (`auth/sso_cookie.py`) :
   session antérieure au cookie ou en `AUTH_MODE=mock`, qui n'a pas d'échange de login),
   effacé par `POST /auth/logout` — même avec une session déjà révoquée ou celle d'un membre
   désactivé, pourvu que le jeton soit authentique (seule une session valide incrémente
-  `token_version`) ; `Max-Age` = durée restante du jeton. Le SPA envoie ces
-  trois appels avec `credentials: "include"` — d'où `allow_credentials` et le refus au
-  démarrage d'un `*` dans `ALLOWED_ORIGINS`.
+  `token_version`) —, et pour tous les comptes par `POST /auth/sso/logout` ; `Max-Age` = durée
+  restante du jeton. Le SPA envoie ces quatre appels, et `GET /auth/sso/accounts`, avec
+  `credentials: "include"` — d'où `allow_credentials` et le refus au démarrage d'un `*` dans
+  `ALLOWED_ORIGINS` ;
+- la seule écriture qui lit ces cookies, `POST /auth/sso/logout`, exige aussi un Bearer : un
+  autre sous-domaine est « même site », le navigateur y joindrait les cookies.
 - Ce chantier ne rend **pas** le SSO embarquable dans une iframe : la CSP de l'API
   (`frame-ancestors 'none'`) s'applique à l'endpoint et n'est pas assouplie. Le gain est la
   robustesse (SSO sans SPA ni JS, plus d'état en `sessionStorage`), pas le framing.
@@ -644,6 +678,8 @@ exposé tel quel.
 |---|---|
 | `GET /api/v1/auth/sso/authorize` | navigation navigateur : cookie SSO (membre actif, aucune permission) — `302` |
 | `POST /api/v1/auth/sso/session` | Bearer session admin — pose le cookie SSO |
+| `GET /api/v1/auth/sso/accounts` | cookies SSO — comptes connectés dans ce navigateur |
+| `POST /api/v1/auth/sso/logout` | Bearer + cookies SSO — déconnecte tous les comptes de ce navigateur |
 | `POST /api/ext/v1/sso/token` (`authorization_code` / `refresh_token`) | identifiants d'application |
 | `POST /api/ext/v1/sso/revoke` | identifiants d'application |
 | `POST /api/ext/v1/sso/introspect` | identifiants d'application |
@@ -795,8 +831,8 @@ utilisateur, les deux.
   par IP + plafond global, + plafond par application sur `/api/ext/v1/*` ; une requête n'est
   décomptée que si elle passe tous les plafonds lus au même moment : refusée par son IP, elle
   ne sature pas le global pour tous ; refusée par le global du middleware, elle n'use pas le
-  quota de son IP) : `POST /auth/google/token` 10/60, `GET /auth/sso/authorize` et `POST /auth/sso/session`
-  30/300, `/sso/token` et `/sso/revoke` 30/200, `/sso/introspect` 600/3000,
+  quota de son IP) : `POST /auth/google/token` 10/60, `GET /auth/sso/authorize`,
+  `GET /auth/sso/accounts`, `POST /auth/sso/session` et `POST /auth/sso/logout` 30/300, `/sso/token` et `/sso/revoke` 30/200, `/sso/introspect` 600/3000,
   `/authz/permissions` 120/600, `/directory/members` 60/300, `/directory/officers` et
   `/reference` 30/120 (par IP/global ; par application = par IP). Sur `/api/ext/v1/*`, le
   middleware n'applique que le plafond par IP : global et par application sont décomptés par

@@ -8,7 +8,7 @@ from app.core.constants import SUPERADMIN_GROUP_CODE
 from app.core.db import SessionLocal
 from app.models import Group, Member, MemberGroup
 from app.services.members import is_profile_complete
-from seeds.seed_dev_admin import DEV_ADMIN_SUB, seed_dev_admin
+from seeds.seed_dev_admin import DEV_ADMIN_SUB, DEV_ROLE_SUB, seed_dev_admin, seed_dev_role
 
 
 def _run() -> None:
@@ -58,13 +58,27 @@ def test_is_idempotent():
         session.close()
 
 
-def test_refused_in_production(monkeypatch):
+def test_second_account_is_a_functional_one_created_once():
+    session = SessionLocal()
+    try:
+        seed_dev_role(session)
+        session.commit()
+        seed_dev_role(session)
+        session.commit()
+        member = session.query(Member).filter_by(google_sub=DEV_ROLE_SUB).one()
+        assert member.is_functional and member.status == "active"
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("seed", [seed_dev_admin, seed_dev_role])
+def test_refused_in_production(monkeypatch, seed):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "APP_ENV", "production")
     session = SessionLocal()
     try:
         with pytest.raises(RuntimeError):
-            seed_dev_admin(session)
+            seed(session)
     finally:
         session.close()

@@ -50,6 +50,47 @@ export function normalizeSsoResume(candidate: string | null | undefined): string
 export const PROFILE_PROMPTED_PARAM = "_profile_prompted";
 
 /**
+ * Set by the API next to `resume` when it needs to know WHICH connected account goes to the
+ * satellite: several are connected, or the satellite asked for a choice (« Changer de compte »).
+ */
+const CHOOSE_ACCOUNT_PARAM = "choose_account";
+
+/** Whether the login page is to ask for an account instead of resuming with the current one. */
+export function isAccountChoice(search: string = window.location.search): boolean {
+  return new URLSearchParams(search).get(CHOOSE_ACCOUNT_PARAM) === "1" && !!readSsoResume(search);
+}
+
+/** The `/login` query of the account chooser for that SSO round-trip. */
+export function accountChoiceSearch(resume: string): string {
+  return `?${new URLSearchParams({ [RESUME_PARAM]: resume, [CHOOSE_ACCOUNT_PARAM]: "1" })}`;
+}
+
+const ACCOUNT_PARAM = "account";
+
+/** `resume`, for the account `memberId`. The API only accepts an account the browser is actually
+ * connected to: the parameter selects, it grants nothing. */
+export function withSsoAccount(resume: string | null, memberId: string): string | null {
+  if (!resume) return null;
+  const url = new URL(resume);
+  url.searchParams.set(ACCOUNT_PARAM, memberId);
+  return url.toString();
+}
+
+/** The account a validated `resume` is for, if it names one. */
+export function ssoAccountOf(resume: string | null): string | null {
+  return resume ? new URL(resume).searchParams.get(ACCOUNT_PARAM) : null;
+}
+
+const ADD_ACCOUNT_PARAM = "add_account";
+
+/** The `/login` query that connects one more account, next to the current one. */
+export const ADD_ACCOUNT_SEARCH = `?${ADD_ACCOUNT_PARAM}=1`;
+
+export function isAddingAccount(search: string = window.location.search): boolean {
+  return new URLSearchParams(search).get(ADD_ACCOUNT_PARAM) === "1" && !readSsoResume(search);
+}
+
+/**
  * Query parameter carrying the SPA page to come back to after login (`/login?next=/members/12`):
  * a session that expired on that page, or a deep link opened without a session. Distinct from
  * `resume`, whose validation only ever lets the API's authorization endpoint through.

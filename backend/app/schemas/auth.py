@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 from pydantic import BaseModel, Field
 
 
@@ -32,3 +34,11 @@ class SessionTokenResponse(BaseModel):
     token_type: str = "Bearer"
     #: Seconds until ``access_token`` expires.
     expires_in: int
+
+
+class SsoAccount(BaseModel):
+    """An account this browser is connected to, as the SSO account chooser shows it."""
+
+    member_id: uuid.UUID
+    email: str
+    display_name: str

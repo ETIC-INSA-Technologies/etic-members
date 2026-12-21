@@ -13,7 +13,8 @@ vi.mock("../auth/googleAuth", () => ({
 }));
 vi.mock("../auth/ssoResumeNavigation", () => ({ continueAfterLogin: vi.fn() }));
 const loginWithToken = vi.fn();
-vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ loginWithToken }) }));
+const session = { isAuthenticated: false };
+vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ loginWithToken, ...session }) }));
 
 // Tel que l'API le forge derrière un reverse proxy : l'origine sera remplacée par la nôtre.
 const RAW_RESUME = "http://auth.etic-insa.com/api/v1/auth/sso/authorize?app=eticdocs";
@@ -38,7 +39,8 @@ function renderAt(path = CALLBACK) {
 
 beforeEach(() => {
   document.title = "ETIC Members | Administration";
-  loginWithToken.mockReset().mockResolvedValue(undefined);
+  session.isAuthenticated = false;
+  loginWithToken.mockReset().mockResolvedValue({ member_id: "nouveau" });
   vi.mocked(completeGoogleLogin).mockReset();
   vi.mocked(peekLoginResume).mockReset().mockReturnValue(null);
   vi.mocked(peekLoginNext).mockReset().mockReturnValue(null);
@@ -60,10 +62,11 @@ describe("AuthCallbackPage", () => {
 
     await waitFor(() => expect(continueAfterLogin).toHaveBeenCalledTimes(1));
     expect(completeGoogleLogin).toHaveBeenCalledWith("abc", "xyz");
-    expect(loginWithToken).toHaveBeenCalledWith("tok", true);
+    // Le compte n'est que pour l'application : un compte déjà actif dans ETIC Members le reste.
+    expect(loginWithToken).toHaveBeenCalledWith("tok", true, { background: true });
     expect(clearLoginReturn).toHaveBeenCalledTimes(1);
     const [resume, , options] = vi.mocked(continueAfterLogin).mock.calls[0];
-    expect(resume).toBe(RESUME);
+    expect(resume).toBe(`${RESUME}&account=nouveau`);
     expect(options).toEqual({ establish: false, next: null });
   });
 
@@ -107,6 +110,16 @@ describe("AuthCallbackPage", () => {
     expect(clearLoginReturn).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Retour à la connexion" }));
     expect(screen.getByTestId("login")).toHaveTextContent(`?resume=${encodeURIComponent(RESUME)}`);
+  });
+
+  it("renvoie au choix du compte, pas à l'autre compte d'office, quand un ajout échoue", async () => {
+    session.isAuthenticated = true;
+    vi.mocked(completeGoogleLogin).mockRejectedValue(new Error("boom"));
+    vi.mocked(peekLoginResume).mockReturnValue(RAW_RESUME);
+    renderAt();
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Retour à la connexion" }));
+    expect(screen.getByTestId("login")).toHaveTextContent("choose_account=1");
   });
 
   it("renvoie à un login nu quand il n'y avait pas de reprise", async () => {

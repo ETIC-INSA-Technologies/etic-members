@@ -255,14 +255,17 @@ class RateLimitRule:
 #   requête utilisateur, cache de 30-60 s au mieux. Les plafonds sont donc bien plus hauts :
 #   ils bornent une rafale, pas l'usage normal. Sans règle, c'était le seul chemin à secret
 #   d'application laissé sans limite, donc LE chemin d'un brute-force.
-# /api/v1/auth/sso/authorize (GET) et /api/v1/auth/sso/session : joignables sans jeton (le
-#   premier est une navigation, le second échoue en 401 sans Bearer) et chacun vérifie une
-#   signature puis interroge la base. Un navigateur légitime n'y passe qu'une poignée de fois
-#   par session ; 30/min par IP est déjà large.
+# /api/v1/auth/sso/authorize (GET), /session, /accounts et /logout du même préfixe :
+#   joignables sans jeton (le premier est une navigation, /accounts lit le cookie SSO, les deux
+#   autres échouent en 401 sans Bearer) et chacun vérifie une signature puis interroge la
+#   base. Un navigateur légitime n'y passe qu'une poignée de fois par session ; 30/min par IP
+#   est déjà large.
 _RATE_LIMIT_RULES: dict[str, RateLimitRule] = {
     "/api/v1/auth/google/token": RateLimitRule(per_ip=10, per_endpoint=60),
     "/api/v1/auth/sso/authorize": RateLimitRule(per_ip=30, per_endpoint=300),
     "/api/v1/auth/sso/session": RateLimitRule(per_ip=30, per_endpoint=300),
+    "/api/v1/auth/sso/accounts": RateLimitRule(per_ip=30, per_endpoint=300),
+    "/api/v1/auth/sso/logout": RateLimitRule(per_ip=30, per_endpoint=300),
     "/api/ext/v1/sso/token": RateLimitRule(per_ip=30, per_endpoint=200, per_app=30),
     "/api/ext/v1/sso/revoke": RateLimitRule(per_ip=30, per_endpoint=200, per_app=30),
     "/api/ext/v1/sso/introspect": RateLimitRule(per_ip=600, per_endpoint=3000, per_app=600),

@@ -3,7 +3,13 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { clearLoginReturn, completeGoogleLogin, peekLoginNext, peekLoginResume } from "../auth/googleAuth";
 import { useAuth } from "../auth/AuthContext";
 import { continueAfterLogin } from "../auth/ssoResumeNavigation";
-import { loginSearch, normalizeLoginNext, normalizeSsoResume } from "../utils/ssoResume";
+import {
+  accountChoiceSearch,
+  loginSearch,
+  normalizeLoginNext,
+  normalizeSsoResume,
+  withSsoAccount,
+} from "../utils/ssoResume";
 import {
   Button,
   Card,
@@ -16,7 +22,7 @@ import {
 } from "@etic-insa/ui";
 
 export function AuthCallbackPage() {
-  const { loginWithToken } = useAuth();
+  const { loginWithToken, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [error, setError] = useState<unknown>(null);
@@ -45,14 +51,17 @@ export function AuthCallbackPage() {
 
     completeGoogleLogin(code, state)
       .then(async ({ token, rememberMe, resume, next }) => {
-        await loginWithToken(token, rememberMe);
+        // Connexion demandée par une application : le compte n'est que pour elle, celui qui était
+        // déjà actif dans ETIC Members le reste.
+        const account = await loginWithToken(token, rememberMe, { background: !!resume });
         clearLoginReturn();
         // A login triggered by a satellite's SSO redirect goes back to the API's authorization
         // endpoint (re-validated: only that exact URL is ever navigated to). The login exchange
         // just set the SSO cookie, so there is nothing to establish first. Otherwise back to the
         // page the login started from (re-validated too), or "/", which picks the landing page
-        // from the member's permissions (App.tsx).
-        await continueAfterLogin(normalizeSsoResume(resume), navigate, {
+        // from the member's permissions (App.tsx). The resume names the account just connected:
+        // with others connected too, the API would otherwise ask which one.
+        await continueAfterLogin(withSsoAccount(normalizeSsoResume(resume), account.member_id), navigate, {
           establish: false,
           next: normalizeLoginNext(next),
         });
@@ -62,10 +71,14 @@ export function AuthCallbackPage() {
 
   // Échec : repartir au login *avec* ce que ce login visait — sans la reprise SSO, l'utilisateur se
   // reconnecterait sur ETIC Members et le satellite attendrait toujours son code ; sans la page
-  // d'origine, il repartirait de l'accueil.
-  const loginPath = error
-    ? `/login${loginSearch(normalizeSsoResume(peekLoginResume()), peekLoginNext())}`
-    : "/login";
+  // d'origine, il repartirait de l'accueil. Un autre compte est resté connecté : la reprise revient
+  // au choix du compte, pas à ce compte-là d'office.
+  const pendingResume = error ? normalizeSsoResume(peekLoginResume()) : null;
+  const loginPath = !error
+    ? "/login"
+    : pendingResume && isAuthenticated
+      ? `/login${accountChoiceSearch(pendingResume)}`
+      : `/login${loginSearch(pendingResume, peekLoginNext())}`;
 
   return (
     <CenteredScreen>

@@ -251,7 +251,9 @@ l'état final.
   l'écran de login. À l'expiration, la page **reste montée** et un dialogue propose de se
   reconnecter **dans le même onglet** (`/login?next=<page>`, retour sur la page après le login
   Google ; `next` n'accepte qu'un chemin interne) ou, pour garder une saisie non enregistrée,
-  dans un nouvel onglet dont la session reprend d'elle-même dans celui-ci.
+  dans un nouvel onglet dont la session reprend d'elle-même dans celui-ci. Plusieurs comptes
+  peuvent être connectés : un actif, commun aux onglets, les autres en attente dans le menu du
+  compte.
 - Configuration à l'exécution : `window.__ENV__` écrit par l'entrypoint nginx au démarrage du
   conteneur, avec repli sur les `VITE_*` de build. La **même image** sert dev/staging/prod.
 

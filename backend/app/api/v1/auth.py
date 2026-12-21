@@ -22,6 +22,8 @@ borne le temps qu'un worker peut passer à attendre Google.
 from __future__ import annotations
 
 import time
+import uuid
+from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
@@ -35,6 +37,7 @@ from app.auth.deps import (
     _try_bootstrap_relink,
     get_current_member,
     resolve_member_from_token,
+    touch_last_login,
 )
 from app.auth.google import GoogleIdentity, TokenVerificationError, verify_google_id_token
 from app.auth.session import (
@@ -44,14 +47,19 @@ from app.auth.session import (
     check_token_version,
     mint_session_token,
 )
-from app.auth.sso_cookie import COOKIE_NAME, clear_sso_cookie, set_sso_cookie
+from app.auth.sso_cookie import (
+    clear_all_sso_cookies,
+    clear_sso_cookie,
+    read_sso_cookies,
+    set_sso_cookie,
+)
 from app.auth.tokens import token_expiry, verify_token
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.models import Member
-from app.schemas.auth import GoogleTokenRequest, SessionTokenResponse
+from app.schemas.auth import GoogleTokenRequest, SessionTokenResponse, SsoAccount
 from app.schemas.ext import PKCE_PATTERN
 from app.services import members as members_service
 from app.services import sso as sso_service
@@ -175,7 +183,7 @@ def exchange_google_code(
         ) from exc
 
     logger.info("Session minted for sub %s (remember_me=%s)", identity.sub, body.remember_me)
-    set_sso_cookie(response, access_token, expires_in)
+    set_sso_cookie(response, access_token, expires_in, sub=identity.sub)
     return SessionTokenResponse(access_token=access_token, expires_in=expires_in)
 
 
@@ -185,6 +193,21 @@ def _session_is_current(token: str, member: Member) -> bool:
     except TokenVerificationError:
         return False
     return True
+
+
+def _revoke_sessions_of(db: Session, token: str) -> GoogleIdentity:
+    """Revoke every session of the member behind ``token``, which must be authentic
+    (``TokenVerificationError`` otherwise) but may be revoked already: nothing to do then."""
+    identity = verify_token(token, settings)
+    # The member as stored, without auto-enrolment nor ``last_login_at`` (logging out must not
+    # create nor touch one) — but with the bootstrap relink: a token any other request would
+    # resolve through it must be revocable too.
+    member = db.execute(
+        select(Member).where(Member.google_sub == identity.sub)
+    ).scalar_one_or_none() or _try_bootstrap_relink(db, identity)
+    if member is not None and member.status != "disabled" and _session_is_current(token, member):
+        bump_token_version(db, member)
+    return identity
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -208,22 +231,42 @@ def logout(request: Request, db: Session = Depends(get_db)) -> Response:
     effacé, sinon il survivait à la déconnexion. Le jeton doit tout de même être authentique
     (signature, expiration) : un site tiers ne pose pas d'en-tête ``Authorization`` et ne peut
     donc pas déconnecter quelqu'un à son insu.
+
+    Seul le compte du jeton est déconnecté : un autre compte ouvert dans le même navigateur
+    garde sa session et son cookie SSO (tous d'un coup : ``POST /auth/sso/logout``).
     """
-    token = _extract_bearer_token(request)
     try:
-        identity = verify_token(token, settings)
+        identity = _revoke_sessions_of(db, _extract_bearer_token(request))
     except TokenVerificationError as exc:
         raise AppError("unauthenticated", exc.message, 401) from exc
-    # The member as stored, without auto-enrolment nor ``last_login_at`` (logging out must not
-    # create nor touch one) — but with the bootstrap relink: a token any other request would
-    # resolve through it must be revocable too.
-    member = db.execute(
-        select(Member).where(Member.google_sub == identity.sub)
-    ).scalar_one_or_none() or _try_bootstrap_relink(db, identity)
-    if member is not None and member.status != "disabled" and _session_is_current(token, member):
-        bump_token_version(db, member)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    clear_sso_cookie(response)
+    clear_sso_cookie(response, sub=identity.sub)
+    return response
+
+
+@router.post("/sso/logout", status_code=status.HTTP_204_NO_CONTENT)
+def sso_logout_all(request: Request, db: Session = Depends(get_db)) -> Response:
+    """Déconnecte **tous** les comptes de ce navigateur, avec la portée de ``POST /auth/logout``
+    pour chacun (toutes les sessions du membre).
+
+    Les comptes sont ceux des cookies SSO — sous ``/auth/sso``, seul chemin où le navigateur les
+    envoie : le SPA peut avoir perdu le jeton d'un compte dont le cookie, lui, vaut encore.
+
+    Le Bearer d'un de ces comptes reste exigé, comme pour ``/auth/logout`` : avec les seuls
+    cookies, une page d'un autre sous-domaine (même site, donc cookies joints) pourrait
+    déconnecter quelqu'un à son insu. Son compte est déconnecté aussi.
+    """
+    try:
+        _revoke_sessions_of(db, _extract_bearer_token(request))
+    except TokenVerificationError as exc:
+        raise AppError("unauthenticated", exc.message, 401) from exc
+    for token in read_sso_cookies(request):
+        try:
+            _revoke_sessions_of(db, token)
+        except TokenVerificationError:
+            continue  # session expirée : rien à révoquer, son cookie part avec les autres
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    clear_all_sso_cookies(request, response)
     return response
 
 
@@ -245,8 +288,38 @@ def sso_session(
     now = int(time.time())
     max_age = exp - now if exp is not None else settings.SESSION_TOKEN_TTL_SECONDS
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    set_sso_cookie(response, token, max_age)
+    set_sso_cookie(response, token, max_age, sub=current.google_sub)
     return response
+
+
+def _connected_members(request: Request, db: Session) -> tuple[list[Member], AppError | None]:
+    """The active members this browser holds a valid SSO cookie for, and the ``403`` met on
+    the way if one of them is disabled. An expired, revoked or unknown session is skipped."""
+    members: dict[uuid.UUID, Member] = {}
+    disabled: AppError | None = None
+    for token in read_sso_cookies(request):
+        try:
+            member = resolve_member_from_token(db, token)
+        except AppError as exc:
+            if exc.http_status == 403:
+                disabled = exc
+            continue
+        members[member.id] = member
+    return list(members.values()), disabled
+
+
+@router.get("/sso/accounts", response_model=list[SsoAccount])
+def sso_accounts(request: Request, db: Session = Depends(get_db)) -> list[SsoAccount]:
+    """The accounts this browser is connected to, for the SPA's account chooser.
+
+    Read from the SSO cookies, not from a Bearer: the chooser may open in a tab of a satellite
+    while no admin tab holds a session token any more. Never returns a token, and only the
+    SPA's origins may read the answer (CORS). Empty without a valid session.
+    """
+    members, _disabled = _connected_members(request, db)
+    return [
+        SsoAccount(member_id=m.id, email=m.email, display_name=m.display_label) for m in members
+    ]
 
 
 # Query markers the endpoint appends to its own URL before handing it to the SPA as
@@ -274,6 +347,8 @@ def sso_authorize_redirect(
     state: str = Query(min_length=16, max_length=512),
     code_challenge: str | None = Query(None, pattern=PKCE_PATTERN),
     code_challenge_method: str | None = Query(None, max_length=5),
+    prompt: Literal["select_account"] | None = Query(None),
+    account: uuid.UUID | None = Query(None),
     _sso_attempt: str | None = Query(None, max_length=8),
     _profile_prompted: str | None = Query(None, max_length=8),
     db: Session = Depends(get_db),
@@ -290,7 +365,11 @@ def sso_authorize_redirect(
        or trivial one protects nothing). PKCE is optional but, when used, S256 only —
        ``plain`` (RFC 7636's default when the method is omitted) is refused as
        ``invalid_request``: it would bind the code to a value visible in the redirect.
-    2. Valid cookie → one-time code → ``302`` to the whitelisted ``redirect_uri``.
+    2. One connected account → one-time code → ``302`` to the whitelisted ``redirect_uri``.
+       Several accounts, or ``prompt=select_account`` → ``302`` to the SPA's account chooser
+       (``/login?choose_account=1&resume=<this URL>``), which comes back with ``account=<member
+       id>``: the server never picks between two identities on its own. ``account`` only
+       selects among the sessions the browser proves by cookie; it grants nothing by itself.
     3. No/invalid cookie → ``302`` to the SPA's ``/login?resume=<this URL>``; the SPA comes
        back here after login (``window.location.assign``). The resume URL carries a marker:
        being called again with it and still no cookie means the browser blocks cookies —
@@ -298,7 +377,8 @@ def sso_authorize_redirect(
        message can be shown, not another bounce (no loop) and not a bare JSON page.
     4. Incomplete profile (product rule kept from the SPA page) → ``302`` to the SPA's
        ``/profile?resume=…`` first; the return trip carries a marker so the prompt is not
-       held a second time.
+       held a second time. It also carries ``account``: the SPA prompts for THAT account, not
+       for its own current one, and the way back does not ask which account again.
 
     A disabled member is a ``403`` (a session they cannot use is not "anonymous").
     """
@@ -316,15 +396,15 @@ def sso_authorize_redirect(
             400,
         )
 
+    members, disabled = _connected_members(request, db)
+    if not members and disabled is not None and prompt is None:
+        raise disabled
+
     member: Member | None = None
-    cookie = request.cookies.get(COOKIE_NAME)
-    if cookie:
-        try:
-            member = resolve_member_from_token(db, cookie)
-        except AppError as exc:
-            if exc.http_status == 403:
-                raise
-            member = None  # expired, revoked, unknown account: anonymous
+    if account is not None:
+        member = next((m for m in members if m.id == account), None)
+    elif prompt is None and len(members) == 1:
+        member = members[0]
 
     base_params = {"app": app, "redirect_uri": redirect_uri, "state": state}
     if code_challenge is not None:
@@ -332,15 +412,21 @@ def sso_authorize_redirect(
         base_params["code_challenge_method"] = "S256"
 
     if member is None:
-        if _sso_attempt:
+        if _sso_attempt and not members:
             error_url = f"{settings.admin_frontend_url}/login?error=sso_cookie_unavailable"
             return RedirectResponse(error_url, status_code=302)
-        resume = _resume_url(request, {**base_params, _ATTEMPT_MARKER: "1"})
-        login_url = f"{settings.admin_frontend_url}/login?{urlencode({'resume': resume})}"
+        # ``prompt`` is dropped: the way back carries ``account``, the answer to it.
+        login_params = {"resume": _resume_url(request, {**base_params, _ATTEMPT_MARKER: "1"})}
+        if members:
+            login_params["choose_account"] = "1"
+        login_url = f"{settings.admin_frontend_url}/login?{urlencode(login_params)}"
         return RedirectResponse(login_url, status_code=302)
 
+    touch_last_login(db, member)
     if not _profile_prompted and members_service.needs_profile_completion(db, member):
-        resume = _resume_url(request, {**base_params, _PROFILE_MARKER: "1"})
+        resume = _resume_url(
+            request, {**base_params, "account": str(member.id), _PROFILE_MARKER: "1"}
+        )
         profile_url = f"{settings.admin_frontend_url}/profile?{urlencode({'resume': resume})}"
         return RedirectResponse(profile_url, status_code=302)
 
