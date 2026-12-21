@@ -357,11 +357,16 @@ describe("Layout — plusieurs comptes", () => {
     expect(await screen.findByText("changement vers role")).toBeInTheDocument();
   });
 
-  it("déconnecte tous les comptes, après confirmation", async () => {
+  it("déconnecte tous les comptes depuis la liste des comptes, après confirmation", async () => {
     auth.otherAccounts = [ROLE];
     renderLayout("/groups");
-    const user = await openAccountMenu();
-    await user.click(await screen.findByRole("menuitem", { name: "Déconnecter tous les comptes" }));
+    const user = await openAccountList();
+    const all = await screen.findByRole("menuitem", { name: "Déconnecter tous les comptes" });
+    // Sous « Ajouter un compte », dans le sous-menu « Changer de compte ».
+    const add = screen.getByRole("menuitem", { name: "Ajouter un compte" });
+    expect(add.compareDocumentPosition(all) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    all.focus();
+    await user.keyboard("{Enter}");
     expect(auth.logoutAll).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: "Déconnecter tous les comptes" }));
     await waitFor(() => expect(auth.logoutAll).toHaveBeenCalledTimes(1));
